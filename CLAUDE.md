@@ -33,9 +33,11 @@ its comments before anything else.
 
 ## An independent domain
 
-Two sibling repos share the `KnowledgeNetwork` prefix: `KnowledgeNetwork-Docs`
-(documents and knowledge from many sources) and `KnowledgeNetworkThesisDemo` (the
-teaching demo). **They are independent domains with different purposes.** Nothing is
+Two sibling repos share the `KnowledgeNetwork` name: plain **`KnowledgeNetwork`** (a
+subject-agnostic knowledge graph fed by many sources — design, roadmap, context,
+concepts, research) and `KnowledgeNetworkThesisDemo` (the teaching demo). This repo
+carries the `-Code` qualifier because it is the narrow case: a graph of one kind of
+source. **They are independent domains with different purposes.** Nothing is
 shared — no package, no build order, no repo feeding another. A portal connecting
 these functions is a someday idea; do not design toward it.
 
@@ -46,7 +48,7 @@ rendering.
 Why the split is real rather than administrative — the two graphs are different kinds
 of thing:
 
-| Here (code) | Sibling (documents) |
+| Here (code) | Sibling (`KnowledgeNetwork`) |
 | --- | --- |
 | **derived** — a pure function of source, thrown away and recomputed | **authored** — human judgment is the content, never regenerated |
 | needs stable identity across versions, and diff | needs provenance and trust tiers (`made_by`, `sign_off`) |
