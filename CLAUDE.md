@@ -1,17 +1,17 @@
 # KnowledgeNetwork-Code Orientation
 
-> ## ⏸️ Parked — 2026-08-01
+> ## ⏸️ Dormant since 2026-08-01 — check before starting
 >
-> **Work here stops until the thesis is finished.** This is a scheduling decision, not
-> abandonment and not a judgement on the design. The thesis needs the teaching domain;
-> this repo needs a re-founding rather than a patch, and the two do not fit in the same
-> stretch of time.
+> Work here was set down while the thesis is in progress. That is a scheduling call,
+> not abandonment and not a judgement on the design.
 >
-> **Do not start work here** because a task looks small or a test looks fixable. If a
-> sibling repo seems to want something from this one, that is a sign the sibling's plan
-> drifted — see "An independent domain" below.
+> **Do not assume that still holds.** Before starting anything here, check whether the
+> thesis work in `KnowledgeNetworkThesisDemo` has finished, and confirm with the user
+> that this repo is meant to be live again. If the answer is yes, say so and delete
+> this banner as part of the first change. If you cannot tell, ask — a wrong guess in
+> either direction is cheap to correct and expensive to leave unspoken.
 >
-> **State at the stop** — `main` at `b559565`, which finally carries the whole `docs/`
+> **State when it went quiet** — `main` at `b559565`, which finally carries the whole `docs/`
 > tree (it had lived only on an unmerged branch, which is why `main` used to read as a
 > project that no longer existed). Build is clean: 0 errors, 88 warnings. **58 tests
 > fail, and they are pre-existing** — measured on `origin/main` before the merge
