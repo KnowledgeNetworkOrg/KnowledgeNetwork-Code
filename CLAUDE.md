@@ -1,5 +1,27 @@
 # KnowledgeNetwork-Code Orientation
 
+> ## ⏸️ Parked — 2026-08-01
+>
+> **Work here stops until the thesis is finished.** This is a scheduling decision, not
+> abandonment and not a judgement on the design. The thesis needs the teaching domain;
+> this repo needs a re-founding rather than a patch, and the two do not fit in the same
+> stretch of time.
+>
+> **Do not start work here** because a task looks small or a test looks fixable. If a
+> sibling repo seems to want something from this one, that is a sign the sibling's plan
+> drifted — see "An independent domain" below.
+>
+> **State at the stop** — `main` at `b559565`, which finally carries the whole `docs/`
+> tree (it had lived only on an unmerged branch, which is why `main` used to read as a
+> project that no longer existed). Build is clean: 0 errors, 88 warnings. **58 tests
+> fail, and they are pre-existing** — measured on `origin/main` before the merge
+> (58 failed / 76 passed), on the branch tip (58 / 81) and after the merge (58 / 81).
+> They cluster in `Unit/Analyzers/Blocks` (CFG) and `Unit/Analyzers/Files/Utilities`.
+> A red suite here is the inherited condition, not something a new change broke.
+>
+> **Where to pick up** — issue #22 and its comments, then "Genuinely open" at the
+> bottom of this file. The first real decision is stable cross-version node identity.
+
 This repository is the **coding domain**: a graph derived from source code, aimed at
 one question a human asks about an agent's change —
 
@@ -123,11 +145,12 @@ reopening them by accident is the expensive failure mode:
 
 ## Genuinely open
 
-- **Parked until after the thesis** — decided 2026-07-24, see #22's second comment.
-  This is a scheduling decision, not abandonment. If the thesis claim shifts from
-  disclosure to extraction, it comes back.
-- **The resume point, when it does**: stable cross-version node identity — symbol FQN
-  via Roslyn, never file+line. Everything else in the design depends on it.
+These are the questions waiting at the other end of the park. They are unanswered, not
+undecided-by-neglect — each one was reached and left deliberately.
+
+- **The resume point**: stable cross-version node identity — symbol FQN via Roslyn
+  (`GetDocumentationCommentId`), never file+line. Everything else in the design depends
+  on it, so it is the first thing to settle, not the first thing to code around.
 - **References: approximated, or from a real build?** `CreateCompilation` currently
   takes one syntax tree and three references. Approximating is tempting and probably
   wrong.

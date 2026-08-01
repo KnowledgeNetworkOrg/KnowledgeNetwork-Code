@@ -31,8 +31,10 @@ Honest state as of 2026-07-29, from reading the tree:
 - 🚧 Frontend is a file tree, code viewer, and filesystem watcher. `@antv/g6` is
   installed but imported nowhere — **there is no graph rendering yet**, which is the
   main gap for a product defined by visualization.
-- ⏸️ **Parked until after the thesis** — a scheduling decision taken 2026-07-24, not
-  abandonment. See #22's second comment for the reasoning and the resume point.
+- ⏸️ **Parked until after the thesis**, stopped 2026-08-01. A scheduling decision, not
+  abandonment. `CLAUDE.md` opens with the state at the stop — including the fact that
+  the 58 failing tests on `main` are pre-existing — and #22's second comment carries
+  the reasoning and the resume point.
 
 `docs/` is mostly 2025-era material from an earlier direction. Read it as archaeology
 and check it against the code.
