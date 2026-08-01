@@ -1,116 +1,108 @@
-# Knowledge Network
+# KnowledgeNetwork-Code
 
-A modern multi-language code analysis and visualization platform built with .NET 9 and React 19.
+Derives a graph from C# source and answers one question about an agent's change:
+**what did this change, and what does it touch?**
 
-## Overview
+Roslyn extracts a cross-file structural graph of each version of a codebase; the two
+are aligned by stable symbol identity, diffed, and the changed set is radiated outward
+along reverse edges to give a blast radius. See issue #22 for the design in full.
 
-Knowledge Network provides intelligent code analysis and interactive graph visualization for multiple programming languages. It combines the power of compiler APIs (like Roslyn for C#) with advanced visualization techniques to help developers understand complex codebases.
+Self-contained: this repo owns its model, its analysis, and its rendering. Sibling
+repos share a name prefix and nothing else.
 
 ## Architecture
 
-- **Backend**: .NET 9 with clean architecture (Core, Infrastructure, Domains, API)
-- **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS + G6 visualization
-- **Visualization**: AntV G6 for high-performance graph rendering
-- **Analysis**: Direct compiler API integration for maximum accuracy
+- **Backend** — .NET 9, layered as Core / Infrastructure / Domains.Code / Api.
+- **Analysis** — direct Roslyn integration: control-flow graphs, class relationships,
+  file dependencies. Edge-centric model (`KnowledgeNode` / `KnowledgeEdge`).
+- **Frontend** — React 19 + TypeScript + Vite + Tailwind CSS, with an Electron shell.
+- **Scope** — code only. Documents, issues, and session artifacts are a different
+  domain in a different repo, sharing no code with this one.
 
-## Quick Start
+## Status
 
-### Prerequisites
+Honest state as of 2026-07-29, from reading the tree:
 
-- .NET 9 SDK
-- Node.js 18+ 
-- Git
+- ✅ Backend solution builds as a clean-architecture skeleton on .NET 9.
+- ✅ Roslyn analyzers are real and are the substantive asset — CFG extraction, class
+  relationships, file dependencies, with an HTTP surface over them.
+- 🚧 `KnowledgeNetwork.Infrastructure` is a template project containing only
+  `Class1.cs`. No persistence, no EF Core.
+- 🚧 Frontend is a file tree, code viewer, and filesystem watcher. `@antv/g6` is
+  installed but imported nowhere — **there is no graph rendering yet**, which is the
+  main gap for a product defined by visualization.
+- ⏸️ **Parked until after the thesis** — a scheduling decision taken 2026-07-24, not
+  abandonment. See #22's second comment for the reasoning and the resume point.
+
+`docs/` is mostly 2025-era material from an earlier direction. Read it as archaeology
+and check it against the code.
+
+## Prerequisites
+
+- .NET 9 SDK (`global.json` pins 9.0.304, roll-forward latestMinor)
+- Node.js 18+
+
+## Quick start
 
 ### Backend
 
 ```bash
-cd src/
-dotnet build
-dotnet run --project backend/KnowledgeNetwork.Api
+dotnet build src/KnowledgeNetwork.sln
+dotnet run --project src/backend/KnowledgeNetwork.Api
 ```
 
-API will be available at `http://localhost:5000`
+Listens on `http://localhost:5000` (plus `https://localhost:7030`). Health check:
+`GET /api/CodeAnalysis/health`. Swagger at `/swagger`.
 
 ### Frontend
 
 ```bash
-cd src/frontend/
+cd src/frontend
 npm install
 npm run dev
 ```
 
-Frontend will be available at `http://localhost:3000`
+Vite's default `http://localhost:5173` — no port override is configured.
 
-## Project Structure
+For the desktop shell: `npm run electron:dev`.
+
+### Tests
+
+```bash
+dotnet test src/KnowledgeNetwork.sln
+```
+
+## Project structure
 
 ```
 KnowledgeNetwork/
-├── src/                              # All source code
-│   ├── backend/                      # .NET backend projects
-│   │   ├── KnowledgeNetwork.Core/        # Domain abstractions
-│   │   ├── KnowledgeNetwork.Infrastructure/ # Data access, caching
-│   │   ├── KnowledgeNetwork.Domains.Code/  # Code analysis domain
-│   │   └── KnowledgeNetwork.Api/         # ASP.NET Core API
-│   ├── KnowledgeNetwork.sln          # Solution file
-│   └── frontend/                     # React application
-├── test-data/                        # Test files and examples
-├── global.json                       # .NET SDK configuration
-└── README.md                         # This file
+├── src/
+│   ├── KnowledgeNetwork.sln
+│   ├── backend/
+│   │   ├── KnowledgeNetwork.Core/            # domain abstractions
+│   │   ├── KnowledgeNetwork.Infrastructure/  # placeholder — empty today
+│   │   ├── KnowledgeNetwork.Domains.Code/    # Roslyn analysis
+│   │   └── KnowledgeNetwork.Api/             # ASP.NET Core API
+│   ├── frontend/                             # React + Vite + Electron shell
+│   ├── tests/                                # xUnit test projects
+│   ├── tools/KnowledgeNetwork.AnalysisTester/
+│   └── test-samples/csharp/                  # sample input for the analyzers
+├── docs/                                     # historical; verify before trusting
+├── global.json
+└── CLAUDE.md                                 # orientation for agents — read this first
 ```
 
-## Current Status
+## Adding a language
 
-- ✅ **Phase 0 Complete**: Clean architecture foundation
-- ✅ **Backend**: .NET 9 with layered architecture 
-- ✅ **Frontend**: React 19 + modern toolchain
-- ✅ **Build Pipeline**: Automated build verification
-- 🚧 **Phase 1**: C# language support (in progress)
+The backend is shaped for more than C#:
 
-## Technology Stack
+1. Implement `ILanguageAnalyzer<TResult>`.
+2. Add a language-specific analysis result.
+3. Register it in the orchestration layer.
 
-### Backend
-- .NET 9 (latest)
-- ASP.NET Core Web API
-- Roslyn Compiler APIs
-- Clean Architecture pattern
-
-### Frontend  
-- React 19.1.1
-- TypeScript 5.8.3
-- Vite 7.1.2 (build tool)
-- Tailwind CSS 4.1.12
-- AntV G6 5.0.49 (visualization)
-- Redux Toolkit 2.8.2
-
-## Development
-
-### Build Verification
-
-Both projects include automated build verification:
-
-```bash
-# Backend
-cd src/
-dotnet build
-
-# Frontend  
-cd src/frontend/
-npm run build
-```
-
-### Adding Languages
-
-The architecture supports multiple programming languages:
-
-1. Implement `ILanguageAnalyzer<TResult>`
-2. Create language-specific analysis result
-3. Add visualization layout engine
-4. Update orchestration layer
+Visualization is deliberately not part of that list — it consumes the emitted graph and
+does not need to know which language produced it.
 
 ## License
 
-See [LICENSE](LICENSE) for details.
-
-## Contributing
-
-This project follows clean architecture principles and incremental development practices. See the codebase architecture for detailed implementation guidance.
+See [LICENSE](LICENSE).
