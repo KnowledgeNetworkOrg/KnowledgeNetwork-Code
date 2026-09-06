@@ -12,9 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\KnowledgeNetwork.Core\KnowledgeNetwork.Core.csproj" />
-    <ProjectReference Include="..\KnowledgeNetwork.Infrastructure\KnowledgeNetwork.Infrastructure.csproj" />
-    <ProjectReference Include="..\KnowledgeNetwork.Domains.Code\KnowledgeNetwork.Domains.Code.csproj" />
+    <ProjectReference Include="..\KnowledgeNetwork.Orchestration\KnowledgeNetwork.Orchestration.csproj" />
   </ItemGroup>
 
 </Project>

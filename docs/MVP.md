@@ -1,0 +1,98 @@
+# MVP — what "self-sufficient" means
+
+Status: **1 of 4 capabilities done.** Last checked 2026-09-06.
+
+## The test
+
+The tool is self-sufficient when this is true:
+
+> Open the app, see your real board, pick a card, press go, watch the agent work,
+> and end up with a pull request — **without opening a terminal**.
+
+That is the whole bar. Not "useful", not "impressive" — just that the loop closes
+inside the tool. Anything that still needs you to drop to a shell is a hole in the
+MVP, and anything past that line is not the MVP.
+
+## The four capabilities
+
+### 1. See the board — **done**
+
+The app reads a GitHub project board and draws it as columns.
+
+The board is a **projection, never a copy**. Every card is an issue, pull request
+or draft item that GitHub already owns. There is no local task table, so there is
+nothing to reconcile and nothing that can drift. Column order comes from the
+project's own Status field, which is why empty columns still appear: an empty
+"Ready" is information.
+
+Syncing is a poll every thirty seconds. Webhooks are phase two and change the
+*trigger*, not the design.
+
+Project boards are reachable only over GitHub's GraphQL API — REST does not cover
+them at all — so this drives the GitHub CLI, which is already authenticated,
+behind an interface that can be swapped for a library later.
+
+### 2. Run an agent on a card — **not started**
+
+Pick a card, get an isolated copy of the repository, launch Claude Code inside it
+pointed at that card's issue.
+
+Isolation is per task. Two agents running at once must not see each other's edits,
+which means a separate working copy each, not a shared one.
+
+### 3. Watch it work — **not started**
+
+The agent's output streams to the browser while it runs, so a run is something you
+observe rather than something you wait for.
+
+This is only possible because the Claude Code CLI can stream structured events as
+it goes. The blocking mode returns one blob when everything is over, which would
+make this a waiting tool instead of a monitoring one.
+
+### 4. Land the result — **not started**
+
+Commit, push, open a pull request, and move the card to "In review" on the real
+board.
+
+**The agent edits files and nothing else.** Every git and GitHub operation is
+deterministic code that we wrote. The agent is never asked to decide whether to
+commit, what branch to use, or when to open a pull request. This rule was reached
+independently in the sibling `KnowledgeNetwork` repository's Python pipeline,
+which hard-blocks the agent from running git, gh and docker at all.
+
+Writing card status back is the first thing here that mutates GitHub. Today the
+board client only reads; each card already carries the handle needed to move it.
+
+## What supports those four
+
+**Somewhere to record what happened.** Which agent ran, when, against which card,
+what it produced, where its working copy was, which pull request came out. This is
+*execution* history — it is emphatically not task state, because GitHub holds
+that.
+
+There is currently no storage of any kind. That is deliberate for now: guessing a
+schema before watching a single real run is exactly the kind of pre-design this
+project moved away from. Build the runner first, then store what it turns out to
+produce.
+
+## Deliberately out
+
+- **Claude Design integration.** The eventual intent is to orchestrate between
+  GitHub issues and Claude Design. While this tool is at conception stage it stays
+  isolated. Do not wire it in and do not design toward it.
+- **Every other agent CLI.** Claude Code only. Codex as a reviewer is the most
+  likely second, and it is still not first.
+- **Code-shape visualisation.** The Roslyn analysers are parked. Their future is
+  as tools an agent can call, not as a graph pipeline, and that is a separate
+  problem from orchestration.
+- **A workflow engine.** The gated shape — build, verify, review, approve, merge —
+  is worth keeping. A second durable state machine is not: issue → branch → pull
+  request → review → merge already is one, and GitHub runs it.
+
+## Where work is tracked
+
+The board this tool reads is the board this tool is built on:
+<https://github.com/users/alwaysmiddle/projects/2/views/1>
+
+Its Status column — Backlog, Ready, In progress, In review, Done — is the kanban.
+Issues in this repository are the cards.

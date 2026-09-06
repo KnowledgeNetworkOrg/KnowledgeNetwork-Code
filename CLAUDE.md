@@ -1,91 +1,176 @@
 # KnowledgeNetwork-Code Orientation
 
-> ## ⏸️ Dormant since 2026-08-01 — check before starting
->
-> Work here was set down while the thesis is in progress. That is a scheduling call,
-> not abandonment and not a judgement on the design.
->
-> **Do not assume that still holds.** Before starting anything here, check whether the
-> thesis work in `KnowledgeNetworkThesisDemo` has finished, and confirm with the user
-> that this repo is meant to be live again. If the answer is yes, say so and delete
-> this banner as part of the first change. If you cannot tell, ask — a wrong guess in
-> either direction is cheap to correct and expensive to leave unspoken.
->
-> **State when it went quiet** — `main` at `b559565`, which finally carries the whole `docs/`
-> tree (it had lived only on an unmerged branch, which is why `main` used to read as a
-> project that no longer existed). Build is clean: 0 errors, 88 warnings. **58 tests
-> fail, and they are pre-existing** — measured on `origin/main` before the merge
-> (58 failed / 76 passed), on the branch tip (58 / 81) and after the merge (58 / 81).
-> They cluster in `Unit/Analyzers/Blocks` (CFG) and `Unit/Analyzers/Files/Utilities`.
-> A red suite here is the inherited condition, not something a new change broke.
->
-> **Where to pick up** — issue #22 and its comments, then "Genuinely open" at the
-> bottom of this file. The first real decision is stable cross-version node identity.
+**What this repo is, as of 2026-09-06:** a tool for running coding agents against a
+GitHub-backed kanban board, and watching them work.
 
-This repository is the **coding domain**: a graph derived from source code, aimed at
-one question a human asks about an agent's change —
+It reads cards from a GitHub project board, sends a coding agent to do one card inside
+an isolated copy of a repository, streams that agent's progress live to a browser, and
+opens a pull request when the work lands. The board is a **view of GitHub**, never a
+second board that needs reconciling.
 
-> **What did this change, and what does it touch?**
+## The pivot, 2026-09-06
 
-Its subject is C# code, its raw material is Roslyn, and its core move is extract →
-align → radiate (blast radius). Issue #22 holds the design intent in full; read it and
-its comments before anything else.
+Until today this repo was "a graph of C# code derived by Roslyn, aimed at *what did this
+change touch*". That work is **deferred, not abandoned, and not judged wrong.**
+
+The reasoning: coding is now agent-driven, so Roslyn should eventually be exposed as
+**tools an agent can call** — "what calls this", "what would this change touch" — rather
+than as a pre-built graph handed to it. Let the useful shape emerge from what agents
+actually ask for instead of designing it up front. Visualizing code shape is a deferred
+problem; orchestrating agents is the live one.
+
+Everything that used to sit under "Genuinely open" in this file — stable cross-version
+node identity, approximated vs real-build references, member-level vs type-level
+nodes — is parked with the analyzers. Do not resume it without saying so.
+
+## MVP scope
+
+Defined in full, with a done-test and per-capability status, in `docs/MVP.md`. Read that
+before proposing scope. In summary — deliberately narrow. In:
+
+- a kanban board synced from a GitHub project, **pull-based first** (poll, cache,
+  render); webhooks and events are phase two, and are a change of trigger, not a redesign
+- issues pulled from the project; card status written back as agents progress
+- **Claude Code only** as the agent
+- one isolated working copy per task, live streamed output, deterministic commit /
+  push / PR
+
+Out, on purpose:
+
+- **Claude Design ("design studio") integration.** The intent is to orchestrate between
+  GitHub issues and Claude Design eventually, and the design-pull skill may be promoted
+  to user level so it becomes reachable. While this tool is at conception stage it stays
+  **isolated** — do not wire it in, do not design toward it.
+- every other agent CLI (Codex as a reviewer is the most likely second, not the first)
+- code-shape visualization
+
+## The reference implementation
+
+**vibe-kanban** (`BloopAI/vibe-kanban`) solved most of this: a kanban board where each
+card runs a coding agent in its own git worktree, with live logs, diff review and PR
+creation. Rust backend, React front end, ~28k stars.
+
+**It is sunset.** Last commit 2026-04-24, and the final commits were literally "Add
+README sunsetting banner" and "Sunset project routes to export-only page". Nothing since.
+No fork has taken it over — every fork pushed after May 2026 is a personal copy with zero
+stars. The two commits before shutdown were routine version bumps for the Claude Code and
+Codex CLIs, which is exactly the treadmill that has now stopped.
+
+So: **read it, do not depend on it.** It is Apache-2.0, so lifting code is legal with
+attribution, and it is a frozen, high-quality answer to the fiddly parts — per-agent CLI
+flags, the shape of streamed agent output, worktree cleanup edge cases. There is no
+upstream to merge from. Do not plan around updates that will not come.
+
+Its board was local-only with no GitHub issue sync, so its entire storage layer does not
+apply here — GitHub holds task state in this design.
+
+## Verified on 2026-09-06
+
+Checked by running the commands, not by reading docs:
+
+- `claude` CLI **2.1.263**, supports `--output-format stream-json` (real-time streaming),
+  `--resume <session-id>`, `--fork-session`, `--from-pr`, `--bg`. Streaming mode is what
+  makes live monitoring possible; the blocking `--output-format json` mode does not.
+- `gh` **2.95.0**, logged in as `alwaysmiddle`, token scopes include `project` and `repo`.
+- GitHub project **"Knowledge Network - Code"** — project number **2** under user
+  `alwaysmiddle`, node id `PVT_kwHOAn99mM4BdoR7`,
+  <https://github.com/users/alwaysmiddle/projects/2/views/1> — is readable via GraphQL.
+  Its `Status` single-select is already the kanban: **Backlog / Ready / In progress /
+  In review / Done**. It also carries Priority (P0–P2), Size (XS–XL),
+  Estimate, Start/Target date, and a Linked-pull-requests field. Held 1 item (issue #22).
+- Toolchain present: .NET **9.0.317**, Node **22.23.1**, pnpm **10.13.1**,
+  Rust **1.86.0** (unused — the rewrite is C#).
+
+Project boards are **GraphQL-only**; the REST API does not cover them.
+
+## Shape of the build
+
+Talk to GitHub by driving the `gh` CLI, behind an interface so it can be swapped for a
+proper library later — it is already authenticated and handles the project-board GraphQL.
+A small local database holds **execution** records (which agent ran, when, its log, its
+worktree, its PR); it does **not** hold task state, because GitHub does.
+
+**The agent edits files and nothing else.** Git and GitHub operations are deterministic
+code, never agent-decided. This rule was reached independently in the sibling
+`KnowledgeNetwork` Python pipeline (`claude_agent.py` hard-blocks `Bash(git *)`,
+`Bash(gh *)`, `Bash(docker *)`) and it carries over here.
+
+No workflow-engine dependency. The gated flow — build, verify, review, human approval,
+merge — is worth keeping as a *shape*, but GitHub is already the durable state machine
+(issue → branch → PR → review → merge), so a second checkpoint store buys complexity,
+not safety.
 
 ## An independent domain
 
 Two sibling repos share the `KnowledgeNetwork` name: plain **`KnowledgeNetwork`** (a
-subject-agnostic knowledge graph fed by many sources — design, roadmap, context,
-concepts, research) and `KnowledgeNetworkThesisDemo` (the teaching demo). This repo
-carries the `-Code` qualifier because it is the narrow case: a graph of one kind of
-source. **They are independent domains with different purposes.** Nothing is
-shared — no package, no build order, no repo feeding another. A portal connecting
-these functions is a someday idea; do not design toward it.
+subject-agnostic knowledge graph fed by many sources) and `KnowledgeNetworkThesisDemo`
+(the teaching demo). **They are independent domains.** Nothing is shared — no package,
+no build order, no repo feeding another.
 
-So: do not import a contract from a sibling, and do not defer a decision here because
-a sibling might settle it. This repo owns its own model end to end, including its own
-rendering.
+One overlap is real and worth naming: the sibling `KnowledgeNetwork` holds a LangGraph
+pipeline (`slice_agent.py`) that drives Claude Code and Codex through gated PRs. It is
+the same problem space. It is **not** suitable as this tool's engine — it invokes agents
+with a blocking capture that returns only when the whole run ends (nothing to watch), it
+works in one shared working tree (no per-task isolation), and it runs one slice at a
+time. Its *decisions* are worth borrowing; its *runtime* is not. Do not grow both.
 
-Why the split is real rather than administrative — the two graphs are different kinds
-of thing:
+## What is parked
 
-| Here (code) | Sibling (`KnowledgeNetwork`) |
-| --- | --- |
-| **derived** — a pure function of source, thrown away and recomputed | **authored** — human judgment is the content, never regenerated |
-| needs stable identity across versions, and diff | needs provenance and trust tiers (`made_by`, `sign_off`) |
-| large, versioned, machine-produced | small, accumulating, curated |
+The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` — roughly 99 files and 10k lines
+covering control-flow graphs, class relationships and file dependencies. **Keep them. Do
+not delete them.** They are the one genuinely hard-to-reproduce asset here, and their
+future is as a tool server an agent can call, not as a graph pipeline.
 
-Holding both in one repo means arguing every model decision twice.
+Inherited state, unchanged by the pivot: build is clean (0 errors, 79 warnings) and
+**58 tests fail, pre-existing**, clustered in `Unit/Analyzers/Blocks` (CFG) and
+`Unit/Analyzers/Files/Utilities`. A red suite is the inherited condition, not something a
+new change broke.
 
-## What is actually here
+## What was deleted on 2026-09-06
 
-Inspected 2026-07-29 by reading files; **not** built or run in that pass, so treat the
-commands below as documented rather than verified.
+Cleaned out with the pivot, so do not go looking for it and do not reinstate it without
+saying why:
 
-- **Backend** — .NET 9 (`global.json` pins SDK 9.0.304), clean-architecture layering
-  under `src/backend/`: `Core`, `Infrastructure`, `Domains.Code`, `Api`. Tests under
-  `src/tests/`, solution at `src/KnowledgeNetwork.sln`.
-- **The real asset is the Roslyn analyzers** in `KnowledgeNetwork.Domains.Code` —
-  control-flow graphs, class relationships, file dependencies. This is the part worth
-  keeping and the part other plans lean on.
-- **`KnowledgeNetwork.Infrastructure` is an empty shell** — it contains only the
-  template `Class1.cs`. There is no EF Core anywhere in the solution. Docs that
-  describe it as "data access, caching, external services" are describing a project
-  file, not code.
-- **Frontend** — `src/frontend/`, React 19 + Vite + Tailwind 4 + Redux Toolkit +
-  react-router. What it does today is a file tree, a code viewer, and a filesystem
-  watcher (`chokidar`). There is an Electron shell (`src/frontend/src/electron/`, via
-  `electron-vite` / `electron-builder`).
-- **There is no graph visualization yet.** `@antv/g6` is in `package.json` and is
-  imported by nothing. For a product whose job is visualization, that gap is the
-  headline.
+- the **file-browser front end** — file tree, code viewer, search, activity feed,
+  sidebar, and a landing page whose green "System Status" ticks were hardcoded text
+- **Redux**, whose only store held file-tree state; **chokidar** and the **Electron**
+  shell that hosted the file watcher; **`@antv/g6`**, declared and imported by nothing
+- the API's **source-analysis and graph-store endpoints** — they come back, in a
+  different shape, only if the analyzers wake as agent-callable tools
+- **`KnowledgeNetwork.Infrastructure`**, a project containing one empty six-line class
+  whose name implied it held storage, and three test projects with zero files
 
-## What is not here
+There is now **no local storage of any kind**. That is deliberate: guessing an execution
+schema before watching one real agent run is the pre-design this project moved away from.
 
-Removed from this file on 2026-07-29 because none of it existed: Tauri (`npm run tauri
-dev` and friends), React Flow, .NET 8, an `AGENT-DEV-SERVER-RULES.md`, the process
-scripts `process-manager.ps1` / `run-api.bat` / `api-check.bat` / `.current-pid`, and
-`dotnet ef` migration commands. If you find a doc still referencing any of them, the
-doc is stale, not a spec.
+**The constraint that must survive if the analyzers ever wake:** generated files are
+compilation *inputs*, never graph *nodes*. Promoting `GlobalUsings.g.cs` and friends to
+nodes is what made every downstream edge junk in `codebase-memory-mcp`.
+
+## Where the knowledge lives
+
+| Source | Holds | Trust |
+| --- | --- | --- |
+| GitHub issues + the project board | current work | highest |
+| this file | the pivot and the MVP boundary | highest |
+| the code and its comments | what the analyzers actually do | high |
+| `docs/MVP.md` | what "finished" means, and which parts are done | highest |
+| `README.md` | the premise, the layout, how to run it | high |
+| `docs/archive/` | everything written for the *deferred* graph direction | **very low** — archaeology |
+
+`docs/archive/CURRENT_REALITY.md` presents itself as verified status but is a 2025
+snapshot; it was already stale before the pivot and is now two directions out of date.
+`docs/archive/README.md` explains what the whole folder is and why it is kept.
+
+Issue **#22** ("Spike 0 — what should the backend API be") is the positioning spike for
+the *old* graph direction. Read it as the record of how the pivot was reached, not as a
+plan to execute.
+
+**A naming trap that spans the whole repo.** Until 2026-08-01 this project was called
+plain `KnowledgeNetwork`, and that name now belongs to a *different* sibling. So a bare
+`KnowledgeNetwork` inside this repo — throughout `docs/archive/`, and as the
+`KnowledgeNetwork.*` namespace root across `src/`, plus `KnowledgeNetwork.sln` — always means
+**this** repo under its old name, never the sibling.
 
 ## Commands
 
@@ -93,7 +178,7 @@ doc is stale, not a spec.
 # Backend
 dotnet build src/KnowledgeNetwork.sln
 dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
-dotnet test src/KnowledgeNetwork.sln
+dotnet test src/KnowledgeNetwork.sln                     # expect 58 pre-existing failures
 
 # Frontend
 cd src/frontend
@@ -101,67 +186,11 @@ npm install
 npm run dev            # Vite
 npm run build          # tsc -b && vite build
 npm run lint
-npm run electron:dev   # desktop shell
 ```
-
-The API's documented health endpoint is `GET /api/CodeAnalysis/health`. Check it before
-starting a second instance rather than starting one blind.
-
-## Where the knowledge lives
-
-There is **no single source of truth**, deliberately. Context is assembled from
-whichever sources actually hold it:
-
-| Source | Holds | Trust |
-| --- | --- | --- |
-| GitHub issues on this repo | current positioning and in-flight work | highest — #22 is the positioning spike and its comments carry the conclusions |
-| the code and its comments | what the analyzers actually do | high |
-| `docs/` | 2025-era design and status material | **low** — largely a snapshot of an earlier direction; read as archaeology |
-| `csharp-api-learning-plan.md` | the original learning plan | historical |
-
-`docs/CURRENT_REALITY.md` is the most misleading file in the repo: it presents itself
-as verified current status but is a 2025 snapshot that predates the repositioning, and
-some of its claims (Infrastructure, in particular) do not hold. It carries a stale
-banner for that reason.
 
 ## Session start
 
-1. Read the open GitHub issues covering the area, starting with #22 and its comments.
-2. Read the files the task names plus their neighbours.
-3. Before trusting anything in `docs/`, check it against the code.
-
-## Settled, 2026-07-31
-
-Recorded because each of these was an open question that cost real thinking, and
-reopening them by accident is the expensive failure mode:
-
-- **This is a distinct domain**, scoped to code. Not an organ inside a
-  document-shaped system.
-- **Visualization grows here.** The sibling's console views stay in the sibling. This
-  repo builds its own rendering for a code graph, which asks different questions than
-  a document graph.
-- **There is no shared contract.** `types.ts` in the sibling is that repo's internal
-  model, not a package this one consumes.
-- **The five category epics (#5–#9) stay on the sibling repo.** None of them describe
-  work here.
-
-## Genuinely open
-
-These are the questions waiting at the other end of the park. They are unanswered, not
-undecided-by-neglect — each one was reached and left deliberately.
-
-- **The resume point**: stable cross-version node identity — symbol FQN via Roslyn
-  (`GetDocumentationCommentId`), never file+line. Everything else in the design depends
-  on it, so it is the first thing to settle, not the first thing to code around.
-- **References: approximated, or from a real build?** `CreateCompilation` currently
-  takes one syntax tree and three references. Approximating is tempting and probably
-  wrong.
-- **Member-level nodes from day one, or is type-level enough** for a first useful
-  picture?
-
-## One constraint that must survive any redesign
-
-**Generated files are compilation *inputs*, never graph *nodes*.** This is what killed
-`codebase-memory-mcp` — it promoted `GlobalUsings.g.cs` and friends to nodes and every
-downstream edge was junk. The trap is live in this tree: `KnowledgeNetwork.Core/obj/**`
-already contains `.GlobalUsings.g.cs` and `.AssemblyInfo.cs` inside the source tree.
+1. Read `docs/MVP.md` before proposing anything — the boundary is deliberate.
+2. Read the GitHub project board and open issues for current work.
+3. Before trusting anything in `docs/`, assume it is stale; it describes a direction that
+   is no longer being built.

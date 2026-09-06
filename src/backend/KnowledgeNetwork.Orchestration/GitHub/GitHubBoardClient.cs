@@ -1,0 +1,382 @@
+using System.Text.Json;
+using KnowledgeNetwork.Orchestration.Board;
+using Microsoft.Extensions.Logging;
+
+namespace KnowledgeNetwork.Orchestration.GitHub;
+
+/// <summary>Raised when the configured owner has no project with the configured number.</summary>
+public sealed class ProjectBoardNotFoundException(string message) : Exception(message);
+
+/// <summary>Reads a GitHub project board. Read-only for now; writing status back comes next.</summary>
+public interface IGitHubBoardClient
+{
+    Task<ProjectBoard> GetBoardAsync(
+        string owner,
+        int projectNumber,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Reads a GitHub project board by driving the GitHub CLI.
+/// </summary>
+/// <remarks>
+/// Project boards are reachable only over GitHub's GraphQL API — the REST API does not cover
+/// them at all — so this asks for the whole board in one document rather than assembling it from
+/// several calls.
+/// </remarks>
+public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient> logger)
+    : IGitHubBoardClient
+{
+    /// <summary>
+    /// <c>__OWNER_ROOT__</c> is replaced with <c>user</c> or <c>organization</c>. GitHub keeps
+    /// user-owned and organisation-owned projects under separate query roots and treats the wrong
+    /// guess as an error rather than an empty result, so the caller tries one and falls back.
+    /// <para>
+    /// The query asks only for single-select field values. Values of every other field type still
+    /// appear in the response, as empty objects, and are skipped when parsing.
+    /// </para>
+    /// </summary>
+    private const string QueryTemplate = """
+        query($login: String!, $number: Int!, $after: String) {
+          __OWNER_ROOT__(login: $login) {
+            projectV2(number: $number) {
+              id
+              title
+              field(name: "Status") {
+                ... on ProjectV2SingleSelectField { name options { name } }
+              }
+              items(first: 100, after: $after) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  id
+                  fieldValues(first: 20) {
+                    nodes {
+                      ... on ProjectV2ItemFieldSingleSelectValue {
+                        name
+                        field { ... on ProjectV2FieldCommon { name } }
+                      }
+                    }
+                  }
+                  content {
+                    ... on Issue {
+                      number title state url
+                      repository { nameWithOwner }
+                      labels(first: 10) { nodes { name } }
+                      assignees(first: 10) { nodes { login } }
+                    }
+                    ... on PullRequest {
+                      number title state url
+                      repository { nameWithOwner }
+                    }
+                    ... on DraftIssue { title }
+                  }
+                }
+              }
+            }
+          }
+        }
+        """;
+
+    private const string StatusFieldName = "Status";
+    private const string PriorityFieldName = "Priority";
+    private const string SizeFieldName = "Size";
+
+    public async Task<ProjectBoard> GetBoardAsync(
+        string owner,
+        int projectNumber,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(owner))
+        {
+            throw new ProjectBoardNotFoundException(
+                "No board owner is configured. Set Board:Owner to the GitHub login that owns the project.");
+        }
+
+        var (ownerRoot, page) = await FetchFirstPageAsync(owner, projectNumber, cancellationToken);
+
+        var cards = new List<BoardCard>();
+        string? projectId = null;
+        string? title = null;
+        IReadOnlyList<string> statusOptions = [];
+
+        // Each page is disposed as soon as it has been read, before the next one is fetched, so
+        // only one response document is ever held in memory however large the board grows.
+        while (true)
+        {
+            string? after = null;
+
+            try
+            {
+                if (!TryGetProject(page, ownerRoot, out var project))
+                {
+                    throw new ProjectBoardNotFoundException(
+                        $"'{owner}' has no project number {projectNumber}.");
+                }
+
+                projectId ??= project.GetProperty("id").GetString();
+                title ??= project.GetProperty("title").GetString();
+
+                if (statusOptions.Count == 0)
+                {
+                    statusOptions = ReadStatusOptions(project);
+                }
+
+                var items = project.GetProperty("items");
+
+                foreach (var node in items.GetProperty("nodes").EnumerateArray())
+                {
+                    var card = ReadCard(node);
+                    if (card is not null)
+                    {
+                        cards.Add(card);
+                    }
+                }
+
+                var pageInfo = items.GetProperty("pageInfo");
+
+                if (!pageInfo.GetProperty("hasNextPage").GetBoolean())
+                {
+                    break;
+                }
+
+                after = pageInfo.GetProperty("endCursor").GetString();
+            }
+            finally
+            {
+                page.Dispose();
+            }
+
+            page = await QueryAsync(ownerRoot, owner, projectNumber, after, cancellationToken);
+        }
+
+        logger.LogInformation(
+            "Read {CardCount} card(s) from project {ProjectNumber} owned by {Owner}.",
+            cards.Count, projectNumber, owner);
+
+        return new ProjectBoard
+        {
+            ProjectId = projectId ?? "",
+            Title = title ?? "",
+            Columns = BuildColumns(cards, statusOptions),
+            FetchedAt = DateTimeOffset.UtcNow,
+        };
+    }
+
+    /// <summary>
+    /// Asks for the first page as a user-owned project, then as an organisation-owned one. The
+    /// root that answers is reused for every later page.
+    /// </summary>
+    private async Task<(string OwnerRoot, JsonDocument Page)> FetchFirstPageAsync(
+        string owner,
+        int projectNumber,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var asUser = await QueryAsync("user", owner, projectNumber, after: null, cancellationToken);
+
+            if (TryGetProject(asUser, "user", out _))
+            {
+                return ("user", asUser);
+            }
+
+            asUser.Dispose();
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogDebug(ex, "'{Owner}' did not resolve as a user; trying as an organisation.", owner);
+        }
+
+        return ("organization",
+            await QueryAsync("organization", owner, projectNumber, after: null, cancellationToken));
+    }
+
+    private async Task<JsonDocument> QueryAsync(
+        string ownerRoot,
+        string login,
+        int projectNumber,
+        string? after,
+        CancellationToken cancellationToken)
+    {
+        // -f keeps a value a string; -F lets gh infer the type, which is what makes $number an Int.
+        var args = new List<string>
+        {
+            "api", "graphql",
+            "-f", $"login={login}",
+            "-F", $"number={projectNumber}",
+            "-f", $"query={QueryTemplate.Replace("__OWNER_ROOT__", ownerRoot)}",
+        };
+
+        if (!string.IsNullOrEmpty(after))
+        {
+            args.Add("-f");
+            args.Add($"after={after}");
+        }
+
+        var json = await gh.RunAsync(args, cancellationToken);
+
+        try
+        {
+            return JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new GitHubCliException("GitHub returned a response that was not valid JSON.", ex);
+        }
+    }
+
+    private static bool TryGetProject(JsonDocument document, string ownerRoot, out JsonElement project)
+    {
+        project = default;
+
+        return document.RootElement.TryGetProperty("data", out var data)
+            && data.TryGetProperty(ownerRoot, out var owner)
+            && owner.ValueKind == JsonValueKind.Object
+            && owner.TryGetProperty("projectV2", out project)
+            && project.ValueKind == JsonValueKind.Object;
+    }
+
+    /// <summary>
+    /// The Status field's options, in the order the project defines them. That order is the column
+    /// order on the board, and it is the only reason empty columns can still be drawn.
+    /// </summary>
+    private static IReadOnlyList<string> ReadStatusOptions(JsonElement project)
+    {
+        if (!project.TryGetProperty("field", out var field)
+            || field.ValueKind != JsonValueKind.Object
+            || !field.TryGetProperty("options", out var options))
+        {
+            return [];
+        }
+
+        return options.EnumerateArray()
+            .Select(option => option.GetProperty("name").GetString())
+            .OfType<string>()
+            .ToList();
+    }
+
+    private static BoardCard? ReadCard(JsonElement item)
+    {
+        var itemId = item.GetProperty("id").GetString();
+
+        if (itemId is null)
+        {
+            return null;
+        }
+
+        // Content is null when the underlying issue sits in a repository this token cannot read.
+        if (!item.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var singleSelects = ReadSingleSelectValues(item);
+
+        return new BoardCard
+        {
+            ItemId = itemId,
+            Number = content.TryGetProperty("number", out var number) && number.ValueKind == JsonValueKind.Number
+                ? number.GetInt32()
+                : null,
+            Title = content.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
+            State = content.TryGetProperty("state", out var state) ? state.GetString() : null,
+            Url = content.TryGetProperty("url", out var url) ? url.GetString() : null,
+            Repository = content.TryGetProperty("repository", out var repository)
+                         && repository.ValueKind == JsonValueKind.Object
+                ? repository.GetProperty("nameWithOwner").GetString()
+                : null,
+            Status = singleSelects.GetValueOrDefault(StatusFieldName),
+            Priority = singleSelects.GetValueOrDefault(PriorityFieldName),
+            Size = singleSelects.GetValueOrDefault(SizeFieldName),
+            Labels = ReadConnectionNames(content, "labels", "name"),
+            Assignees = ReadConnectionNames(content, "assignees", "login"),
+        };
+    }
+
+    private static Dictionary<string, string> ReadSingleSelectValues(JsonElement item)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!item.TryGetProperty("fieldValues", out var fieldValues)
+            || fieldValues.ValueKind != JsonValueKind.Object)
+        {
+            return values;
+        }
+
+        foreach (var value in fieldValues.GetProperty("nodes").EnumerateArray())
+        {
+            // Non single-select values come back as empty objects and carry neither property.
+            if (!value.TryGetProperty("field", out var field)
+                || !value.TryGetProperty("name", out var selected))
+            {
+                continue;
+            }
+
+            var fieldName = field.TryGetProperty("name", out var name) ? name.GetString() : null;
+            var selectedName = selected.GetString();
+
+            if (fieldName is not null && selectedName is not null)
+            {
+                values[fieldName] = selectedName;
+            }
+        }
+
+        return values;
+    }
+
+    private static IReadOnlyList<string> ReadConnectionNames(
+        JsonElement content,
+        string connectionName,
+        string propertyName)
+    {
+        if (!content.TryGetProperty(connectionName, out var connection)
+            || connection.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        return connection.GetProperty("nodes").EnumerateArray()
+            .Select(node => node.TryGetProperty(propertyName, out var value) ? value.GetString() : null)
+            .OfType<string>()
+            .ToList();
+    }
+
+    /// <summary>
+    /// Groups cards into the project's own column order. Cards with no Status lead, matching how
+    /// GitHub itself presents them; any status not among the field's options is appended rather
+    /// than dropped, so a renamed column never silently loses its cards.
+    /// </summary>
+    private static IReadOnlyList<BoardColumn> BuildColumns(
+        IReadOnlyList<BoardCard> cards,
+        IReadOnlyList<string> statusOptions)
+    {
+        var byStatus = cards.ToLookup(
+            card => card.Status ?? ProjectBoard.NoStatusColumnName,
+            StringComparer.OrdinalIgnoreCase);
+
+        var columns = new List<BoardColumn>();
+        var unplaced = byStatus[ProjectBoard.NoStatusColumnName].ToList();
+
+        if (unplaced.Count > 0)
+        {
+            columns.Add(new BoardColumn { Name = ProjectBoard.NoStatusColumnName, Cards = unplaced });
+        }
+
+        foreach (var option in statusOptions)
+        {
+            columns.Add(new BoardColumn { Name = option, Cards = byStatus[option].ToList() });
+        }
+
+        var known = new HashSet<string>(statusOptions, StringComparer.OrdinalIgnoreCase)
+        {
+            ProjectBoard.NoStatusColumnName,
+        };
+
+        foreach (var group in byStatus.Where(group => !known.Contains(group.Key)))
+        {
+            columns.Add(new BoardColumn { Name = group.Key, Cards = group.ToList() });
+        }
+
+        return columns;
+    }
+}

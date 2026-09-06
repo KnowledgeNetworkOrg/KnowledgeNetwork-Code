@@ -2,7 +2,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\KnowledgeNetwork.Core\KnowledgeNetwork.Core.csproj" />
-    <ProjectReference Include="..\KnowledgeNetwork.Infrastructure\KnowledgeNetwork.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>

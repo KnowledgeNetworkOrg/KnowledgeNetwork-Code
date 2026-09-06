@@ -1,110 +1,123 @@
 # KnowledgeNetwork-Code
 
-Derives a graph from C# source and answers one question about an agent's change:
-**what did this change, and what does it touch?**
+A tool for running coding agents against a GitHub-backed kanban board, and watching
+them work.
 
-Roslyn extracts a cross-file structural graph of each version of a codebase; the two
-are aligned by stable symbol identity, diffed, and the changed set is radiated outward
-along reverse edges to give a blast radius. See issue #22 for the design in full.
+It reads cards from a GitHub project, sends a coding agent to do one card inside an
+isolated copy of a repository, streams that agent's progress live to a browser, and
+opens a pull request when the work lands.
 
-Self-contained: this repo owns its model, its analysis, and its rendering. Sibling
-repos share a name prefix and nothing else.
+## The one idea worth knowing
 
-## Architecture
+**GitHub owns the work; this tool owns the running of it.**
 
-- **Backend** — .NET 9, layered as Core / Infrastructure / Domains.Code / Api.
-- **Analysis** — direct Roslyn integration: control-flow graphs, class relationships,
-  file dependencies. Edge-centric model (`KnowledgeNode` / `KnowledgeEdge`).
-- **Frontend** — React 19 + TypeScript + Vite + Tailwind CSS, with an Electron shell.
-- **Scope** — code only. Documents, issues, and session artifacts are a different
-  domain in a different repo, sharing no code with this one.
+The board here is a view of a GitHub project, not a second board kept in step with
+one. Every card is an issue, pull request or draft item that already exists on
+GitHub. There is no local task table, so there is nothing to reconcile, nothing to
+drift, and the state stays correct when this tool is not running.
 
-## Status
+What is stored locally is *execution* history — which agent ran, when, against
+which card, and what came out. That is a different thing from task state, and it is
+the only thing here GitHub does not already hold.
 
-Honest state as of 2026-07-29, from reading the tree:
+Two rules follow from that split, and both are load-bearing:
 
-- ✅ Backend solution builds as a clean-architecture skeleton on .NET 9.
-- ✅ Roslyn analyzers are real and are the substantive asset — CFG extraction, class
-  relationships, file dependencies, with an HTTP surface over them.
-- 🚧 `KnowledgeNetwork.Infrastructure` is a template project containing only
-  `Class1.cs`. No persistence, no EF Core.
-- 🚧 Frontend is a file tree, code viewer, and filesystem watcher. `@antv/g6` is
-  installed but imported nowhere — **there is no graph rendering yet**, which is the
-  main gap for a product defined by visualization.
-- ⏸️ **Dormant since 2026-08-01** while the thesis is in progress — a scheduling
-  decision, not abandonment. Check whether that still holds before starting: see the
-  banner atop `CLAUDE.md`, which also records the state it went quiet in (notably, the
-  58 failing tests on `main` are pre-existing). #22's second comment has the reasoning
-  and the resume point.
+- **The agent edits files and nothing else.** Committing, branching, pushing and
+  opening pull requests are deterministic code we wrote, never decisions the agent
+  makes.
+- **No workflow engine.** Issue → branch → pull request → review → merge is already
+  a durable state machine, and GitHub runs it. A second one buys complexity, not
+  safety.
 
-`docs/` is mostly 2025-era material from an earlier direction. Read it as archaeology
-and check it against the code.
+## Where it stands
+
+One of the MVP's four capabilities works today: the board reads from a real GitHub
+project and renders. Running an agent, watching it, and landing its result are not
+built yet.
+
+`docs/MVP.md` defines what "finished" means and tracks which pieces are done.
+
+## What else is in the tree
+
+Roughly ten thousand lines of Roslyn analysers — control-flow graphs, class
+relationships, file dependencies — from what this repository used to be, before it
+pivoted on 2026-09-06.
+
+They are **parked, not abandoned, and not judged wrong.** They still build and their
+tests still run. The reasoning for parking them: coding is now agent-driven, so
+those analysers should eventually be exposed as tools an agent can call — "what
+calls this", "what would this change touch" — rather than as a pre-built graph
+handed to it. Let the useful shape emerge from what agents actually ask for.
+
+Everything in `docs/archive/` describes that older direction. Read it as
+archaeology, not as a plan.
 
 ## Prerequisites
 
-- .NET 9 SDK (`global.json` pins 9.0.304, roll-forward latestMinor)
-- Node.js 18+
+- .NET 9 SDK — `global.json` pins 9.0.304 with `latestMinor` roll-forward
+- Node.js 18 or newer
+- The GitHub CLI, logged in, with `project` and `repo` scopes. Project boards are
+  GraphQL-only, and this drives `gh` rather than holding its own credentials.
+- The Claude Code CLI, for the agent work that is not built yet
 
-## Quick start
+## Running it
 
-### Backend
+Point it at a project board in `src/backend/KnowledgeNetwork.Api/appsettings.json`:
 
-```bash
-dotnet build src/KnowledgeNetwork.sln
-dotnet run --project src/backend/KnowledgeNetwork.Api
+```json
+"Board": { "Owner": "your-github-login", "ProjectNumber": 2 }
 ```
 
-Listens on `http://localhost:5000` (plus `https://localhost:7030`). Health check:
-`GET /api/CodeAnalysis/health`. Swagger at `/swagger`.
-
-### Frontend
+Then, in two terminals:
 
 ```bash
-cd src/frontend
-npm install
-npm run dev
+dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
 ```
 
-Vite's default `http://localhost:5173` — no port override is configured.
+```bash
+cd src/frontend && npm install && npm run dev           # http://localhost:5173
+```
 
-For the desktop shell: `npm run electron:dev`.
+The page calls `/api/board`, proxied to the backend in development. Swagger is at
+`/swagger`.
 
-### Tests
+## Tests
 
 ```bash
 dotnet test src/KnowledgeNetwork.sln
 ```
 
-## Project structure
+**58 tests fail, and they failed before any of this work started** — clustered in
+the control-flow and file-utility analysers. A red suite is the inherited
+condition, not a signal that something recently broke.
+
+## Layout
 
 ```
-KnowledgeNetwork/
-├── src/
-│   ├── KnowledgeNetwork.sln
-│   ├── backend/
-│   │   ├── KnowledgeNetwork.Core/            # domain abstractions
-│   │   ├── KnowledgeNetwork.Infrastructure/  # placeholder — empty today
-│   │   ├── KnowledgeNetwork.Domains.Code/    # Roslyn analysis
-│   │   └── KnowledgeNetwork.Api/             # ASP.NET Core API
-│   ├── frontend/                             # React + Vite + Electron shell
-│   ├── tests/                                # xUnit test projects
-│   ├── tools/KnowledgeNetwork.AnalysisTester/
-│   └── test-samples/csharp/                  # sample input for the analyzers
-├── docs/                                     # historical; verify before trusting
-├── global.json
-└── CLAUDE.md                                 # orientation for agents — read this first
+src/
+  backend/
+    KnowledgeNetwork.Orchestration/  # the tool: GitHub board, agents, runs
+    KnowledgeNetwork.Api/            # HTTP surface, thin
+    KnowledgeNetwork.Domains.Code/   # parked: Roslyn analysers
+    KnowledgeNetwork.Core/           # parked: the graph model they emit
+  frontend/                          # React + Vite; the board
+  tests/                             # analyser tests (58 failing, pre-existing)
+  tools/                             # parked: an analyser test harness
+docs/
+  MVP.md                             # what finished means
+  archive/                           # the previous direction
+CLAUDE.md                            # orientation for agents — read first
 ```
 
-## Adding a language
+## A naming trap
 
-The backend is shaped for more than C#:
+Two sibling repositories share the `KnowledgeNetwork` name and are **independent
+domains** — no shared package, no build order, neither feeding the other.
 
-1. Implement `ILanguageAnalyzer<TResult>`.
-2. Add a language-specific analysis result.
-3. Register it in the orchestration layer.
-
-Visualization is deliberately not part of that list — it consumes the emitted graph and
-does not need to know which language produced it.
+Until 2026-08-01 this project was called plain `KnowledgeNetwork`, and that name now
+belongs to a different sibling. So a bare `KnowledgeNetwork` *inside this
+repository* — in `docs/archive/`, and as the namespace root across `src/` — always
+means this repository under its old name, never the sibling.
 
 ## License
 

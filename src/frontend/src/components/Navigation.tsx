@@ -1,42 +1,14 @@
-import { Link, useLocation } from 'react-router-dom';
-import { Home, Code } from 'lucide-react';
-import clsx from 'clsx';
+import { Link } from 'react-router-dom'
+import { LayoutGrid } from 'lucide-react'
 
 export function Navigation() {
-  const location = useLocation();
-  
   return (
-    <nav className="bg-gray-800 border-b border-gray-700 px-6 py-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-blue-400">Knowledge Network</h1>
-        
-        <div className="flex space-x-1">
-          <Link
-            to="/"
-            className={clsx(
-              'flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-colors',
-              location.pathname === '/'
-                ? 'bg-blue-600 text-white'
-                : 'text-gray-300 hover:text-white hover:bg-gray-700'
-            )}
-          >
-            <Home size={18} />
-            Dashboard
-          </Link>
-          <Link
-            to="/code-analysis"
-            className={clsx(
-              'flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-colors',
-              location.pathname === '/code-analysis'
-                ? 'bg-blue-600 text-white'
-                : 'text-gray-300 hover:text-white hover:bg-gray-700'
-            )}
-          >
-            <Code size={18} />
-            Code Analysis
-          </Link>
-        </div>
-      </div>
+    <nav className="border-b border-gray-800 bg-gray-950 px-6 py-3">
+      <Link to="/" className="flex items-center gap-2.5 w-fit">
+        <LayoutGrid size={18} className="text-blue-400" />
+        <span className="font-semibold text-gray-100">Knowledge Network Code</span>
+        <span className="text-sm text-gray-500">agent orchestration</span>
+      </Link>
     </nav>
-  );
+  )
 }

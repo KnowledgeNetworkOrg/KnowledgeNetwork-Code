@@ -79,6 +79,7 @@ desktop.ini
 nul
 
 # Test coverage
+TestResults/
 coverage/
 *.lcov
 .nyc_output/

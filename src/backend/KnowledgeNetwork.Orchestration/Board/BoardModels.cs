@@ -1,0 +1,72 @@
+namespace KnowledgeNetwork.Orchestration.Board;
+
+/// <summary>
+/// One card on the board.
+/// <para>
+/// A card is a projection of something GitHub already owns — an issue, a pull request, or a
+/// draft item on the project. Nothing here is invented locally, so the board cannot drift out
+/// of sync with GitHub: if the two disagree, GitHub is right by definition.
+/// </para>
+/// </summary>
+public sealed record BoardCard
+{
+    /// <summary>
+    /// The project item's node id. This is the handle needed to write a card's status back to
+    /// GitHub, and it is distinct from the issue number — an issue can sit on several projects.
+    /// </summary>
+    public required string ItemId { get; init; }
+
+    /// <summary>Issue or pull request number. Null for draft items, which exist only on the project.</summary>
+    public int? Number { get; init; }
+
+    public required string Title { get; init; }
+
+    /// <summary>OPEN / CLOSED / MERGED as GitHub reports it. Null for draft items.</summary>
+    public string? State { get; init; }
+
+    /// <summary>owner/name of the repository the card belongs to. Null for draft items.</summary>
+    public string? Repository { get; init; }
+
+    public string? Url { get; init; }
+
+    /// <summary>
+    /// The kanban column, taken from the project's Status field. Null means the card is on the
+    /// project but has not been placed in a column yet.
+    /// </summary>
+    public string? Status { get; init; }
+
+    public string? Priority { get; init; }
+
+    public string? Size { get; init; }
+
+    public IReadOnlyList<string> Labels { get; init; } = [];
+
+    public IReadOnlyList<string> Assignees { get; init; } = [];
+}
+
+/// <summary>One kanban column, named after an option of the project's Status field.</summary>
+public sealed record BoardColumn
+{
+    public required string Name { get; init; }
+
+    public required IReadOnlyList<BoardCard> Cards { get; init; }
+}
+
+/// <summary>
+/// A snapshot of a GitHub project board at a moment in time. Columns appear in the order the
+/// project defines them, and empty columns are kept — an empty "Ready" column is information,
+/// not something to hide.
+/// </summary>
+public sealed record ProjectBoard
+{
+    public required string ProjectId { get; init; }
+
+    public required string Title { get; init; }
+
+    public required IReadOnlyList<BoardColumn> Columns { get; init; }
+
+    public required DateTimeOffset FetchedAt { get; init; }
+
+    /// <summary>Column shown for cards that are on the project but have no Status set.</summary>
+    public const string NoStatusColumnName = "No Status";
+}
