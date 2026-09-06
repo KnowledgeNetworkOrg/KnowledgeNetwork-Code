@@ -37,6 +37,9 @@ Project boards are reachable only over GitHub's GraphQL API — REST does not co
 them at all — so this drives the GitHub CLI, which is already authenticated,
 behind an interface that can be swapped for a library later.
 
+The three unbuilt capabilities below are sketched into modules, with a recommended build
+order, in `MODULES_DESIGN.md`.
+
 ### 2. Run an agent on a card — **not started**
 
 Pick a card, get an isolated copy of the repository, launch Claude Code inside it

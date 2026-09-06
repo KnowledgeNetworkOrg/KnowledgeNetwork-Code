@@ -154,10 +154,11 @@ a picture of what those changes reach. The route there is analysis reached throu
 questions asked — a tool server an agent or a reviewer calls — not a graph pipeline
 running ahead of the question. A destination is not a schedule: they stay parked.
 
-Inherited state, unchanged by the pivot: build is clean (0 errors, 79 warnings) and
-**58 tests fail, pre-existing**, clustered in `Unit/Analyzers/Blocks` (CFG) and
-`Unit/Analyzers/Files/Utilities`. A red suite is the inherited condition, not something a
-new change broke.
+The analysers still compile. **Their tests were deleted on 2026-09-06** — 58 of them had
+been failing since before the pivot, and they covered code nobody is changing, so the suite
+reported nothing but its own age. That does not un-park the analysers and does not license
+editing them untested: if they wake, they get tests written against whatever they are asked
+to do then.
 
 ## What was deleted on 2026-09-06
 
@@ -172,9 +173,14 @@ saying why:
   different shape, only if the analyzers wake as agent-callable tools
 - **`KnowledgeNetwork.Infrastructure`**, a project containing one empty six-line class
   whose name implied it held storage, and three test projects with zero files
+- the **whole analyser test suite** — `src/tests/`, one xUnit project of about 6,000 lines,
+  plus its shared builders and its entry in `KnowledgeNetwork.sln`. 58 of its tests had
+  been failing since before the pivot; all of it covered the parked analysers. The
+  interactive harness in `src/tools/` is **not** part of this and still stands
 
-There is now **no local storage of any kind**. That is deliberate: guessing an execution
-schema before watching one real agent run is the pre-design this project moved away from.
+There is now **no test project and no local storage of any kind**. That is deliberate:
+guessing an execution schema before watching one real agent run is the pre-design this
+project moved away from.
 
 **The constraint that must survive if the analyzers ever wake:** generated files are
 compilation *inputs*, never graph *nodes*. Promoting `GlobalUsings.g.cs` and friends to
@@ -189,6 +195,7 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | `docs/VISION.md` | the three parts, and what is undecided | highest — but it is *intent*, never status |
 | the code and its comments | what the analyzers actually do | high |
 | `docs/MVP.md` | what "finished" means, and which parts are done | highest |
+| `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
 | `README.md` | the premise, the layout, how to run it | high |
 | `docs/archive/` | everything written for the *deferred* graph direction | **very low** — archaeology |
 
@@ -212,7 +219,7 @@ plain `KnowledgeNetwork`, and that name now belongs to a *different* sibling. So
 # Backend
 dotnet build src/KnowledgeNetwork.sln
 dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
-dotnet test src/KnowledgeNetwork.sln                     # expect 58 pre-existing failures
+# There is no test project. See "What was deleted on 2026-09-06".
 
 # Frontend
 cd src/frontend

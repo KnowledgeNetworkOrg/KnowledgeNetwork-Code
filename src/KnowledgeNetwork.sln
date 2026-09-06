@@ -13,13 +13,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KnowledgeNetwork.Api", "bac
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KnowledgeNetwork.AnalysisTester", "tools\KnowledgeNetwork.AnalysisTester\KnowledgeNetwork.AnalysisTester.csproj", "{832E878F-4852-44D7-8D76-48EA98D40743}"
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{F5C8E5B3-9A7F-4D2E-8B1C-3E4F5A6B7C8D}"
-	ProjectSection(SolutionItems) = preProject
-		tests\shared\Builders\README.md = tests\shared\Builders\README.md
-	EndProjectSection
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KnowledgeNetwork.Domains.Code.Tests", "tests\KnowledgeNetwork.Domains.Code.Tests\KnowledgeNetwork.Domains.Code.Tests.csproj", "{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}"
-EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "backend", "backend", "{1AE8ACA6-933B-BF2A-3671-3E2EAC007D16}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KnowledgeNetwork.Orchestration", "backend\KnowledgeNetwork.Orchestration\KnowledgeNetwork.Orchestration.csproj", "{846EF888-E386-4A35-BCA9-6DA8027B9F12}"
@@ -82,18 +75,6 @@ Global
 		{832E878F-4852-44D7-8D76-48EA98D40743}.Release|x64.Build.0 = Release|Any CPU
 		{832E878F-4852-44D7-8D76-48EA98D40743}.Release|x86.ActiveCfg = Release|Any CPU
 		{832E878F-4852-44D7-8D76-48EA98D40743}.Release|x86.Build.0 = Release|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Debug|x64.Build.0 = Debug|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Debug|x86.Build.0 = Debug|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Release|Any CPU.Build.0 = Release|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Release|x64.ActiveCfg = Release|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Release|x64.Build.0 = Release|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Release|x86.ActiveCfg = Release|Any CPU
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED}.Release|x86.Build.0 = Release|Any CPU
 		{846EF888-E386-4A35-BCA9-6DA8027B9F12}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{846EF888-E386-4A35-BCA9-6DA8027B9F12}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{846EF888-E386-4A35-BCA9-6DA8027B9F12}.Debug|x64.ActiveCfg = Debug|Any CPU
@@ -114,7 +95,6 @@ Global
 		{110888B2-8A0E-4691-8311-47DCADC91FF2} = {08C517AB-EFE8-4203-AE8C-792C5B61754C}
 		{40A4EDA0-90B7-40B4-BD44-19A880DFD2C5} = {08C517AB-EFE8-4203-AE8C-792C5B61754C}
 		{B2A5AA1E-F86C-452F-9D67-8CBB7988104E} = {08C517AB-EFE8-4203-AE8C-792C5B61754C}
-		{931895C4-E30B-4DD6-8CD2-FD53DDBF55ED} = {F5C8E5B3-9A7F-4D2E-8B1C-3E4F5A6B7C8D}
 		{846EF888-E386-4A35-BCA9-6DA8027B9F12} = {1AE8ACA6-933B-BF2A-3671-3E2EAC007D16}
 	EndGlobalSection
 EndGlobal

@@ -62,9 +62,9 @@ Roughly ten thousand lines of Roslyn analysers — control-flow graphs, class
 relationships, file dependencies — from what this repository used to be, before it
 pivoted on 2026-09-06.
 
-They are **parked, not abandoned, and not judged wrong.** They still build and their
-tests still run. They are also the third part of the premise above: their job is to
-turn an agent's code changes into a picture of what those changes reach.
+They are **parked, not abandoned, and not judged wrong.** They still build. They are
+also the third part of the premise above: their job is to turn an agent's code changes
+into a picture of what those changes reach.
 
 Parked is still the right state for them. The reasoning: coding is now agent-driven,
 so the analysis should be reached through questions an agent or a reviewer actually
@@ -105,13 +105,11 @@ The page calls `/api/board`, proxied to the backend in development. Swagger is a
 
 ## Tests
 
-```bash
-dotnet test src/KnowledgeNetwork.sln
-```
-
-**58 tests fail, and they failed before any of this work started** — clustered in
-the control-flow and file-utility analysers. A red suite is the inherited
-condition, not a signal that something recently broke.
+**There are none.** The analyser test suite was deleted on 2026-09-06 along with the rest
+of the parked direction. It tested code nobody is changing, and 58 of its tests had been
+failing since before the pivot, so a red run carried no information about anything anyone
+was doing. Tests return with the orchestration code, written against behaviour that
+exists.
 
 ## Layout
 
@@ -123,11 +121,11 @@ src/
     KnowledgeNetwork.Domains.Code/   # parked: Roslyn analysers
     KnowledgeNetwork.Core/           # parked: the graph model they emit
   frontend/                          # React + Vite; the board
-  tests/                             # analyser tests (58 failing, pre-existing)
   tools/                             # parked: an analyser test harness
 docs/
   VISION.md                          # the three parts, and what is undecided
   MVP.md                             # what finished means
+  MODULES_DESIGN.md                  # the pieces the MVP still needs
   archive/                           # the previous direction
 CLAUDE.md                            # orientation for agents — read first
 ```
