@@ -8,6 +8,28 @@ an isolated copy of a repository, streams that agent's progress live to a browse
 opens a pull request when the work lands. The board is a **view of GitHub**, never a
 second board that needs reconciling.
 
+## The premise
+
+Stated 2026-09-06. Full version in `docs/VISION.md`. Three parts, and the tool is the
+loop they make:
+
+1. **Something visual to orchestrate from.** Agent work is dispatched and watched from
+   a picture, not typed into a prompt. Today that picture is a kanban board — kanban is
+   the current *instance*, not the destination.
+2. **Something gated to verify with.** An agent finishing is not an agent being right.
+   The only working version of this today is the sibling `KnowledgeNetwork` repo's
+   Python pipeline. Whether it moves here, is rebuilt here, or stays there and is called
+   across is **undecided** — do not assume an answer.
+3. **Something analytical to see the change with.** The parked Roslyn analyzers, whose
+   job is to turn an agent's code changes into a picture of what they reach.
+
+**Work goes out as a picture and comes back as a picture.** The loop closes when the
+third part feeds the first.
+
+Only part one is being built. `docs/MVP.md` is part one, end to end. Do not start work
+on parts two or three without saying so — the ordering is deliberate, because both
+improve a loop that does not exist yet.
+
 ## The pivot, 2026-09-06
 
 Until today this repo was "a graph of C# code derived by Roslyn, aimed at *what did this
@@ -42,7 +64,9 @@ Out, on purpose:
   to user level so it becomes reachable. While this tool is at conception stage it stays
   **isolated** — do not wire it in, do not design toward it.
 - every other agent CLI (Codex as a reviewer is the most likely second, not the first)
-- code-shape visualization
+- **drawing what changed** and **gated verification** — parts three and two of the
+  premise. Deferred by ordering, not rejected. A *workflow engine*, as opposed to the
+  gated shape, is rejected outright — see below.
 
 ## The reference implementation
 
@@ -114,12 +138,21 @@ with a blocking capture that returns only when the whole run ends (nothing to wa
 works in one shared working tree (no per-task isolation), and it runs one slice at a
 time. Its *decisions* are worth borrowing; its *runtime* is not. Do not grow both.
 
+That overlap is now named in the premise: the sibling holds the only working version of
+**part two, gated verification**. Borrowing from it is intended. Depending on it is not,
+and it does not make these repos one system. Where part two eventually lives is
+**undecided**; do not write anything that assumes it.
+
 ## What is parked
 
 The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` — roughly 99 files and 10k lines
 covering control-flow graphs, class relationships and file dependencies. **Keep them. Do
-not delete them.** They are the one genuinely hard-to-reproduce asset here, and their
-future is as a tool server an agent can call, not as a graph pipeline.
+not delete them.** They are the one genuinely hard-to-reproduce asset here.
+
+Their destination is **part three of the premise**: turning an agent's code changes into
+a picture of what those changes reach. The route there is analysis reached through
+questions asked — a tool server an agent or a reviewer calls — not a graph pipeline
+running ahead of the question. A destination is not a schedule: they stay parked.
 
 Inherited state, unchanged by the pivot: build is clean (0 errors, 79 warnings) and
 **58 tests fail, pre-existing**, clustered in `Unit/Analyzers/Blocks` (CFG) and
@@ -152,7 +185,8 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | Source | Holds | Trust |
 | --- | --- | --- |
 | GitHub issues + the project board | current work | highest |
-| this file | the pivot and the MVP boundary | highest |
+| this file | the premise, the pivot, and the MVP boundary | highest |
+| `docs/VISION.md` | the three parts, and what is undecided | highest — but it is *intent*, never status |
 | the code and its comments | what the analyzers actually do | high |
 | `docs/MVP.md` | what "finished" means, and which parts are done | highest |
 | `README.md` | the premise, the layout, how to run it | high |
@@ -190,7 +224,8 @@ npm run lint
 
 ## Session start
 
-1. Read `docs/MVP.md` before proposing anything — the boundary is deliberate.
+1. Read `docs/MVP.md` before proposing anything — the boundary is deliberate. Read
+   `docs/VISION.md` if the question is *why* something is in or out.
 2. Read the GitHub project board and open issues for current work.
 3. Before trusting anything in `docs/`, assume it is stale; it describes a direction that
    is no longer being built.

@@ -2,6 +2,11 @@
 
 Status: **1 of 4 capabilities done.** Last checked 2026-09-06.
 
+This is the **first of the three parts** described in `VISION.md` — orchestration —
+working end to end. Nothing from the other two parts, verification and drawing what
+changed, is in the MVP. That ordering is deliberate: both of those improve a loop that
+does not exist yet.
+
 ## The test
 
 The tool is self-sufficient when this is true:
@@ -82,12 +87,17 @@ produce.
   isolated. Do not wire it in and do not design toward it.
 - **Every other agent CLI.** Claude Code only. Codex as a reviewer is the most
   likely second, and it is still not first.
-- **Code-shape visualisation.** The Roslyn analysers are parked. Their future is
-  as tools an agent can call, not as a graph pipeline, and that is a separate
-  problem from orchestration.
-- **A workflow engine.** The gated shape — build, verify, review, approve, merge —
-  is worth keeping. A second durable state machine is not: issue → branch → pull
-  request → review → merge already is one, and GitHub runs it.
+- **Drawing what changed.** The Roslyn analysers stay parked. Turning an agent's
+  code changes into a picture is the *third part of the vision*, not part of the
+  MVP — there is nothing to draw until agents are producing changes here.
+- **Gated verification.** Checking an agent's work before it counts is the *second
+  part of the vision*, and the only working version of it lives in the sibling
+  `KnowledgeNetwork` repository. The MVP stops at opening a pull request; a human
+  reviewing it is the gate for now.
+- **A workflow engine.** This one is out permanently, not merely deferred. The gated
+  *shape* — build, verify, review, approve, merge — is worth keeping. A second
+  durable state machine is not: issue → branch → pull request → review → merge
+  already is one, and GitHub runs it.
 
 ## Where work is tracked
 

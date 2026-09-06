@@ -7,6 +7,25 @@ It reads cards from a GitHub project, sends a coding agent to do one card inside
 isolated copy of a repository, streams that agent's progress live to a browser, and
 opens a pull request when the work lands.
 
+## The premise
+
+Three parts, and the tool is the loop they make:
+
+1. **Something visual to orchestrate from** — you dispatch and steer agent work by
+   looking at a picture of it. Today that picture is a kanban board.
+2. **Something gated to verify with** — an agent's output is not trusted on arrival;
+   it passes checks before it counts. The only working version of that today lives in
+   the sibling `KnowledgeNetwork` repository.
+3. **Something analytical to see the change with** — a code analyser turns what the
+   agent changed into a picture of what it touched.
+
+**Work goes out as a picture and comes back as a picture.** The loop closes when the
+third part feeds the first.
+
+Only the first part is being built right now. `docs/VISION.md` says what each part
+means, what exists, and what is still undecided; `docs/MVP.md` says where the first
+part has got to.
+
 ## The one idea worth knowing
 
 **GitHub owns the work; this tool owns the running of it.**
@@ -44,10 +63,13 @@ relationships, file dependencies — from what this repository used to be, befor
 pivoted on 2026-09-06.
 
 They are **parked, not abandoned, and not judged wrong.** They still build and their
-tests still run. The reasoning for parking them: coding is now agent-driven, so
-those analysers should eventually be exposed as tools an agent can call — "what
-calls this", "what would this change touch" — rather than as a pre-built graph
-handed to it. Let the useful shape emerge from what agents actually ask for.
+tests still run. They are also the third part of the premise above: their job is to
+turn an agent's code changes into a picture of what those changes reach.
+
+Parked is still the right state for them. The reasoning: coding is now agent-driven,
+so the analysis should be reached through questions an agent or a reviewer actually
+asks — "what calls this", "what would this change touch" — rather than a pre-built
+graph handed over in advance. Let the useful shape emerge from the asking.
 
 Everything in `docs/archive/` describes that older direction. Read it as
 archaeology, not as a plan.
@@ -104,6 +126,7 @@ src/
   tests/                             # analyser tests (58 failing, pre-existing)
   tools/                             # parked: an analyser test harness
 docs/
+  VISION.md                          # the three parts, and what is undecided
   MVP.md                             # what finished means
   archive/                           # the previous direction
 CLAUDE.md                            # orientation for agents — read first
