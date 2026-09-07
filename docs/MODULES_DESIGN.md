@@ -22,9 +22,17 @@ Three pieces do that.
 - A web endpoint serving that board, and a React page polling it every thirty seconds.
 
 Since then, modules 1, 2 and 3 below are built: a shared process launcher, a git runner
-sitting on it, and workspace provisioning sitting on that. Everything else here is still
-new. Nothing in the repository launches an agent, keeps a record of a run, or writes
-anything back to GitHub.
+sitting on it, and workspace provisioning sitting on that.
+
+**Added 2026-09-07: the second board, and the first step of a run.** There is now a run
+board in the browser whose columns are the five steps of `ADR-001`, a record of runs held in
+memory, endpoints to start, read and discard them, and a coordinator that performs
+`prepare` for real — a fresh copy of the repository on a branch of its own. The other four
+steps are drawn and stay waiting, because nothing exists yet to perform them. That is the
+point rather than a gap: a board whose whole value is showing steps before they run is best
+proved by steps that are genuinely unreached.
+
+Still missing: anything that launches an agent, and anything that writes back to GitHub.
 
 ## The shape, in one picture
 
@@ -225,6 +233,26 @@ hope.
 **`--permission-prompts none` is the agent-side half of the rule the git runner already
 enforces:** anything that would stop and ask a person is refused instead of waited on.
 
+**What that costs, named 2026-09-07.** Three different things get called "the agent needs
+input", and only one of them is a gap. Asking permission for a forbidden action is refused
+on purpose, and arrives as its own event. Needing a credential is already settled: this tool
+never handles a typed secret, it relies on the machine's existing credential helper. But
+**an agent that does not understand the card cannot ask either**, because `AskUserQuestion`
+is in the disallowed list — so ambiguity does not stall a run, it produces confident wrong
+work that is only caught at review.
+
+That is the right trade for an unattended MVP, where a run hanging overnight is worse than a
+run guessing. It is the wrong trade for anything watched.
+
+**The eventual answer is a third run state, *waiting on you*:** the card shows the question,
+and the answer is typed into it. This needs no terminal, because the stream is two-way —
+`--input-format stream-json`, which the CLI's own help describes as *realtime streaming
+input*, works alongside the `-p` mode used here. `ADR-001` rule 9 reserves
+`Outcome: needs-input` for the commit such a step would write.
+
+**Not built and not scheduled.** Build it when a real run fails because it could not ask;
+right now that failure is predicted, not observed.
+
 **The central rule holds, and was checked rather than assumed.** Told to run
 `git status --short`, the agent was refused before the command reached a shell, and
 reported it plainly: *"Permission to use Bash with command git status --short has been
@@ -339,6 +367,13 @@ commit, the run's own branch already holds its step history — what ran, in wha
 what each changed, which failed. What is left for this module is only what lives outside
 any single branch: that a run exists at all, and where to find it.
 
+**Observed 2026-09-07, on the first real runs.** Losing run history on restart costs slightly
+more than this predicted. A run holds the only handle to its working copy, so a restart strands
+the folder — three test runs left three checked-out copies on disk with nothing left that knew
+how to release them, and they had to be removed by hand. That does not change the decision. It
+names the second thing a minimum record outside the branch has to hold, alongside the point in
+`ADR-001`'s addendum that a failed `prepare` has no branch to be recorded in.
+
 ### 8. Fan-out to watchers
 
 **What it owns:** letting several browser tabs watch one run, including a tab that opens
@@ -412,13 +447,53 @@ of the Status column's options, which is all that drawing needs. Moving a card n
 field's identifier and the chosen option's identifier as well. A small change, easy to
 miss, and it blocks the last capability.
 
-### 13. The run view in the browser
+### 13. The two boards in the browser
 
-**What it owns:** a "run" action on a card, a screen showing a live transcript, and a
-badge on the card saying a run is in progress.
+**What it owns:** a second board — the run board — beside the GitHub one, a "run" action on
+a card, and a badge on a GitHub card saying a run is in progress.
 
-The application already routes, and its routing comment already anticipates this screen,
-so this is a new page rather than a restructuring.
+**Decided 2026-09-07: there are two boards, and they are deliberately not merged.** The
+GitHub project board and the run board are separate views. The run board may arrive as a
+panel that slides in over the GitHub one rather than as a route of its own; that is a layout
+choice and can change without touching anything else.
+
+They stay separate because their columns are different kinds of word. GitHub's Backlog,
+Ready, In progress, In review and Done are **decisions a person made**. The run board's
+columns are the five steps of `ADR-001` — prepare, understand, change, check, land — which
+are **facts about a process**. Forcing either into the other is what would produce the
+second board that needs reconciling, which capability 1 of `MVP.md` exists to avoid.
+
+**The run board's columns are those five steps, and its cards are runs.** A run enters at
+prepare and moves right. Several runs are visible at once, each sitting at the step it has
+reached — which a single-run log view structurally cannot show, because it has no concept
+of more than one run.
+
+**Every step is drawn before it runs.** This is the point of the module. A view showing only
+what has already happened leaves the shape of the run in the user's head, and that is the
+part Azure DevOps and GitHub Actions already do better than any log. Because the five steps
+exist before the run starts, all five are on screen from the first second, with the
+unreached ones visibly not started.
+
+**Each step says who performed it.** Prepare and land are the tool's own git and GitHub
+calls; understand, change and check are the agent. Those other tools have nothing to
+distinguish here, because everything in them is a script somebody wrote. Here it is the
+trust question, and it costs nothing to show — the addendum to `ADR-001` puts the boundary
+exactly on step edges.
+
+**A step opens into what actually happened** — the agent's reasoning and the files it
+touched, rather than a shell transcript. That is the second thing those tools cannot do:
+they replay commands from a file, this replays decisions.
+
+**The test any version of this screen has to pass.** If the picture says nothing the log
+does not, it is decoration, and what has been built is a worse Actions. The question to ask:
+can you glance at a run and know **where it is** and **whether to worry**, without reading a
+line of output? If not, the screen is wrong — not the person looking at it.
+
+Visual design and customisation are explicitly later. The first version is for the people
+building this.
+
+The application already routes, and its routing comment already anticipates this screen, so
+this is new pages rather than a restructuring.
 
 ### 14. Configuration
 

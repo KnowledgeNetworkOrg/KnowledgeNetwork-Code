@@ -1,0 +1,179 @@
+namespace KnowledgeNetwork.Orchestration.Runs;
+
+/// <summary>
+/// The five steps every run has, in order.
+/// </summary>
+/// <remarks>
+/// Fixed by the addendum to <c>ADR-001-step-commits.md</c>, and being fixed is the point: a run
+/// can only be drawn <em>before</em> it happens if its steps are known before it starts. This is
+/// a vocabulary, not a workflow definition — nothing configures it and no file declares it.
+/// </remarks>
+public enum RunStepName
+{
+    Prepare,
+    Understand,
+    Change,
+    Check,
+    Land,
+}
+
+/// <summary>Who performs a step. The trust boundary, made visible.</summary>
+/// <remarks>
+/// The tool's steps are deterministic git and GitHub calls. The agent's steps edit files and
+/// nothing else. That split is why a run nobody watched can still be trusted, so a run states it
+/// rather than leaving it to be inferred.
+/// </remarks>
+public enum RunPerformer
+{
+    Tool,
+    Agent,
+}
+
+/// <summary>How far one step has got.</summary>
+public enum RunStepState
+{
+    /// <summary>Not started. Drawn anyway — a step nobody has reached yet is information.</summary>
+    Waiting,
+
+    Running,
+    Succeeded,
+    Failed,
+
+    /// <summary>Will never run, because something before it failed.</summary>
+    Skipped,
+}
+
+/// <summary>What a whole run amounts to right now, derived from its steps.</summary>
+public enum RunState
+{
+    /// <summary>A step is happening.</summary>
+    Working,
+
+    /// <summary>Nothing is happening and nothing has failed: the next step has no one to run it yet.</summary>
+    Idle,
+
+    Failed,
+    Finished,
+}
+
+/// <summary>One step of one run.</summary>
+public sealed record RunStep
+{
+    public required RunStepName Name { get; init; }
+
+    public required RunPerformer Performer { get; init; }
+
+    public RunStepState State { get; init; } = RunStepState.Waiting;
+
+    public DateTimeOffset? StartedAt { get; init; }
+
+    public DateTimeOffset? FinishedAt { get; init; }
+
+    /// <summary>
+    /// One sentence a person can read without opening anything: what this step did, or why it
+    /// could not. Never a stack trace and never raw command output.
+    /// </summary>
+    public string? Detail { get; init; }
+
+    /// <summary>Whole seconds this step took, once it has finished.</summary>
+    public double? DurationSeconds =>
+        StartedAt is { } started && FinishedAt is { } finished
+            ? Math.Round((finished - started).TotalSeconds, 1)
+            : null;
+}
+
+/// <summary>The five steps, in order, none of them started.</summary>
+public static class RunSteps
+{
+    public static IReadOnlyList<RunStep> Initial() =>
+    [
+        new() { Name = RunStepName.Prepare, Performer = RunPerformer.Tool },
+        new() { Name = RunStepName.Understand, Performer = RunPerformer.Agent },
+        new() { Name = RunStepName.Change, Performer = RunPerformer.Agent },
+        new() { Name = RunStepName.Check, Performer = RunPerformer.Agent },
+        new() { Name = RunStepName.Land, Performer = RunPerformer.Tool },
+    ];
+}
+
+/// <summary>
+/// One attempt at one card.
+/// </summary>
+/// <remarks>
+/// <b>This is execution history, and emphatically not task state.</b> GitHub owns what needs
+/// doing and whether it is done. A run only knows what happened while an agent was pointed at a
+/// card, which is meaningless anywhere but this machine.
+/// <para>
+/// Held in memory to begin with, by decision: guessing a database schema before watching real
+/// runs is the pre-design this project moved away from. Losing run history on restart is the
+/// cost, and at this stage it is not one.
+/// </para>
+/// </remarks>
+public sealed record Run
+{
+    /// <summary>Eight hex characters, unique to this run. It is what a run is addressed by.</summary>
+    public required string Id { get; init; }
+
+    /// <summary>The repository as <c>owner/name</c>.</summary>
+    public required string Repository { get; init; }
+
+    /// <summary>The issue number this run is doing, when the card has one behind it.</summary>
+    public int? CardNumber { get; init; }
+
+    public required string CardTitle { get; init; }
+
+    public string? CardUrl { get; init; }
+
+    /// <summary>The project item's node id, kept so the card can be moved when the run lands.</summary>
+    public string? ItemId { get; init; }
+
+    public required DateTimeOffset StartedAt { get; init; }
+
+    public required IReadOnlyList<RunStep> Steps { get; init; }
+
+    /// <summary>The branch this run works on. Known once <c>prepare</c> has succeeded.</summary>
+    public string? Branch { get; init; }
+
+    /// <summary>Where the working copy is on disk, for anyone who wants to look inside it.</summary>
+    public string? Directory { get; init; }
+
+    /// <summary>The commit the branch was cut from, so what the run changed stays computable.</summary>
+    public string? BaseCommit { get; init; }
+
+    /// <summary>
+    /// The step this run is sitting at: the first that has not succeeded. Null once every step
+    /// has. This is the run board's column.
+    /// </summary>
+    public RunStepName? CurrentStep =>
+        Steps.FirstOrDefault(step => step.State != RunStepState.Succeeded)?.Name;
+
+    public RunState State
+    {
+        get
+        {
+            if (Steps.Any(step => step.State == RunStepState.Failed)) return RunState.Failed;
+            if (Steps.Any(step => step.State == RunStepState.Running)) return RunState.Working;
+            if (Steps.All(step => step.State == RunStepState.Succeeded)) return RunState.Finished;
+
+            return RunState.Idle;
+        }
+    }
+
+    public DateTimeOffset? FinishedAt =>
+        State is RunState.Failed or RunState.Finished
+            ? Steps.Where(step => step.FinishedAt is not null).Max(step => step.FinishedAt)
+            : null;
+}
+
+/// <summary>What a caller must say to start a run. Plain fields, so this does not depend on the board.</summary>
+public sealed record StartRunRequest
+{
+    public required string Repository { get; init; }
+
+    public int? CardNumber { get; init; }
+
+    public string CardTitle { get; init; } = "";
+
+    public string? CardUrl { get; init; }
+
+    public string? ItemId { get; init; }
+}

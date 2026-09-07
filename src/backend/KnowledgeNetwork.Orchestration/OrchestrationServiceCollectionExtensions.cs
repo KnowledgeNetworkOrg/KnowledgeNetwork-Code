@@ -2,6 +2,8 @@ using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +19,11 @@ public static class OrchestrationServiceCollectionExtensions
     {
         services.Configure<BoardOptions>(configuration.GetSection(BoardOptions.SectionName));
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
+        services.Configure<StatusMappingOptions>(configuration.GetSection(StatusMappingOptions.SectionName));
+
+        // Bound from the configuration root rather than a section: where the settings file
+        // lives cannot itself be read from the settings file.
+        services.Configure<SettingsFileOptions>(configuration);
 
         // All stateless wrappers around an external process, so a single instance is enough.
         services.AddSingleton<IProcessRunner, ProcessRunner>();
@@ -27,6 +34,15 @@ public static class OrchestrationServiceCollectionExtensions
         // Also one instance, for a different reason: it serialises work per repository, so
         // that two runs starting together cannot both decide a clone is missing.
         services.AddSingleton<IWorkspaceProvider, WorkspaceProvider>();
+
+        // Runs are held in memory for now, so the store and the coordinator that writes to it
+        // must be the same instance for everyone. When storage becomes durable this stops being
+        // a requirement and stays a sensible default.
+        // One owner of the settings file, so two saves cannot interleave into a half-written one.
+        services.AddSingleton<ISettingsStore, SettingsStore>();
+
+        services.AddSingleton<IRunStore, RunStore>();
+        services.AddSingleton<IRunCoordinator, RunCoordinator>();
 
         return services;
     }

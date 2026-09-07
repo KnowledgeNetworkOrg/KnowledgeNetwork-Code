@@ -5,7 +5,8 @@ using Microsoft.Extensions.Logging;
 namespace KnowledgeNetwork.Orchestration.GitHub;
 
 /// <summary>Raised when the configured owner has no project with the configured number.</summary>
-public sealed class ProjectBoardNotFoundException(string message) : Exception(message);
+public sealed class ProjectBoardNotFoundException(string message, Exception? inner = null)
+    : Exception(message, inner);
 
 /// <summary>Reads a GitHub project board. Read-only for now; writing status back comes next.</summary>
 public interface IGitHubBoardClient
@@ -158,6 +159,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
             ProjectId = projectId ?? "",
             Title = title ?? "",
             Columns = BuildColumns(cards, statusOptions),
+            StatusOptions = statusOptions,
             FetchedAt = DateTimeOffset.UtcNow,
         };
     }
@@ -180,16 +182,68 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
                 return ("user", asUser);
             }
 
+            var isAUser = OwnerResolved(asUser, "user");
             asUser.Dispose();
+
+            if (isAUser)
+            {
+                throw NoSuchProject(owner, projectNumber);
+            }
+        }
+        catch (GitHubCliException ex) when (IsMissingProject(ex))
+        {
+            // The login is real and the number is not. Worth separating, because falling through to
+            // the organisation attempt would fail with "could not resolve to an Organization" and
+            // blame the account name for a mistake in the number.
+            throw NoSuchProject(owner, projectNumber, ex);
         }
         catch (GitHubCliException ex)
         {
             logger.LogDebug(ex, "'{Owner}' did not resolve as a user; trying as an organisation.", owner);
         }
 
-        return ("organization",
-            await QueryAsync("organization", owner, projectNumber, after: null, cancellationToken));
+        try
+        {
+            return ("organization",
+                await QueryAsync("organization", owner, projectNumber, after: null, cancellationToken));
+        }
+        catch (GitHubCliException ex) when (IsMissingProject(ex))
+        {
+            throw NoSuchProject(owner, projectNumber, ex);
+        }
+        catch (GitHubCliException ex) when (IsUnknownOwner(ex))
+        {
+            // Neither root knows this login. A wrong name, not a broken connection, and it should
+            // not be reported as though GitHub were unreachable.
+            throw new ProjectBoardNotFoundException(
+                $"There is no GitHub user or organisation called '{owner}'.", ex);
+        }
     }
+
+    /// <summary>
+    /// GitHub answers a missing project with a success body <em>and</em> an error, and the CLI
+    /// treats that as a failure. So the only reliable signal is the sentence it wrote.
+    /// </summary>
+    private static bool IsMissingProject(GitHubCliException ex) =>
+        ex.Message.Contains("resolve to a ProjectV2", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsUnknownOwner(GitHubCliException ex) =>
+        ex.Message.Contains("resolve to an Organization", StringComparison.OrdinalIgnoreCase)
+        || ex.Message.Contains("resolve to a User", StringComparison.OrdinalIgnoreCase);
+
+    private static ProjectBoardNotFoundException NoSuchProject(
+        string owner, int projectNumber, Exception? inner = null) =>
+        new($"'{owner}' has no project number {projectNumber}. "
+            + "That number is the one in the project's own URL, not its id.", inner);
+
+    /// <summary>
+    /// Whether the login exists under this query root at all, as opposed to existing without the
+    /// project asked for. GitHub answers both with a success and a null, so they read alike.
+    /// </summary>
+    private static bool OwnerResolved(JsonDocument document, string ownerRoot) =>
+        document.RootElement.TryGetProperty("data", out var data)
+        && data.TryGetProperty(ownerRoot, out var owner)
+        && owner.ValueKind == JsonValueKind.Object;
 
     private async Task<JsonDocument> QueryAsync(
         string ownerRoot,

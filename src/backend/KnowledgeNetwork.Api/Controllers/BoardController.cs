@@ -17,7 +17,9 @@ namespace KnowledgeNetwork.Api.Controllers;
 [Route("api/[controller]")]
 public class BoardController(
     IGitHubBoardClient boardClient,
-    IOptions<BoardOptions> options,
+    // A snapshot rather than IOptions: the board can be repointed from the settings page while
+    // the tool is running, and a cached singleton would keep serving the old project.
+    IOptionsSnapshot<BoardOptions> options,
     ILogger<BoardController> logger) : ControllerBase
 {
     /// <summary>The configured project board, as columns of cards.</summary>

@@ -5,6 +5,7 @@
  * a GitHub project board: every card is an issue, pull request or draft item that GitHub already
  * owns, so nothing here is local state that could drift.
  */
+import { request } from './http'
 
 export interface BoardCard {
   /** The project item's node id — the handle needed to move a card between columns. */
@@ -43,33 +44,10 @@ export interface BoardConfig {
 }
 
 /** Thrown with the server's own message, so failures stay readable rather than becoming "failed to fetch". */
-export class BoardError extends Error {}
-
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  let response: Response
-
-  try {
-    response = await fetch(path, { signal })
-  } catch {
-    throw new BoardError('Could not reach the API. Is it running on port 5000?')
-  }
-
-  if (!response.ok) {
-    // The API reports upstream problems as { error: "..." }; fall back to the status line.
-    const body = await response.json().catch(() => null)
-    const message =
-      body && typeof body === 'object' && 'error' in body
-        ? String((body as { error: unknown }).error)
-        : `${response.status} ${response.statusText}`
-
-    throw new BoardError(message)
-  }
-
-  return (await response.json()) as T
-}
+export { ApiError as BoardError } from './http'
 
 export const fetchBoard = (signal?: AbortSignal) =>
-  getJson<ProjectBoard>('/api/board', signal)
+  request<ProjectBoard>('/api/board', { signal })
 
 export const fetchBoardConfig = (signal?: AbortSignal) =>
-  getJson<BoardConfig>('/api/board/config', signal)
+  request<BoardConfig>('/api/board/config', { signal })

@@ -1,0 +1,122 @@
+using System.Text.Json;
+using KnowledgeNetwork.Orchestration.Board;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace KnowledgeNetwork.Orchestration.Settings;
+
+/// <summary>Reads and writes the settings a person can change while the tool is running.</summary>
+public interface ISettingsStore
+{
+    /// <summary>Where the settings file is, whether or not it exists yet. Shown on the settings page.</summary>
+    string FilePath { get; }
+
+    /// <summary>
+    /// The settings actually in force — the shipped defaults with the user's file layered over
+    /// them, which is not the same as the contents of the file.
+    /// </summary>
+    ToolSettings Read();
+
+    /// <summary>Writes the settings and hands back exactly what was stored, tidied.</summary>
+    Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Keeps the settings file, which is also one of the application's configuration sources.
+/// </summary>
+/// <remarks>
+/// Writing the file is how a setting takes effect: the file is registered with
+/// <c>reloadOnChange</c>, so the options the rest of the application reads are updated by the
+/// same act that persists them. There is no second copy in memory to keep in step.
+/// <para>
+/// The reload is not instant — the framework watches the file and rebinds shortly after the write
+/// lands — so a caller that needs to show the new values immediately should use what it just sent
+/// rather than reading back straight away.
+/// </para>
+/// </remarks>
+public sealed class SettingsStore(
+    IOptionsMonitor<BoardOptions> board,
+    IOptionsMonitor<StatusMappingOptions> statusMapping,
+    IOptionsMonitor<SettingsFileOptions> file,
+    ILogger<SettingsStore> logger) : ISettingsStore
+{
+    private static readonly JsonSerializerOptions Format = new()
+    {
+        WriteIndented = true,
+    };
+
+    public string FilePath => SettingsFile.Resolve(file.CurrentValue.SettingsFile);
+
+    public ToolSettings Read() => new()
+    {
+        Board = new BoardOptions
+        {
+            Owner = board.CurrentValue.Owner,
+            ProjectNumber = board.CurrentValue.ProjectNumber,
+        },
+        StatusMapping = new StatusMappingOptions
+        {
+            RunStarted = Clean(statusMapping.CurrentValue.RunStarted),
+            PullRequestOpened = Clean(statusMapping.CurrentValue.PullRequestOpened),
+            RunFailed = Clean(statusMapping.CurrentValue.RunFailed),
+        },
+    };
+
+    public async Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default)
+    {
+        var stored = Normalise(settings);
+        var path = FilePath;
+        var folder = Path.GetDirectoryName(path);
+
+        if (!string.IsNullOrEmpty(folder))
+        {
+            Directory.CreateDirectory(folder);
+        }
+
+        // Written beside the real file and moved into place, so a failure halfway through leaves
+        // the previous settings intact rather than a truncated file the tool cannot start from.
+        var temporary = path + ".writing";
+
+        await File.WriteAllTextAsync(
+            temporary,
+            JsonSerializer.Serialize(stored, Format),
+            cancellationToken);
+
+        File.Move(temporary, path, overwrite: true);
+
+        logger.LogInformation("Settings saved to {Path}.", path);
+
+        // Handed back rather than re-read: the configuration reload that makes this the
+        // effective value is a file watcher and lands a moment later, so reading now would
+        // show the caller what they just replaced.
+        return stored;
+    }
+
+    /// <summary>
+    /// Blank and whitespace both mean "write nothing", so they are stored as absent rather than as
+    /// an empty string that later code would have to remember to test for.
+    /// </summary>
+    private static string? Clean(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static ToolSettings Normalise(ToolSettings settings) => new()
+    {
+        Board = new BoardOptions
+        {
+            Owner = settings.Board.Owner.Trim(),
+            ProjectNumber = settings.Board.ProjectNumber,
+        },
+        StatusMapping = new StatusMappingOptions
+        {
+            RunStarted = Clean(settings.StatusMapping.RunStarted),
+            PullRequestOpened = Clean(settings.StatusMapping.PullRequestOpened),
+            RunFailed = Clean(settings.StatusMapping.RunFailed),
+        },
+    };
+}
+
+/// <summary>Where the settings file lives, bound from the configuration root rather than a section.</summary>
+public sealed class SettingsFileOptions
+{
+    public string? SettingsFile { get; set; }
+}

@@ -1,0 +1,151 @@
+using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Settings;
+using Microsoft.AspNetCore.Mvc;
+
+namespace KnowledgeNetwork.Api.Controllers;
+
+/// <summary>
+/// What a person can change about how this tool behaves.
+/// </summary>
+/// <remarks>
+/// Two things, and the second is the reason this exists. <b>Which board</b> — currently shipped in
+/// a source-controlled file, which means anybody but its author is reading somebody else's
+/// project. And <b>what a run's moments mean on that board</b>, because "In review" is a column
+/// name that is true here and nowhere in particular else.
+/// <para>
+/// Nothing here writes to GitHub. This configures a write that does not exist yet, on purpose:
+/// deciding what the tool is allowed to say about somebody's board is cheaper settled before the
+/// write is built than after.
+/// </para>
+/// </remarks>
+[ApiController]
+[Route("api/[controller]")]
+public class SettingsController(
+    ISettingsStore store,
+    IGitHubBoardClient boardClient,
+    ILogger<SettingsController> logger) : ControllerBase
+{
+    /// <summary>The settings in force, and the column names the configured board actually offers.</summary>
+    [HttpGet]
+    public async Task<ActionResult<SettingsView>> Get(CancellationToken cancellationToken)
+        => Ok(await BuildViewAsync(store.Read(), cancellationToken));
+
+    /// <summary>Replaces the settings.</summary>
+    [HttpPut]
+    [ProducesResponseType(typeof(SettingsView), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<SettingsView>> Put(
+        [FromBody] ToolSettings settings,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(settings.Board.Owner))
+        {
+            return BadRequest(new { error = "A board owner is needed — the GitHub user or organisation that owns the project." });
+        }
+
+        if (settings.Board.ProjectNumber <= 0)
+        {
+            return BadRequest(new { error = "A project number is needed. It is the number in the project's own URL, not its id." });
+        }
+
+        try
+        {
+            var stored = await store.SaveAsync(settings, cancellationToken);
+
+            // Built from what was just saved rather than from configuration, because the reload
+            // that makes it the effective value lands a moment after the file does.
+            return Ok(await BuildViewAsync(stored, cancellationToken));
+        }
+        catch (IOException ex)
+        {
+            logger.LogError(ex, "Could not write the settings file.");
+
+            return StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { error = $"The settings could not be saved to {store.FilePath}. {ex.Message}" });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger.LogError(ex, "Not allowed to write the settings file.");
+
+            return StatusCode(
+                StatusCodes.Status500InternalServerError,
+                new { error = $"This account is not allowed to write to {store.FilePath}." });
+        }
+    }
+
+    /// <summary>
+    /// Adds to the settings everything the page needs to be usable, including when the board
+    /// cannot be read — which is exactly when somebody opens this page.
+    /// </summary>
+    private async Task<SettingsView> BuildViewAsync(ToolSettings settings, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> statuses = [];
+        string? boardError = null;
+
+        try
+        {
+            var board = await boardClient.GetBoardAsync(
+                settings.Board.Owner, settings.Board.ProjectNumber, cancellationToken);
+
+            statuses = board.StatusOptions;
+        }
+        catch (ProjectBoardNotFoundException ex)
+        {
+            boardError = ex.Message;
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "Could not read the board while building the settings page.");
+            boardError = ex.Message;
+        }
+
+        // Only worth reporting when the board answered. With no board to compare against, every
+        // mapping would look wrong, which would be alarming and meaningless.
+        var missing = statuses.Count == 0
+            ? []
+            : settings.StatusMapping.All()
+                .Where(entry => entry.Status is not null
+                                && !statuses.Contains(entry.Status, StringComparer.OrdinalIgnoreCase))
+                .Select(entry => new MissingStatus { Moment = entry.Moment, Status = entry.Status! })
+                .ToList();
+
+        return new SettingsView
+        {
+            Settings = settings,
+            FilePath = store.FilePath,
+            AvailableStatuses = statuses,
+            BoardError = boardError,
+            MissingStatuses = missing,
+        };
+    }
+}
+
+/// <summary>The settings, plus what the page needs to present them honestly.</summary>
+public sealed record SettingsView
+{
+    public required ToolSettings Settings { get; init; }
+
+    /// <summary>Where the settings are stored, shown so the file is findable without documentation.</summary>
+    public required string FilePath { get; init; }
+
+    /// <summary>
+    /// The column names this board offers. Empty when the board could not be read, which the page
+    /// has to survive rather than treat as an error.
+    /// </summary>
+    public required IReadOnlyList<string> AvailableStatuses { get; init; }
+
+    /// <summary>Why the board could not be read, in the words the user should see. Null when it could.</summary>
+    public string? BoardError { get; init; }
+
+    /// <summary>Mappings pointing at a column this board no longer has — a renamed or deleted column.</summary>
+    public required IReadOnlyList<MissingStatus> MissingStatuses { get; init; }
+}
+
+/// <summary>A mapping whose chosen column is not among the board's options.</summary>
+public sealed record MissingStatus
+{
+    public required string Moment { get; init; }
+
+    public required string Status { get; init; }
+}

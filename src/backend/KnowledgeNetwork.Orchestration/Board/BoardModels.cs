@@ -67,6 +67,18 @@ public sealed record ProjectBoard
 
     public required DateTimeOffset FetchedAt { get; init; }
 
+    /// <summary>
+    /// The Status field's options, in the order the project defines them — the full set of column
+    /// names this board offers, including any with no cards in them.
+    /// </summary>
+    /// <remarks>
+    /// Distinct from <see cref="Columns"/>. Columns are what the board looks like and can include a
+    /// status no longer offered by the field, kept so a renamed column never silently loses its
+    /// cards. This is what a person may legitimately <em>choose</em>, which is what a settings page
+    /// has to offer and what a write-back has to be checked against.
+    /// </remarks>
+    public IReadOnlyList<string> StatusOptions { get; init; } = [];
+
     /// <summary>Column shown for cards that are on the project but have no Status set.</summary>
     public const string NoStatusColumnName = "No Status";
 }

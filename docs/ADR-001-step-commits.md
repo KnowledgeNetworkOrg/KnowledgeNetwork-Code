@@ -32,7 +32,7 @@ Every run already works inside its own checked-out copy of the repository, so ve
 control is present before anyone asks for it. Use it as the record instead of inventing a
 second one.
 
-Eight rules follow.
+Nine rules follow.
 
 ### 1. Live output is streamed and disposable
 
@@ -104,6 +104,22 @@ structure. An agent may **propose** breaking a step up. Creating the sub-steps a
 the commits is deterministic code we wrote. That is what makes the history trustworthy
 enough for later steps to build on.
 
+### 9. A step can also end by needing an answer
+
+Added 2026-09-07. Two outcomes are not enough. A step that cannot proceed because the task
+is ambiguous has neither succeeded nor failed — it is waiting. `Outcome: needs-input` is
+that third ending, and the question itself goes in the commit body where a person reads it.
+
+**No step can reach this state today.** The agent runner launches with the question tool
+switched off and every prompt refused rather than waited on, exactly so an unattended run
+cannot hang — see `MODULES_DESIGN.md`, module 5. The value is therefore reserved, not
+produced. The cost of that choice is that an agent which does not understand a card guesses
+instead of asking, and the guess is only caught at review.
+
+It is written down now for the same reason the rest of this format is: the commit shape is
+what every later step reads, and adding a value to it afterwards means either rewriting
+history or supporting two vocabularies at once. Reserving it costs nothing today.
+
 ## The commit shape
 
 Proposed, not settled. An example of what the landing code would write:
@@ -133,7 +149,7 @@ What each is for:
 | `Card` | the issue this run is doing |
 | `Board-Item` | the project-board handle needed to move the card |
 | `Agent` | which agent and version produced it, for when there is more than one |
-| `Outcome` | `succeeded` or `failed` |
+| `Outcome` | `succeeded`, `failed`, or `needs-input` (rule 9) |
 
 **Trailers are not free-form.** Git only recognises a trailer block if it is the last
 paragraph and every line in it parses. A stray blank line, or a body paragraph that
@@ -180,15 +196,97 @@ it is not.
 record says what the landing step writes when it gets there, not that it should be built
 sooner.
 
+## Addendum, 2026-09-07 — the five top-level steps
+
+This closes the first item under "Still open". The set was left undecided because there was
+nothing to decide it against; there is now. A run has to be **drawable before it happens** —
+the point of showing a run as a picture rather than a log is that the steps which have not
+started yet are on screen too, so the shape of the work is visible in advance. That is
+impossible while the vocabulary is open, so it is settled here.
+
+**The five top-level steps are: prepare, understand, change, check, land.**
+
+| Step | Who performs it | What it ends with |
+| --- | --- | --- |
+| **prepare** | the tool | a working copy and a branch, ready to be worked in |
+| **understand** | the agent | a plan, and nothing else |
+| **change** | the agent | the edits the card asked for |
+| **check** | the agent | a build and tests that pass, or a named failure |
+| **land** | the tool | a pushed branch, a pull request, and the card moved |
+
+Every run has all five, in that order, always. A run that stops early still has the steps it
+never reached; they are simply never started, which is itself information a person can see.
+
+**The first and last are deterministic code; the middle three are the agent.** That split is
+not a detail, it is the trust boundary this project is built on — the agent edits files and
+nothing else, and git and GitHub operations are never agent-decided (rule 8). Because the
+split falls exactly on step boundaries, it can be *shown*: a run's picture can say who did
+each part without inventing a new concept to carry it.
+
+**Only `change` is expected to decompose.** Rule 5 lets any step split into sub-steps and
+nothing here forbids it elsewhere, but in practice `prepare` and `land` are fixed sequences
+of git commands, `understand` produces one plan, and `check` runs a command and reacts.
+`change` is the one whose size depends on the card.
+
+**`understand` ends in an empty commit.** It changes no files, and rule 1 says the live
+stream is disposable, so without a commit the plan would survive only in output nobody
+keeps. An empty commit whose message is the plan puts it in the branch, where rule 4 hands
+it to the next step for free and a reviewer can read it beside the diff it produced.
+
+**`prepare` and `land` commit nothing.** They bracket the work rather than doing it: prepare
+creates the base that `Step-Base` names, and land publishes what the others built. A commit
+from either would carry no diff and no meaning.
+
+**`prepare` is the one place rule 7 cannot reach.** A prepare that fails has no branch to
+commit the failure into. Its failure is recorded by the run instead — which is the minimum
+that module 7 of `MODULES_DESIGN.md` has to hold outside any branch, and an argument that
+the minimum is not zero.
+
+### Why not more, and why not fewer
+
+Fewer collapses the distinction that matters most. A single "work" step hides the moment the
+agent decided what to do, which is the moment most worth catching before code is written.
+
+More stops being readable at a glance. These are meant to be drawn as a row on a card with
+several runs visible at once; a row of eleven is a log with extra ceremony.
+
+The list is also **not a workflow definition**. Nobody edits it, nothing about it is
+configurable, and no file declares it — that is the whole difference from the workflow
+engine this project rejected. It is a fixed vocabulary, and a fixed vocabulary can be drawn.
+
+**Hardcoded now, possibly generated later.** The list and who performs each step are written out
+on both sides — once in the backend, once in the browser — and that duplication is accepted
+rather than solved, because five names nobody may edit are cheaper to repeat than to share. A
+direction worth keeping open is deriving the stages from a graph definition instead of declaring
+them, so the board draws whatever the graph says; the sibling `KnowledgeNetwork` repository
+already drives agents through a LangGraph pipeline, and its shape is the obvious thing to read
+before designing one here.
+
+**The line that keeps that from being a reversal.** What this project rejected is a second
+*durable state machine* — a checkpoint store competing with GitHub, which already runs
+issue → branch → PR → review → merge. Taking the *shape* of a run from a graph does not do that,
+and would extend this record. Storing *where a run has got to* in that graph's own persistence
+does, and would be a new decision that has to argue against `VISION.md` rather than lean on it.
+
+### Still open within this
+
+- **Whether `check` can send work back to `change`.** A failed check that produces fixes is
+  either a second `change` step or a sub-step of `check`. Decide after watching one.
+- **What `check` runs** in a repository that does not say. Module 4's task brief is the
+  likely home for that answer.
+
 ## Still open
 
 Deliberately unresolved. Each is a decision not yet made, rather than a detail nobody
 thought about:
 
-- **The top-level step vocabulary.** Steps are a fixed set, but which set is undecided.
 - **Retry policy.** For now a failed step stops and asks a human, which the failed commit
   makes answerable. Automatic rules should come from watching real failures.
 - **Parallel sub-steps.** Ruled out for now under rule 6, revisitable with evidence.
 - **Size guardrails beyond the depth cap.** Measure first.
 - **The trailer field names**, and which of them are required rather than optional.
 - **Whether anything outside the branch indexes runs**, and what minimum it would hold.
+- **How a `needs-input` step resumes** once one can exist — a fresh session handed the
+  question and the answer, or the original session resumed with its memory intact. The
+  second keeps more but puts the run's memory in the agent's session store rather than in
+  these commits, which cuts against the argument this record is built on.
