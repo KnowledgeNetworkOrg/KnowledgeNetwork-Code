@@ -21,9 +21,10 @@ Three pieces do that.
   cards.
 - A web endpoint serving that board, and a React page polling it every thirty seconds.
 
-Since then, modules 1 and 2 below are built: a shared process launcher, and a git runner
-sitting on it. Everything else here is still new. Nothing in the repository launches an
-agent, keeps a record of a run, or writes anything back to GitHub.
+Since then, modules 1, 2 and 3 below are built: a shared process launcher, a git runner
+sitting on it, and workspace provisioning sitting on that. Everything else here is still
+new. Nothing in the repository launches an agent, keeps a record of a run, or writes
+anything back to GitHub.
 
 ## The shape, in one picture
 
@@ -113,25 +114,57 @@ wrapper is worth exercising on its own.
 
 ### 3. Workspace provisioning
 
+**Built.**
+
 **What it owns:** giving one task an isolated copy of a repository, and taking it away
 afterwards.
 
 Two agents running at once must not see each other's edits. That means a working copy
-each. The cheap way to do that is a **git worktree** — an extra checked-out directory
-sharing one local clone's history, rather than a fresh download per task. So this module
-keeps a clone per repository as a cache, and cuts a worktree per run off it.
+each. Downloading the repository again per run would be the obvious way and the wrong one,
+so this keeps **one clone per repository as a cache** and cuts a **git worktree** off it
+per run — an extra checked-out directory sharing the clone's history. The second run on a
+repository therefore costs a checkout rather than a download. On this repository, which is
+small at seven megabytes of history, the first took 1.4 seconds and the second 1.0.
 
-It also owns the branch name, generated from the card so it is predictable and cannot
-collide, and the commit the run started from.
+The cached clone has no files checked out at all. Nothing ever works in it; it exists to
+hold the history the per-run copies share, and checking it out would double the disk cost
+to no purpose.
 
-**Forces decisions:**
+**The decisions, now taken:**
 
-- **Worktree or full clone?** Recommendation: worktree. Faster, far less disk, and the
-  sunset reference implementation this repository studied did the same. The risk is that
-  tooling in some target repository dislikes worktrees — real but rare, and falling back
-  to a clone per task is a one-line policy change if it bites.
-- **Where workspaces live on disk**, and whether a failed run keeps its workspace.
-  Recommendation: keep it. A run that failed is a run you want to look inside.
+- **Worktree, not a clone per run.** Faster, far less disk, and the sunset reference
+  implementation did the same. The risk is tooling in some target repository that dislikes
+  worktrees — real but rare, and switching to a clone per run is a change to one class,
+  because nothing above it knows how the directory was made.
+- **Workspaces live outside the source tree**, under the platform's local application data
+  folder by default, configurable. The same reason a build output folder is not committed:
+  large, disposable, specific to one machine. A workspace inside the repository would also
+  sit inside the repository being worked on, which is a class of confusion worth never
+  having.
+- **A failed run keeps its workspace by nobody releasing it.** Release is unconditional,
+  and that is the entire policy — whatever sequences a run decides whether to call it.
+  Keeping a workspace you want to look inside is then an ordinary outcome rather than a
+  mode.
+- **A branch name is readable and unique at the same time** —
+  `run/28-give-each-run-its-own-copy-of-the-a3f21b9c`. The card number and a slug of the
+  title say which card it belongs to; a short id on the end makes running the same card
+  twice ordinary rather than a collision. The `run/` prefix keeps machine-made branches in
+  their own namespace, so a person listing branches can tell which ones a human made.
+- **The folder name is deliberately shorter than the branch name** — `28-a3f21b9c`. It
+  becomes the prefix of every path inside the checked-out repository, and Windows still
+  refuses paths beyond 260 characters unless the machine has been told otherwise. A build
+  failing because of where we put the folder would be a miserable thing to debug, so the
+  readable part lives in the branch name, where nothing is nested underneath it.
+
+**What "released" means, exactly:** the directory is gone and git holds no record of it,
+whether or not the agent left uncommitted changes behind — refusing to remove a dirty copy
+would strand it forever, which is the one outcome this has to prevent. A branch with a
+commit on it survives, because a commit is evidence even when the run failed. A branch
+still sitting exactly where it started records nothing and goes with the directory.
+
+**The failure nobody plans for:** a folder deleted by hand, or lost to a crash, leaves git
+still believing a working copy is there. Every request clears those first, so old wreckage
+cannot break a new run.
 
 ### 4. The task brief
 

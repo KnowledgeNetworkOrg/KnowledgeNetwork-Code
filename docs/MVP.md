@@ -40,13 +40,16 @@ behind an interface that can be swapped for a library later.
 The three unbuilt capabilities below are sketched into modules, with a recommended build
 order, in `MODULES_DESIGN.md`.
 
-### 2. Run an agent on a card — **not started**
+### 2. Run an agent on a card — **half built**
 
 Pick a card, get an isolated copy of the repository, launch Claude Code inside it
 pointed at that card's issue.
 
 Isolation is per task. Two agents running at once must not see each other's edits,
-which means a separate working copy each, not a shared one.
+which means a separate working copy each, not a shared one. **That half is
+done** — asking for a workspace yields a fresh checked-out copy on a branch of
+its own, releasing one leaves nothing behind, and running the same card twice is
+ordinary rather than a collision. Launching an agent inside it is not built.
 
 ### 3. Watch it work — **not started**
 

@@ -1,0 +1,351 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using KnowledgeNetwork.Orchestration.Git;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace KnowledgeNetwork.Orchestration.Workspaces;
+
+/// <summary>
+/// Gives one run an isolated copy of a repository, and takes it away afterwards.
+/// </summary>
+/// <remarks>
+/// Two agents running at the same time must not see each other's edits, which means a working
+/// copy each. Downloading the repository again per run would be the obvious way and the wrong
+/// one, so this keeps <b>one clone per repository as a cache</b> and cuts a <b>git worktree</b>
+/// off it per run — an extra checked-out directory sharing the clone's history. The second run on
+/// a repository therefore costs a checkout rather than a download.
+/// <para>
+/// The risk in that trade is tooling in some target repository that dislikes worktrees, which is
+/// real but rare. If it bites, cloning per run instead is a change to this class alone, because
+/// nothing above it knows how the directory was made.
+/// </para>
+/// </remarks>
+public interface IWorkspaceProvider
+{
+    /// <summary>
+    /// Cuts a fresh working copy for a card, on a new branch of its own.
+    /// </summary>
+    /// <exception cref="WorkspaceException">The request itself is unusable.</exception>
+    /// <exception cref="GitCommandException">
+    /// Git could not do it — no sign-in, no such repository, no network. Carries a sentence
+    /// saying what to do about it.
+    /// </exception>
+    Task<Workspace> CreateAsync(WorkspaceRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gives one back: deletes the directory and git's record of it.
+    /// </summary>
+    /// <remarks>
+    /// Unconditional, and that is the whole policy. <b>A failed run keeps its workspace by not
+    /// calling this</b> — a run that failed is a run somebody wants to look inside, and deciding
+    /// that belongs to whatever is sequencing the run, not here.
+    /// <para>
+    /// The branch survives, because commits are evidence even when the run failed. The one
+    /// exception is a branch still sitting exactly where it started, which records nothing at all
+    /// and is removed with the directory.
+    /// </para>
+    /// </remarks>
+    Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default);
+}
+
+public sealed partial class WorkspaceProvider(
+    IGitRunner git,
+    IOptions<WorkspaceOptions> options,
+    ILogger<WorkspaceProvider> logger) : IWorkspaceProvider
+{
+    /// <summary>
+    /// One gate per cached clone. Git takes its own locks, but two runs starting together would
+    /// otherwise both decide the clone is missing and both try to create it.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private WorkspaceOptions Options => options.Value;
+
+    public async Task<Workspace> CreateAsync(
+        WorkspaceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var (owner, name) = SplitRepository(request.Repository);
+        var repository = $"{owner}/{name}";
+        var root = Options.ResolveRoot();
+        var cache = Path.Combine(root, "repos", owner, name);
+
+        var gate = Gates.GetOrAdd(cache, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            await EnsureCloneAsync(repository, cache, cancellationToken);
+
+            // Clears registrations left behind by working copies whose folders were deleted by
+            // hand or lost to a crash. Cheap, and it stops old rubbish breaking a new run.
+            await git.TryRunAsync(cache, ["worktree", "prune"], cancellationToken: cancellationToken);
+
+            var baseBranch = request.BaseBranch ?? await DefaultBranchAsync(cache, cancellationToken);
+            var baseCommit = await ResolveAsync(cache, $"refs/remotes/origin/{baseBranch}", cancellationToken);
+
+            var id = WorkspaceNames.NewId();
+            var branch = WorkspaceNames.Branch(request.CardNumber, request.CardTitle, id);
+            var directory = Path.Combine(root, "runs", WorkspaceNames.Folder(request.CardNumber, id));
+
+            Directory.CreateDirectory(Path.Combine(root, "runs"));
+
+            // Naming the commit rather than the branch is deliberate: the working copy starts
+            // exactly where we recorded, even if someone pushes to the base branch a second later.
+            await git.RunAsync(
+                cache,
+                ["worktree", "add", "-b", branch, directory, baseCommit],
+                Options.NetworkTimeout,
+                cancellationToken);
+
+            logger.LogInformation(
+                "Working copy {Id} for {Repository} is at {Directory} on {Branch}, cut from {BaseBranch} at {BaseCommit}",
+                id, repository, directory, branch, baseBranch, baseCommit[..7]);
+
+            return new Workspace
+            {
+                Id = id,
+                Repository = repository,
+                Directory = directory,
+                Branch = branch,
+                BaseBranch = baseBranch,
+                BaseCommit = baseCommit,
+                CreatedAt = DateTimeOffset.UtcNow,
+                CachePath = cache,
+            };
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
+    {
+        var gate = Gates.GetOrAdd(workspace.CachePath, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            // --force because an agent will have left changes behind, and git refuses to remove a
+            // working copy with uncommitted work in it. Refusing here would strand the directory
+            // forever, which is the one outcome this method exists to prevent.
+            var removed = await git.TryRunAsync(
+                workspace.CachePath,
+                ["worktree", "remove", "--force", workspace.Directory],
+                Options.NetworkTimeout,
+                cancellationToken);
+
+            if (!removed.Succeeded)
+            {
+                logger.LogWarning(
+                    "git would not remove the working copy at {Directory}: {Error}",
+                    workspace.Directory, removed.StandardError.Trim());
+
+                DeleteDirectory(workspace.Directory);
+            }
+
+            // Whatever happened above, this clears any registration whose folder is now gone. It
+            // is what makes "released" mean the same thing in both paths.
+            await git.TryRunAsync(
+                workspace.CachePath, ["worktree", "prune"], cancellationToken: cancellationToken);
+
+            await DeleteBranchIfUntouchedAsync(workspace, cancellationToken);
+
+            logger.LogInformation("Released working copy {Id} for {Repository}", workspace.Id, workspace.Repository);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Makes sure the shared clone exists and is current. Called with the repository's gate held.
+    /// </summary>
+    private async Task EnsureCloneAsync(string repository, string cache, CancellationToken cancellationToken)
+    {
+        if (Directory.Exists(Path.Combine(cache, ".git")))
+        {
+            // Every run refreshes. A run that starts from a stale copy of the base branch produces
+            // a pull request with conflicts nobody caused, which is worse than a few seconds here.
+            await git.RunAsync(
+                cache, ["fetch", "origin", "--prune"], Options.NetworkTimeout, cancellationToken);
+
+            return;
+        }
+
+        if (Directory.Exists(cache))
+        {
+            // A folder with no .git in it is the wreckage of a clone that was interrupted. Left
+            // alone it would fail every future run on this repository.
+            logger.LogWarning("Removing an incomplete clone of {Repository} at {Cache}", repository, cache);
+            DeleteDirectory(cache);
+        }
+
+        var parent = Path.GetDirectoryName(cache)
+            ?? throw new WorkspaceException($"'{cache}' has no parent folder to clone into.");
+
+        Directory.CreateDirectory(parent);
+
+        logger.LogInformation(
+            "Cloning {Repository} into the workspace cache. This happens once per repository.", repository);
+
+        // --no-checkout because nothing ever works in this copy; it exists to hold history that
+        // the per-run working copies share. Checking out files here would double the disk cost to
+        // no purpose.
+        await git.RunAsync(
+            parent,
+            ["clone", "--no-checkout", CloneUrl(repository), cache],
+            Options.NetworkTimeout,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Which branch the repository treats as its default.
+    /// </summary>
+    /// <remarks>
+    /// Git records this locally as a pointer set when a repository is first cloned — but not every
+    /// clone has one, including clones that pre-date someone renaming the default branch. When it
+    /// is missing the remote is asked and the answer written down, so the network cost is paid
+    /// once rather than per run.
+    /// </remarks>
+    private async Task<string> DefaultBranchAsync(string cache, CancellationToken cancellationToken)
+    {
+        var head = await git.TryRunAsync(
+            cache, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cancellationToken: cancellationToken);
+
+        if (!head.Succeeded)
+        {
+            await git.RunAsync(
+                cache, ["remote", "set-head", "origin", "--auto"], Options.NetworkTimeout, cancellationToken);
+
+            head = await git.RunAsync(
+                cache, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], cancellationToken: cancellationToken);
+        }
+
+        // Comes back as "origin/main"; the part after the remote name is the branch.
+        var pointer = head.StandardOutput.Trim();
+        var slash = pointer.IndexOf('/');
+
+        if (slash < 0 || slash == pointer.Length - 1)
+        {
+            throw new WorkspaceException(
+                $"Could not work out which branch this repository treats as its default: " +
+                $"git answered '{pointer}'.");
+        }
+
+        return pointer[(slash + 1)..];
+    }
+
+    private async Task<string> ResolveAsync(string cache, string reference, CancellationToken cancellationToken)
+    {
+        var found = await git.TryRunAsync(
+            cache, ["rev-parse", "--verify", reference], cancellationToken: cancellationToken);
+
+        if (!found.Succeeded)
+        {
+            throw new WorkspaceException(
+                $"The repository has no branch called '{reference.Split('/')[^1]}' to start from.");
+        }
+
+        return found.StandardOutput.Trim();
+    }
+
+    /// <summary>
+    /// Removes the run's branch when it still points exactly where it started.
+    /// </summary>
+    /// <remarks>
+    /// A branch identical to its base records nothing — the run finished without committing, or
+    /// never got that far. Anything with a commit on it stays, including a failed run's, because
+    /// a failure you can read is worth more than a tidy branch list.
+    /// </remarks>
+    private async Task DeleteBranchIfUntouchedAsync(Workspace workspace, CancellationToken cancellationToken)
+    {
+        var tip = await git.TryRunAsync(
+            workspace.CachePath,
+            ["rev-parse", "--verify", $"refs/heads/{workspace.Branch}"],
+            cancellationToken: cancellationToken);
+
+        if (!tip.Succeeded
+            || !string.Equals(tip.StandardOutput.Trim(), workspace.BaseCommit, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var deleted = await git.TryRunAsync(
+            workspace.CachePath,
+            ["branch", "-D", workspace.Branch],
+            cancellationToken: cancellationToken);
+
+        if (!deleted.Succeeded)
+        {
+            logger.LogDebug(
+                "Left the empty branch {Branch} in place: {Error}",
+                workspace.Branch, deleted.StandardError.Trim());
+        }
+    }
+
+    /// <summary>
+    /// Deletes a folder, including the read-only files git leaves in its object store on Windows.
+    /// </summary>
+    private void DeleteDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex)
+        {
+            // Usually something still holding a file open. Worth knowing about, never worth
+            // failing a run over.
+            logger.LogWarning(ex, "Could not delete {Directory}", path);
+        }
+    }
+
+    /// <summary>
+    /// Splits <c>owner/name</c> and refuses anything else.
+    /// </summary>
+    /// <remarks>
+    /// This is validation with teeth, not politeness: both halves become folder names, so a value
+    /// containing <c>..</c> or a second slash would write outside the workspace root. The pattern
+    /// requires each half to start with a letter or digit, which is what rules that out.
+    /// </remarks>
+    private static (string Owner, string Name) SplitRepository(string repository)
+    {
+        var trimmed = repository?.Trim() ?? "";
+
+        if (!RepositoryName().IsMatch(trimmed))
+        {
+            throw new WorkspaceException(
+                $"'{repository}' is not a repository name. It should be owner and name separated " +
+                $"by a slash, for example 'alwaysmiddle/KnowledgeNetwork-Code'.");
+        }
+
+        var parts = trimmed.Split('/');
+
+        return (parts[0], parts[1]);
+    }
+
+    /// <remarks>
+    /// No sign-in is embedded here. Git uses whatever the machine already has saved, which is why
+    /// no secret lives in this codebase. A private repository the signed-in account cannot see
+    /// fails with a message saying exactly that.
+    /// </remarks>
+    private static string CloneUrl(string repository) => $"https://github.com/{repository}.git";
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")]
+    private static partial Regex RepositoryName();
+}
