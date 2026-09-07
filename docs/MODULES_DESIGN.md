@@ -8,6 +8,9 @@ run is what corrects it.
 Read `MVP.md` first — it says what "finished" means. This says what has to be built to get
 there.
 
+`ADR-001-step-commits.md` decides how one step of a run hands its work to the next — each
+step ends in a git commit. Modules 7 and 11 below are shaped by that decision.
+
 ## Where the code stands
 
 One thing works end to end today: the board reads a real GitHub project and draws it.
@@ -157,6 +160,11 @@ runs in memory, watch what they actually produce, then persist the shape that tu
 to matter. The cost of being wrong is losing run history on restart, which at this stage
 is not a cost.
 
+**Narrowed by `ADR-001-step-commits.md`.** Because every step of a run ends in a git
+commit, the run's own branch already holds its step history — what ran, in what order,
+what each changed, which failed. What is left for this module is only what lives outside
+any single branch: that a run exists at all, and where to find it.
+
 ### 8. Fan-out to watchers
 
 **What it owns:** letting several browser tabs watch one run, including a tab that opens
@@ -201,6 +209,11 @@ from, or when to open a pull request.
 
 **Guards that matter more than they look:** a run that changed no files must not open an
 empty pull request, and a run that failed must not open one at all.
+
+**The commit message has a defined shape**, set by `ADR-001-step-commits.md`: a human
+subject and body, then structured `Key: value` trailers that git can query directly. Build
+them with `git interpret-trailers` rather than string concatenation — git only recognises
+a trailer block if every line of the last paragraph parses.
 
 ### 12. Writing the card back
 

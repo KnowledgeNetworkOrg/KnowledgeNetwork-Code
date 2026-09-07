@@ -126,6 +126,7 @@ docs/
   VISION.md                          # the three parts, and what is undecided
   MVP.md                             # what finished means
   MODULES_DESIGN.md                  # the pieces the MVP still needs
+  ADR-001-step-commits.md            # how run steps hand off work: git commits
   archive/                           # the previous direction
 CLAUDE.md                            # orientation for agents — read first
 ```

@@ -196,6 +196,7 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | the code and its comments | what the analyzers actually do | high |
 | `docs/MVP.md` | what "finished" means, and which parts are done | highest |
 | `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
+| `docs/ADR-001-step-commits.md` | how one step of a run hands work to the next | highest — a decision, with its open parts named |
 | `README.md` | the premise, the layout, how to run it | high |
 | `docs/archive/` | everything written for the *deferred* graph direction | **very low** — archaeology |
 
