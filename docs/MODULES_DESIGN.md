@@ -21,8 +21,9 @@ Three pieces do that.
   cards.
 - A web endpoint serving that board, and a React page polling it every thirty seconds.
 
-Everything below is new. Nothing in the repository runs `git`, launches an agent, keeps a
-record of a run, or writes anything back to GitHub.
+Since then, modules 1 and 2 below are built: a shared process launcher, and a git runner
+sitting on it. Everything else here is still new. Nothing in the repository launches an
+agent, keeps a record of a run, or writes anything back to GitHub.
 
 ## The shape, in one picture
 
@@ -55,6 +56,8 @@ capability 3.
 
 ### 1. A process runner that can stream
 
+**Half built** — the collect shape below exists; streaming does not.
+
 **What it owns:** starting an external program and giving back its output.
 
 **Why it comes first.** The existing GitHub-CLI runner reads a program's entire output and
@@ -62,7 +65,10 @@ returns it once the program exits. That is right for `gh` and `git`, where you w
 answer. It is exactly wrong for an agent, where the whole point is seeing output *while it
 is still running*. So there are two shapes, not one:
 
-- **collect** — run to completion, hand back everything. This is what exists today.
+- **collect** — run to completion, hand back everything. Built: one launcher that both the
+  GitHub CLI client and the git runner sit on, so the awkward parts — reading both output
+  streams at once so a program cannot deadlock, the timeout, killing a hung process tree —
+  exist once rather than once per tool.
 - **stream** — hand back each line as it arrives, and keep going.
 
 This is the single most important structural gap between what the repository has and what
@@ -74,11 +80,33 @@ different lifetimes: one returns a value, the other returns a subscription.
 
 ### 2. A git runner
 
-**What it owns:** running `git` and reporting what happened.
+**Built.**
 
-Nothing in the repository runs git today. This is the same shape as the GitHub-CLI runner
-— arguments passed as a list so quoting is the runtime's problem, a non-zero exit becoming
-a typed exception — and it should look like its sibling rather than invent a new style.
+**What it owns:** running `git` in a chosen directory and reporting what happened.
+
+The same shape as the GitHub-CLI runner — arguments passed as a list so quoting is the
+runtime's problem, a non-zero exit becoming a typed exception.
+
+Two things it gained that the sibling did not need. It offers a second call that returns
+the exit code instead of throwing, because several git commands answer a question by
+exiting non-zero rather than by failing — `diff --quiet` exits 1 to mean there are changes,
+which is an answer and not a fault.
+
+And **a run can never stop and wait for a person.** Both of git's ways of asking are turned
+off: its own text prompt, and the credential manager's sign-in window. A window is worse
+than a failure, because it opens on whichever machine the server happens to be running on
+— possibly one nobody is looking at — and until someone closes it the card still reads "In
+progress", which is indistinguishable from working. Failing in under a second is recoverable;
+hanging is not. Sign-ins already saved on the machine are still used, which is how pushing
+works without a secret living in this codebase.
+
+The other half of that bargain: **a failure has to be legible.** Git's own words are
+accurate and useless to someone reading a board — `could not read Username for
+'https://github.com': terminal prompts disabled` tells them nothing they can act on. So the
+runner sorts the common failures into named causes — no sign-in, sign-in refused, no such
+repository, no network, not a repository, git would not run — each carrying a sentence
+saying what to do. Anything unrecognised falls back to git's own text, which is a normal
+outcome rather than a bug.
 
 **Why it is separate from the workspace module:** landing needs it too, and a thin process
 wrapper is worth exercising on its own.

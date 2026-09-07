@@ -1,5 +1,4 @@
-using System.Diagnostics;
-using System.Text;
+using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.GitHub;
@@ -26,7 +25,7 @@ public interface IGhCliRunner
     Task<string> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken = default);
 }
 
-public sealed class GhCliRunner(ILogger<GhCliRunner> logger) : IGhCliRunner
+public sealed class GhCliRunner(IProcessRunner processes, ILogger<GhCliRunner> logger) : IGhCliRunner
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
@@ -34,80 +33,33 @@ public sealed class GhCliRunner(ILogger<GhCliRunner> logger) : IGhCliRunner
         IReadOnlyList<string> args,
         CancellationToken cancellationToken = default)
     {
-        var startInfo = new ProcessStartInfo
+        var request = new ProcessRequest
         {
             FileName = "gh",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            Arguments = args,
+            Timeout = Timeout,
         };
 
-        foreach (var arg in args)
-        {
-            startInfo.ArgumentList.Add(arg);
-        }
-
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(Timeout);
-
-        using var process = new Process { StartInfo = startInfo };
+        ProcessResult result;
 
         try
         {
-            process.Start();
+            result = await processes.RunAsync(request, cancellationToken);
         }
-        catch (Exception ex)
+        catch (ProcessRunException ex)
         {
-            throw new GitHubCliException(
-                "Could not start the GitHub CLI. Is 'gh' installed and on PATH?", ex);
+            throw new GitHubCliException(ex.Message, ex);
         }
 
-        // Both streams are read concurrently: a process that fills one pipe while we wait on the
-        // other would deadlock.
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
-        var stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
-
-        try
-        {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            TryKill(process);
-            throw new GitHubCliException(
-                $"The GitHub CLI did not finish within {Timeout.TotalSeconds:0} seconds.");
-        }
-
-        var stdout = await stdoutTask;
-        var stderr = await stderrTask;
-
-        if (process.ExitCode != 0)
+        if (!result.Succeeded)
         {
             logger.LogWarning(
-                "gh exited with {ExitCode}: {Stderr}", process.ExitCode, stderr.Trim());
+                "gh exited with {ExitCode}: {Stderr}", result.ExitCode, result.StandardError.Trim());
 
             throw new GitHubCliException(
-                $"The GitHub CLI exited with code {process.ExitCode}: {stderr.Trim()}");
+                $"The GitHub CLI exited with code {result.ExitCode}: {result.StandardError.Trim()}");
         }
 
-        return stdout;
-    }
-
-    private static void TryKill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch
-        {
-            // The process died on its own between the check and the kill. Nothing to do.
-        }
+        return result.StandardOutput;
     }
 }

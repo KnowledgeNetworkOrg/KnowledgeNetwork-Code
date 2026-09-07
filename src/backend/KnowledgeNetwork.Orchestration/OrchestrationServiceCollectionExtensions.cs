@@ -1,5 +1,7 @@
 using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,8 +16,10 @@ public static class OrchestrationServiceCollectionExtensions
     {
         services.Configure<BoardOptions>(configuration.GetSection(BoardOptions.SectionName));
 
-        // Both are stateless wrappers around an external process, so a single instance is enough.
+        // All stateless wrappers around an external process, so a single instance is enough.
+        services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IGhCliRunner, GhCliRunner>();
+        services.AddSingleton<IGitRunner, GitRunner>();
         services.AddSingleton<IGitHubBoardClient, GitHubBoardClient>();
 
         return services;
