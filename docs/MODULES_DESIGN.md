@@ -79,6 +79,15 @@ the MVP needs, and it is easy to get wrong by trying to reuse the existing runne
 interface or a separate one. Recommendation — separate, because the two have genuinely
 different lifetimes: one returns a value, the other returns a subscription.
 
+**Verified on 2026-09-06 by a throwaway spike (issue #29): streaming works, and it is
+worth watching.** The events genuinely arrive while the agent is working rather than in a
+heap at the end. Across a fourteen-second run the sixteen events landed 4 / 7 / 3 / 2
+across the four quarters of the run, the first at 1.1 seconds. Nothing here needs
+redesigning: read the output a line at a time and every line is one complete JSON event.
+
+The caveat is size, not timing — see module 8.
+
+
 ### 2. A git runner
 
 **Built.**
@@ -195,6 +204,78 @@ performed by deterministic code elsewhere in this pipeline.
 likely one, as a reviewer — can be dropped in without anything above it changing. That
 means this runner must not leak one vendor's output format upward. See module 6.
 
+**Verified on 2026-09-06 by a throwaway spike (issue #29).** These flags launched Claude
+Code 2.1.263 inside a real workspace six times, and all six ran to completion without ever
+hanging. The model and effort pair was added on the sixth run, once the default below was
+chosen:
+
+```
+claude -p
+  --output-format stream-json --verbose
+  --permission-mode bypassPermissions
+  --permission-prompts none
+  --model sonnet --effort xhigh
+  --disallowedTools "Bash(git *)" "Bash(gh *)" "Bash(docker *)" AskUserQuestion
+```
+
+The prompt goes in on standard input, which is then closed. Nothing has to be quoted, and
+closing the stream is what makes "nothing will ever be typed at it" a fact rather than a
+hope.
+
+**`--permission-prompts none` is the agent-side half of the rule the git runner already
+enforces:** anything that would stop and ask a person is refused instead of waited on.
+
+**The central rule holds, and was checked rather than assumed.** Told to run
+`git status --short`, the agent was refused before the command reached a shell, and
+reported it plainly: *"Permission to use Bash with command git status --short has been
+denied."*
+
+**The spike found something nobody had thought about: the launched agent inherits the host
+machine's own Claude Code configuration** — output style, thinking setting, plugins,
+skills, effort level. On the machine this ran on that meant 77 tools and 57 skills loaded
+into a run that needed neither. Clearing the inherited environment variables changed
+nothing, because the inheritance comes from a settings file on disk, not from the
+environment. Asking the CLI to ignore it did work: with
+`--disable-slash-commands --strict-mcp-config --settings <json>`, 77 tools became 28 and
+57 skills became 0.
+
+**So a run is only reproducible if this module states the agent's configuration rather
+than accepting whatever the machine happened to have.** That is the git runner's
+controlled-environment argument again, one level up.
+
+**The default is Sonnet at `xhigh` effort** — `--model sonnet --effort xhigh` — decided
+2026-09-06, and measured rather than assumed. Every earlier spike run had silently used
+Opus, inherited from the machine along with everything else above. Given the identical task,
+Sonnet finished in 13.0s against Opus's 14.1s, produced an equally legible stream, and
+metered at less than half the price while consuming *more* tokens: what differs is the
+price per token, not the amount of work done. Stating the model is part of stating the
+configuration — a runner that accepts whatever model the machine prefers is not
+reproducible either.
+
+**What a run costs is not what a run spends.** The figure Claude Code reports when it
+finishes — `total_cost_usd`, $0.20 for that Sonnet run and $0.38 for the Opus one — is what
+those tokens *would* cost at pay-as-you-go prices. On a subscription nothing is billed, so
+it is a size measurement wearing a currency symbol, useful for comparing two runs and
+useless as an invoice.
+
+**What is really spent is allowance, and every run says how much is left.** A
+`rate_limit_event` arrives several times during a run carrying two windows, five-hour and
+seven-day, each as the fraction already used. Five trivial runs moved the five-hour window
+from 0.28 to 0.31 and did not visibly move the seven-day one. On this account overage is
+refused rather than billed — `"overageStatus":"rejected"` — so **exhausting the allowance
+stops runs; it does not start spending money.** Whether Sonnet also spends less allowance
+than Opus could not be shown here: the reading is only precise to one percent and a single
+run moves it by about that much.
+
+**So "out of allowance" is a run outcome this module has to name**, alongside finished and
+failed. A run that stopped because the window was full failed for a reason that has nothing
+to do with the card it was sent to do, and saying so is the difference between a useful
+board and a confusing one. Because the remaining fraction arrives *during* every run, the
+coordinator can see it coming instead of discovering it as a crash. The reference
+implementation, vibe-kanban, parses this same event and then discards it; it tracks how full
+the context window is getting instead, and never looks at cost at all.
+
+
 ### 6. A normalised event vocabulary
 
 **What it owns:** the difference between "what Claude Code printed" and "what a run did".
@@ -206,6 +287,38 @@ started*, *agent said something*, *agent used a tool*, *tool returned*, *error*,
 finished*.
 
 A small module, easy to skip, expensive to add later.
+
+**What the events actually are, observed on 2026-09-06 across five runs.** Nine kinds
+appeared:
+
+| Kind | What it is |
+| --- | --- |
+| `system` / `init` | the run starting: model, permission mode, tool and skill counts, session id |
+| `assistant` | the agent speaking, thinking, or calling a tool |
+| `user` | a tool returning, including a refusal marked `is_error` |
+| `result` / `success` | the run ending: turns, duration, cost, closing answer |
+| `stream_event` | token-by-token pieces, only when partial messages are asked for |
+| `system` / `permission_denied` | a tool call refused, with the reason already in a sentence |
+| `system` / `status`, `system` / `thinking_tokens` | housekeeping, nothing worth showing |
+| `rate_limit_event` | how much quota is left |
+
+The sketched vocabulary above survives, with two corrections.
+
+**A refusal is not an error.** It is the expected outcome of this project's central rule,
+and dressing it as a failure would be wrong. It needs a verb of its own.
+
+**"Agent used a tool" has to carry the command, not just the tool name — and the reason it
+matters is now settled: the habit depends on the model.** Opus read and wrote files through
+the shell — `cat README.md`, `cat > SPIKE_NOTES.md` — in all five of the first runs. Sonnet,
+given the identical task, used the file-reading and file-writing tools instead. So "used
+Bash" says nothing; "used Bash (cat > SPIKE_NOTES.md)" is legible, and the view has to read
+well for both habits without being built around either.
+
+The consequence is larger than the wording: **what a run changed cannot be relied on from
+the events, because it depends which model ran.** Only the working copy knows for certain,
+which is what `ADR-001-step-commits.md` already assumes when it makes the commit the
+handoff.
+
 
 ### 7. The run record
 
@@ -234,6 +347,19 @@ halfway through.
 A late joiner must get the backlog and then the live tail, and one slow reader must not
 stall the writer. A bounded queue per watcher, with a stated policy for what happens when
 one fills up.
+
+**Sized on 2026-09-06.** A fourteen-second run produced 42 KB across sixteen events, and
+two of those events were 13 KB and 12 KB on their own, because a tool result carries
+whatever the tool printed. A run of any real length will produce megabytes.
+
+So the queue has to be bounded in bytes rather than in events, and a large tool result
+needs truncating before it reaches a browser with the full text left in the log.
+
+Turning partial messages on roughly triples the event count — a ten-second run produced 40
+events rather than 11 — and that is the difference between a screen that updates and one
+that looks frozen. The longest silence in a run without them was 8.1 seconds, while the
+agent composed its closing answer. With them it was 1.2.
+
 
 ### 9. The run endpoints
 
@@ -298,6 +424,12 @@ so this is a new page rather than a restructuring.
 
 **What it owns:** where workspaces live, which agent binary and model, how many runs at
 once, and whether landing pushes automatically or waits.
+
+Two of those now have decided defaults rather than open questions: workspaces live outside
+the source tree under local application data (module 3), and the agent runs as Sonnet at
+`xhigh` effort with the host machine's own Claude settings switched off (module 5). Both
+are settings and not constants — the point is that the tool states them rather than
+inheriting whatever the machine happened to have.
 
 ## What to build first
 

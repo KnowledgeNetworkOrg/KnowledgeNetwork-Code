@@ -60,6 +60,20 @@ This is only possible because the Claude Code CLI can stream structured events a
 it goes. The blocking mode returns one blob when everything is over, which would
 make this a waiting tool instead of a monitoring one.
 
+**That assumption is no longer an assumption.** It was the riskiest thing in this plan, so
+it was checked before anything was built on it (issue #29). Events arrive throughout a
+run, not at the end, and they are legible enough to follow — the agent saying what it is
+about to do, each command it runs, each result. A person watching learns something.
+
+Three things the check changed. Token-by-token output should be on: without it a run goes
+silent for eight seconds at the end while the agent writes its closing answer, and a silent
+screen is indistinguishable from a broken one. What a run *changed* cannot be read off the
+events reliably — Opus edits files through the shell while Sonnet uses the file tools — so
+only the working copy knows for certain. And the real ceiling on a board full of cards is
+not money but allowance: on a subscription the runs are not billed, they simply stop when
+the window is full, and every run reports how much of it is left as it goes.
+`MODULES_DESIGN.md` modules 1, 5, 6 and 8 carry the detail.
+
 ### 4. Land the result — **not started**
 
 Commit, push, open a pull request, and move the card to "In review" on the real
