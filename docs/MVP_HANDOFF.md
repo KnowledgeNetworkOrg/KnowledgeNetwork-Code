@@ -64,8 +64,12 @@ one card. Do not go looking for the originals.
 **#36 got smaller on 2026-09-07.** The project's *Item closed* automation was switched on, so
 merging a pull request closes the issue and GitHub moves the card to Done by itself. The tool
 writes only **In progress** at the start and **In review** when the pull request opens. It
-never writes Done. That last link is enabled but **has never been observed firing** — watch the
-first run that actually lands and confirm it.
+never writes Done.
+
+**That last link was confirmed on 2026-09-08.** Merging the pull request for #30 closed the issue
+and GitHub moved the card from Backlog to Done by itself, with nothing in this tool writing to the
+board. So #36 really does stop at **In progress** and **In review**; the third transition is not
+this tool's to make.
 
 ## Verified on 2026-09-08
 
