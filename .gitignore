@@ -43,8 +43,10 @@ obj/
 !.vscode/extensions.json
 !.vscode/*.code-snippets
 
-# Claude
-.claude/
+# Claude — personal approvals stay on this machine; project settings travel
+.claude/*
+!.claude/settings.json
+!.claude/skills/
 
 # JetBrains Rider
 .idea/
@@ -103,4 +105,3 @@ coverage/
 *.launch
 .settings/
 *.sublime-workspace
-.claude/local.settings.json

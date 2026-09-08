@@ -50,11 +50,19 @@ Two rules follow from that split, and both are load-bearing:
 
 ## Where it stands
 
-One of the MVP's four capabilities works today: the board reads from a real GitHub
-project and renders. Running an agent, watching it, and landing its result are not
-built yet.
+Two of the MVP's four capabilities work today. The board reads from a real GitHub
+project and renders it. Pressing **Run** on a card makes an isolated copy of the
+repository and sends a coding agent through three steps inside it — plan the card,
+make the changes, run the repository's own checks — with the tool writing a commit
+after each one.
 
-`docs/MVP.md` defines what "finished" means and tracks which pieces are done.
+Missing: watching a run from the browser while it happens, and landing the result as
+a pull request. Until the second lands, a finished run leaves its work on a local
+branch that nobody has pushed.
+
+`docs/MVP.md` defines what "finished" means and tracks which pieces are done;
+`docs/MVP_HANDOFF.md` says where the build actually stopped and which cards close the
+gap, in order.
 
 ## What else is in the tree
 
@@ -80,15 +88,23 @@ archaeology, not as a plan.
 - Node.js 18 or newer
 - The GitHub CLI, logged in, with `project` and `repo` scopes. Project boards are
   GraphQL-only, and this drives `gh` rather than holding its own credentials.
-- The Claude Code CLI, for the agent work that is not built yet
+- The Claude Code CLI — this is the agent the tool runs
 
 ## Running it
 
-Point it at a project board in `src/backend/KnowledgeNetwork.Api/appsettings.json`:
+Which board it mirrors, and which column names it writes back, are set on the
+**Settings** page while the tool is running. Saving writes a file under your user
+profile — `%LOCALAPPDATA%\KnowledgeNetwork-Code\settings.json` on Windows — which
+layers over the defaults in `src/backend/KnowledgeNetwork.Api/appsettings.json` and
+takes effect without a restart.
 
-```json
-"Board": { "Owner": "your-github-login", "ProjectNumber": 2 }
-```
+**That file does not travel with the repository, and neither do the isolated working
+copies runs are given.** On a new machine you need the prerequisites above, a
+logged-in GitHub CLI, and one visit to the Settings page. Nothing else is carried
+outside the tree.
+
+The shipped defaults name this author's own board on purpose: this is a personal
+instrument, not something distributed. Change them, or override them from Settings.
 
 Then, in two terminals:
 
@@ -105,11 +121,23 @@ The page calls `/api/board`, proxied to the backend in development. Swagger is a
 
 ## Tests
 
-**There are none.** The analyser test suite was deleted on 2026-09-06 along with the rest
-of the parked direction. It tested code nobody is changing, and 58 of its tests had been
-failing since before the pivot, so a red run carried no information about anything anyone
-was doing. Tests return with the orchestration code, written against behaviour that
-exists.
+```bash
+dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests   # about 2 seconds
+```
+
+Seventy tests over the orchestration code — reading the board, streaming a running
+program's output, the agent's three steps, and the commits the tool writes after each.
+Two of them launch a real agent and are skipped unless asked for, because they spend
+real allowance:
+
+```bash
+KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests
+```
+
+The parked analysers have no tests. Their suite was deleted on 2026-09-06: 58 of its
+tests had been failing since before the pivot and all of it covered code nobody is
+changing, so a red run carried no information about anything anyone was doing. If the
+analysers ever wake, they get tests written against whatever they are asked to do then.
 
 ## Layout
 
@@ -121,14 +149,17 @@ src/
     KnowledgeNetwork.Domains.Code/   # parked: Roslyn analysers
     KnowledgeNetwork.Core/           # parked: the graph model they emit
   frontend/                          # React + Vite; the board
+  tests/                             # the orchestration suite
   tools/                             # parked: an analyser test harness
 docs/
   VISION.md                          # the three parts, and what is undecided
   MVP.md                             # what finished means
+  MVP_HANDOFF.md                     # where the build stopped, and what is next
   MODULES_DESIGN.md                  # the pieces the MVP still needs
   ADR-001-step-commits.md            # how run steps hand off work: git commits
   archive/                           # the previous direction
 CLAUDE.md                            # orientation for agents — read first
+.claude/settings.json                # commands agents may run here without asking
 ```
 
 ## A naming trap
