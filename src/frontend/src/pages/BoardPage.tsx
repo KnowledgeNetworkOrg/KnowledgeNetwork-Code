@@ -77,15 +77,17 @@ export function BoardPage({
 
   const isFirstLoad = board === null && error === null
 
+  // A board drawing on a single repository says so once, up in the header, instead of printing
+  // the same name on every card down every column.
+  const repositories = board === null ? [] : repositoriesOf(board)
+
   return (
     <div className="p-6">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-gray-100">{board?.title ?? 'Board'}</h2>
           <p className="text-sm text-gray-400">
-            {board
-              ? `${countCards(board)} card${countCards(board) === 1 ? '' : 's'} · updated ${formatTime(board.fetchedAt)}`
-              : 'Reading your GitHub project…'}
+            {board ? summarise(board, repositories) : 'Reading your GitHub project…'}
           </p>
         </div>
 
@@ -124,6 +126,7 @@ export function BoardPage({
               key={column.name}
               name={column.name}
               cards={column.cards}
+              showRepository={repositories.length > 1}
               runs={runs}
               onRun={start}
             />
@@ -137,11 +140,13 @@ export function BoardPage({
 function Column({
   name,
   cards,
+  showRepository,
   runs,
   onRun,
 }: {
   name: string
   cards: BoardCard[]
+  showRepository: boolean
   runs: Run[]
   onRun: (card: BoardCard) => Promise<void>
 }) {
@@ -159,7 +164,13 @@ function Column({
           <p className="px-1 py-6 text-center text-sm text-gray-600">Nothing here</p>
         ) : (
           cards.map((card) => (
-            <Card key={card.itemId} card={card} runs={runsFor(card, runs)} onRun={onRun} />
+            <Card
+              key={card.itemId}
+              card={card}
+              showRepository={showRepository}
+              runs={runsFor(card, runs)}
+              onRun={onRun}
+            />
           ))
         )}
       </div>
@@ -181,10 +192,12 @@ const runsFor = (card: BoardCard, runs: Run[]) =>
 
 function Card({
   card,
+  showRepository,
   runs,
   onRun,
 }: {
   card: BoardCard
+  showRepository: boolean
   runs: Run[]
   onRun: (card: BoardCard) => Promise<void>
 }) {
@@ -193,6 +206,11 @@ function Card({
 
   const live = runs.filter((run) => run.state === 'Working' || run.state === 'Idle')
   const canRun = card.repository !== null
+
+  // Whether the work is over is GitHub's answer, not the column's. The last column is called
+  // "Done" here and something else on somebody else's board, and a card can be closed while still
+  // sitting in Backlog, so reading the column name would be reading the wrong thing.
+  const isFinished = card.state === 'CLOSED' || card.state === 'MERGED'
 
   const run = async () => {
     setIsStarting(true)
@@ -212,7 +230,11 @@ function Card({
       <div className="p-3">
         <div className="mb-2 flex items-center gap-2 text-xs text-gray-500">
           {card.number !== null && <span className="font-mono">#{card.number}</span>}
-          {card.repository && <span className="truncate">{card.repository}</span>}
+          {showRepository && card.repository && (
+            <span className="truncate" title={card.repository}>
+              {shortName(card.repository)}
+            </span>
+          )}
           {card.url && (
             <a
               href={card.url}
@@ -252,36 +274,49 @@ function Card({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-gray-800 px-3 py-1.5">
-        {/* Says a run exists for this card without repeating what the run board already shows. */}
-        {live.length > 0 ? (
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-blue-300">
-            <Play size={10} className="shrink-0 fill-current" />
-            <span className="truncate">
-              {live.length === 1
-                ? `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
-                : `${live.length} runs`}
+      {/*
+        A finished card with no runs behind it gets no footer at all. Offering to run an issue
+        GitHub has already closed invites something nobody means to do, and "no runs" next to it is
+        a fact about work that is over.
+      */}
+      {(!isFinished || runs.length > 0) && (
+        <div className="flex items-center justify-between gap-2 border-t border-gray-800 px-3 py-1.5">
+          {/* Says a run exists for this card without repeating what the run board already shows. */}
+          {live.length > 0 ? (
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-blue-300">
+              <Play size={10} className="shrink-0 fill-current" />
+              <span className="truncate">
+                {live.length === 1
+                  ? `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
+                  : `${live.length} runs`}
+              </span>
             </span>
-          </span>
-        ) : (
-          <span className="text-xs text-gray-700">no runs</span>
-        )}
+          ) : (
+            <span className="text-xs text-gray-700">
+              {runs.length === 0
+                ? 'no runs'
+                : `${runs.length} run${runs.length === 1 ? '' : 's'}, none live`}
+            </span>
+          )}
 
-        <button
-          type="button"
-          onClick={() => void run()}
-          disabled={isStarting || !canRun}
-          title={
-            canRun
-              ? 'Copy the repository, cut a branch, and start a run'
-              : 'This card is a draft on the project, so there is no repository to run against'
-          }
-          className="flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:text-gray-700 disabled:hover:bg-transparent"
-        >
-          {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-          Run
-        </button>
-      </div>
+          {!isFinished && (
+            <button
+              type="button"
+              onClick={() => void run()}
+              disabled={isStarting || !canRun}
+              title={
+                canRun
+                  ? 'Copy the repository, cut a branch, and start a run'
+                  : 'This card is a draft on the project, so there is no repository to run against'
+              }
+              className="flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:text-gray-700 disabled:hover:bg-transparent"
+            >
+              {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+              Run
+            </button>
+          )}
+        </div>
+      )}
     </article>
   )
 }
@@ -294,6 +329,35 @@ function Chip({ children, className }: { children: React.ReactNode; className: s
 
 const countCards = (board: ProjectBoard) =>
   board.columns.reduce((total, column) => total + column.cards.length, 0)
+
+/**
+ * The distinct repositories the board's cards come from. Draft cards belong to none, so they are
+ * left out rather than counted as an absence.
+ */
+const repositoriesOf = (board: ProjectBoard) => [
+  ...new Set(
+    board.columns
+      .flatMap((column) => column.cards)
+      .map((card) => card.repository)
+      .filter((name): name is string => name !== null),
+  ),
+]
+
+/** "owner/name" is the identifier; "name" is the part a person reads. */
+const shortName = (repository: string) => repository.split('/').pop() || repository
+
+/** The line under the board's title: how much, from where, as of when. */
+const summarise = (board: ProjectBoard, repositories: string[]) => {
+  const cards = countCards(board)
+
+  return [
+    `${cards} card${cards === 1 ? '' : 's'}`,
+    repositories.length === 1 ? repositories[0] : null,
+    `updated ${formatTime(board.fetchedAt)}`,
+  ]
+    .filter((part) => part !== null)
+    .join(' · ')
+}
 
 const formatTime = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
