@@ -18,6 +18,9 @@ internal static class Toolchain
     /// <summary>Whether the Claude Code CLI is available.</summary>
     internal static readonly bool HasClaudeCli = CanRun("claude", "--version");
 
+    /// <summary>Whether git is available. Step commits are written with the real thing.</summary>
+    internal static readonly bool HasGit = CanRun("git", "--version");
+
     /// <summary>
     /// Whether the test that launches a real agent has been asked for, by setting
     /// <c>KN_RUN_AGENT_TESTS=1</c>.
@@ -85,6 +88,18 @@ internal sealed class NeedsClaudeCliFact : FactAttribute
         else if (!Toolchain.HasClaudeCli)
         {
             Skip = "The claude CLI is not on PATH.";
+        }
+    }
+}
+
+/// <summary>A test that needs git, skipped rather than failed when git is not installed.</summary>
+internal sealed class NeedsGitFact : FactAttribute
+{
+    public NeedsGitFact()
+    {
+        if (!Toolchain.HasGit)
+        {
+            Skip = "git is not on PATH, and these tests write real commits.";
         }
     }
 }

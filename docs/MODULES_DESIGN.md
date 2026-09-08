@@ -32,7 +32,14 @@ steps are drawn and stay waiting, because nothing exists yet to perform them. Th
 point rather than a gap: a board whose whole value is showing steps before they run is best
 proved by steps that are genuinely unreached.
 
-Still missing: anything that launches an agent, and anything that writes back to GitHub.
+**Added 2026-09-08: the agent's own three steps.** Modules 4, 5 and 6 are built — the task
+brief that turns a card into instructions, the agent runner that launches Claude Code under a
+stated configuration and denies it git, and the vocabulary that translates what it emits into
+this project's own words. The coordinator now walks a run through `understand`, `change` and
+`check`, each ending in a commit the tool writes. Module 1's streaming reader feeds it.
+
+Still missing: anything that carries those events to the browser (module 8), and anything that
+writes back to GitHub (modules 11 and 12).
 
 ## The shape, in one picture
 

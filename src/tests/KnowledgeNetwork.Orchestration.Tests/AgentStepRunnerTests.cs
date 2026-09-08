@@ -1,0 +1,253 @@
+using System.Runtime.CompilerServices;
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Runs;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace KnowledgeNetwork.Orchestration.Tests;
+
+/// <summary>
+/// An agent that does whatever the test tells it to, including editing the working copy.
+/// </summary>
+/// <remarks>
+/// Standing in for the real agent is the only way to test the rules a step applies to it. What a
+/// real agent produces is covered by the recording in <c>AgentEventReaderTests</c>; what the step
+/// does with it is covered here.
+/// </remarks>
+internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<AgentEvent>>> script)
+    : IAgentRunner
+{
+    /// <summary>Every prompt the step runner sent, so a test can check what was actually asked.</summary>
+    public List<string> Prompts { get; } = [];
+
+    public async IAsyncEnumerable<AgentEvent> RunAsync(
+        AgentRunRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        Prompts.Add(request.Prompt);
+
+        foreach (var next in await script(request))
+        {
+            yield return next;
+        }
+    }
+
+    public Task<string> DescribeAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult("claude-code test");
+
+    /// <summary>An agent that says something and stops, having touched nothing.</summary>
+    public static ScriptedAgent Saying(string text, AgentOutcome outcome = AgentOutcome.Succeeded) =>
+        new(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
+            [new AgentRunFinished(outcome, text, TimeSpan.FromSeconds(2), 3, 0.1m, "session")]));
+
+    /// <summary>An agent that edits the working copy, the way a real one would.</summary>
+    public static ScriptedAgent Editing(string relativePath, string contents, string text) =>
+        new(async request =>
+        {
+            var full = Path.Combine(request.WorkingDirectory, relativePath);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+
+            await File.WriteAllTextAsync(full, contents);
+
+            return [new AgentRunFinished(AgentOutcome.Succeeded, text, TimeSpan.FromSeconds(4), 6, 0.2m, "session")];
+        });
+}
+
+/// <summary>
+/// What each agent step does with what the agent produced.
+/// </summary>
+/// <remarks>
+/// The rules under test are the ones that stop a run reporting success it did not earn: a change
+/// that changed nothing is not a change, and a check that never said whether it passed is not a
+/// pass.
+/// </remarks>
+public sealed class AgentStepRunnerTests
+{
+    private static readonly TaskBrief Brief = new()
+    {
+        Repository = "someone/some-repo",
+        CardNumber = 31,
+        Title = "The agent steps",
+        Body = "Make understand, change and check real.",
+    };
+
+    [NeedsGitFact]
+    public async Task Understand_records_the_plan_as_a_commit_that_changes_nothing()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.\nAssumptions: none");
+        var result = await Run(repository, agent, RunStepName.Understand);
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(result.Commit);
+        Assert.Equal(2, await repository.CommitCountAsync());
+        Assert.Contains("plan", result.Detail, StringComparison.OrdinalIgnoreCase);
+
+        // What the next step is handed.
+        Assert.Contains("Change the reader", result.Message);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("understand", trailers["Step"]);
+        Assert.Equal("someone/some-repo#31", trailers["Card"]);
+        Assert.Equal("succeeded", trailers["Outcome"]);
+    }
+
+    [NeedsGitFact]
+    public async Task Understand_does_not_quietly_commit_files_it_was_told_not_to_write()
+    {
+        // It was told to read and not to edit. Sweeping up what it wrote anyway would hide the
+        // fact that it disobeyed, and attribute the files to a step that never claimed them.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Editing("sneaky.cs", "// not asked for\n", "A plan.");
+        var result = await Run(repository, agent, RunStepName.Understand);
+
+        Assert.True(result.Succeeded);
+        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+    }
+
+    [NeedsGitFact]
+    public async Task Change_that_edited_nothing_is_a_failure_however_confident_the_agent_sounded()
+    {
+        // The one guard that cannot be taken from the agent's own account of itself. An agent
+        // reporting success having touched nothing is the most likely quiet failure there is.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("I have made all the required changes.");
+        var result = await Run(repository, agent, RunStepName.Change);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("changed no files", result.Detail);
+
+        // Still committed, so the failure can be looked at rather than guessed at.
+        Assert.Equal(2, await repository.CommitCountAsync());
+        Assert.Equal("failed", (await repository.TrailersOfHeadAsync())["Outcome"]);
+    }
+
+    [NeedsGitFact]
+    public async Task Change_that_edited_files_says_how_big_it_was()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\nthree\n", "Added a reader.");
+        var result = await Run(repository, agent, RunStepName.Change);
+
+        Assert.True(result.Succeeded);
+
+        // Shape and size, which is the fastest honest signal about whether a card was too big.
+        Assert.Contains("1 file", result.Detail);
+        Assert.Contains("3 lines added", result.Detail);
+
+        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+    }
+
+    [NeedsGitFact]
+    public async Task Change_is_handed_the_plan_the_previous_step_produced()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+
+        await Run(repository, agent, RunStepName.Change, previous: "1. Buffer the reads.");
+
+        var prompt = Assert.Single(agent.Prompts);
+
+        Assert.Contains("1. Buffer the reads.", prompt);
+        Assert.Contains("Do not run git", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task Check_passes_only_when_the_agent_says_so()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("PASS\ndotnet build\ndotnet test");
+        var result = await Run(repository, agent, RunStepName.Check);
+
+        Assert.True(result.Succeeded);
+        Assert.Contains("passed", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task Check_reports_a_named_failure_in_the_words_the_agent_used()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("FAIL\nTwo tests in the reader suite broke.");
+        var result = await Run(repository, agent, RunStepName.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("FAIL", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task Check_that_never_said_whether_it_passed_is_not_a_pass()
+    {
+        // An agent that ignored the one instruction about its reply has not demonstrated a
+        // passing build, and reading silence as success is how a broken change reaches review.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("I had a look around the repository and it seems fine.");
+        var result = await Run(repository, agent, RunStepName.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("did not say whether the check passed", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task Running_out_of_allowance_is_not_reported_as_the_card_failing()
+    {
+        // A run that stopped because the window was full failed for a reason having nothing to do
+        // with its card. Saying otherwise sends someone hunting a bug that is not there.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("Claude usage limit reached.", AgentOutcome.OutOfAllowance);
+        var result = await Run(repository, agent, RunStepName.Change);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("allowance", result.Detail);
+        Assert.DoesNotContain("failed", result.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [NeedsGitFact]
+    public async Task A_run_with_no_working_copy_stops_instead_of_guessing_where_to_work()
+    {
+        var runner = new AgentStepRunner(
+            ScriptedAgent.Saying("anything"),
+            new StepCommits(
+                new KnowledgeNetwork.Orchestration.Git.GitRunner(
+                    new KnowledgeNetwork.Orchestration.Processes.ProcessRunner(),
+                    NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
+                NullLogger<StepCommits>.Instance),
+            NullLogger<AgentStepRunner>.Instance);
+
+        var result = await runner.RunAsync(NewRun(directory: null), RunStepName.Understand, Brief, "");
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
+    }
+
+    private static async Task<AgentStepResult> Run(
+        TempRepository repository,
+        IAgentRunner agent,
+        RunStepName step,
+        string previous = "")
+    {
+        var runner = new AgentStepRunner(agent, repository.Commits, NullLogger<AgentStepRunner>.Instance);
+
+        return await runner.RunAsync(NewRun(repository.Path), step, Brief, previous);
+    }
+
+    private static Run NewRun(string? directory) => new()
+    {
+        Id = "a3f21b9c",
+        Repository = "someone/some-repo",
+        CardNumber = 31,
+        CardTitle = "The agent steps",
+        StartedAt = DateTimeOffset.UtcNow,
+        Steps = RunSteps.Initial(),
+        Directory = directory,
+    };
+}

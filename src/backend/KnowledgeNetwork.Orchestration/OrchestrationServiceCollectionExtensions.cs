@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
@@ -20,6 +21,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<BoardOptions>(configuration.GetSection(BoardOptions.SectionName));
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
         services.Configure<StatusMappingOptions>(configuration.GetSection(StatusMappingOptions.SectionName));
+        services.Configure<AgentOptions>(configuration.GetSection(AgentOptions.SectionName));
 
         // Bound from the configuration root rather than a section: where the settings file
         // lives cannot itself be read from the settings file.
@@ -45,6 +47,20 @@ public static class OrchestrationServiceCollectionExtensions
         // a requirement and stays a sensible default.
         // One owner of the settings file, so two saves cannot interleave into a half-written one.
         services.AddSingleton<ISettingsStore, SettingsStore>();
+
+        // Launching an agent, and turning its output into this project's own words. Registered as
+        // an interface so a second agent — Codex as a reviewer is the likely one — is a second
+        // implementation here rather than a change everywhere above.
+        services.AddSingleton<IAgentRunner, AgentRunner>();
+
+        // Turning a card into instructions, which needs the issue's own words. The board query
+        // does not fetch them, because drawing a card never needed them.
+        services.AddSingleton<IGitHubIssueReader, GitHubIssueReader>();
+        services.AddSingleton<ITaskBriefBuilder, TaskBriefBuilder>();
+
+        // Writing the commit that ends a step, which is how one step hands work to the next.
+        services.AddSingleton<IStepCommits, StepCommits>();
+        services.AddSingleton<IAgentStepRunner, AgentStepRunner>();
 
         services.AddSingleton<IRunStore, RunStore>();
         services.AddSingleton<IRunCoordinator, RunCoordinator>();

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
@@ -9,10 +10,11 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// Starts runs and moves them along their five steps.
 /// </summary>
 /// <remarks>
-/// <b>Only <c>prepare</c> is implemented.</b> The other four exist, are drawn, and stay waiting,
-/// because the agent runner and the landing step are not built yet. That is deliberate rather
-/// than a gap left by accident: the run board is only worth anything if unreached steps are
-/// visible, so the honest way to prove it is to show four of them genuinely unreached.
+/// <b>Four of the five are implemented.</b> Prepare cuts a working copy; understand, change and
+/// check are performed by an agent inside it, each ending in a commit. Land — pushing the branch,
+/// opening a pull request and moving the card — is still waiting, and stays visibly unreached on
+/// the board, because a run board is only worth anything if a step nobody has got to yet is
+/// something you can see.
 /// </remarks>
 public interface IRunCoordinator
 {
@@ -37,8 +39,14 @@ public interface IRunCoordinator
 public sealed class RunCoordinator(
     IRunStore runs,
     IWorkspaceProvider workspaces,
+    ITaskBriefBuilder briefs,
+    IAgentStepRunner steps,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
+    /// <summary>The three steps an agent performs, in the order they happen.</summary>
+    private static readonly RunStepName[] AgentSteps =
+        [RunStepName.Understand, RunStepName.Change, RunStepName.Check];
+
     /// <summary>
     /// Working copies, kept beside the runs rather than inside them. Releasing one needs details
     /// — which shared clone it hangs off — that nobody looking at a run should have to see.
@@ -73,7 +81,7 @@ public sealed class RunCoordinator(
             "Run {RunId} started for {Repository} card {Card}",
             run.Id, run.Repository, run.CardNumber?.ToString() ?? "(draft)");
 
-        _ = Task.Run(() => PrepareAsync(run.Id), _stopping.Token);
+        _ = Task.Run(() => WorkAsync(run.Id), _stopping.Token);
 
         return Task.FromResult(run);
     }
@@ -109,9 +117,106 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
+    /// The whole run: a working copy, then the three steps the agent performs inside it.
+    /// </summary>
+    /// <remarks>
+    /// One background task rather than four, because the steps are strictly sequential — each one
+    /// is handed what the last one produced — and because a run that is abandoned halfway needs
+    /// exactly one thing to stop.
+    /// </remarks>
+    private async Task WorkAsync(string runId)
+    {
+        if (!await PrepareAsync(runId))
+        {
+            return;
+        }
+
+        var prepared = runs.Find(runId);
+
+        if (prepared is null)
+        {
+            return;
+        }
+
+        TaskBrief brief;
+
+        try
+        {
+            brief = await briefs.BuildAsync(prepared, _stopping.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Run {RunId} could not read its card", runId);
+
+            Stop(runId, RunStepName.Understand, $"The card could not be read: {ex.Message}");
+
+            return;
+        }
+
+        // What one step hands the next: the plan, then the summary of what changed. Deliberately
+        // just the agent's own closing words — the substance travels in the commit, which the
+        // next step can see simply by standing in the working copy.
+        var handover = "";
+
+        foreach (var step in AgentSteps)
+        {
+            runs.Update(runId, run => run.Starting(step));
+
+            var current = runs.Find(runId);
+
+            if (current is null)
+            {
+                // Discarded mid-run. There is nothing left to report into.
+                return;
+            }
+
+            AgentStepResult result;
+
+            try
+            {
+                result = await steps.RunAsync(current, step, brief, handover, _stopping.Token);
+            }
+            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+            {
+                Stop(runId, step, "The application stopped before the step finished.");
+
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Run {RunId} failed during {Step}", runId, step);
+
+                Stop(runId, step, $"The {Name(step)} step could not be run: {ex.Message}");
+
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step, result.Detail);
+
+                Stop(runId, step, result.Detail);
+
+                return;
+            }
+
+            runs.Update(runId, run => run.Succeeded(step, result.Detail));
+
+            handover = result.Message;
+        }
+
+        runs.Update(runId, run => run.Noting(
+            RunStepName.Land,
+            "Nothing will move this yet: pushing the branch and opening a pull request is not built."));
+
+        logger.LogInformation("Run {RunId} finished its agent steps", runId);
+    }
+
+    /// <summary>
     /// The <c>prepare</c> step: a fresh copy of the repository, on a branch of its own.
     /// </summary>
-    private async Task PrepareAsync(string runId)
+    /// <returns>Whether the run should carry on.</returns>
+    private async Task<bool> PrepareAsync(string runId)
     {
         try
         {
@@ -120,7 +225,7 @@ public sealed class RunCoordinator(
             if (current is null)
             {
                 // Discarded while the step was queued. Nothing to prepare, nowhere to report to.
-                return;
+                return false;
             }
 
             var workspace = await workspaces.CreateAsync(
@@ -139,21 +244,18 @@ public sealed class RunCoordinator(
                     RunStepName.Prepare,
                     $"Copied the repository and cut {workspace.Branch} from {workspace.BaseBranch} "
                     + $"at {workspace.BaseCommit[..7]}.")
-                .Noting(
-                    RunStepName.Understand,
-                    "Nothing will move this yet: the agent runner is not built.")
                 with
                 {
                     Branch = workspace.Branch,
                     Directory = workspace.Directory,
                     BaseCommit = workspace.BaseCommit,
                 });
+
+            return true;
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
-            runs.Update(runId, run => run
-                .Failed(RunStepName.Prepare, "The application stopped before the copy finished.")
-                .SkipAfter(RunStepName.Prepare));
+            Stop(runId, RunStepName.Prepare, "The application stopped before the copy finished.");
         }
         catch (GitCommandException ex)
         {
@@ -162,9 +264,7 @@ public sealed class RunCoordinator(
             // which is the only audience a failed step has.
             logger.LogWarning(ex, "Run {RunId} could not be prepared", runId);
 
-            runs.Update(runId, run => run
-                .Failed(RunStepName.Prepare, ex.Explanation)
-                .SkipAfter(RunStepName.Prepare));
+            Stop(runId, RunStepName.Prepare, ex.Explanation);
         }
         catch (WorkspaceException ex)
         {
@@ -172,19 +272,29 @@ public sealed class RunCoordinator(
             // a request that was wrong before anything was attempted.
             logger.LogWarning(ex, "Run {RunId} could not be prepared", runId);
 
-            runs.Update(runId, run => run
-                .Failed(RunStepName.Prepare, ex.Message)
-                .SkipAfter(RunStepName.Prepare));
+            Stop(runId, RunStepName.Prepare, ex.Message);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Run {RunId} could not be prepared", runId);
 
-            runs.Update(runId, run => run
-                .Failed(RunStepName.Prepare, $"Preparing the working copy failed: {ex.Message}")
-                .SkipAfter(RunStepName.Prepare));
+            Stop(runId, RunStepName.Prepare, $"Preparing the working copy failed: {ex.Message}");
         }
+
+        return false;
     }
+
+    /// <summary>
+    /// Ends a run at a failed step, and marks everything after it as never going to happen.
+    /// </summary>
+    /// <remarks>
+    /// "Skipped" and "waiting" look different on the board on purpose: a run that failed at step
+    /// two should not leave three steps looking like they are still coming.
+    /// </remarks>
+    private void Stop(string runId, RunStepName step, string detail) =>
+        runs.Update(runId, run => run.Failed(step, detail).SkipAfter(step));
+
+    private static string Name(RunStepName step) => step.ToString().ToLowerInvariant();
 
     public void Dispose()
     {

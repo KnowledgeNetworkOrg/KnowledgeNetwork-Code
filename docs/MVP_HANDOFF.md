@@ -11,39 +11,41 @@ still current.
 
 ## Where the tool actually stops
 
-A run has five steps — **prepare, understand, change, check, land**. Exactly one of them does
-anything.
+**Updated 2026-09-08.** A run has five steps — **prepare, understand, change, check, land**.
+**Four of them now do something**; only landing is missing.
 
-Pressing **Run** on a card creates a run, makes an isolated copy of the repository and cuts a
-branch for it. Then it stops. The other four steps are drawn on the run board, correctly, as
-not reached. That is deliberate: `RunCoordinator` says so in its own comment, and the argument
-is that a board is only worth anything if unreached steps are visible.
+Pressing **Run** on a card creates a run, makes an isolated copy of the repository, cuts a branch
+for it, and then sends an agent through three steps inside it: plan the card, make the edits, run
+the repository's own build and tests. Each ends in a commit written by the tool. Landing — pushing
+the branch, opening a pull request, moving the card — is still missing, and is drawn on the run
+board, correctly, as not reached. That is deliberate: a board is only worth anything if unreached
+steps are visible.
 
 Measured against the MVP's own test — *open the app, see your real board, pick a card, press
-go, watch the agent work, end up with a pull request, without opening a terminal* — the first
-three clauses work and the last two do not exist.
+go, watch the agent work, end up with a pull request, without opening a terminal* — everything
+works except *watch* and *end up with a pull request*.
 
-Three absences, confirmed by reading the code rather than the docs:
+Two absences remain, confirmed by reading the code rather than the docs:
 
-- **No agent is ever launched.** Nothing anywhere starts Claude Code.
-- **Nothing reads a program's output as it arrives.** The process runner collects everything
-  and returns at exit, which is right for `git` and `gh` and exactly wrong for an agent. There
-  is no streaming code, and no transport to the browser.
-- **Nothing writes to GitHub or to git beyond clone and branch.** The board client only reads.
-  The git runner has no commit, push or pull-request helper.
+- **Nothing carries the agent's output to the browser.** The streaming reader exists and the
+  events are translated into this project's own words, but they go to the log. A person watching
+  a run in a browser is card #33.
+- **Nothing writes to GitHub, and git stops at the run's own branch.** The board client only
+  reads. The git runner can commit inside a working copy but has no push or pull-request
+  helper.
 
 ## The five cards, in build order
 
 All five are on the project board in Backlog, sized and prioritised. Nothing is stranded off
 the board.
 
-| Order | Card | Size | What it unblocks |
-| --- | --- | --- | --- |
-| 1 | **#30** stream a running program's output as it arrives | M | everything agent-shaped |
-| 2 | **#31** the agent steps — understand, change, check | L | a run that actually changes files |
-| 3 | **#35** land a finished run as a pull request | M | the loop closing at all |
-| 4 | **#36** write the card's status back as a run progresses | S | the loop closing *visibly* |
-| 5 | **#33** watch a run live in the browser | M | a run being watchable rather than waited on |
+| Order | Card | Size | What it unblocks | State |
+| --- | --- | --- | --- | --- |
+| 1 | **#30** stream a running program's output as it arrives | M | everything agent-shaped | **done 2026-09-08** |
+| 2 | **#31** the agent steps — understand, change, check | L | a run that actually changes files | **done 2026-09-08** |
+| 3 | **#35** land a finished run as a pull request | M | the loop closing at all | next |
+| 4 | **#36** write the card's status back as a run progresses | S | the loop closing *visibly* | |
+| 5 | **#33** watch a run live in the browser | M | a run being watchable rather than waited on | |
 
 **Why #33 last, when the MVP test says "watch the agent work".** It is a recommendation, not a
 settled decision, and the board's priorities do not choose between them. The argument: after
@@ -75,7 +77,9 @@ this tool's to make.
 
 Run, not read:
 
-- `claude` **2.1.263** — the launch line recorded in #31 was proven against this version.
+- `claude` **2.1.265** — every flag of the launch line recorded in #31 still exists and was run
+  against this version on 2026-09-08. The documents that say 2.1.263 were written a version ago;
+  nothing about the line changed.
 - `gh` **2.95.0**, logged in as `alwaysmiddle`, token scopes include `project` and `repo`.
 - .NET **9.0.317**, Node **22.23.1**, npm **10.9.8**.
 - The project board holds **14 items**, seven open and all seven in Backlog.
@@ -84,8 +88,14 @@ Verified earlier in the same session, by rendering the pages in a headless brows
 at them: all three screens draw correctly against the live board, the frontend type-checks, and
 the linter is clean.
 
-**Not verified:** that a run completes its prepare step end to end. The code does it; it was
-read this session, not watched.
+**Verified 2026-09-08 by running it:** a real agent goes through plan, edit and check inside a
+throwaway repository, and the tool writes a commit after each — trailers included, read back with
+git's own trailer parser. That test is in the orchestration suite and is off unless asked for
+(`KN_RUN_AGENT_TESTS=1`), because it spends allowance. It took 31 seconds.
+
+**Still not verified:** a run started from the *browser*, going through the whole coordinator
+against the real board. The sequencing has its own tests with the agent replaced by a stand-in;
+what has never been watched is a person pressing Run and a real agent finishing.
 
 ## Rules that must not break
 
@@ -136,9 +146,13 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
 
 ## Decisions waiting on a person
 
-- Whether `check` runs a build and tests in a repository that does not say what to run
-  (ADR-001 addendum, still open).
-- Whether a failed `check` sends work back to `change`, or simply ends the run.
+- ~~Whether `check` runs a build and tests in a repository that does not say what to run~~ —
+  **answered provisionally 2026-09-08 while building #31.** The brief tells the agent to work it
+  out from the repository itself, and to say PASS or FAIL. See the addendum to ADR-001. Revisit
+  after watching it get this wrong on a real repository.
+- ~~Whether a failed `check` sends work back to `change`, or simply ends the run~~ — **answered
+  provisionally 2026-09-08: it ends the run.** A failed step stops and leaves a commit somebody
+  can look at. Automatic retry rules should come from watching real failures, not from guessing.
 - Whether `land` says something when it correctly declines to open a pull request. A run that
   produced no changes is not a failure, but a board showing it finished with no pull request and
   no explanation is a board that lies quietly.

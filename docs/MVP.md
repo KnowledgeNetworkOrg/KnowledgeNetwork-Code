@@ -1,6 +1,6 @@
 # MVP — what "self-sufficient" means
 
-Status: **1 of 4 capabilities done.** Last checked 2026-09-06.
+Status: **2 of 4 capabilities done.** Last checked 2026-09-08.
 
 This is the **first of the three parts** described in `VISION.md` — orchestration —
 working end to end. Nothing from the other two parts, verification and drawing what
@@ -40,16 +40,33 @@ behind an interface that can be swapped for a library later.
 The three unbuilt capabilities below are sketched into modules, with a recommended build
 order, in `MODULES_DESIGN.md`.
 
-### 2. Run an agent on a card — **half built**
+### 2. Run an agent on a card — **done**
 
 Pick a card, get an isolated copy of the repository, launch Claude Code inside it
 pointed at that card's issue.
 
 Isolation is per task. Two agents running at once must not see each other's edits,
-which means a separate working copy each, not a shared one. **That half is
-done** — asking for a workspace yields a fresh checked-out copy on a branch of
-its own, releasing one leaves nothing behind, and running the same card twice is
-ordinary rather than a collision. Launching an agent inside it is not built.
+which means a separate working copy each, not a shared one. Asking for a workspace
+yields a fresh checked-out copy on a branch of its own, releasing one leaves nothing
+behind, and running the same card twice is ordinary rather than a collision.
+
+**The agent runs inside it, in three steps**, added 2026-09-08. It reads the card and
+writes a plan; it makes the edits; then it works out how the repository builds and tests
+itself and runs that. Each step ends in a commit **the tool writes, never the agent**,
+carrying fields git itself can read back — which run, which step, which card, which
+agent, and whether it succeeded. The branch is therefore the record of what happened,
+with no second store to keep in step.
+
+The card's own words reach the agent through a small second reader that fetches the
+issue body and its comments. The board query does not fetch them, because drawing a card
+never needed them.
+
+Two guards matter more than the rest. **An agent that reports success having changed no
+files fails the step**, because only the working copy can answer whether anything really
+moved — whether a model edits through the shell or through the file tools is the model's
+own habit, so its own account of itself cannot be trusted for this. And **running out of
+allowance is not the card failing**: it is named as its own outcome, because a run
+stopped by a full quota failed for a reason with nothing to do with the work.
 
 ### 3. Watch it work — **not started**
 

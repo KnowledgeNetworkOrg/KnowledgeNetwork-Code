@@ -270,10 +270,63 @@ does, and would be a new decision that has to argue against `VISION.md` rather t
 
 ### Still open within this
 
-- **Whether `check` can send work back to `change`.** A failed check that produces fixes is
-  either a second `change` step or a sub-step of `check`. Decide after watching one.
-- **What `check` runs** in a repository that does not say. Module 4's task brief is the
-  likely home for that answer.
+Both were answered provisionally on 2026-09-08 — see the addendum below.
+
+- ~~**Whether `check` can send work back to `change`.**~~ It does not; a failed check ends the
+  run.
+- ~~**What `check` runs** in a repository that does not say.~~ The task brief asks the agent to
+  work it out from the repository itself.
+
+## Addendum, 2026-09-08 — what the three agent steps actually do
+
+Written while building them. This closes both questions left open above, **provisionally**: each
+is the simplest thing that could work, chosen so that a real run can correct it, rather than a
+position argued from first principles.
+
+### What `check` runs
+
+**The task brief asks the agent to work it out.** It is told to look for a solution or project
+file, a package manifest, a build script, or instructions in `README` or `CONTRIBUTING`, to build
+and then test the part of the repository the change touched, and to reply `PASS` or `FAIL` on the
+first line by itself.
+
+The alternative was a configured build command. That would be right for one repository and wrong
+for every other, and this tool is pointed at whatever repository a card happens to live in. A
+repository that cannot say how it is built is a repository a person would also struggle with.
+
+**A reply that says neither counts as a failure.** An agent that ignored the one instruction it
+was given about its answer has not demonstrated a passing build, and reading silence as success
+is how a broken change reaches review.
+
+### Whether a failed `check` goes back to `change`
+
+**It does not. A failed check ends the run**, leaving a commit marked failed that someone can look
+at. This matches the retry policy already recorded above — a failed step stops and asks a human —
+and the reason is the same: automatic rules should come from watching real failures, not from
+guessing which ones are worth retrying.
+
+### What the steps write
+
+All seven proposed trailers are written, with `Board-Item` present only when the card has one and
+`Card` only when there is an issue behind it. `Outcome` takes `succeeded` or `failed`;
+**`needs-input` stays reserved and unreachable**, exactly as rule 9 says, because the agent
+launches with its question tool switched off so an unattended run cannot hang.
+
+Two rules about staging are worth recording, because both exist to stop a step lying about itself:
+
+- **`understand` stages nothing, even when it edited files.** It was told not to edit. Sweeping up
+  what it wrote anyway would hide the fact that it disobeyed, and would attribute those files to a
+  step that never claimed them. They stay uncommitted and become part of `change`.
+- **A `change` that left the working copy untouched is a failed step**, however confidently the
+  agent reported success. Only the working copy can answer this: whether a model edits through the
+  shell or through the file tools is the model's own habit, so its own account cannot be trusted.
+
+### One thing that had to be discovered
+
+Git's default commit-message cleanup **deletes every line beginning with `#`**. An agent writing
+its summary in markdown produces those constantly, so the step commit is written with
+`--cleanup=whitespace`. Without it, a step's record would quietly lose its headings.
+
 
 ## Still open
 

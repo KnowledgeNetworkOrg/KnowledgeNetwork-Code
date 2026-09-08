@@ -22,6 +22,12 @@
     <None Include="StandIns\**\*.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Real agent output, captured once and kept, so the translation is tested against what the
+       vendor actually emits rather than against what we remember it emitting. -->
+  <ItemGroup>
+    <None Include="Recordings\**\*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>

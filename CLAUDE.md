@@ -110,7 +110,8 @@ apply here — GitHub holds task state in this design.
 
 Checked by running the commands, not by reading docs:
 
-- `claude` CLI **2.1.263**, supports `--output-format stream-json` (real-time streaming),
+- `claude` CLI **2.1.263** at the time (**2.1.265** on 2026-09-08, with every flag below
+  still present), supports `--output-format stream-json` (real-time streaming),
   `--resume <session-id>`, `--fork-session`, `--from-pr`, `--bg`. Streaming mode is what
   makes live monitoring possible; the blocking `--output-format json` mode does not.
 - `gh` **2.95.0**, logged in as `alwaysmiddle`, token scopes include `project` and `repo`.
@@ -203,8 +204,9 @@ before watching one real agent run is the pre-design this project moved away fro
 `src/tests/KnowledgeNetwork.Orchestration.Tests`, covering the orchestration code only. It is
 not a reinstatement of what was deleted: that suite tested the parked analysers and had been
 failing for months, while this one tests code that is being written right now. It runs in about
-two seconds. One test in it launches a real agent and is off unless asked for, because it spends
-allowance — set `KN_RUN_AGENT_TESTS=1` to include it. The analysers stay untested and stay
+two seconds. **Two** tests in it launch a real agent and are off unless asked for, because they
+spend allowance — set `KN_RUN_AGENT_TESTS=1` to include them; one proves output arrives while the
+agent works, the other takes a card through plan, edit and check end to end. The analysers stay untested and stay
 parked.
 
 **The constraint that must survive if the analyzers ever wake:** generated files are

@@ -1,0 +1,386 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Processes;
+using Microsoft.Extensions.Logging;
+
+namespace KnowledgeNetwork.Orchestration.Runs;
+
+/// <summary>What one agent step amounted to.</summary>
+public sealed record AgentStepResult
+{
+    public required bool Succeeded { get; init; }
+
+    /// <summary>
+    /// One sentence a person can read without opening anything. This is what the board shows.
+    /// </summary>
+    public required string Detail { get; init; }
+
+    /// <summary>The agent's closing words, which are what the next step is handed.</summary>
+    public string Message { get; init; } = "";
+
+    /// <summary>The commit this step ended in, when it managed to write one.</summary>
+    public string? Commit { get; init; }
+
+    public AgentOutcome Outcome { get; init; }
+}
+
+/// <summary>Performs one of the three agent steps: understand, change, check.</summary>
+public interface IAgentStepRunner
+{
+    Task<AgentStepResult> RunAsync(
+        Run run,
+        RunStepName step,
+        TaskBrief brief,
+        string previous,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Runs an agent against a card and records what it did as a commit.
+/// </summary>
+/// <remarks>
+/// The three agent steps differ in two things only: the prompt they send, and what they do with
+/// the working copy afterwards. Everything else — launching under the locked-down configuration,
+/// following the stream, writing the commit and its trailers, turning the outcome into a sentence
+/// somebody can read — is shared, which is why they live in one class rather than three.
+/// </remarks>
+public sealed class AgentStepRunner(
+    IAgentRunner agent,
+    IStepCommits commits,
+    ILogger<AgentStepRunner> logger) : IAgentStepRunner
+{
+    public async Task<AgentStepResult> RunAsync(
+        Run run,
+        RunStepName step,
+        TaskBrief brief,
+        string previous,
+        CancellationToken cancellationToken = default)
+    {
+        if (run.Directory is not { } directory)
+        {
+            return new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "There is no working copy to run in.",
+                Outcome = AgentOutcome.CouldNotRun,
+            };
+        }
+
+        var stepBase = await commits.HeadAsync(directory, cancellationToken);
+        var watched = await WatchAsync(directory, Prompt(step, brief, previous), cancellationToken);
+
+        // Only the working copy knows whether anything was really edited: whether a model works
+        // through the shell or through the file tools is the model's own habit, so the events
+        // cannot be trusted to say.
+        var touchedFiles = await commits.AnythingChangedAsync(directory, cancellationToken);
+
+        var verdict = Judge(step, watched, touchedFiles);
+
+        var commit = await RecordAsync(run, step, stepBase, watched, verdict, directory, cancellationToken);
+
+        var size = commit is null
+            ? DiffSize.Nothing
+            : await commits.MeasureAsync(directory, stepBase, commit, cancellationToken);
+
+        return new AgentStepResult
+        {
+            Succeeded = verdict.Succeeded,
+            Detail = Explain(step, watched, verdict, size, commit),
+            Message = watched.Message,
+            Commit = commit,
+            Outcome = watched.Outcome,
+        };
+    }
+
+    private static string Prompt(RunStepName step, TaskBrief brief, string previous) => step switch
+    {
+        RunStepName.Understand => AgentPrompts.Understand(brief),
+        RunStepName.Change => AgentPrompts.Change(brief, previous),
+        RunStepName.Check => AgentPrompts.Check(brief, previous),
+        _ => throw new ArgumentOutOfRangeException(nameof(step), step, "Only the agent's own steps run here."),
+    };
+
+    /// <summary>Everything worth keeping from one agent run.</summary>
+    private sealed record Watched
+    {
+        public AgentOutcome Outcome { get; init; } = AgentOutcome.Failed;
+
+        public string Message { get; init; } = "";
+
+        public TimeSpan Duration { get; init; }
+
+        /// <summary>How many tool calls were denied. Expected, and only interesting in bulk.</summary>
+        public int Refusals { get; init; }
+
+        public double? AllowanceUsed { get; init; }
+    }
+
+    private async Task<Watched> WatchAsync(
+        string directory,
+        string prompt,
+        CancellationToken cancellationToken)
+    {
+        var outcome = AgentOutcome.Failed;
+        var message = "";
+        var duration = TimeSpan.Zero;
+        var refusals = 0;
+        double? allowance = null;
+
+        try
+        {
+            await foreach (var next in agent.RunAsync(
+                new AgentRunRequest { WorkingDirectory = directory, Prompt = prompt },
+                cancellationToken))
+            {
+                switch (next)
+                {
+                    case AgentRefused:
+                        refusals++;
+                        break;
+
+                    case AgentAllowance used:
+                        allowance = used.FiveHourUsed ?? allowance;
+                        break;
+
+                    case AgentRunFinished finished:
+                        outcome = finished.Outcome;
+                        message = finished.Text;
+                        duration = finished.Duration;
+                        break;
+                }
+            }
+        }
+        catch (ProcessRunException ex)
+        {
+            // The agent could not be started at all. There was no run, so there is nothing to
+            // report except why.
+            logger.LogError(ex, "The agent could not be started.");
+
+            return new Watched
+            {
+                Outcome = AgentOutcome.CouldNotRun,
+                Message = ex.Message,
+            };
+        }
+
+        return new Watched
+        {
+            Outcome = outcome,
+            Message = message.Trim(),
+            Duration = duration,
+            Refusals = refusals,
+            AllowanceUsed = allowance,
+        };
+    }
+
+    /// <summary>What a step's own rules make of the run.</summary>
+    private sealed record Verdict(bool Succeeded, bool StageEverything, string? Because);
+
+    /// <summary>
+    /// Whether the step did its job, which is not the same question as whether the agent finished.
+    /// </summary>
+    /// <remarks>
+    /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
+    /// change only if the working copy actually differs. And a check is a pass only if the agent
+    /// said so in the one word it was asked for.
+    /// </remarks>
+    private static Verdict Judge(RunStepName step, Watched watched, bool touchedFiles)
+    {
+        if (watched.Outcome != AgentOutcome.Succeeded)
+        {
+            // A failed run still commits, so the failure can be examined rather than guessed at.
+            // Understand stages nothing even then: it was told not to edit, and sweeping up files
+            // it was not supposed to create would hide the fact that it did.
+            return new Verdict(false, step != RunStepName.Understand, null);
+        }
+
+        return step switch
+        {
+            RunStepName.Understand => new Verdict(
+                watched.Message.Length > 0,
+                false,
+                watched.Message.Length > 0 ? null : "the agent produced no plan"),
+
+            RunStepName.Change => new Verdict(
+                touchedFiles,
+                true,
+                touchedFiles ? null : "the agent finished but changed no files"),
+
+            RunStepName.Check => Passed(watched.Message) switch
+            {
+                true => new Verdict(true, true, null),
+                false => new Verdict(false, true, FirstLine(watched.Message)),
+                null => new Verdict(false, true, "the agent did not say whether the check passed"),
+            },
+
+            _ => new Verdict(false, false, "this step is not the agent's to run"),
+        };
+    }
+
+    /// <summary>
+    /// Whether the check reported a pass, a failure, or neither.
+    /// </summary>
+    /// <remarks>
+    /// Null is a real answer and is treated as a failure on purpose. An agent that ignored the one
+    /// instruction it was given about its reply has not demonstrated a passing build, and quietly
+    /// reading that as success is how a broken change reaches a pull request.
+    /// </remarks>
+    private static bool? Passed(string message)
+    {
+        foreach (var line in message.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+        {
+            if (line.StartsWith("PASS", StringComparison.OrdinalIgnoreCase)) return true;
+            if (line.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+
+        return null;
+    }
+
+    private async Task<string?> RecordAsync(
+        Run run,
+        RunStepName step,
+        string stepBase,
+        Watched watched,
+        Verdict verdict,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var name = step.ToString().ToLowerInvariant();
+
+        try
+        {
+            return await commits.WriteAsync(
+                new StepCommitRequest
+                {
+                    Directory = directory,
+                    Subject = Subject(run, step, verdict.Succeeded),
+                    Body = watched.Message.Length > 0 ? watched.Message : "The agent said nothing.",
+                    StageEverything = verdict.StageEverything,
+                    Trailers = Trailers(run, name, stepBase, verdict.Succeeded, await agent.DescribeAsync(cancellationToken)),
+                },
+                cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            // The step happened; only the record of it failed. Saying so is better than losing
+            // both, and the working copy still holds whatever the agent did.
+            logger.LogWarning(ex, "Run {RunId} could not commit its {Step} step", run.Id, name);
+
+            return null;
+        }
+    }
+
+    private static string Subject(Run run, RunStepName step, bool succeeded)
+    {
+        var card = run.CardNumber is { } number ? $"#{number}" : "card";
+        var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";
+
+        var verb = step switch
+        {
+            RunStepName.Understand => succeeded ? "Plan" : "Failed to plan",
+            RunStepName.Change => succeeded ? "Change" : "Failed to change",
+            _ => succeeded ? "Check" : "Failed check",
+        };
+
+        return $"{verb} {card}{title}";
+    }
+
+    /// <summary>
+    /// The structured facts, as git trailers.
+    /// </summary>
+    /// <remarks>
+    /// Git parses these itself, so a run's history is queryable with git alone — no parser, no
+    /// sidecar file, no database. The field names are the ones proposed in
+    /// <c>ADR-001-step-commits.md</c>.
+    /// </remarks>
+    private static IReadOnlyList<KeyValuePair<string, string>> Trailers(
+        Run run,
+        string step,
+        string stepBase,
+        bool succeeded,
+        string agentDescription)
+    {
+        var trailers = new List<KeyValuePair<string, string>>
+        {
+            new("Run-Id", run.Id),
+            new("Step", step),
+            new("Step-Base", stepBase),
+        };
+
+        if (run.CardNumber is { } number)
+        {
+            trailers.Add(new KeyValuePair<string, string>("Card", $"{run.Repository}#{number}"));
+        }
+
+        if (run.ItemId is { Length: > 0 } itemId)
+        {
+            trailers.Add(new KeyValuePair<string, string>("Board-Item", itemId));
+        }
+
+        trailers.Add(new KeyValuePair<string, string>("Agent", agentDescription));
+
+        // "needs-input" is the third value ADR-001 reserves. No step can reach it today, because
+        // the agent launches with its question tool switched off precisely so an unattended run
+        // cannot hang, so it is reserved rather than produced.
+        trailers.Add(new KeyValuePair<string, string>("Outcome", succeeded ? "succeeded" : "failed"));
+
+        return trailers;
+    }
+
+    /// <summary>The sentence the board shows. No jargon, no stack traces, no raw output.</summary>
+    private static string Explain(
+        RunStepName step,
+        Watched watched,
+        Verdict verdict,
+        DiffSize size,
+        string? commit)
+    {
+        var recorded = commit is null ? "" : $" Recorded as {commit[..7]}.";
+
+        if (watched.Outcome == AgentOutcome.OutOfAllowance)
+        {
+            return "Stopped because the account's allowance ran out. Nothing to do with this card;"
+                + " it can be run again once the window resets.";
+        }
+
+        if (watched.Outcome == AgentOutcome.CouldNotRun)
+        {
+            return $"The agent could not be started: {watched.Message}";
+        }
+
+        if (watched.Outcome == AgentOutcome.TimedOut)
+        {
+            return $"The agent was stopped after {watched.Duration.TotalMinutes:0} minutes without finishing.";
+        }
+
+        if (!verdict.Succeeded)
+        {
+            var because = verdict.Because ?? FirstLine(watched.Message);
+
+            return $"The {step.ToString().ToLowerInvariant()} step failed: {because}.{recorded}";
+        }
+
+        return step switch
+        {
+            RunStepName.Understand =>
+                $"Read the card and wrote a plan in {watched.Duration.TotalSeconds:0}s.{recorded}",
+
+            RunStepName.Change =>
+                $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
+
+            _ => size.IsNothing
+                ? $"The build and tests passed.{recorded}"
+                : $"The build and tests passed, after also changing {size.Describe()}.{recorded}",
+        };
+    }
+
+    private static string FirstLine(string message)
+    {
+        var line = message
+            .Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.Length > 0) ?? "the agent gave no reason";
+
+        return line.Length <= 200 ? line : line[..200] + "...";
+    }
+}
