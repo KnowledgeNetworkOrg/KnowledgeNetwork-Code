@@ -149,9 +149,12 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
   `feat/run-board-and-settings`.
 - **`docs/MVP.md` still reads "last checked 2026-09-06".** Its count of one capability out of
   four is still correct; only the date and the existence of the run screen are behind.
-- **Two things are missing and are not cards.** Starting the app takes two terminals, which
-  quietly contradicts the MVP's own phrase *without opening a terminal*; and there is no test
-  project at all, which matters most right before #31, the largest card, lands.
+- **One thing is missing and is not a card.** Starting the app takes two terminals, which
+  quietly contradicts the MVP's own phrase *without opening a terminal*.
+- ~~**There is no test project at all**~~ — **closed 2026-09-08.** There is one again, covering
+  the orchestration code only, added alongside #30 because the streaming reader is exactly the
+  kind of concurrent buffering code that breaks invisibly. It caught a real bug in its first run:
+  a caller who stopped listening at the very first event left the program running forever.
 - **Run history is in memory and is lost on restart.** That is a recorded decision rather than
   an oversight — guessing a schema before watching one real run is the pre-design this project
   moved away from. Revisit it once runs exist. Its one real consequence, working copies left

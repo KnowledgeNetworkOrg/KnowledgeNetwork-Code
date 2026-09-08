@@ -27,6 +27,11 @@ public static class OrchestrationServiceCollectionExtensions
 
         // All stateless wrappers around an external process, so a single instance is enough.
         services.AddSingleton<IProcessRunner, ProcessRunner>();
+
+        // The streaming shape, registered beside the collect shape rather than replacing it.
+        // Both are wanted: git and the GitHub CLI are questions with answers, an agent is not.
+        services.AddSingleton<IStreamingProcessRunner, StreamingProcessRunner>();
+
         services.AddSingleton<IGhCliRunner, GhCliRunner>();
         services.AddSingleton<IGitRunner, GitRunner>();
         services.AddSingleton<IGitHubBoardClient, GitHubBoardClient>();

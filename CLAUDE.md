@@ -178,9 +178,16 @@ saying why:
   been failing since before the pivot; all of it covered the parked analysers. The
   interactive harness in `src/tools/` is **not** part of this and still stands
 
-There is now **no test project and no local storage of any kind**. That is deliberate:
-guessing an execution schema before watching one real agent run is the pre-design this
-project moved away from.
+There is **no local storage of any kind**. That is deliberate: guessing an execution schema
+before watching one real agent run is the pre-design this project moved away from.
+
+**There is one test project again, added 2026-09-08** —
+`src/tests/KnowledgeNetwork.Orchestration.Tests`, covering the orchestration code only. It is
+not a reinstatement of what was deleted: that suite tested the parked analysers and had been
+failing for months, while this one tests code that is being written right now. It runs in about
+two seconds. One test in it launches a real agent and is off unless asked for, because it spends
+allowance — set `KN_RUN_AGENT_TESTS=1` to include it. The analysers stay untested and stay
+parked.
 
 **The constraint that must survive if the analyzers ever wake:** generated files are
 compilation *inputs*, never graph *nodes*. Promoting `GlobalUsings.g.cs` and friends to
@@ -221,7 +228,8 @@ plain `KnowledgeNetwork`, and that name now belongs to a *different* sibling. So
 # Backend
 dotnet build src/KnowledgeNetwork.sln
 dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
-# There is no test project. See "What was deleted on 2026-09-06".
+dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests   # ~2s, orchestration only
+KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests  # + a real agent run
 
 # Frontend
 cd src/frontend
