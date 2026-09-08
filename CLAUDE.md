@@ -30,6 +30,24 @@ Only part one is being built. `docs/MVP.md` is part one, end to end. Do not star
 on parts two or three without saying so — the ordering is deliberate, because both
 improve a loop that does not exist yet.
 
+**Settled 2026-09-08 — who it is for, and which parts are the point.** This is a
+**personal instrument and it stays small**: one person, one machine, no accounts, no
+hosting, no multi-user anything. Breadth is never a reason to build — supporting a
+second agent host or another agent CLI has to make *this* person's judgement better,
+or it is out.
+
+Of the three parts, **two are the goal and one is a means**. The goals are **seeing
+the fleet** (many runs at once as a picture — what is moving, what is stuck, which one
+looks unlike the others) and **understanding what changed** (judging an agent's work
+without years of training as a developer). Gated verification, part two, matters only
+because a check that runs by itself is one fewer thing to judge by eye.
+
+The two goals are one instrument at two distances, not two projects: judgement comes
+from comparison, so a board of many runs is already a picture of code change at a wide
+zoom. Do not propose splitting them apart. `docs/VISION.md` carries the full statement,
+including the recorded caveat that the parked analysers are *a source* for
+comprehension and not comprehension itself.
+
 ## The pivot, 2026-09-06
 
 Until today this repo was "a graph of C# code derived by Roslyn, aimed at *what did this

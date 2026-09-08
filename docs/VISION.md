@@ -22,6 +22,47 @@ third part feeds the first.
 
 That is the whole premise. Everything below is detail about the parts.
 
+## Who this is for, and how big it gets
+
+Added 2026-09-08. **This is a personal instrument, and it stays small.** One person —
+whoever owns the board — on one machine. Not a product, not a service, not something
+other people install.
+
+That is a scope rule with teeth, and it settles arguments in advance:
+
+- No accounts, no multi-user anything, no hosting, no permissions model. The tool runs
+  where its owner runs it and borrows the machine's existing GitHub login.
+- **Breadth is never a reason to build.** Supporting a second agent CLI, or plugging
+  into somebody else's host, has to earn its place by making *this* person's judgement
+  better. Reach is not an argument here.
+- Where the choice is between "more capable" and "still small enough to hold in your
+  head", small wins.
+
+## The two goals, and the one means
+
+Added 2026-09-08. The three parts are not equals. **Two are the point; one serves
+them.**
+
+1. **See the fleet.** Many agent runs at once, as a picture — what is queued, what is
+   moving, what is stuck, what has landed, and which one looks unlike the others. Part
+   one. The founding observation behind this repository is that the tools which *run*
+   agents well still show you one conversation at a time.
+2. **Understand what changed.** Judge an agent's work **without years of training as a
+   software developer.** Part three, restated with the measure moved: success is not
+   that an analyser produced a graph, it is that the person looking at it understood
+   what the change does and whether anything about it looks wrong.
+
+**Verification — part two — is a means, not a goal.** A check that runs by itself is
+one fewer thing anyone has to judge by eye. That is its entire justification here.
+
+Those two goals also say what a picture is *for*. Judging one change at a time in a
+diff viewer is the developer-shaped workflow this tool exists to avoid. Judgement
+comes from comparison — this run took four times as long as the others, this one
+touched forty files where the rest touched three — so a board of many runs is itself
+a visualisation of code change, just at a wider zoom. The fleet view and the
+comprehension view are the same instrument at two distances, which is why neither can
+be split off and built alone.
+
 ## 1. Orchestrate — a picture you drive from
 
 The claim being tested is that agent work should be **dispatched and watched from a
@@ -80,6 +121,18 @@ Their job in this vision is to **translate code changes into visuals**: take wha
 agent changed and render what it reaches, so that reviewing agent work is something
 you look at rather than something you read.
 
+**A caveat recorded 2026-09-08, because the plan otherwise assumes too much of them.**
+A call graph answers a *developer's* question. "This method reaches that method" only
+helps someone who already knows which method matters, and there is a real gap between
+that sentence and "this might break signing in". No compiler closes that gap. So the
+analysers are **a source for comprehension, not comprehension itself**, and they are
+not the first thing to reach for. Cheaper answers cover most of the real questions:
+did the change do what the card asked, did it touch anywhere unexpected, is it bigger
+than one card's worth, did it quietly weaken something protective, does it still
+build. Where a picture clearly wins is **shape and blast radius at a glance** — "three
+files in one corner" against "forty files across everything" is instant as a picture
+and slow as a list.
+
 They are **parked**, and parked is the right state for them. The reason for parking
 still holds: the shape of the answer should emerge from what agents and reviewers
 actually ask for, rather than being designed up front and handed over as a pre-built
@@ -108,8 +161,15 @@ drawing changes nobody has made.
 - **Not a portal joining the three KnowledgeNetwork repositories.** They are
   independent domains that share a name and a pool of ideas. Part two borrowing from
   the sibling is borrowing, not integration, and it does not make either repository
-  depend on the other.
+  depend on the other. Noted 2026-09-08: the family resemblance is real — every
+  KnowledgeNetwork project is about turning something opaque into something you can
+  navigate by looking at it — and that shared *idea* is exactly why the boundary has
+  to be stated rather than assumed. Recognising the same problem in two repositories
+  is not a reason to join them.
 - **Not a return to the code-graph project.** Part three gives the analysers a
   destination; it does not un-park them or restart the direction this repository
   pivoted away from on 2026-09-06.
 - **Not a workflow engine.** See part two.
+- **Not a product.** Added 2026-09-08. See "Who this is for" above: one person, one
+  machine. Anything justified by other people wanting it is out of scope by
+  definition.
