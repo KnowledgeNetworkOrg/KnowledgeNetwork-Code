@@ -195,6 +195,7 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | `docs/VISION.md` | the three parts, and what is undecided | highest — but it is *intent*, never status |
 | the code and its comments | what the analyzers actually do | high |
 | `docs/MVP.md` | what "finished" means, and which parts are done | highest |
+| `docs/MVP_HANDOFF.md` | where the build actually stopped, the five remaining cards in order, and the traps | highest — but it is dated, so check its claims still hold |
 | `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
 | `docs/ADR-001-step-commits.md` | how one step of a run hands work to the next | highest — a decision, with its open parts named |
 | `README.md` | the premise, the layout, how to run it | high |
@@ -234,6 +235,8 @@ npm run lint
 
 1. Read `docs/MVP.md` before proposing anything — the boundary is deliberate. Read
    `docs/VISION.md` if the question is *why* something is in or out.
-2. Read the GitHub project board and open issues for current work.
-3. Before trusting anything in `docs/`, assume it is stale; it describes a direction that
+2. If the work is *building the MVP*, read `docs/MVP_HANDOFF.md` next: where the build
+   stopped, the five remaining cards in order, and the traps already paid for.
+3. Read the GitHub project board and open issues for current work.
+4. Before trusting anything in `docs/`, assume it is stale; it describes a direction that
    is no longer being built.
