@@ -173,3 +173,99 @@ drawing changes nobody has made.
 - **Not a product.** Added 2026-09-08. See "Who this is for" above: one person, one
   machine. Anything justified by other people wanting it is out of scope by
   definition.
+
+## Addendum, 2026-09-10 — the reader is a programmer, and the human stands at the ends
+
+Two decisions, reached after reading how Orca, GitHub Copilot's coding agent, OpenAI's
+Codex, Devin and Claude Code itself each handle the moment an agent does not know what
+you meant. The evidence is in `LESSONS_FROM_OTHERS.md`. This addendum changes what the
+two goals above *mean*; it does not change the premise, the scope rule, or the ordering.
+
+### The second goal is for a programmer, reading a picture beside the code
+
+The second goal above says: judge an agent's work *without years of training as a
+software developer*. **That is withdrawn.** The reader is a programmer. What changes for
+them is not that the code goes away — it is that they reach the accept-or-reject
+decision from a picture and confirm it in the code, instead of rebuilding the picture
+in their head from a wall of text.
+
+The measure of success moves with the reader. It is no longer "a non-expert
+understood"; it is **the reviewer decided faster, and was surprised less, than the diff
+alone would have allowed.** That is a smaller claim, and it is one the person this tool
+is for can check on themselves.
+
+The premise line therefore reads with one word changed: work comes back as a picture
+*beside* the diff, not instead of it. The diff is the evidence. The picture says where
+in it to look.
+
+Why withdraw it: a non-expert who keeps solving a problem becomes an expert in it, and
+any notation invented to spare them becomes its own discipline — that is the story of
+UML. The guard below is the answer to that worry, and the withdrawal is its premise.
+
+### The human stands at the two ends of a run, never in the middle
+
+There are four things that can happen when an agent does not know what you meant: it
+guesses and carries on; it stops and asks a person; it asks another machine; or it
+gives up and something retries. Every product studied lets a human be consulted
+**before** the run (the card, or a plan to approve) or **after** it (the pull request),
+and none of the unattended ones lets the agent ask *during*. The one tool that built a
+mid-run channel with a machine answering — Orca — spent three of its last five schema
+repairs on that channel.
+
+So the rule, stated for this tool:
+
+- **Before:** the person shapes the work by writing the card. The board's *Ready*
+  column is that door.
+- **During:** the agent guesses and writes each guess down. The "Assumptions" list
+  every agent step is told to end with is that rule made concrete, and it is a
+  contract of the task brief rather than decoration.
+- **After:** the person judges the finished result at the pull request. The board's
+  *In review* column is that door.
+- **A second agent, if one ever joins, reviews a finished result.** It never answers a
+  live question. That is how Copilot and Codex each use their second agent, and it is
+  why "Codex as a reviewer" is the likely second CLI and "Codex as an answerer" is not.
+
+Why the ends and not the middle: nobody is at the keyboard for an unattended run — that
+is what unattended means, and a fleet is unattended by definition. A question asked
+then either hangs the run, is swallowed into a hidden guess, or needs a machine built
+to answer it. A question asked at either end lands where a person already is, and costs
+no machinery at all.
+
+The reserved `needs-input` outcome in `ADR-001-step-commits.md` stays reserved. It
+exists because the platform can produce that state; it is not something this tool
+designs toward.
+
+This also settles what "flexible stages" may mean. **The five steps stay fixed.** No
+card, repository or configuration reorders them. The one variable point still on the
+table is a pause between *understand* and *change*, where the person approves the plan
+before code is written — a gate at one fixed point, as Devin and Claude Code's own plan
+mode do. It is not to be built until a run has finished end to end and the plan step's
+real output has been read.
+
+### The guard against a new notation becoming a discipline
+
+The caveat recorded under part three on 2026-09-08 still stands in its first half:
+cheaper checks come first. Its second half — that a call graph answers a developer's
+question and no compiler closes the gap to anyone else — describes a gap that no longer
+exists, because the reader is now a developer. What replaces it is a guard with two
+rules:
+
+- **Every picture is generated from the code at the moment it is asked for, and none is
+  maintained by hand.** UML failed because it was a second description of the system
+  that people had to keep in step with the first. A picture nobody writes and everyone
+  only reads cannot rot the same way.
+- **Every picture is drawn to answer one question: should I accept this change.** A
+  general picture of the code is exactly what this repository pivoted away from. The
+  pictures that have survived in practice — a commit graph, red and green test results,
+  a diff — are all glued to a decision someone had to make anyway.
+
+People will still have to learn to read the pictures. That is accepted. Programmers
+learned to read commit graphs.
+
+### The two views share one reader
+
+The section on the two goals says the fleet view and the change view are one instrument
+at two distances. With the same programmer reading both, that is stronger, not weaker:
+"this run touched forty files where the others touched three" and "this change reaches
+these three corners of the code" are the same kind of fact — the shape of a change — at
+two zoom levels. Nothing in this addendum splits them.

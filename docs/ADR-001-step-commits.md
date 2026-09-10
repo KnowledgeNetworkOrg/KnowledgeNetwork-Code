@@ -328,6 +328,37 @@ its summary in markdown produces those constantly, so the step commit is written
 `--cleanup=whitespace`. Without it, a step's record would quietly lose its headings.
 
 
+## Addendum, 2026-09-10 — the human is at the ends; the middle guesses and declares
+
+This closes the question rule 9 left implicit: whether an unattended run should ever be
+able to ask. The decision and its reasoning are in `VISION.md` under the addendum of the
+same date; the evidence from other tools is in `LESSONS_FROM_OTHERS.md`. What matters for
+this record:
+
+- **`needs-input` stays reserved and stays unreachable by design, not by accident.** Rule 9
+  called that "the cost of a choice". It is the choice. The platform can still produce a
+  run that is waiting on nothing — Claude Code refuses its question tool when run
+  unattended, and through its programming interface has been seen to answer the question
+  with an empty reply and carry on — so the vocabulary keeps the word. Nothing here
+  designs toward producing it.
+- **"Ask after, not during" already exists: it is the Assumptions list.** Every agent step's
+  brief ends by demanding the guesses it made. That list *is* the mid-run question, asked
+  at the end, where a reviewer is. It is therefore part of the contract of the brief, and
+  a step that omits it has not finished cleanly.
+- **The one gate still on the table sits between `understand` and `change`** — a pause
+  where a person approves the plan before code is written. It is a gate at a fixed point,
+  which is the shape this project allows; it is not a rule with a condition, which is the
+  shape it rejects. Not built until a run has finished end to end.
+- **If a waiting step ever resumes, the answer is pinned to the step commit it answers,
+  never to "the run".** Orca's mailboxes lacked that pin and delivered answers to restarted
+  ghosts of the process that asked. This narrows the last item under "Still open" rather
+  than resolving it.
+- **When a run ends, everything attached to it ends.** Orca's finished tasks showed "needs
+  input" indefinitely because some ways of ending skipped closing their questions. Today
+  nothing hangs off a run except its commits, so this costs nothing; it is written down
+  for whenever something does.
+
+
 ## Still open
 
 Deliberately unresolved. Each is a decision not yet made, rather than a detail nobody
@@ -338,6 +369,10 @@ thought about:
 - **Parallel sub-steps.** Ruled out for now under rule 6, revisitable with evidence.
 - **Size guardrails beyond the depth cap.** Measure first.
 - **The trailer field names**, and which of them are required rather than optional.
+- **Whether a trailer should record what *caused* a step** — the card, a person resuming,
+  a retry — as distinct from `Agent`, which records who performed it. Orca recorded the
+  performer and not the cause, and its own coordinator was mistaken for a worker underneath
+  itself. Cheap to add before real runs exist; added 2026-09-10 to the list, not decided.
 - **Whether anything outside the branch indexes runs**, and what minimum it would hold.
 - **How a `needs-input` step resumes** once one can exist — a fresh session handed the
   question and the answer, or the original session resumed with its memory intact. The

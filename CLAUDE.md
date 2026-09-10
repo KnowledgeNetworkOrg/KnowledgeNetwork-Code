@@ -225,6 +225,7 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | `docs/MVP_HANDOFF.md` | where the build actually stopped, the five remaining cards in order, and the traps | highest — but it is dated, so check its claims still hold |
 | `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
 | `docs/ADR-001-step-commits.md` | how one step of a run hands work to the next | highest — a decision, with its open parts named |
+| `docs/LESSONS_FROM_OTHERS.md` | what Orca, Copilot, Codex, Devin and Claude Code do when an agent does not know what to do, and the mistakes Orca paid for | high — the evidence behind the 2026-09-10 decisions; dated, so re-check before quoting |
 | `README.md` | the premise, the layout, how to run it | high |
 | `docs/archive/` | everything written for the *deferred* graph direction | **very low** — archaeology |
 
