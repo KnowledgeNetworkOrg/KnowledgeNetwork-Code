@@ -27,6 +27,9 @@ import {
   type RunStepName,
   type RunStepState,
 } from '../api/runs'
+import type { RunEvent } from '../api/runEvents'
+import { useRunEvents } from '../hooks/useRunEvents'
+import { StepTranscript } from '../components/StepTranscript'
 
 /**
  * The run board: the second of two boards, and deliberately not the same board.
@@ -201,6 +204,11 @@ function RunCard({
   const acting = run.steps.find((step) => step.state === 'Running')
   const lastSaid = acting ?? [...run.steps].reverse().find((step) => step.detail !== null)
 
+  // One connection for the whole run, opened only while a step's transcript is actually showing,
+  // and reused across switching which step is open — never one connection per card on the board.
+  const [openStep, setOpenStep] = useState<RunStepName | null>(null)
+  const events = useRunEvents(openStep ? run.id : null)
+
   const discard = async () => {
     setIsDiscarding(true)
 
@@ -293,7 +301,15 @@ function RunCard({
       {isExpanded && (
         <ol className="border-t border-gray-800 px-3 py-2">
           {run.steps.map((step) => (
-            <StepRow key={step.name} step={step} />
+            <StepRow
+              key={step.name}
+              step={step}
+              isOpen={openStep === step.name}
+              onToggleOpen={() =>
+                setOpenStep((current) => (current === step.name ? null : step.name))
+              }
+              events={events.filter((event) => event.step === step.name)}
+            />
           ))}
         </ol>
       )}
@@ -301,29 +317,64 @@ function RunCard({
   )
 }
 
-function StepRow({ step }: { step: RunStep }) {
-  return (
-    <li className="flex gap-2.5 py-1.5">
-      <span className="mt-0.5 shrink-0">
-        <StepIcon state={step.state} />
-      </span>
+function StepRow({
+  step,
+  isOpen,
+  onToggleOpen,
+  events,
+}: {
+  step: RunStep
+  isOpen: boolean
+  onToggleOpen: () => void
+  events: RunEvent[]
+}) {
+  // Prepare and land are one deterministic git or GitHub action each, already fully said by the
+  // one sentence above — there is nothing inside them to open. Only the agent's three steps have a
+  // transcript worth showing.
+  const canOpen = step.performer === 'Agent'
 
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
-          <span className="text-xs font-medium text-gray-300">{step.name.toLowerCase()}</span>
-          {step.performer === 'Tool' ? (
-            <Wrench size={11} className="shrink-0 text-cyan-500/70" aria-label="the tool" />
-          ) : (
-            <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
+  return (
+    <li className="py-1.5">
+      <div className="flex gap-2.5">
+        <span className="mt-0.5 shrink-0">
+          <StepIcon state={step.state} />
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <span className="text-xs font-medium text-gray-300">{step.name.toLowerCase()}</span>
+            {step.performer === 'Tool' ? (
+              <Wrench size={11} className="shrink-0 text-cyan-500/70" aria-label="the tool" />
+            ) : (
+              <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
+            )}
+            {step.durationSeconds !== null && (
+              <span className={clsx('font-mono text-xs text-gray-600', !canOpen && 'ml-auto')}>
+                {step.durationSeconds}s
+              </span>
+            )}
+            {canOpen && (
+              <button
+                type="button"
+                onClick={onToggleOpen}
+                className="ml-auto flex items-center gap-0.5 text-xs text-gray-600 transition-colors hover:text-gray-300"
+              >
+                {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                {isOpen ? 'Hide' : 'What happened'}
+              </button>
+            )}
+          </div>
+
+          {step.detail && (
+            <p className="mt-0.5 text-xs leading-relaxed break-words text-gray-500">{step.detail}</p>
           )}
-          {step.durationSeconds !== null && (
-            <span className="ml-auto font-mono text-xs text-gray-600">{step.durationSeconds}s</span>
+
+          {canOpen && isOpen && (
+            <div className="mt-1.5">
+              <StepTranscript events={events} state={step.state} />
+            </div>
           )}
         </div>
-
-        {step.detail && (
-          <p className="mt-0.5 text-xs leading-relaxed break-words text-gray-500">{step.detail}</p>
-        )}
       </div>
     </li>
   )

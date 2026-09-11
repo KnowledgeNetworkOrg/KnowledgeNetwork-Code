@@ -69,6 +69,11 @@ public static class OrchestrationServiceCollectionExtensions
 
         // Writing the commit that ends a step, which is how one step hands work to the next.
         services.AddSingleton<IStepCommits, StepCommits>();
+
+        // Holds each run's narration for browser tabs to watch, live or caught up. One instance
+        // for the process, same reason as the run store: every watcher has to see the same thing.
+        services.AddSingleton<IRunEventHub, RunEventHub>();
+
         services.AddSingleton<IAgentStepRunner, AgentStepRunner>();
 
         // Publishing what the other steps built: the branch pushed, the pull request opened.

@@ -49,6 +49,7 @@ public sealed class RunCoordinator(
     IAgentStepRunner steps,
     ILandingStep landing,
     IRunStatusReporter reporter,
+    IRunEventHub events,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
     /// <summary>The three steps an agent performs, in the order they happen.</summary>
@@ -118,6 +119,10 @@ public sealed class RunCoordinator(
                 logger.LogWarning(ex, "Could not release the working copy for run {RunId}", id);
             }
         }
+
+        // Ends any browser tab still watching this run's transcript and frees what it was holding
+        // for one, rather than leaving it to answer for a run that no longer exists.
+        events.Forget(id);
 
         runs.Remove(id);
 
@@ -289,6 +294,10 @@ public sealed class RunCoordinator(
         }
 
         logger.LogInformation("Run {RunId} finished. {Detail}", runId, result.Detail);
+
+        // The run is over. A tab still watching its transcript needs to be told so, rather than
+        // sit open waiting for a live tail that will now never arrive.
+        events.Close(runId);
     }
 
     /// <summary>
@@ -384,6 +393,10 @@ public sealed class RunCoordinator(
         {
             await reporter.ReportAsync(stopped, RunMoment.Failed, _stopping.Token);
         }
+
+        // Every path that ends a run passes through here or through the successful landing, so
+        // this is the one place a failure needs to close the transcript out.
+        events.Close(runId);
     }
 
     private static string Name(RunStepName step) => step.ToString().ToLowerInvariant();

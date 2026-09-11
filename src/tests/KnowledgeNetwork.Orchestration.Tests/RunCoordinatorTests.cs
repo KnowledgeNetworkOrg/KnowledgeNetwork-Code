@@ -104,6 +104,37 @@ internal sealed class PretendReporter : IRunStatusReporter
     }
 }
 
+/// <summary>An events hub that records what it was told and holds nothing, for tests that only
+/// care whether the coordinator closes a run's transcript out at the right moments.</summary>
+/// <remarks>
+/// What actually flows through a real hub while a step runs is <c>RunEventHubTests</c> and
+/// <c>AgentStepRunnerTests</c>'s business. This file's own subject is sequencing, so PretendSteps
+/// stands in for the agent entirely and never calls <see cref="Publish"/> for real — only whether
+/// the coordinator remembers to close and forget is worth asserting here.
+/// </remarks>
+internal sealed class PretendEventHub : IRunEventHub
+{
+    public List<string> Closed { get; } = [];
+
+    public List<string> Forgotten { get; } = [];
+
+    public void Publish(string runId, RunStepName step, AgentEvent @event)
+    {
+    }
+
+    public async IAsyncEnumerable<RunPublishedEvent> WatchAsync(
+        string runId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await Task.CompletedTask;
+
+        yield break;
+    }
+
+    public void Close(string runId) => Closed.Add(runId);
+
+    public void Forget(string runId) => Forgotten.Add(runId);
+}
+
 internal sealed class PretendBriefs : ITaskBriefBuilder
 {
     public Task<TaskBrief> BuildAsync(Run run, CancellationToken cancellationToken = default) =>
@@ -284,6 +315,43 @@ public sealed class RunCoordinatorTests
         Assert.Equal([RunMoment.Started], reporter.Told);
     }
 
+    [Fact]
+    public async Task Closes_the_events_hub_once_a_run_finishes()
+    {
+        // So a browser tab watching this run's transcript is told the story is over, rather than
+        // left waiting on a live tail that will now never arrive.
+        var hub = new PretendEventHub();
+
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), events: hub);
+
+        Assert.Contains(run.Id, hub.Closed);
+    }
+
+    [Fact]
+    public async Task Closes_the_events_hub_when_a_run_fails()
+    {
+        var hub = new PretendEventHub();
+
+        var steps = new PretendSteps(step => step == RunStepName.Change
+            ? new AgentStepResult { Succeeded = false, Detail = "The change step failed." }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(steps, events: hub);
+
+        Assert.Contains(run.Id, hub.Closed);
+    }
+
+    [Fact]
+    public async Task Forgets_the_events_hub_once_a_run_is_discarded()
+    {
+        // RunToCompletion always discards the run on its way out, which is what this exercises.
+        var hub = new PretendEventHub();
+
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), events: hub);
+
+        Assert.Contains(run.Id, hub.Forgotten);
+    }
+
     private sealed class RecordingSteps(ConcurrentQueue<string> handed) : IAgentStepRunner
     {
         public Task<AgentStepResult> RunAsync(
@@ -302,7 +370,8 @@ public sealed class RunCoordinatorTests
     private static async Task<Run> RunToCompletion(
         IAgentStepRunner steps,
         ILandingStep? landing = null,
-        IRunStatusReporter? reporter = null)
+        IRunStatusReporter? reporter = null,
+        IRunEventHub? events = null)
     {
         var store = new RunStore();
         var workspaces = new PretendWorkspaces();
@@ -314,6 +383,7 @@ public sealed class RunCoordinatorTests
             steps,
             landing ?? new PretendLanding(),
             reporter ?? new PretendReporter(),
+            events ?? new PretendEventHub(),
             NullLogger<RunCoordinator>.Instance);
 
         var started = await coordinator.StartAsync(new StartRunRequest

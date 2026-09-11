@@ -39,6 +39,10 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
         new(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
             [new AgentRunFinished(outcome, text, TimeSpan.FromSeconds(2), 3, 0.1m, "session")]));
 
+    /// <summary>An agent that never starts, the way a missing or broken CLI would not.</summary>
+    public static ScriptedAgent ThatCannotStart(string reason) =>
+        new(_ => throw new KnowledgeNetwork.Orchestration.Processes.ProcessRunException(reason));
+
     /// <summary>An agent that edits the working copy, the way a real one would.</summary>
     public static ScriptedAgent Editing(string relativePath, string contents, string text) =>
         new(async request =>
@@ -221,6 +225,7 @@ public sealed class AgentStepRunnerTests
                     new KnowledgeNetwork.Orchestration.Processes.ProcessRunner(),
                     NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
                 NullLogger<StepCommits>.Instance),
+            new RunEventHub(),
             NullLogger<AgentStepRunner>.Instance);
 
         var result = await runner.RunAsync(NewRun(directory: null), RunStepName.Understand, Brief, "");
@@ -229,13 +234,75 @@ public sealed class AgentStepRunnerTests
         Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
     }
 
+    [NeedsGitFact]
+    public async Task Running_a_step_publishes_the_agents_events_into_the_run_event_hub()
+    {
+        // Until this wiring existed, everything an agent said while a step ran was translated into
+        // this project's own events and then read by nobody but this step's own success/failure
+        // check. This is the check that it now also reaches the hub a browser tab watches.
+        using var repository = await TempRepository.NewAsync();
+        var hub = new RunEventHub();
+        var runId = NewRun(repository.Path).Id;
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.");
+        var runner = new AgentStepRunner(agent, repository.Commits, hub, NullLogger<AgentStepRunner>.Instance);
+
+        await runner.RunAsync(NewRun(repository.Path), RunStepName.Understand, Brief, "");
+
+        hub.Close(runId);
+
+        var published = new List<RunPublishedEvent>();
+
+        await foreach (var next in hub.WatchAsync(runId))
+        {
+            published.Add(next);
+        }
+
+        var finished = Assert.Single(published, e => e.Event is AgentRunFinished);
+        Assert.Equal(RunStepName.Understand, finished.Step);
+    }
+
+    [NeedsGitFact]
+    public async Task An_agent_that_cannot_be_started_says_so_in_the_transcript()
+    {
+        // Without this, a step whose agent never launched opens onto an empty pane: the run board
+        // says the step failed, and the one place that could say why shows nothing at all.
+        using var repository = await TempRepository.NewAsync();
+        var hub = new RunEventHub();
+        var runId = NewRun(repository.Path).Id;
+
+        var runner = new AgentStepRunner(
+            ScriptedAgent.ThatCannotStart("claude was not found on PATH."),
+            repository.Commits,
+            hub,
+            NullLogger<AgentStepRunner>.Instance);
+
+        var result = await runner.RunAsync(NewRun(repository.Path), RunStepName.Change, Brief, "");
+
+        Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
+
+        hub.Close(runId);
+
+        var published = new List<RunPublishedEvent>();
+
+        await foreach (var next in hub.WatchAsync(runId))
+        {
+            published.Add(next);
+        }
+
+        var trouble = Assert.Single(published, e => e.Event is AgentTrouble);
+
+        Assert.Equal(RunStepName.Change, trouble.Step);
+        Assert.Contains("PATH", Assert.IsType<AgentTrouble>(trouble.Event).Reason);
+    }
+
     private static async Task<AgentStepResult> Run(
         TempRepository repository,
         IAgentRunner agent,
         RunStepName step,
         string previous = "")
     {
-        var runner = new AgentStepRunner(agent, repository.Commits, NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         return await runner.RunAsync(NewRun(repository.Path), step, Brief, previous);
     }

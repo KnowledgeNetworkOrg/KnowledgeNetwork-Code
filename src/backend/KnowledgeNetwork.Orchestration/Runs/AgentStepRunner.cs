@@ -47,6 +47,7 @@ public interface IAgentStepRunner
 public sealed class AgentStepRunner(
     IAgentRunner agent,
     IStepCommits commits,
+    IRunEventHub events,
     ILogger<AgentStepRunner> logger) : IAgentStepRunner
 {
     public async Task<AgentStepResult> RunAsync(
@@ -67,7 +68,7 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var watched = await WatchAsync(directory, Prompt(step, brief, previous), cancellationToken);
+        var watched = await WatchAsync(run.Id, step, directory, Prompt(step, brief, previous), cancellationToken);
 
         // Only the working copy knows whether anything was really edited: whether a model works
         // through the shell or through the file tools is the model's own habit, so the events
@@ -116,6 +117,8 @@ public sealed class AgentStepRunner(
     }
 
     private async Task<Watched> WatchAsync(
+        string runId,
+        RunStepName step,
         string directory,
         string prompt,
         CancellationToken cancellationToken)
@@ -132,6 +135,11 @@ public sealed class AgentStepRunner(
                 new AgentRunRequest { WorkingDirectory = directory, Prompt = prompt },
                 cancellationToken))
             {
+                // Every event, not only the three kinds below that this step's own verdict needs.
+                // Until this existed that was the whole gap: a run's narration was translated into
+                // this project's own words and then read by nobody but this switch.
+                events.Publish(runId, step, next);
+
                 switch (next)
                 {
                     case AgentRefused:
@@ -155,6 +163,10 @@ public sealed class AgentStepRunner(
             // The agent could not be started at all. There was no run, so there is nothing to
             // report except why.
             logger.LogError(ex, "The agent could not be started.");
+
+            // Published as well as logged, so opening this step shows why nothing happened rather
+            // than an empty transcript. AgentTrouble already exists for exactly this situation.
+            events.Publish(runId, step, new AgentTrouble(ex.Message));
 
             return new Watched
             {

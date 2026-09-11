@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using KnowledgeNetwork.Orchestration.Runs;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 
 namespace KnowledgeNetwork.Api.Controllers;
@@ -14,8 +17,18 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]
-public class RunsController(IRunCoordinator runs) : ControllerBase
+public class RunsController(IRunCoordinator runs, IRunEventHub events) : ControllerBase
 {
+    /// <summary>
+    /// The same casing and enum style as the rest of this API's JSON, chosen here rather than
+    /// through MVC's own formatter: this endpoint writes the response body by hand, because a
+    /// server-sent-events stream has a different lifetime than anything <c>ActionResult</c> models.
+    /// </summary>
+    private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
     /// <summary>Every run this process knows about, newest first.</summary>
     [HttpGet]
     [ProducesResponseType(typeof(IReadOnlyList<Run>), StatusCodes.Status200OK)]
@@ -27,6 +40,67 @@ public class RunsController(IRunCoordinator runs) : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult<Run> Get(string id) =>
         runs.Find(id) is { } run ? Ok(run) : NotFound(new { error = $"There is no run called '{id}'." });
+
+    /// <summary>
+    /// Watches one run's narration: the agent's own words from inside <c>understand</c>,
+    /// <c>change</c> and <c>check</c>, tagged with which step produced them.
+    /// </summary>
+    /// <remarks>
+    /// Server-sent events, not a websocket — the traffic only ever flows one way, and this
+    /// transport reconnects on its own with no library and no change to the development proxy. A
+    /// tab that connects mid-run gets the backlog first, then the live tail; a tab that connects
+    /// after the run is over gets the backlog and nothing else, because <see cref="RunEventHub"/>
+    /// keeps a finished run's narration until the run itself is discarded.
+    /// <para>
+    /// Ends the response with a named <c>end</c> event when the run's own story is over, rather
+    /// than just letting the connection close — an <c>EventSource</c> reconnects on any closed
+    /// connection by default, and a finished run would otherwise be replayed to itself forever. A
+    /// tab that walks away is not told anything; there is nobody left to tell.
+    /// </para>
+    /// </remarks>
+    [HttpGet("{id}/events")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task WatchEvents(string id, CancellationToken cancellationToken)
+    {
+        if (runs.Find(id) is null)
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
+
+            return;
+        }
+
+        Response.ContentType = "text/event-stream";
+        Response.Headers.CacheControl = "no-cache";
+
+        // Said out loud rather than left to a default. Anything that buffers between here and a
+        // browser — a reverse proxy in front of the API, or the response body's own buffer — would
+        // otherwise hold events back until enough had piled up to be worth sending, which is
+        // precisely the delay this endpoint exists to remove.
+        Response.Headers["X-Accel-Buffering"] = "no";
+        HttpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+
+        // Sent as soon as the headers are, so the browser's EventSource considers the connection
+        // open even during the long, ordinary silence of a step like prepare or land that produces
+        // no events of its own.
+        await Response.Body.FlushAsync(cancellationToken);
+
+        await foreach (var next in events.WatchAsync(id, cancellationToken))
+        {
+            var json = JsonSerializer.Serialize(RunEventWire.From(next), WireOptions);
+
+            await Response.WriteAsync($"data: {json}\n\n", cancellationToken);
+            await Response.Body.FlushAsync(cancellationToken);
+        }
+
+        // Reached when the hub ended the run's stream, not when the browser walked away — a
+        // cancelled request has nobody left to write to.
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            await Response.WriteAsync("event: end\ndata: {}\n\n", cancellationToken);
+            await Response.Body.FlushAsync(cancellationToken);
+        }
+    }
 
     /// <summary>Starts a run against a card.</summary>
     /// <remarks>
