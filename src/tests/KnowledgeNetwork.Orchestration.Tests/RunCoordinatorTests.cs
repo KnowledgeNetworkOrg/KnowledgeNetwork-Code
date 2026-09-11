@@ -72,6 +72,25 @@ internal sealed class PretendSteps(Func<RunStepName, AgentStepResult> answer) : 
     };
 }
 
+/// <summary>Landing that opens nothing, and remembers whether it was ever asked to.</summary>
+internal sealed class PretendLanding(LandingResult? answer = null) : ILandingStep
+{
+    public bool WasAsked { get; private set; }
+
+    public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+    {
+        WasAsked = true;
+
+        return Task.FromResult(answer ?? new LandingResult
+        {
+            Succeeded = true,
+            Detail = "Pushed the branch and opened pull request #50, carrying 1 file.",
+            PullRequestNumber = 50,
+            PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+        });
+    }
+}
+
 internal sealed class PretendBriefs : ITaskBriefBuilder
 {
     public Task<TaskBrief> BuildAsync(Run run, CancellationToken cancellationToken = default) =>
@@ -90,27 +109,51 @@ internal sealed class PretendBriefs : ITaskBriefBuilder
 public sealed class RunCoordinatorTests
 {
     [Fact]
-    public async Task Walks_a_card_through_prepare_and_the_three_agent_steps()
+    public async Task Walks_a_card_through_all_five_steps_and_ends_holding_a_pull_request()
     {
         var steps = new PretendSteps(PretendSteps.Fine);
-        var run = await RunToCompletion(steps);
+        var landing = new PretendLanding();
+        var run = await RunToCompletion(steps, landing);
 
         Assert.Equal(
             [RunStepName.Understand, RunStepName.Change, RunStepName.Check],
             steps.Ran.ToArray());
 
-        foreach (var name in (RunStepName[])[RunStepName.Prepare, RunStepName.Understand, RunStepName.Change, RunStepName.Check])
+        foreach (var step in run.Steps)
         {
-            Assert.Equal(RunStepState.Succeeded, State(run, name));
+            Assert.Equal(RunStepState.Succeeded, step.State);
         }
 
-        // Landing is not built. It stays visibly unreached rather than quietly finished, and says
-        // so, because a run board is only worth anything if a step nobody has got to is visible.
-        Assert.Equal(RunStepState.Waiting, State(run, RunStepName.Land));
-        Assert.Contains("not built", Step(run, RunStepName.Land).Detail);
+        Assert.True(landing.WasAsked);
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.Null(run.CurrentStep);
 
-        Assert.Equal(RunStepName.Land, run.CurrentStep);
+        // The pull request is kept on the run rather than only in a sentence, because a link is
+        // the one thing a person wants from a finished run and reading it out of prose is silly.
+        Assert.Equal(50, run.PullRequestNumber);
+        Assert.Equal("https://github.com/someone/some-repo/pull/50", run.PullRequestUrl);
+
         Assert.Equal("run/31-the-agent-steps-0badcafe", run.Branch);
+
+        // Landing has to know which branch to ask GitHub to merge into, so prepare records it.
+        Assert.Equal("main", run.BaseBranch);
+    }
+
+    [Fact]
+    public async Task Ends_at_a_landing_that_could_not_publish_rather_than_claiming_it_finished()
+    {
+        var landing = new PretendLanding(new LandingResult
+        {
+            Succeeded = false,
+            Detail = "The branch could not be pushed to GitHub, so nothing was published.",
+        });
+
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing);
+
+        Assert.Equal(RunStepState.Failed, State(run, RunStepName.Land));
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.Null(run.PullRequestUrl);
+        Assert.Contains("could not be pushed", Step(run, RunStepName.Land).Detail);
     }
 
     [Fact]
@@ -155,6 +198,23 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task Never_asks_landing_to_publish_a_run_that_failed()
+    {
+        var landing = new PretendLanding();
+
+        var steps = new PretendSteps(step => step == RunStepName.Check
+            ? new AgentStepResult { Succeeded = false, Detail = "The check step failed: two tests fail." }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(steps, landing);
+
+        // The step that makes work public is never even reached. Landing refuses on its own
+        // account as well, but a run that failed should not get as far as asking.
+        Assert.False(landing.WasAsked);
+        Assert.Equal(RunStepState.Skipped, State(run, RunStepName.Land));
+    }
+
+    [Fact]
     public async Task Reports_a_step_that_threw_as_a_failed_step_rather_than_losing_the_run()
     {
         var steps = new PretendSteps(step => step == RunStepName.Understand
@@ -182,7 +242,7 @@ public sealed class RunCoordinatorTests
         }
     }
 
-    private static async Task<Run> RunToCompletion(IAgentStepRunner steps)
+    private static async Task<Run> RunToCompletion(IAgentStepRunner steps, ILandingStep? landing = null)
     {
         var store = new RunStore();
         var workspaces = new PretendWorkspaces();
@@ -192,6 +252,7 @@ public sealed class RunCoordinatorTests
             workspaces,
             new PretendBriefs(),
             steps,
+            landing ?? new PretendLanding(),
             NullLogger<RunCoordinator>.Instance);
 
         var started = await coordinator.StartAsync(new StartRunRequest
@@ -207,7 +268,7 @@ public sealed class RunCoordinatorTests
         {
             var current = store.Find(started.Id)!;
 
-            if (current.State is RunState.Failed || current.CurrentStep is null or RunStepName.Land)
+            if (current.State is RunState.Failed or RunState.Finished)
             {
                 // Also the only place the pretend working copy gets cleaned up, which exercises
                 // discarding a run at the same time.

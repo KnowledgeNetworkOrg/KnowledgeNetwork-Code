@@ -38,6 +38,10 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IGitRunner, GitRunner>();
         services.AddSingleton<IGitHubBoardClient, GitHubBoardClient>();
 
+        // The only thing in this tool that writes to GitHub. Kept apart from the board client,
+        // which only ever reads, so that "where does this write?" is answerable by looking.
+        services.AddSingleton<IPullRequestClient, PullRequestClient>();
+
         // Also one instance, for a different reason: it serialises work per repository, so
         // that two runs starting together cannot both decide a clone is missing.
         services.AddSingleton<IWorkspaceProvider, WorkspaceProvider>();
@@ -61,6 +65,9 @@ public static class OrchestrationServiceCollectionExtensions
         // Writing the commit that ends a step, which is how one step hands work to the next.
         services.AddSingleton<IStepCommits, StepCommits>();
         services.AddSingleton<IAgentStepRunner, AgentStepRunner>();
+
+        // Publishing what the other steps built: the branch pushed, the pull request opened.
+        services.AddSingleton<ILandingStep, LandingStep>();
 
         services.AddSingleton<IRunStore, RunStore>();
         services.AddSingleton<IRunCoordinator, RunCoordinator>();

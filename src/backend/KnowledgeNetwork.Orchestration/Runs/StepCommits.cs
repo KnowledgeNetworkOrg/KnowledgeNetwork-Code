@@ -83,6 +83,18 @@ public interface IStepCommits
         string to,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The whole message of every commit between two points, oldest first.</summary>
+    /// <remarks>
+    /// What the agent actually said lives in the commit bodies, including the assumptions it was
+    /// asked to write down at the end of every step. Reading them back out of git is how a run's
+    /// own words reach a pull request without anything having to hold them in memory.
+    /// </remarks>
+    Task<IReadOnlyList<string>> MessagesAsync(
+        string directory,
+        string from,
+        string to,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Writes the commit and returns what it is called.</summary>
     Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default);
 }
@@ -141,6 +153,28 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
         }
 
         return new DiffSize(files, added, removed);
+    }
+
+    public async Task<IReadOnlyList<string>> MessagesAsync(
+        string directory,
+        string from,
+        string to,
+        CancellationToken cancellationToken = default)
+    {
+        // Messages are separated by a zero byte rather than by blank lines, because a commit body
+        // is full of blank lines and anything else would be guesswork about where one ends.
+        var result = await git.RunAsync(
+            directory,
+            ["log", "--reverse", "--format=%B%x00", $"{from}..{to}"],
+            cancellationToken: cancellationToken);
+
+        return
+        [
+            .. result.StandardOutput
+                .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                .Select(message => message.Trim())
+                .Where(message => message.Length > 0),
+        ];
     }
 
     public async Task<string> WriteAsync(

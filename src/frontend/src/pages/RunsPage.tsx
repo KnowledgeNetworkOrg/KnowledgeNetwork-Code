@@ -8,6 +8,7 @@ import {
   Circle,
   ExternalLink,
   GitBranch,
+  GitPullRequest,
   Loader2,
   MinusCircle,
   Trash2,
@@ -251,6 +252,19 @@ function RunCard({
             <GitBranch size={12} className="shrink-0" />
             {run.branch}
           </p>
+        )}
+
+        {/* The one thing anyone wants from a finished run, so it is a link rather than a sentence. */}
+        {run.pullRequestUrl && (
+          <a
+            href={run.pullRequestUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-400 transition-colors hover:text-emerald-300"
+          >
+            <GitPullRequest size={12} className="shrink-0" />
+            Pull request #{run.pullRequestNumber}
+          </a>
         )}
       </div>
 

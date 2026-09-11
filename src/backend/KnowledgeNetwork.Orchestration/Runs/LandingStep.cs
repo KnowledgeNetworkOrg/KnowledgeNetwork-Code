@@ -1,0 +1,311 @@
+using System.Text;
+using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.GitHub;
+using Microsoft.Extensions.Logging;
+
+namespace KnowledgeNetwork.Orchestration.Runs;
+
+/// <summary>What landing a run amounted to.</summary>
+public sealed record LandingResult
+{
+    public required bool Succeeded { get; init; }
+
+    /// <summary>
+    /// One sentence a person can read without opening anything. This is what the board shows.
+    /// </summary>
+    public required string Detail { get; init; }
+
+    public int? PullRequestNumber { get; init; }
+
+    public string? PullRequestUrl { get; init; }
+}
+
+/// <summary>
+/// The <c>land</c> step: publishes what the other steps built.
+/// </summary>
+/// <remarks>
+/// The last of the five steps, and the second of the two the tool performs itself. Whether to open
+/// a pull request, what to put in it and when, are decisions made by code we wrote — the agent is
+/// denied git and the GitHub CLI at launch, so it could not do any of this if it wanted to.
+/// <para>
+/// <b>It commits nothing of its own.</b> <c>ADR-001-step-commits.md</c> is explicit that
+/// <c>prepare</c> and <c>land</c> bracket the work rather than doing it: a commit from either
+/// would carry no diff and no meaning.
+/// </para>
+/// </remarks>
+public interface ILandingStep
+{
+    Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default);
+}
+
+public sealed class LandingStep(
+    IGitRunner git,
+    IStepCommits commits,
+    IPullRequestClient pullRequests,
+    ILogger<LandingStep> logger) : ILandingStep
+{
+    /// <summary>
+    /// Longer than an ordinary git command, because this one talks to GitHub. A run's branch
+    /// carries only its own commits onto a repository that already holds everything underneath
+    /// them, so this is generous rather than necessary.
+    /// </summary>
+    private static readonly TimeSpan PushTimeout = TimeSpan.FromMinutes(5);
+
+    public async Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+    {
+        if (run.Directory is not { Length: > 0 } directory
+            || run.Branch is not { Length: > 0 } branch
+            || run.BaseBranch is not { Length: > 0 } baseBranch
+            || run.BaseCommit is not { Length: > 0 } baseCommit)
+        {
+            return Failed("There is no branch to publish, because the working copy was never made.");
+        }
+
+        // A run that failed must not open a pull request at all. Nothing above this calls landing
+        // after a failure, and the guard is here anyway: this is the one step that makes work
+        // public, so it states its own condition rather than trusting its caller to have.
+        if (run.Steps.FirstOrDefault(step =>
+                step.Name != RunStepName.Land && step.State == RunStepState.Failed) is { } broken)
+        {
+            return Failed(
+                $"Nothing was published, because the {Name(broken.Name)} step failed. "
+                + "The branch stays on this machine.");
+        }
+
+        DiffSize size;
+        IReadOnlyList<string> messages;
+
+        try
+        {
+            // Asked of the working copy rather than inferred from what the agent said. What a run
+            // changed cannot be read off an agent's output — whether a model edits through the
+            // shell or through the file tools is the model's own habit — so the guard that stops
+            // an empty pull request has to be a real question put to git.
+            size = await commits.MeasureAsync(directory, baseCommit, "HEAD", cancellationToken);
+            messages = await commits.MessagesAsync(directory, baseCommit, "HEAD", cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not be measured before landing", run.Id);
+
+            return Failed(
+                $"What this run changed could not be worked out, so nothing was published. {ex.Explanation}");
+        }
+
+        if (size.IsNothing)
+        {
+            // Not a failure. A run can legitimately end with the code exactly as it started — a
+            // change undone by the check step, or edits that cancel out — and calling that broken
+            // would be a lie. Saying nothing at all would be a quieter one: a board showing a
+            // finished run with no pull request and no reason is a board nobody can read.
+            logger.LogInformation("Run {RunId} had nothing to publish", run.Id);
+
+            return new LandingResult
+            {
+                Succeeded = true,
+                Detail =
+                    "No pull request was opened, because the run ended with the code exactly as it "
+                    + "started. There is nothing for anyone to review. The branch stays on this machine.",
+            };
+        }
+
+        try
+        {
+            // --set-upstream so that anyone opening the working copy by hand afterwards finds a
+            // branch that knows where it belongs.
+            await git.RunAsync(
+                directory,
+                ["push", "--set-upstream", "origin", branch],
+                PushTimeout,
+                cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not push {Branch}", run.Id, branch);
+
+            return Failed(
+                $"The branch could not be pushed to GitHub, so nothing was published. {ex.Explanation}");
+        }
+
+        PullRequest opened;
+
+        try
+        {
+            opened = await pullRequests.OpenAsync(
+                new NewPullRequest
+                {
+                    Repository = run.Repository,
+                    Head = branch,
+                    Base = baseBranch,
+                    Title = Title(run),
+                    Body = Body(run, size, baseBranch, AssumptionsIn(messages)),
+                },
+                cancellationToken);
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} pushed {Branch} but could not open a pull request", run.Id, branch);
+
+            // Deliberately says that the work is safe. On a board this failure and the one above
+            // would otherwise look the same, and they are not: here everything the run did is
+            // already on GitHub and only the request to review it is missing.
+            return Failed(
+                $"The branch {branch} is on GitHub, but the pull request could not be opened, so "
+                + $"nobody has been asked to review it: {ex.Message}");
+        }
+
+        return new LandingResult
+        {
+            Succeeded = true,
+            Detail = $"Pushed {branch} and opened pull request #{opened.Number}, carrying {size.Describe()}.",
+            PullRequestNumber = opened.Number,
+            PullRequestUrl = opened.Url,
+        };
+    }
+
+    private static LandingResult Failed(string detail) => new() { Succeeded = false, Detail = detail };
+
+    private static string Name(RunStepName step) => step.ToString().ToLowerInvariant();
+
+    /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
+    private static string Title(Run run) =>
+        run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
+
+    /// <summary>
+    /// The pull request body: what the run did, what it had to guess, and how to read it back.
+    /// </summary>
+    /// <remarks>
+    /// Written for a programmer looking at a picture beside the diff. Every fact in it comes from
+    /// the run itself or from git.
+    /// </remarks>
+    private static string Body(
+        Run run,
+        DiffSize size,
+        string baseBranch,
+        IReadOnlyList<string> assumptions)
+    {
+        var body = new StringBuilder();
+
+        body.AppendLine(
+            "A coding agent did this card inside an isolated copy of the repository. Every commit "
+            + "on the branch was written by the tool rather than by the agent: the agent edits "
+            + "files and nothing else, and is denied git, the GitHub CLI and docker while it works.");
+        body.AppendLine();
+
+        if (run.CardNumber is { } number)
+        {
+            // The line GitHub itself reads. Merging this closes the issue, and the project's own
+            // automation then moves the card to Done — a transition never written from here.
+            body.AppendLine($"Closes #{number}");
+            body.AppendLine();
+        }
+
+        body.AppendLine("## What the run did");
+        body.AppendLine();
+
+        foreach (var step in run.Steps.Where(step =>
+            step.Name != RunStepName.Land && step.Detail is { Length: > 0 }))
+        {
+            body.AppendLine($"- **{Name(step.Name)}** — {step.Detail}");
+        }
+
+        body.AppendLine();
+        body.AppendLine("## What the agent assumed");
+        body.AppendLine();
+
+        if (assumptions.Count == 0)
+        {
+            body.AppendLine("It recorded nothing that it had to guess at.");
+        }
+        else
+        {
+            body.AppendLine(
+                "An unattended agent is never allowed to stop and ask a question, so it is told at "
+                + "every step to write down whatever the card left it to decide. This is that list, "
+                + "read back out of its own commits. It is the part worth reading before the diff.");
+            body.AppendLine();
+
+            foreach (var assumption in assumptions)
+            {
+                body.AppendLine($"- {assumption}");
+            }
+        }
+
+        body.AppendLine();
+        body.AppendLine("## Reading it back");
+        body.AppendLine();
+        body.AppendLine(
+            $"{size.Describe()}, on `{run.Branch}`, cut from `{baseBranch}` at `{run.BaseCommit![..7]}`.");
+        body.AppendLine();
+        body.AppendLine(
+            "Every commit carries structured trailers — the run, the step, the card, the agent and "
+            + "the outcome — so the history is queryable with git alone:");
+        body.AppendLine();
+        body.AppendLine("```");
+        body.AppendLine(
+            $"git log {run.BaseCommit[..7]}..{run.Branch} --format='%(trailers:only=true,unfold=true)'");
+        body.AppendLine("```");
+
+        return body.ToString();
+    }
+
+    /// <summary>
+    /// The guesses the agent wrote down, gathered out of the run's own commit messages.
+    /// </summary>
+    /// <remarks>
+    /// This is the project's answer to its worst failure mode. An agent that cannot ask a question
+    /// guesses instead, and a guess nobody wrote down is only ever found by reading the diff line
+    /// by line. Asking for the list at the end of every step turns a question a person would have
+    /// been interrupted by into something they read at review, which is where they already are.
+    /// <para>
+    /// Read back out of git rather than kept in memory, because the commits are the run's record
+    /// and nothing else has to survive.
+    /// </para>
+    /// </remarks>
+    private static IReadOnlyList<string> AssumptionsIn(IReadOnlyList<string> messages)
+    {
+        const string label = "Assumptions:";
+
+        var found = new List<string>();
+
+        foreach (var line in messages.SelectMany(message => message.Split('\n')))
+        {
+            // An agent writes prose, so the label arrives decorated as often as not: a bullet in
+            // front of it, bold markers around it, or both.
+            var bare = line
+                .Replace("**", "")
+                .Replace("__", "")
+                .TrimStart('-', '*', '#', '>', ' ', '\t')
+                .Trim();
+
+            if (!bare.StartsWith(label, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var said = bare[label.Length..].Trim(' ', '\t', ':', '*', '-');
+
+            // "Assumptions: none" is the agent answering honestly, and is worth nothing to a
+            // reviewer. Only an actual guess is worth carrying to the pull request.
+            if (said.Length == 0
+                || IsNone(said)
+                || found.Contains(said, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            found.Add(said);
+        }
+
+        return found;
+    }
+
+    private static bool IsNone(string said)
+    {
+        var bare = said.Trim().TrimEnd('.', '!').Trim();
+
+        return bare.Equals("none", StringComparison.OrdinalIgnoreCase)
+            || bare.Equals("no assumptions", StringComparison.OrdinalIgnoreCase)
+            || bare.Equals("nothing", StringComparison.OrdinalIgnoreCase);
+    }
+}

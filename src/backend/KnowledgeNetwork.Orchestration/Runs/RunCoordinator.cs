@@ -10,11 +10,15 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// Starts runs and moves them along their five steps.
 /// </summary>
 /// <remarks>
-/// <b>Four of the five are implemented.</b> Prepare cuts a working copy; understand, change and
-/// check are performed by an agent inside it, each ending in a commit. Land — pushing the branch,
-/// opening a pull request and moving the card — is still waiting, and stays visibly unreached on
-/// the board, because a run board is only worth anything if a step nobody has got to yet is
-/// something you can see.
+/// <b>All five now do something.</b> Prepare cuts a working copy; understand, change and check
+/// are performed by an agent inside it, each ending in a commit; land pushes the branch and opens
+/// the pull request. The first and last are deterministic git and GitHub calls and the middle
+/// three are the agent, which is the trust boundary this project is built on — and because the
+/// split falls exactly on step edges, a run's picture can show who did each part.
+/// <para>
+/// Moving the card on the GitHub board as a run progresses is the one thing still missing, and is
+/// its own card. Landing says what it did either way.
+/// </para>
 /// </remarks>
 public interface IRunCoordinator
 {
@@ -41,6 +45,7 @@ public sealed class RunCoordinator(
     IWorkspaceProvider workspaces,
     ITaskBriefBuilder briefs,
     IAgentStepRunner steps,
+    ILandingStep landing,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
     /// <summary>The three steps an agent performs, in the order they happen.</summary>
@@ -117,10 +122,10 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// The whole run: a working copy, then the three steps the agent performs inside it.
+    /// The whole run: a working copy, the three steps the agent performs inside it, then landing.
     /// </summary>
     /// <remarks>
-    /// One background task rather than four, because the steps are strictly sequential — each one
+    /// One background task rather than five, because the steps are strictly sequential — each one
     /// is handed what the last one produced — and because a run that is abandoned halfway needs
     /// exactly one thing to stop.
     /// </remarks>
@@ -205,11 +210,68 @@ public sealed class RunCoordinator(
             handover = result.Message;
         }
 
-        runs.Update(runId, run => run.Noting(
-            RunStepName.Land,
-            "Nothing will move this yet: pushing the branch and opening a pull request is not built."));
+        await LandAsync(runId);
+    }
 
-        logger.LogInformation("Run {RunId} finished its agent steps", runId);
+    /// <summary>
+    /// The <c>land</c> step: pushes the branch and opens the pull request.
+    /// </summary>
+    /// <remarks>
+    /// Reached only when every step before it succeeded, because a failure returns out of the run
+    /// before this. Landing checks that for itself as well — it is the one step that makes work
+    /// public, so it does not take its caller's word for whether it should.
+    /// </remarks>
+    private async Task LandAsync(string runId)
+    {
+        runs.Update(runId, run => run.Starting(RunStepName.Land));
+
+        var finished = runs.Find(runId);
+
+        if (finished is null)
+        {
+            // Discarded while the agent steps were running. Nothing left to publish or report to.
+            return;
+        }
+
+        LandingResult result;
+
+        try
+        {
+            result = await landing.RunAsync(finished, _stopping.Token);
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            Stop(runId, RunStepName.Land, "The application stopped before the work could be published.");
+
+            return;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Run {RunId} failed while landing", runId);
+
+            Stop(runId, RunStepName.Land, $"The work could not be published: {ex.Message}");
+
+            return;
+        }
+
+        if (!result.Succeeded)
+        {
+            logger.LogInformation("Run {RunId} could not land: {Detail}", runId, result.Detail);
+
+            Stop(runId, RunStepName.Land, result.Detail);
+
+            return;
+        }
+
+        runs.Update(runId, run => (run with
+        {
+            PullRequestNumber = result.PullRequestNumber,
+            PullRequestUrl = result.PullRequestUrl,
+        })
+        .Succeeded(RunStepName.Land, result.Detail));
+
+        logger.LogInformation(
+            "Run {RunId} finished. {Detail}", runId, result.Detail);
     }
 
     /// <summary>
@@ -248,6 +310,7 @@ public sealed class RunCoordinator(
                 {
                     Branch = workspace.Branch,
                     Directory = workspace.Directory,
+                    BaseBranch = workspace.BaseBranch,
                     BaseCommit = workspace.BaseCommit,
                 });
 

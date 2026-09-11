@@ -1,8 +1,8 @@
 # Handover — building the MVP from here
 
-**Written 2026-09-08.** This is a bridge document, not a design document. It says where the
-tool actually stops today, which five cards close the gap, in what order, and which traps are
-worth knowing before walking into them.
+**Written 2026-09-08, updated 2026-09-10.** This is a bridge document, not a design document.
+It says where the tool actually stops today, which cards close the gap, in what order, and which
+traps are worth knowing before walking into them.
 
 Read `CLAUDE.md` first for what this repo is, then `docs/MVP.md` for what "finished" means.
 This file assumes both and does not repeat them. `docs/MODULES_DESIGN.md` sketches the pieces;
@@ -11,40 +11,39 @@ still current.
 
 ## Where the tool actually stops
 
-**Updated 2026-09-08.** A run has five steps — **prepare, understand, change, check, land**.
-**Four of them now do something**; only landing is missing.
+**Updated 2026-09-10.** A run has five steps — **prepare, understand, change, check, land**.
+**All five now do something.**
 
 Pressing **Run** on a card creates a run, makes an isolated copy of the repository, cuts a branch
 for it, and then sends an agent through three steps inside it: plan the card, make the edits, run
-the repository's own build and tests. Each ends in a commit written by the tool. Landing — pushing
-the branch, opening a pull request, moving the card — is still missing, and is drawn on the run
-board, correctly, as not reached. That is deliberate: a board is only worth anything if unreached
-steps are visible.
+the repository's own build and tests. Each ends in a commit written by the tool. Landing then
+pushes the branch and opens a pull request against the branch the run was cut from, linked to the
+card so that merging it closes the issue.
 
 Measured against the MVP's own test — *open the app, see your real board, pick a card, press
 go, watch the agent work, end up with a pull request, without opening a terminal* — everything
-works except *watch* and *end up with a pull request*.
+works except *watch*.
 
 Two absences remain, confirmed by reading the code rather than the docs:
 
 - **Nothing carries the agent's output to the browser.** The streaming reader exists and the
   events are translated into this project's own words, but they go to the log. A person watching
   a run in a browser is card #33.
-- **Nothing writes to GitHub, and git stops at the run's own branch.** The board client only
-  reads. The git runner can commit inside a working copy but has no push or pull-request
-  helper.
+- **Nothing writes to the *board*.** Opening a pull request is the only thing in the tool that
+  writes to GitHub at all; the board client still only reads. So a run lands its work correctly
+  and the card it came from sits where a person last dragged it. That is card #36.
 
-## The five cards, in build order
+## The cards, in build order
 
-All five are on the project board in Backlog, sized and prioritised. Nothing is stranded off
+All of them are on the project board in Backlog, sized and prioritised. Nothing is stranded off
 the board.
 
 | Order | Card | Size | What it unblocks | State |
 | --- | --- | --- | --- | --- |
 | 1 | **#30** stream a running program's output as it arrives | M | everything agent-shaped | **done 2026-09-08** |
 | 2 | **#31** the agent steps — understand, change, check | L | a run that actually changes files | **done 2026-09-08** |
-| 3 | **#35** land a finished run as a pull request | M | the loop closing at all | next |
-| 4 | **#36** write the card's status back as a run progresses | S | the loop closing *visibly* | |
+| 3 | **#35** land a finished run as a pull request | M | the loop closing at all | **done 2026-09-10** |
+| 4 | **#36** write the card's status back as a run progresses | S | the loop closing *visibly* | next |
 | 5 | **#33** watch a run live in the browser | M | a run being watchable rather than waited on | |
 
 **Why #33 last, when the MVP test says "watch the agent work".** It is a recommendation, not a
@@ -97,6 +96,27 @@ git's own trailer parser. That test is in the orchestration suite and is off unl
 against the real board. The sequencing has its own tests with the agent replaced by a stand-in;
 what has never been watched is a person pressing Run and a real agent finishing.
 
+## Verified on 2026-09-10
+
+Run, not read, while building #35:
+
+- The solution builds with no errors on .NET **10.0.204**, and the orchestration suite passes
+  **78 tests** with the usual 2 real-agent tests skipped. The front end type-checks, builds and
+  lints clean.
+- **A run's working copy can push.** The landing tests do it for real against a bare repository
+  on disk, from a **worktree hanging off a shared clone** — which is the arrangement a run is
+  actually given, and a different question from whether an ordinary clone can push, because a
+  worktree keeps its remotes in the clone rather than in itself.
+- **The pull request command is accepted by the real GitHub CLI**, argument for argument, with a
+  full markdown body passed as a file. Checked with `gh`'s own dry run against this repository,
+  which prints what it would have made and creates nothing. `gh` is still **2.95.0**.
+- The API starts, lists its five endpoints, and answers `/api/Board` with live cards from GitHub.
+- The project board has **5 open issues**, all in Backlog.
+
+**Still not verified after #35:** a real run, started from the browser, opening a real pull
+request. Everything up to the GitHub call is exercised; the GitHub call itself has only been
+dry-run. The first real one will be the first real one.
+
 ## Rules that must not break
 
 **The agent edits files and nothing else.** In #31 this stops being a convention and becomes an
@@ -115,6 +135,11 @@ state — OPEN, CLOSED or MERGED — which every card already carries.
 helper, so no secret lives in this codebase.
 
 ## Traps worth knowing
+
+**Installed front-end packages can lose their executable folders.** Seen on 2026-09-10: `tsc`,
+`eslint` and `vite` were all present under `node_modules` but each was missing its `bin` folder,
+so every script failed with `Cannot find module ...in	sc`. Nothing about the code was wrong.
+Delete `node_modules` and reinstall from the lock file rather than chasing it.
 
 **A stale browser tab will lie to you.** The development server swaps changed code into an
 already-open tab rather than reloading it, so a long-lived tab can end up holding a mix of old
@@ -153,9 +178,10 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
 - ~~Whether a failed `check` sends work back to `change`, or simply ends the run~~ — **answered
   provisionally 2026-09-08: it ends the run.** A failed step stops and leaves a commit somebody
   can look at. Automatic retry rules should come from watching real failures, not from guessing.
-- Whether `land` says something when it correctly declines to open a pull request. A run that
-  produced no changes is not a failure, but a board showing it finished with no pull request and
-  no explanation is a board that lies quietly.
+- ~~Whether `land` says something when it correctly declines to open a pull request~~ —
+  **answered 2026-09-10 while building #35: it says so, and counts as finished rather than
+  failed.** A run that produced no changes is not broken, and calling it broken would be a lie;
+  finishing silently would be a quieter one.
 - Whether the tool writes **In progress** when a run starts. The recommendation in #36 is yes.
 
 ## Loose ends
@@ -163,8 +189,8 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
 - ~~**An uncommitted change sits on `main`**~~ — **closed 2026-09-08.** It stopped every card
   repeating the repository name, stopped finished cards offering a Run button, and fixed a
   footer that counted only runs still in flight. Merged as pull request #44.
-- **Two merged branches still exist on GitHub** — `docs/spike-agent-streaming` and
-  `feat/run-board-and-settings`.
+- ~~**Two merged branches still exist on GitHub**~~ — **gone, checked 2026-09-10.** The remote
+  now holds `main` and one old analyser branch, `Refactor-Methods-Analyzer`.
 - **`docs/MVP.md` still reads "last checked 2026-09-06".** Its count of one capability out of
   four is still correct; only the date and the existence of the run screen are behind.
 - **One thing is missing and is not a card.** Starting the app takes two terminals, which

@@ -1,6 +1,6 @@
 # MVP — what "self-sufficient" means
 
-Status: **2 of 4 capabilities done.** Last checked 2026-09-08.
+Status: **2 of 4 capabilities done, and the larger half of a third.** Last checked 2026-09-10.
 
 This is the **first of the three parts** described in `VISION.md` — orchestration —
 working end to end. Nothing from the other two parts, verification and drawing what
@@ -37,8 +37,8 @@ Project boards are reachable only over GitHub's GraphQL API — REST does not co
 them at all — so this drives the GitHub CLI, which is already authenticated,
 behind an interface that can be swapped for a library later.
 
-The three unbuilt capabilities below are sketched into modules, with a recommended build
-order, in `MODULES_DESIGN.md`.
+What is not built yet is sketched into modules, with a recommended build order, in
+`MODULES_DESIGN.md`.
 
 ### 2. Run an agent on a card — **done**
 
@@ -91,10 +91,23 @@ not money but allowance: on a subscription the runs are not billed, they simply 
 the window is full, and every run reports how much of it is left as it goes.
 `MODULES_DESIGN.md` modules 1, 5, 6 and 8 carry the detail.
 
-### 4. Land the result — **not started**
+### 4. Land the result — **the pull request is done; the card does not move yet**
 
 Commit, push, open a pull request, and move the card to "In review" on the real
-board.
+board. The first three happen. The fourth does not.
+
+**Built 2026-09-10.** A run that changed something ends with its branch pushed and a
+pull request open against the branch it was cut from, linked to the card so that
+merging it closes the issue. The body carries what each step did, the guesses the
+agent wrote down as it went, and the one git command that reads the run's structured
+history back out of the branch.
+
+**Two refusals matter as much as the thing itself.** A run that changed nothing opens
+no pull request, and says so rather than finishing silently — a board showing a
+finished run with no pull request and no reason is one nobody can read. A run that
+failed opens none at all. Neither is inferred from what the agent said: what a run
+changed is asked of the working copy, because whether a model edits through the shell
+or through the file tools is the model's own habit.
 
 **The agent edits files and nothing else.** Every git and GitHub operation is
 deterministic code that we wrote. The agent is never asked to decide whether to
@@ -102,8 +115,9 @@ commit, what branch to use, or when to open a pull request. This rule was reache
 independently in the sibling `KnowledgeNetwork` repository's Python pipeline,
 which hard-blocks the agent from running git, gh and docker at all.
 
-Writing card status back is the first thing here that mutates GitHub. Today the
-board client only reads; each card already carries the handle needed to move it.
+Writing card status back is the first thing here that mutates the board, and it is the
+half still missing. Today the board client only reads; each card already carries the
+handle needed to move it.
 
 ## What supports those four
 

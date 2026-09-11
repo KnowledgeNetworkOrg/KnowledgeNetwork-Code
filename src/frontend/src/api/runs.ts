@@ -73,7 +73,15 @@ export interface Run {
   branch: string | null
   /** Where the working copy is on disk. */
   directory: string | null
+  /** The branch the run was cut from, which is what its pull request asks to merge into. */
+  baseBranch: string | null
   baseCommit: string | null
+  /**
+   * The pull request landing opened. Null is an ordinary answer rather than a missing one: a run
+   * that correctly produced no changes finishes without one, and says so in its landing step.
+   */
+  pullRequestNumber: number | null
+  pullRequestUrl: string | null
   /** The first step that has not succeeded — which is the column this run sits in. */
   currentStep: RunStepName | null
   state: RunState

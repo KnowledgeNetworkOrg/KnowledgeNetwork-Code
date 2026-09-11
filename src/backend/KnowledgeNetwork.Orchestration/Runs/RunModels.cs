@@ -136,8 +136,22 @@ public sealed record Run
     /// <summary>Where the working copy is on disk, for anyone who wants to look inside it.</summary>
     public string? Directory { get; init; }
 
+    /// <summary>
+    /// The branch this run was cut from, which is the branch a pull request asks to merge into.
+    /// </summary>
+    public string? BaseBranch { get; init; }
+
     /// <summary>The commit the branch was cut from, so what the run changed stays computable.</summary>
     public string? BaseCommit { get; init; }
+
+    /// <summary>The pull request this run opened, once landing has opened one.</summary>
+    /// <remarks>
+    /// Empty is an ordinary answer rather than a missing one. A run that correctly produced no
+    /// changes finishes without a pull request, and its landing step says so in words.
+    /// </remarks>
+    public int? PullRequestNumber { get; init; }
+
+    public string? PullRequestUrl { get; init; }
 
     /// <summary>
     /// The step this run is sitting at: the first that has not succeeded. Null once every step

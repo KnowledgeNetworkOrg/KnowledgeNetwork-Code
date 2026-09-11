@@ -1,0 +1,123 @@
+using System.Globalization;
+using Microsoft.Extensions.Logging;
+
+namespace KnowledgeNetwork.Orchestration.GitHub;
+
+/// <summary>What a pull request should be opened for.</summary>
+public sealed record NewPullRequest
+{
+    /// <summary>The repository as <c>owner/name</c>. Both the branch and the issue live here.</summary>
+    public required string Repository { get; init; }
+
+    /// <summary>The branch holding the work. It must already be pushed.</summary>
+    public required string Head { get; init; }
+
+    /// <summary>The branch the work is asking to be merged into.</summary>
+    public required string Base { get; init; }
+
+    public required string Title { get; init; }
+
+    /// <summary>
+    /// The body, as markdown. A line saying <c>Closes #12</c> is what links the pull request to
+    /// the card, and is what makes GitHub close the issue when it is merged.
+    /// </summary>
+    public string Body { get; init; } = "";
+}
+
+/// <summary>A pull request that now exists.</summary>
+public sealed record PullRequest(int Number, string Url);
+
+/// <summary>
+/// Opens pull requests.
+/// </summary>
+/// <remarks>
+/// Separate from the board client next door because they are opposite halves of the same rule:
+/// the board client only ever reads, and this only ever writes. Keeping them apart makes
+/// "nothing in this tool writes to GitHub except here" a thing you can check by looking.
+/// <para>
+/// The agent never reaches this. Whether to open a pull request, what to put in it and when, are
+/// decisions made by code we wrote — the agent is denied the GitHub CLI at launch.
+/// </para>
+/// </remarks>
+public interface IPullRequestClient
+{
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task<PullRequest> OpenAsync(NewPullRequest request, CancellationToken cancellationToken = default);
+}
+
+public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient> logger)
+    : IPullRequestClient
+{
+    public async Task<PullRequest> OpenAsync(
+        NewPullRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        // The body goes through a file rather than an argument. A pull request body is long,
+        // contains newlines and markdown, and is partly written by an agent — all three are
+        // reasons not to let it travel as a command-line argument.
+        var bodyFile = Path.Combine(Path.GetTempPath(), $"kn-pr-{Guid.NewGuid():N}.md");
+
+        try
+        {
+            await File.WriteAllTextAsync(bodyFile, request.Body, cancellationToken);
+
+            // --repo is given even though the branch exists in a working copy on disk, because
+            // with it the CLI never consults the local repository to work out where to send this.
+            // Nothing is inferred: the repository, the branch and the target are all stated.
+            var output = await gh.RunAsync(
+                [
+                    "pr", "create",
+                    "--repo", request.Repository,
+                    "--head", request.Head,
+                    "--base", request.Base,
+                    "--title", request.Title,
+                    "--body-file", bodyFile,
+                ],
+                cancellationToken);
+
+            var url = output
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
+                .LastOrDefault(line => line.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                ?? throw new GitHubCliException(
+                    $"The GitHub CLI did not say where the pull request is. It printed: {output.Trim()}");
+
+            var number = NumberIn(url)
+                ?? throw new GitHubCliException(
+                    $"'{url}' does not look like a pull request address, so its number could not be read.");
+
+            logger.LogInformation(
+                "Opened pull request #{Number} on {Repository} from {Head} into {Base}",
+                number, request.Repository, request.Head, request.Base);
+
+            return new PullRequest(number, url);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(bodyFile);
+            }
+            catch (IOException)
+            {
+                // A scratch file left behind is not worth failing a landed run over.
+            }
+        }
+    }
+
+    /// <summary>
+    /// The number at the end of <c>https://github.com/owner/name/pull/50</c>.
+    /// </summary>
+    /// <remarks>
+    /// Read from the address rather than asked for separately, because the address is what the
+    /// CLI hands back on success and a second call could answer about a different pull request.
+    /// </remarks>
+    private static int? NumberIn(string url)
+    {
+        var last = url.TrimEnd('/').Split('/')[^1];
+
+        return int.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? number
+            : null;
+    }
+}
