@@ -16,8 +16,10 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// three are the agent, which is the trust boundary this project is built on — and because the
 /// split falls exactly on step edges, a run's picture can show who did each part.
 /// <para>
-/// Moving the card on the GitHub board as a run progresses is the one thing still missing, and is
-/// its own card. Landing says what it did either way.
+/// It is also the only thing that tells the project board a run is happening — the card taken when
+/// a run starts, offered for review when a pull request opens. Both are settings and neither has a
+/// default, so a tool nobody has configured changes nobody's board. Nothing here ever writes Done:
+/// merging the pull request closes the issue and GitHub's own automation does that.
 /// </para>
 /// </remarks>
 public interface IRunCoordinator
@@ -46,6 +48,7 @@ public sealed class RunCoordinator(
     ITaskBriefBuilder briefs,
     IAgentStepRunner steps,
     ILandingStep landing,
+    IRunStatusReporter reporter,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
     /// <summary>The three steps an agent performs, in the order they happen.</summary>
@@ -131,6 +134,14 @@ public sealed class RunCoordinator(
     /// </remarks>
     private async Task WorkAsync(string runId)
     {
+        if (runs.Find(runId) is { } starting)
+        {
+            // Before the copy rather than after it. Somebody watching the project board should see
+            // the card taken the moment the tool takes it, not minutes later when a first clone of
+            // a large repository has finally finished.
+            await reporter.ReportAsync(starting, RunMoment.Started, _stopping.Token);
+        }
+
         if (!await PrepareAsync(runId))
         {
             return;
@@ -153,7 +164,7 @@ public sealed class RunCoordinator(
         {
             logger.LogError(ex, "Run {RunId} could not read its card", runId);
 
-            Stop(runId, RunStepName.Understand, $"The card could not be read: {ex.Message}");
+            await StopAsync(runId, RunStepName.Understand, $"The card could not be read: {ex.Message}");
 
             return;
         }
@@ -183,7 +194,7 @@ public sealed class RunCoordinator(
             }
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
-                Stop(runId, step, "The application stopped before the step finished.");
+                await StopAsync(runId, step, "The application stopped before the step finished.");
 
                 return;
             }
@@ -191,7 +202,7 @@ public sealed class RunCoordinator(
             {
                 logger.LogError(ex, "Run {RunId} failed during {Step}", runId, step);
 
-                Stop(runId, step, $"The {Name(step)} step could not be run: {ex.Message}");
+                await StopAsync(runId, step, $"The {Name(step)} step could not be run: {ex.Message}");
 
                 return;
             }
@@ -200,7 +211,7 @@ public sealed class RunCoordinator(
             {
                 logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step, result.Detail);
 
-                Stop(runId, step, result.Detail);
+                await StopAsync(runId, step, result.Detail);
 
                 return;
             }
@@ -241,7 +252,7 @@ public sealed class RunCoordinator(
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
-            Stop(runId, RunStepName.Land, "The application stopped before the work could be published.");
+            await StopAsync(runId, RunStepName.Land, "The application stopped before the work could be published.");
 
             return;
         }
@@ -249,7 +260,7 @@ public sealed class RunCoordinator(
         {
             logger.LogError(ex, "Run {RunId} failed while landing", runId);
 
-            Stop(runId, RunStepName.Land, $"The work could not be published: {ex.Message}");
+            await StopAsync(runId, RunStepName.Land, $"The work could not be published: {ex.Message}");
 
             return;
         }
@@ -258,20 +269,26 @@ public sealed class RunCoordinator(
         {
             logger.LogInformation("Run {RunId} could not land: {Detail}", runId, result.Detail);
 
-            Stop(runId, RunStepName.Land, result.Detail);
+            await StopAsync(runId, RunStepName.Land, result.Detail);
 
             return;
         }
 
-        runs.Update(runId, run => (run with
+        var landed = runs.Update(runId, run => (run with
         {
             PullRequestNumber = result.PullRequestNumber,
             PullRequestUrl = result.PullRequestUrl,
         })
         .Succeeded(RunStepName.Land, result.Detail));
 
-        logger.LogInformation(
-            "Run {RunId} finished. {Detail}", runId, result.Detail);
+        // Only when there is something to review. A run that correctly published nothing has not
+        // produced anything for a person to look at, so saying it had would be a lie on the board.
+        if (landed is not null && result.PullRequestNumber is not null)
+        {
+            await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, _stopping.Token);
+        }
+
+        logger.LogInformation("Run {RunId} finished. {Detail}", runId, result.Detail);
     }
 
     /// <summary>
@@ -318,7 +335,7 @@ public sealed class RunCoordinator(
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
-            Stop(runId, RunStepName.Prepare, "The application stopped before the copy finished.");
+            await StopAsync(runId, RunStepName.Prepare, "The application stopped before the copy finished.");
         }
         catch (GitCommandException ex)
         {
@@ -327,7 +344,7 @@ public sealed class RunCoordinator(
             // which is the only audience a failed step has.
             logger.LogWarning(ex, "Run {RunId} could not be prepared", runId);
 
-            Stop(runId, RunStepName.Prepare, ex.Explanation);
+            await StopAsync(runId, RunStepName.Prepare, ex.Explanation);
         }
         catch (WorkspaceException ex)
         {
@@ -335,13 +352,13 @@ public sealed class RunCoordinator(
             // a request that was wrong before anything was attempted.
             logger.LogWarning(ex, "Run {RunId} could not be prepared", runId);
 
-            Stop(runId, RunStepName.Prepare, ex.Message);
+            await StopAsync(runId, RunStepName.Prepare, ex.Message);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Run {RunId} could not be prepared", runId);
 
-            Stop(runId, RunStepName.Prepare, $"Preparing the working copy failed: {ex.Message}");
+            await StopAsync(runId, RunStepName.Prepare, $"Preparing the working copy failed: {ex.Message}");
         }
 
         return false;
@@ -351,11 +368,23 @@ public sealed class RunCoordinator(
     /// Ends a run at a failed step, and marks everything after it as never going to happen.
     /// </summary>
     /// <remarks>
-    /// "Skipped" and "waiting" look different on the board on purpose: a run that failed at step
-    /// two should not leave three steps looking like they are still coming.
+    /// "Skipped" and "waiting" look different on the run board on purpose: a run that failed at
+    /// step two should not leave three steps looking like they are still coming.
+    /// <para>
+    /// The project board is told too, but only if somebody asked for that — moving a card backwards
+    /// because a machine had a bad minute is worse than leaving it where its owner put it, so that
+    /// moment is unmapped by default.
+    /// </para>
     /// </remarks>
-    private void Stop(string runId, RunStepName step, string detail) =>
-        runs.Update(runId, run => run.Failed(step, detail).SkipAfter(step));
+    private async Task StopAsync(string runId, RunStepName step, string detail)
+    {
+        var stopped = runs.Update(runId, run => run.Failed(step, detail).SkipAfter(step));
+
+        if (stopped is not null)
+        {
+            await reporter.ReportAsync(stopped, RunMoment.Failed, _stopping.Token);
+        }
+    }
 
     private static string Name(RunStepName step) => step.ToString().ToLowerInvariant();
 

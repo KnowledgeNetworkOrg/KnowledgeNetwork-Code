@@ -44,6 +44,16 @@ public sealed record BoardCard
     public IReadOnlyList<string> Assignees { get; init; } = [];
 }
 
+/// <summary>
+/// One option of the project's Status field: the name a person reads, and the id GitHub needs.
+/// </summary>
+/// <remarks>
+/// Both halves are necessary and neither substitutes for the other. A person chooses a column by
+/// its name, because that is the only thing on screen; GitHub refuses to move a card unless it is
+/// told the option's id. This pairing is where one becomes the other.
+/// </remarks>
+public sealed record BoardStatusOption(string Id, string Name);
+
 /// <summary>One kanban column, named after an option of the project's Status field.</summary>
 public sealed record BoardColumn
 {
@@ -68,8 +78,14 @@ public sealed record ProjectBoard
     public required DateTimeOffset FetchedAt { get; init; }
 
     /// <summary>
-    /// The Status field's options, in the order the project defines them — the full set of column
-    /// names this board offers, including any with no cards in them.
+    /// The Status field itself, which is the handle needed to move a card. Null for a project with
+    /// no Status field at all, which is a project this tool cannot draw as a kanban board.
+    /// </summary>
+    public string? StatusFieldId { get; init; }
+
+    /// <summary>
+    /// The Status field's options, in the order the project defines them — the full set of columns
+    /// this board offers, including any with no cards in them.
     /// </summary>
     /// <remarks>
     /// Distinct from <see cref="Columns"/>. Columns are what the board looks like and can include a
@@ -77,7 +93,12 @@ public sealed record ProjectBoard
     /// cards. This is what a person may legitimately <em>choose</em>, which is what a settings page
     /// has to offer and what a write-back has to be checked against.
     /// </remarks>
-    public IReadOnlyList<string> StatusOptions { get; init; } = [];
+    public IReadOnlyList<BoardStatusOption> StatusChoices { get; init; } = [];
+
+    /// <summary>
+    /// Just the names of <see cref="StatusChoices"/>, which is all anything drawing the board needs.
+    /// </summary>
+    public IReadOnlyList<string> StatusOptions => [.. StatusChoices.Select(choice => choice.Name)];
 
     /// <summary>Column shown for cards that are on the project but have no Status set.</summary>
     public const string NoStatusColumnName = "No Status";

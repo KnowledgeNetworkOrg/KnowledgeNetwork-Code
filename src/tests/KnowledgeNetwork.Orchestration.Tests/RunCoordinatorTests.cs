@@ -91,6 +91,19 @@ internal sealed class PretendLanding(LandingResult? answer = null) : ILandingSte
     }
 }
 
+/// <summary>A board that records what it was told about a run, and moves nothing.</summary>
+internal sealed class PretendReporter : IRunStatusReporter
+{
+    public List<RunMoment> Told { get; } = [];
+
+    public Task ReportAsync(Run run, RunMoment moment, CancellationToken cancellationToken = default)
+    {
+        Told.Add(moment);
+
+        return Task.CompletedTask;
+    }
+}
+
 internal sealed class PretendBriefs : ITaskBriefBuilder
 {
     public Task<TaskBrief> BuildAsync(Run run, CancellationToken cancellationToken = default) =>
@@ -227,6 +240,50 @@ public sealed class RunCoordinatorTests
         Assert.Contains("something unexpected", Step(run, RunStepName.Understand).Detail);
     }
 
+    [Fact]
+    public async Task Tells_the_board_a_card_is_taken_and_then_that_it_is_ready_to_look_at()
+    {
+        var reporter = new PretendReporter();
+
+        await RunToCompletion(new PretendSteps(PretendSteps.Fine), new PretendLanding(), reporter);
+
+        // The two moments a person reading the project board cares about. Nothing says Done:
+        // merging the pull request closes the issue and GitHub's own automation moves it.
+        Assert.Equal([RunMoment.Started, RunMoment.PullRequestOpened], reporter.Told);
+    }
+
+    [Fact]
+    public async Task Tells_the_board_a_run_failed_rather_than_that_it_is_ready_to_look_at()
+    {
+        var reporter = new PretendReporter();
+
+        var steps = new PretendSteps(step => step == RunStepName.Change
+            ? new AgentStepResult { Succeeded = false, Detail = "The change step failed." }
+            : PretendSteps.Fine(step));
+
+        await RunToCompletion(steps, new PretendLanding(), reporter);
+
+        Assert.Equal([RunMoment.Started, RunMoment.Failed], reporter.Told);
+    }
+
+    [Fact]
+    public async Task Does_not_offer_a_card_for_review_when_no_pull_request_was_opened()
+    {
+        var reporter = new PretendReporter();
+
+        var landing = new PretendLanding(new LandingResult
+        {
+            Succeeded = true,
+            Detail = "No pull request was opened, because the run ended where it started.",
+        });
+
+        await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, reporter);
+
+        // The run finished correctly and produced nothing to read. Moving the card to a review
+        // column would be an invitation to look at something that does not exist.
+        Assert.Equal([RunMoment.Started], reporter.Told);
+    }
+
     private sealed class RecordingSteps(ConcurrentQueue<string> handed) : IAgentStepRunner
     {
         public Task<AgentStepResult> RunAsync(
@@ -242,7 +299,10 @@ public sealed class RunCoordinatorTests
         }
     }
 
-    private static async Task<Run> RunToCompletion(IAgentStepRunner steps, ILandingStep? landing = null)
+    private static async Task<Run> RunToCompletion(
+        IAgentStepRunner steps,
+        ILandingStep? landing = null,
+        IRunStatusReporter? reporter = null)
     {
         var store = new RunStore();
         var workspaces = new PretendWorkspaces();
@@ -253,6 +313,7 @@ public sealed class RunCoordinatorTests
             new PretendBriefs(),
             steps,
             landing ?? new PretendLanding(),
+            reporter ?? new PretendReporter(),
             NullLogger<RunCoordinator>.Instance);
 
         var started = await coordinator.StartAsync(new StartRunRequest

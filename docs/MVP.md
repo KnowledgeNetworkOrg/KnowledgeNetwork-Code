@@ -1,6 +1,6 @@
 # MVP — what "self-sufficient" means
 
-Status: **2 of 4 capabilities done, and the larger half of a third.** Last checked 2026-09-10.
+Status: **3 of 4 capabilities done.** Last checked 2026-09-10.
 
 This is the **first of the three parts** described in `VISION.md` — orchestration —
 working end to end. Nothing from the other two parts, verification and drawing what
@@ -91,10 +91,9 @@ not money but allowance: on a subscription the runs are not billed, they simply 
 the window is full, and every run reports how much of it is left as it goes.
 `MODULES_DESIGN.md` modules 1, 5, 6 and 8 carry the detail.
 
-### 4. Land the result — **the pull request is done; the card does not move yet**
+### 4. Land the result — **done**
 
-Commit, push, open a pull request, and move the card to "In review" on the real
-board. The first three happen. The fourth does not.
+Commit, push, open a pull request, and move the card on the real board.
 
 **Built 2026-09-10.** A run that changed something ends with its branch pushed and a
 pull request open against the branch it was cut from, linked to the card so that
@@ -115,9 +114,18 @@ commit, what branch to use, or when to open a pull request. This rule was reache
 independently in the sibling `KnowledgeNetwork` repository's Python pipeline,
 which hard-blocks the agent from running git, gh and docker at all.
 
-Writing card status back is the first thing here that mutates the board, and it is the
-half still missing. Today the board client only reads; each card already carries the
-handle needed to move it.
+**Writing card status back is the first thing in the whole tool that changes GitHub.**
+A run says two things to the board: the card is taken when it starts, and it is ready
+to look at when a pull request opens. It never says Done — merging the pull request
+closes the issue and the project's own automation moves the card, which was confirmed
+by watching it happen rather than assumed.
+
+**Which column each of those means is the board owner's to choose, and unset by
+default.** "In review" is a column on the board this tool was built against and on
+nobody else's necessarily, so the moments belong to the tool, the names belong to the
+board, and the settings page is the join. A tool nobody has configured rearranges
+nobody's project. A run that fails is unmapped even so: moving somebody's card
+backwards because a machine had a bad minute is worse than leaving it alone.
 
 ## What supports those four
 

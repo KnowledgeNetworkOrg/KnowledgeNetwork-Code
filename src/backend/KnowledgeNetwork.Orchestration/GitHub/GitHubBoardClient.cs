@@ -8,7 +8,14 @@ namespace KnowledgeNetwork.Orchestration.GitHub;
 public sealed class ProjectBoardNotFoundException(string message, Exception? inner = null)
     : Exception(message, inner);
 
-/// <summary>Reads a GitHub project board. Read-only for now; writing status back comes next.</summary>
+/// <summary>
+/// Reads a GitHub project board.
+/// </summary>
+/// <remarks>
+/// Reading only, and that stays true now that the tool can write: moving a card lives next door in
+/// <see cref="IBoardStatusWriter"/>. Keeping them apart is what makes "what in this tool changes
+/// somebody's board?" a question you can answer by looking rather than by searching.
+/// </remarks>
 public interface IGitHubBoardClient
 {
     Task<ProjectBoard> GetBoardAsync(
@@ -44,7 +51,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
               id
               title
               field(name: "Status") {
-                ... on ProjectV2SingleSelectField { name options { name } }
+                ... on ProjectV2SingleSelectField { id name options { id name } }
               }
               items(first: 100, after: $after) {
                 pageInfo { hasNextPage endCursor }
@@ -98,7 +105,8 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
         var cards = new List<BoardCard>();
         string? projectId = null;
         string? title = null;
-        IReadOnlyList<string> statusOptions = [];
+        string? statusFieldId = null;
+        IReadOnlyList<BoardStatusOption> statusChoices = [];
 
         // Each page is disposed as soon as it has been read, before the next one is fetched, so
         // only one response document is ever held in memory however large the board grows.
@@ -117,9 +125,9 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
                 projectId ??= project.GetProperty("id").GetString();
                 title ??= project.GetProperty("title").GetString();
 
-                if (statusOptions.Count == 0)
+                if (statusChoices.Count == 0)
                 {
-                    statusOptions = ReadStatusOptions(project);
+                    (statusFieldId, statusChoices) = ReadStatusField(project);
                 }
 
                 var items = project.GetProperty("items");
@@ -158,8 +166,9 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
         {
             ProjectId = projectId ?? "",
             Title = title ?? "",
-            Columns = BuildColumns(cards, statusOptions),
-            StatusOptions = statusOptions,
+            Columns = BuildColumns(cards, [.. statusChoices.Select(choice => choice.Name)]),
+            StatusFieldId = statusFieldId,
+            StatusChoices = statusChoices,
             FetchedAt = DateTimeOffset.UtcNow,
         };
     }
@@ -291,22 +300,36 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
     }
 
     /// <summary>
-    /// The Status field's options, in the order the project defines them. That order is the column
-    /// order on the board, and it is the only reason empty columns can still be drawn.
+    /// The Status field and its options, in the order the project defines them. That order is the
+    /// column order on the board, and it is the only reason empty columns can still be drawn.
     /// </summary>
-    private static IReadOnlyList<string> ReadStatusOptions(JsonElement project)
+    /// <remarks>
+    /// The ids are fetched alongside the names because moving a card needs them and drawing one
+    /// does not. Asking for both in the query already being made costs nothing; asking separately
+    /// later would mean a second round trip, or a second copy of the awkward part above — GitHub
+    /// keeps user-owned and organisation-owned projects under different query roots.
+    /// </remarks>
+    private static (string? FieldId, IReadOnlyList<BoardStatusOption> Options) ReadStatusField(
+        JsonElement project)
     {
         if (!project.TryGetProperty("field", out var field)
             || field.ValueKind != JsonValueKind.Object
             || !field.TryGetProperty("options", out var options))
         {
-            return [];
+            return (null, []);
         }
 
-        return options.EnumerateArray()
-            .Select(option => option.GetProperty("name").GetString())
-            .OfType<string>()
+        var fieldId = field.TryGetProperty("id", out var id) ? id.GetString() : null;
+
+        var read = options.EnumerateArray()
+            .Select(option => (
+                Id: option.TryGetProperty("id", out var optionId) ? optionId.GetString() : null,
+                Name: option.TryGetProperty("name", out var name) ? name.GetString() : null))
+            .Where(option => option.Id is not null && option.Name is not null)
+            .Select(option => new BoardStatusOption(option.Id!, option.Name!))
             .ToList();
+
+        return (fieldId, read);
     }
 
     private static BoardCard? ReadCard(JsonElement item)

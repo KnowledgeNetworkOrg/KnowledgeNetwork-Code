@@ -50,16 +50,16 @@ Two rules follow from that split, and both are load-bearing:
 
 ## Where it stands
 
-Two of the MVP's four capabilities work today, and the larger half of a third. The
-board reads from a real GitHub project and renders it. Pressing **Run** on a card
-makes an isolated copy of the repository and sends a coding agent through three steps
-inside it — plan the card, make the changes, run the repository's own checks — with
-the tool writing a commit after each one. A run that changed something then ends with
-its branch pushed and a pull request open against it, linked to the card.
+Three of the MVP's four capabilities work today. The board reads from a real GitHub
+project and renders it. Pressing **Run** on a card makes an isolated copy of the
+repository and sends a coding agent through three steps inside it — plan the card,
+make the changes, run the repository's own checks — with the tool writing a commit
+after each one. A run that changed something then ends with its branch pushed and a
+pull request open against it, linked to the card; and the card itself moves as the run
+goes, to whichever columns you chose on the settings page.
 
-Missing: watching a run from the browser while it happens, and moving the card on the
-board as the run progresses. Until the second lands, the board still has to be moved
-by hand while the tool works.
+Missing: watching a run from the browser while it happens. Until then a run is
+something you wait for rather than something you watch.
 
 `docs/MVP.md` defines what "finished" means and tracks which pieces are done;
 `docs/MVP_HANDOFF.md` says where the build actually stopped and which cards close the

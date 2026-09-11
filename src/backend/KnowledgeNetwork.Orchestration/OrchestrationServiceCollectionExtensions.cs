@@ -38,9 +38,14 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IGitRunner, GitRunner>();
         services.AddSingleton<IGitHubBoardClient, GitHubBoardClient>();
 
-        // The only thing in this tool that writes to GitHub. Kept apart from the board client,
-        // which only ever reads, so that "where does this write?" is answerable by looking.
+        // The two things in this tool that write to GitHub, and the only two. Kept apart from the
+        // board client, which only ever reads, so that "where does this write?" stays answerable
+        // by looking rather than by searching.
         services.AddSingleton<IPullRequestClient, PullRequestClient>();
+
+        // One instance, because it remembers which column is which so that moving several cards
+        // costs one read of the board rather than one each.
+        services.AddSingleton<IBoardStatusWriter, BoardStatusWriter>();
 
         // Also one instance, for a different reason: it serialises work per repository, so
         // that two runs starting together cannot both decide a clone is missing.
@@ -68,6 +73,9 @@ public static class OrchestrationServiceCollectionExtensions
 
         // Publishing what the other steps built: the branch pushed, the pull request opened.
         services.AddSingleton<ILandingStep, LandingStep>();
+
+        // Saying so on the project board, where a person put the card in the first place.
+        services.AddSingleton<IRunStatusReporter, RunStatusReporter>();
 
         services.AddSingleton<IRunStore, RunStore>();
         services.AddSingleton<IRunCoordinator, RunCoordinator>();

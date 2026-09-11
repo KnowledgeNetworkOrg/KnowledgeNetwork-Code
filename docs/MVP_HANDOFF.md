@@ -20,18 +20,18 @@ the repository's own build and tests. Each ends in a commit written by the tool.
 pushes the branch and opens a pull request against the branch the run was cut from, linked to the
 card so that merging it closes the issue.
 
+The card moves too, as of the same day: taken when the run starts, offered for review when the
+pull request opens, and left alone when a run fails. Which column each of those means is chosen
+on the settings page and unset by default, so the tool rearranges nobody's board uninvited.
+
 Measured against the MVP's own test — *open the app, see your real board, pick a card, press
 go, watch the agent work, end up with a pull request, without opening a terminal* — everything
 works except *watch*.
 
-Two absences remain, confirmed by reading the code rather than the docs:
-
-- **Nothing carries the agent's output to the browser.** The streaming reader exists and the
-  events are translated into this project's own words, but they go to the log. A person watching
-  a run in a browser is card #33.
-- **Nothing writes to the *board*.** Opening a pull request is the only thing in the tool that
-  writes to GitHub at all; the board client still only reads. So a run lands its work correctly
-  and the card it came from sits where a person last dragged it. That is card #36.
+**One absence remains**, confirmed by reading the code rather than the docs: nothing carries the
+agent's output to the browser. The streaming reader exists and the events are translated into
+this project's own words, but they go to the log. A person watching a run in a browser is card
+#33, and it is the last thing between the tool and its own definition of finished.
 
 ## The cards, in build order
 
@@ -43,8 +43,8 @@ the board.
 | 1 | **#30** stream a running program's output as it arrives | M | everything agent-shaped | **done 2026-09-08** |
 | 2 | **#31** the agent steps — understand, change, check | L | a run that actually changes files | **done 2026-09-08** |
 | 3 | **#35** land a finished run as a pull request | M | the loop closing at all | **done 2026-09-10** |
-| 4 | **#36** write the card's status back as a run progresses | S | the loop closing *visibly* | next |
-| 5 | **#33** watch a run live in the browser | M | a run being watchable rather than waited on | |
+| 4 | **#36** write the card's status back as a run progresses | S | the loop closing *visibly* | **done 2026-09-10** |
+| 5 | **#33** watch a run live in the browser | M | a run being watchable rather than waited on | next |
 
 **Why #33 last, when the MVP test says "watch the agent work".** It is a recommendation, not a
 settled decision, and the board's priorities do not choose between them. The argument: after
@@ -112,10 +112,22 @@ Run, not read, while building #35:
   which prints what it would have made and creates nothing. `gh` is still **2.95.0**.
 - The API starts, lists its five endpoints, and answers `/api/Board` with live cards from GitHub.
 - The project board has **5 open issues**, all in Backlog.
+- **The mutation that moves a card is accepted by the live project.** The Status field and its
+  five option ids came back unchanged from what #36 recorded on 2026-09-07.
+- **A card really moves, through the running application.** A run was started from the API against
+  a repository that does not exist: the card moved from Backlog to In progress the moment the run
+  began, the run then failed at the copy step with a readable sentence, and the card was
+  deliberately **not** moved backwards, because that moment is unmapped. The card was put back
+  afterwards. No agent ran and no allowance was spent — the whole chain from a run's moment to
+  GitHub is exercised before the first step that costs anything.
 
-**Still not verified after #35:** a real run, started from the browser, opening a real pull
-request. Everything up to the GitHub call is exercised; the GitHub call itself has only been
-dry-run. The first real one will be the first real one.
+**Still not verified after #35 and #36:** a real run, started from the browser, that ends with a
+real pull request and a card that has moved. Every part is exercised — the steps against a real
+agent, the push against a real remote, the pull request command and the card mutation against
+real GitHub — but never all of it in one go, by a person pressing Run. That is the one thing
+left to watch, and the thing to watch *for* is the last link in the chain: whether merging the
+pull request lets the project's own automation move the card to Done. Newly enabled, never
+observed.
 
 ## Rules that must not break
 
@@ -182,7 +194,12 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
   **answered 2026-09-10 while building #35: it says so, and counts as finished rather than
   failed.** A run that produced no changes is not broken, and calling it broken would be a lie;
   finishing silently would be a quieter one.
-- Whether the tool writes **In progress** when a run starts. The recommendation in #36 is yes.
+- ~~Whether the tool writes **In progress** when a run starts~~ — **answered 2026-09-10 while
+  building #36: yes, if you ask it to.** It is a moment the tool knows about and a column *you*
+  name, unset until you set it. The argument that settled it: a person who picks up a card moves
+  it to In progress, and the tool starting a run is that same act, so a teammate reading GitHub
+  should see the card is taken. What stays off the board is *where in the run* it has got to —
+  that is a fact about a machine and belongs on the run board.
 
 ## Loose ends
 

@@ -13,9 +13,11 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// project. And <b>what a run's moments mean on that board</b>, because "In review" is a column
 /// name that is true here and nowhere in particular else.
 /// <para>
-/// Nothing here writes to GitHub. This configures a write that does not exist yet, on purpose:
-/// deciding what the tool is allowed to say about somebody's board is cheaper settled before the
-/// write is built than after.
+/// Nothing on this page writes to GitHub; it decides what a run is <em>allowed</em> to say about
+/// somebody's board when one happens. It was deliberately settled before that write existed, and
+/// since 2026-09-10 the write does exist — so every column named here is one a run will really
+/// move a card to. Leaving one unset means the tool says nothing at that moment, which is the
+/// shipped default for all of them.
 /// </para>
 /// </remarks>
 [ApiController]
