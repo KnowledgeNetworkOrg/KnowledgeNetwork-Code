@@ -84,7 +84,7 @@ archaeology, not as a plan.
 
 ## Prerequisites
 
-- .NET 9 SDK — `global.json` pins 9.0.304 with `latestMinor` roll-forward
+- .NET 10 SDK — `global.json` pins 10.0.100 with `latestMinor` roll-forward
 - Node.js 18 or newer
 - The GitHub CLI, logged in, with `project` and `repo` scopes. Project boards are
   GraphQL-only, and this drives `gh` rather than holding its own credentials.

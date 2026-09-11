@@ -150,19 +150,35 @@ now known; none changes either decision:
   2028. The housekeeping section below is corrected to match.
 - Whether React Flow, Cytoscape and D3 are still actively maintained was **not** checked.
 
-## One piece of housekeeping, ready to do
+## One piece of housekeeping — done 2026-09-10
 
-The repository pins .NET 9 and all six projects target it. **.NET 10 is already
-installed on this machine** (SDK 10.0.204, with the matching web runtime) — verified
-2026-09-08. .NET 9 is a short-term release whose support ends on 10 November 2026 (the
-"around May" guessed here earlier was wrong — corrected 2026-09-09); .NET 10 is the
-current long-term one, supported to November 2028.
+**The move to .NET 10 is made.** The pin in `global.json` now reads 10.0.100 with
+`latestMinor` roll-forward, and all six projects target `net10.0`. The four
+`Microsoft.Extensions.*` libraries moved from 9.0.0 to 10.0.8, matching the runtime
+actually installed on this machine rather than the newest published patch. The whole
+solution builds with no errors; the orchestration suite passes unchanged — 68 passed,
+the same 2 real-agent tests skipped, about two seconds. The application was started and
+answered on its real endpoints, including the board endpoint that calls GitHub and
+returned the live cards.
 
-Moving is a version number in one configuration file plus the same number in six
-project files, then run the tests. Worth doing before building anything new rather than
-after.
+Why it was worth doing before building anything new: .NET 9 is a short-term release
+whose support ends on 10 November 2026 (the "around May" guessed here earlier was
+wrong — corrected 2026-09-09); .NET 10 is the current long-term one, supported to
+November 2028. The support dates were confirmed by web search on 2026-09-09.
 
-The support dates were confirmed by web search on 2026-09-09.
+**One thing the move turned up, worth knowing.** The web project carried a reference to
+`Microsoft.AspNetCore.OpenApi` that no source file used — a leftover from the original
+project template, still pinned at a version 8 release on a version 9 project. Updated to
+its version 10 release it pulled in `Microsoft.OpenApi` 2.0.0, which carries a known
+high-severity advisory (GHSA-v5pm-xwqc-g5wc). The reference was **removed** rather than
+patched, because nothing called it: the interactive API page comes from Swashbuckle,
+which is untouched and was confirmed still working after the move. The solution now
+reports no vulnerable packages in any project.
+
+**An unexplained improvement, recorded rather than claimed.** Build warnings fell from
+19 to 3. Every warning that disappeared was an "async method without await" notice in
+the parked analysers and the analysis harness; the .NET 10 compiler no longer reports
+them. No code was edited to achieve that, and the cause was not chased.
 
 ## Still open — this is what blocks work
 
