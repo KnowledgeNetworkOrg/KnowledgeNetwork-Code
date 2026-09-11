@@ -373,7 +373,11 @@ thought about:
   a retry — as distinct from `Agent`, which records who performed it. Orca recorded the
   performer and not the cause, and its own coordinator was mistaken for a worker underneath
   itself. Cheap to add before real runs exist; added 2026-09-10 to the list, not decided.
-- **Whether anything outside the branch indexes runs**, and what minimum it would hold.
+- ~~**Whether anything outside the branch indexes runs**, and what minimum it would hold.~~
+  **Closed 2026-09-11 by `ADR-002-remembering-runs.md`:** yes, something does, and the
+  minimum is named there. Rule 1 of this record is untouched — live output stays streamed
+  and disposable, and a run's step history stays in its own branch. What is stored outside
+  is the index and the few things that live nowhere else.
 - **How a `needs-input` step resumes** once one can exist — a fresh session handed the
   question and the answer, or the original session resumed with its memory intact. The
   second keeps more but puts the run's memory in the agent's session store rather than in

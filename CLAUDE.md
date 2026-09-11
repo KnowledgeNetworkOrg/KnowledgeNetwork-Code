@@ -26,6 +26,14 @@ loop they make:
 **Work goes out as a picture and comes back as a picture.** The loop closes when the
 third part feeds the first.
 
+**Where this is heading, stated 2026-09-11:** local language models on hardware its owner
+controls, driven from a picture. That is the differentiation claim and it is a filter on
+scope, not a plan — the MVP is still Claude Code only, and nothing here schedules a second
+agent host. A review gate is explicitly *not* the difference; GitHub's and OpenAI's coding
+agents already review their own pull requests. `docs/VISION.md` carries the full statement,
+including why this is consistent with "one person, one machine" rather than a softening of
+it.
+
 Only part one is being built. `docs/MVP.md` is part one, end to end. Do not start work
 on parts two or three without saying so — the ordering is deliberate, because both
 improve a loop that does not exist yet.
@@ -110,7 +118,7 @@ apply here — GitHub holds task state in this design.
 
 Checked by running the commands, not by reading docs:
 
-- `claude` CLI **2.1.263** at the time (**2.1.265** on 2026-09-08, with every flag below
+- `claude` CLI **2.1.263** at the time (**2.1.269** on 2026-09-11, with every flag below
   still present), supports `--output-format stream-json` (real-time streaming),
   `--resume <session-id>`, `--fork-session`, `--from-pr`, `--bg`. Streaming mode is what
   makes live monitoring possible; the blocking `--output-format json` mode does not.
@@ -121,8 +129,9 @@ Checked by running the commands, not by reading docs:
   Its `Status` single-select is already the kanban: **Backlog / Ready / In progress /
   In review / Done**. It also carries Priority (P0–P2), Size (XS–XL),
   Estimate, Start/Target date, and a Linked-pull-requests field. Held 1 item (issue #22).
-- Toolchain present: .NET **9.0.317**, Node **22.23.1**, pnpm **10.13.1**,
-  Rust **1.86.0** (unused — the rewrite is C#).
+- Toolchain present: .NET **10.0.204** (was 9.0.317 here; the upgrade landed in #49),
+  Node **22.23.1**, npm **10.9.8**, pnpm **10.13.1**, Rust **1.86.0** (unused — the
+  rewrite is C#). Every version in this list re-checked by running it on 2026-09-11.
 
 Project boards are **GraphQL-only**; the REST API does not cover them.
 
@@ -131,7 +140,10 @@ Project boards are **GraphQL-only**; the REST API does not cover them.
 Talk to GitHub by driving the `gh` CLI, behind an interface so it can be swapped for a
 proper library later — it is already authenticated and handles the project-board GraphQL.
 A small local database holds **execution** records (which agent ran, when, its log, its
-worktree, its PR); it does **not** hold task state, because GitHub does.
+worktree, its PR); it does **not** hold task state, because GitHub does. This was held off
+while runs were still being built and is live again as of 2026-09-11 —
+`docs/ADR-002-remembering-runs.md` says what it holds and, as deliberately, what it does
+not. Building it is issue #55.
 
 **The agent edits files and nothing else.** Git and GitHub operations are deterministic
 code, never agent-decided. This rule was reached independently in the sibling
@@ -197,8 +209,12 @@ saying why:
   been failing since before the pivot; all of it covered the parked analysers. The
   interactive harness in `src/tools/` is **not** part of this and still stands
 
-There is **no local storage of any kind**. That is deliberate: guessing an execution schema
-before watching one real agent run is the pre-design this project moved away from.
+~~There is **no local storage of any kind**.~~ **Superseded 2026-09-11 by
+`docs/ADR-002-remembering-runs.md`.** The rule was right when written, and it carried its own
+exit condition: watch real runs first, then store the shape that turned out to matter. Real runs
+now exist, and a machine shutdown with runs in flight lost which pull request came from which
+run, what each step said, and where each working copy was. Runs are now kept locally. GitHub
+still owns task state and this tool still owns run state; they never write the same field.
 
 **There is one test project again, added 2026-09-08** —
 `src/tests/KnowledgeNetwork.Orchestration.Tests`, covering the orchestration code only. It is
@@ -225,6 +241,7 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | `docs/MVP_HANDOFF.md` | where the build actually stopped, the remaining cards in order, and the traps | highest — but it is dated, so check its claims still hold |
 | `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
 | `docs/ADR-001-step-commits.md` | how one step of a run hands work to the next | highest — a decision, with its open parts named |
+| `docs/ADR-002-remembering-runs.md` | why runs are stored locally after all, and what is stored | highest — a decision; it supersedes the "no local storage" rule |
 | `docs/LESSONS_FROM_OTHERS.md` | what Orca, Copilot, Codex, Devin and Claude Code do when an agent does not know what to do, and the mistakes Orca paid for | high — the evidence behind the 2026-09-10 decisions; dated, so re-check before quoting |
 | `README.md` | the premise, the layout, how to run it | high |
 | `docs/archive/` | everything written for the *deferred* graph direction | **very low** — archaeology |

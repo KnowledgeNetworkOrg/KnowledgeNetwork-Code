@@ -8,6 +8,13 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// <remarks>
 /// In memory, by decision rather than by omission — see <see cref="Run"/>. The interface exists
 /// so that swapping in something durable later is one registration, not a rewrite.
+/// <para>
+/// <b>That decision was superseded on 2026-09-11</b> by <c>docs/ADR-002-remembering-runs.md</c>:
+/// runs are to be kept locally, because a machine shutdown with runs in flight lost which pull
+/// request came from which run and where each working copy was. This is still the in-memory
+/// implementation — the durable one is issue #55, and this comment is here so the class is not
+/// read as stating a rule that no longer holds.
+/// </para>
 /// </remarks>
 public interface IRunStore
 {

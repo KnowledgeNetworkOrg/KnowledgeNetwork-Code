@@ -1,6 +1,11 @@
 # MVP — what "self-sufficient" means
 
-Status: **3 of 4 capabilities done.** Last checked 2026-09-10.
+Status: **4 of 4 capabilities done. The done-test is not yet met.** Last checked 2026-09-11.
+
+All four capabilities exist. The test below still fails on five words of itself — *without
+opening a terminal* — because starting the tool takes two of them, one for the engine and
+one for the browser-side server. That is issue #58, and it is the only thing between here
+and the bar as written.
 
 This is the **first of the three parts** described in `VISION.md` — orchestration —
 working end to end. Nothing from the other two parts, verification and drawing what
@@ -68,10 +73,20 @@ own habit, so its own account of itself cannot be trusted for this. And **runnin
 allowance is not the card failing**: it is named as its own outcome, because a run
 stopped by a full quota failed for a reason with nothing to do with the work.
 
-### 3. Watch it work — **not started**
+### 3. Watch it work — **done 2026-09-11**
 
 The agent's output streams to the browser while it runs, so a run is something you
 observe rather than something you wait for.
+
+Landed in #61, which arbitrated between two complete implementations of the same card
+after it was accidentally run twice. Opening one of a run's three agent steps on the run
+board shows that step's own transcript — what the agent said, each tool it used and what
+came back, and any refusal, shown as the ordinary expected thing it is rather than as an
+error. The transport is server-sent events at `GET /api/runs/{id}/events`: a tab that
+opens mid-run gets everything so far and then the live tail, and a tab that falls behind
+is disconnected rather than being allowed to slow the run down — it reconnects by itself
+and re-reads. Prepare and land have no transcript, because a scripted git or GitHub
+action has nothing inside it to show.
 
 This is only possible because the Claude Code CLI can stream structured events as
 it goes. The blocking mode returns one blob when everything is over, which would
@@ -134,10 +149,14 @@ what it produced, where its working copy was, which pull request came out. This 
 *execution* history — it is emphatically not task state, because GitHub holds
 that.
 
-There is currently no storage of any kind. That is deliberate for now: guessing a
-schema before watching a single real run is exactly the kind of pre-design this
-project moved away from. Build the runner first, then store what it turns out to
-produce.
+~~There is currently no storage of any kind.~~ **Superseded 2026-09-11 —
+`ADR-002-remembering-runs.md`.** The rule said: build the runner first, then store what
+it turns out to produce, because guessing a schema before watching a single real run is
+exactly the pre-design this project moved away from. That was a decision with an exit
+condition rather than a permanent one, and the condition has been met — runs now exist and
+have finished end to end. A machine shutdown with runs in flight then lost everything this
+tool owned. Runs are kept locally from here; the decision record says what is stored and,
+just as deliberately, what is not. Building it is issue #55.
 
 ## Deliberately out
 

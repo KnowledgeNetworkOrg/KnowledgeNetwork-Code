@@ -26,12 +26,18 @@ on the settings page and unset by default, so the tool rearranges nobody's board
 
 Measured against the MVP's own test — *open the app, see your real board, pick a card, press
 go, watch the agent work, end up with a pull request, without opening a terminal* — everything
-works except *watch*.
+now works except *without opening a terminal*.
 
-**One absence remains**, confirmed by reading the code rather than the docs: nothing carries the
-agent's output to the browser. The streaming reader exists and the events are translated into
-this project's own words, but they go to the log. A person watching a run in a browser is card
-#33, and it is the last thing between the tool and its own definition of finished.
+~~**One absence remains** ... nothing carries the agent's output to the browser ... but they go
+to the log.~~ **Closed 2026-09-11 by #61**, and the sentence above was wrong in one detail worth
+correcting rather than deleting: the events did not go to a log. There was no log. They were
+translated into this project's own words, read once by the code deciding whether a step passed,
+and then discarded in memory. So the card was never "pipe an existing log to the browser" — it
+was "stop throwing away what already arrives", which is what landed.
+
+**What remains is not a card in this list.** Starting the tool takes two terminals, one for the
+engine and one for the browser-side server, which is the only part of the MVP's own test still
+failing. That is issue #58.
 
 ## The cards, in build order
 
@@ -44,7 +50,12 @@ the board.
 | 2 | **#31** the agent steps — understand, change, check | L | a run that actually changes files | **done 2026-09-08** |
 | 3 | **#35** land a finished run as a pull request | M | the loop closing at all | **done 2026-09-10** |
 | 4 | **#36** write the card's status back as a run progresses | S | the loop closing *visibly* | **done 2026-09-10** |
-| 5 | **#33** watch a run live in the browser | M | a run being watchable rather than waited on | next |
+| 5 | **#33** watch a run live in the browser | M | a run being watchable rather than waited on | **done 2026-09-11** |
+
+**#33 was run twice by accident and both runs finished**, so a person had to choose between two
+complete pull requests for one card. #61 records the comparison; #56 is the missing guard that
+let it happen. Not wasted: two independent attempts at one card from the same base commit is the
+clearest read yet of where an unattended agent's judgement actually diverges.
 
 **Why #33 last, when the MVP test says "watch the agent work".** It is a recommendation, not a
 settled decision, and the board's priorities do not choose between them. The argument: after
@@ -76,11 +87,13 @@ this tool's to make.
 
 Run, not read:
 
-- `claude` **2.1.265** — every flag of the launch line recorded in #31 still exists and was run
+- `claude` **2.1.269** on 2026-09-11 (**2.1.265** when this was written) — every flag of the
+  launch line recorded in #31 still exists and was run
   against this version on 2026-09-08. The documents that say 2.1.263 were written a version ago;
   nothing about the line changed.
 - `gh` **2.95.0**, logged in as `alwaysmiddle`, token scopes include `project` and `repo`.
-- .NET **9.0.317**, Node **22.23.1**, npm **10.9.8**.
+- .NET **10.0.204** on 2026-09-11 (**9.0.317** when this was written; the upgrade landed in
+  #49), Node **22.23.1**, npm **10.9.8**.
 - The project board holds **14 items**, seven open and all seven in Backlog.
 
 Verified earlier in the same session, by rendering the pages in a headless browser and looking
@@ -208,15 +221,18 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
   footer that counted only runs still in flight. Merged as pull request #44.
 - ~~**Two merged branches still exist on GitHub**~~ — **gone, checked 2026-09-10.** The remote
   now holds `main` and one old analyser branch, `Refactor-Methods-Analyzer`.
-- **`docs/MVP.md` still reads "last checked 2026-09-06".** Its count of one capability out of
-  four is still correct; only the date and the existence of the run screen are behind.
-- **One thing is missing and is not a card.** Starting the app takes two terminals, which
-  quietly contradicts the MVP's own phrase *without opening a terminal*.
+- ~~**`docs/MVP.md` still reads "last checked 2026-09-06".**~~ **Fixed 2026-09-11:** it now
+  reads 4 of 4 capabilities done, with the done-test still failing on the terminal count.
+- **One thing is missing and is now a card.** Starting the app takes two terminals, which
+  quietly contradicts the MVP's own phrase *without opening a terminal*. Filed 2026-09-11 as
+  issue #58, which is explicitly interim — the settled long-term answer is a desktop shell.
 - ~~**There is no test project at all**~~ — **closed 2026-09-08.** There is one again, covering
   the orchestration code only, added alongside #30 because the streaming reader is exactly the
   kind of concurrent buffering code that breaks invisibly. It caught a real bug in its first run:
   a caller who stopped listening at the very first event left the program running forever.
-- **Run history is in memory and is lost on restart.** That is a recorded decision rather than
-  an oversight — guessing a schema before watching one real run is the pre-design this project
-  moved away from. Revisit it once runs exist. Its one real consequence, working copies left
-  behind after a restart, is card #41.
+- ~~**Run history is in memory and is lost on restart.**~~ **Reversed 2026-09-11 —
+  `ADR-002-remembering-runs.md`.** It was a recorded decision rather than an oversight, and it
+  said to revisit once runs exist. Runs exist, and a shutdown with runs in flight lost which
+  pull request came from which run, what each step said, and where each working copy was. Runs
+  are kept locally from here; building it is card #55, and the stranded-working-copy consequence
+  is card #41, which depends on it.

@@ -269,3 +269,77 @@ at two distances. With the same programmer reading both, that is stronger, not w
 "this run touched forty files where the others touched three" and "this change reaches
 these three corners of the code" are the same kind of fact — the shape of a change — at
 two zoom levels. Nothing in this addendum splits them.
+
+## Addendum, 2026-09-11 — local, self-hosted, and seen; and what may be tuned
+
+Two decisions. The first says where this is heading and, more usefully, what it is
+*not* competing on. The second settles a question left open when "customisable
+workflow" was first raised. Neither changes the premise, the scope rule, or the
+ordering of the three parts.
+
+### The destination is local language models and locally hosted setups, driven from a picture
+
+Stated 2026-09-11. This is the differentiation claim, and it is written down so that
+future scope arguments have something to be measured against.
+
+**A review gate is not the difference.** It is worth being blunt about this, because
+it is the obvious thing to reach for and it is already taken. GitHub's coding agent
+takes an issue and opens a draft pull request. GitHub's code review puts an agent on a
+finished pull request. Codex reviews its own work the same way. Devin asks a person to
+approve a plan before it writes code. A tool whose claim is "it has a review gate" is
+claiming something four products already ship, and it would spend its whole life
+chasing their release notes — which is exactly the treadmill that stopped
+`vibe-kanban`.
+
+What none of them offer is a tool that runs **local models** on **hardware its owner
+controls**, watched from **a picture rather than a transcript**. That is the position
+this is for. It is not a better version of what they do; it is the case they have no
+reason to serve, because their incentives run the other way.
+
+**Why this is consistent with "not a product", and not a softening of it.** The scope
+rule added 2026-09-08 still holds in full: one person, one machine, no accounts, no
+hosting, no multi-user anything. Local and self-hosted is not a market position that
+smuggles a product back in — it is that same scope rule taken seriously enough to
+follow into the model layer. A personal instrument that cannot work without somebody
+else's API key is only half a personal instrument. The claim is used here as **a filter
+on scope**, not as a reason to build for other people. "Other people would want this"
+is still not an argument.
+
+**What it does not mean, and what it does not schedule.** The MVP is still Claude Code
+only. Nothing here un-parks that rule or licenses a second agent host, and a local model
+is a destination rather than a plan — the same distinction already applied to the parked
+analysers. What the claim does is settle arguments in advance: a feature that only makes
+sense against a hosted, remote, text-first setup has to justify itself against this, and
+"the competitors have it" is not that justification.
+
+**The test it gives.** For any proposed piece of work: does this make the local,
+self-hosted, looked-at case better? Work that only improves the hosted-and-remote case
+is somebody else's work.
+
+### What a person may tune is quantity, never shape
+
+Stated 2026-09-11, settling what "customisable workflow" was allowed to mean.
+
+The 2026-09-10 addendum already fixed the shape: the five steps stay fixed, nothing
+reorders them, and the one variable point on the table is a gate at a fixed position.
+`ADR-001-step-commits.md` puts the same rule more sharply — a gate at a fixed point is
+the shape this project allows; a rule with a condition is the shape it rejects, because
+a condition is a workflow engine with the name filed off.
+
+So what is left to tune is **how many, not what order**:
+
+- **How many agents** work a card.
+- **How many rounds** of agent review happen before a person is required. Three is the
+  borrowed number, from the automatic-retry ceiling in `LESSONS_FROM_OTHERS.md`, and it
+  is borrowed rather than measured.
+
+Nothing else. Not the order of the steps, not which step is skipped, not a condition
+under which a different path is taken.
+
+**And which of those knobs is worth exposing is to be learned from running it, not
+decided now.** Both numbers are written here as the *category* of thing that may be
+tuned. Whether either should actually be a setting — rather than one measured default
+nobody is asked about — is an open question, and the honest way to answer it is to run
+the tool with fixed numbers and find out where they chafe. Narrowing the choices is
+agreed; exactly where to narrow is not yet known, and guessing it is the pre-design this
+project moved away from.

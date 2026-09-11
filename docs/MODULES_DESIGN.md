@@ -38,8 +38,15 @@ stated configuration and denies it git, and the vocabulary that translates what 
 this project's own words. The coordinator now walks a run through `understand`, `change` and
 `check`, each ending in a commit the tool writes. Module 1's streaming reader feeds it.
 
-Still missing: anything that carries those events to the browser (module 8), and anything that
-writes back to GitHub (modules 11 and 12).
+~~Still missing: anything that carries those events to the browser (module 8), and anything that
+writes back to GitHub (modules 11 and 12).~~
+
+**Added 2026-09-10: landing and write-back.** Modules 11 and 12 are built. A finished run pushes
+its branch and opens a pull request, and a card's status is written back as the run moves.
+
+**Added 2026-09-11: watching.** Module 8 is built. Every module in this sketch now exists. What
+remains is not a module — starting the tool takes two terminals, which is issue #58, and runs are
+still held only in memory, which module 7 above now says is superseded and is issue #55.
 
 ## The shape, in one picture
 
@@ -363,11 +370,13 @@ workspace, on what branch, with what outcome and which pull request.
 **This is execution history, and emphatically not task state.** GitHub owns task state.
 Nothing here is allowed to become a second copy of the board.
 
-**Deliberately in memory to begin with.** `MVP.md` argues that guessing a database schema
-before watching one real run is exactly the pre-design this project moved away from. Hold
-runs in memory, watch what they actually produce, then persist the shape that turned out
-to matter. The cost of being wrong is losing run history on restart, which at this stage
-is not a cost.
+~~**Deliberately in memory to begin with.**~~ **Superseded 2026-09-11 —
+`ADR-002-remembering-runs.md`.** The rule was: hold runs in memory, watch what they actually
+produce, then persist the shape that turned out to matter, because the cost of being wrong is
+losing run history on restart and at that stage it was not a cost. Both halves have now
+happened — runs have produced a shape worth storing, and a restart turned out to cost
+something after all. This module gets a local store. What it holds is named in the decision
+record; building it is issue #55.
 
 **Narrowed by `ADR-001-step-commits.md`.** Because every step of a run ends in a git
 commit, the run's own branch already holds its step history — what ran, in what order,
@@ -395,7 +404,18 @@ two of those events were 13 KB and 12 KB on their own, because a tool result car
 whatever the tool printed. A run of any real length will produce megabytes.
 
 So the queue has to be bounded in bytes rather than in events, and a large tool result
-needs truncating before it reaches a browser with the full text left in the log.
+needs truncating before it reaches a browser.
+
+**Built 2026-09-11 in #61, and two details came out differently.** The *backlog* is bounded by
+estimated bytes as this predicted, at roughly 4 MB per run, sized against the measurement above.
+Each *watcher's own queue* is bounded by event count rather than bytes, because it holds
+references to events the backlog already owns rather than copies of them, so its cost is the
+count and not the size. Truncation of a long tool result happens earlier than this expected —
+module 6's reader already shortens every field before an event reaches the hub — and there is no
+log keeping the full text, because there is no log at all. The stated full-queue policy is: a
+slow watcher is disconnected, never blocked and never silently starved. A disconnected watcher
+reconnects by itself and re-reads the backlog, so falling behind costs a reconnect; silently
+skipping events would leave a transcript with an invisible hole in it.
 
 Turning partial messages on roughly triples the event count — a ten-second run produced 40
 events rather than 11 — and that is the difference between a screen that updates and one
@@ -537,7 +557,8 @@ construction; that one is a question.
 
 ## Deliberately not here
 
-- **A database.** Module 7 says why: watch a real run first.
+- ~~**A database.**~~ **No longer out, 2026-09-11** — `ADR-002-remembering-runs.md`. Module
+  7 said watch a real run first; real runs have now been watched.
 - **Webhooks.** Polling is phase one by decision. Webhooks change the trigger, not the
   design.
 - **A workflow engine.** Rejected outright — GitHub already runs the durable state
