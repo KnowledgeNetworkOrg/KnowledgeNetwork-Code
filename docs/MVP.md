@@ -176,6 +176,29 @@ Built 2026-09-11 for issue #58. Double-clicking `start.cmd` checks the machine, 
 the engine, starts both halves, waits for each to genuinely answer, opens the board, and
 prints what it started and where. Closing that window stops both.
 
+**It asks whether the tool is already running before it compiles anything, added 2026-09-12
+for issue #64.** A running program holds its own program file open, so compiling on top of one
+fails — and it fails saying the source is broken, which is the one thing that is not true. The
+question has to come before the compile, because any check after it is already too late. When
+something is there the start **hands over**: nothing is rebuilt, no second engine is started,
+and the board already running is simply opened. That is the shape Electron's own
+single-instance lock takes, which matters because Electron is where this is going, and it is
+the same courtesy the engine already extends to a page server it did not start. The running
+engine is *asked* where its board is rather than the address being assumed, because that
+address is a setting its owner can change — which is why the one piece of this that lives in
+the engine, and so survives the script, is that question. Should a held file reach the
+compiler anyway, its complaint is translated into a sentence naming the real cause instead of
+being printed as a build failure.
+
+**The engine answers with three states, not two, and the middle one is the point.** A board
+that is *serving* can be handed over to. A board that is *starting* has not come up yet and
+wants waiting for — seconds normally, minutes on a machine installing the browser-side
+dependencies for the first time. A board that is *absent* means that engine is serving none,
+and the honest advice is to close it and start again. Collapsing starting into absent would
+tell somebody to close a window four seconds before it was going to work, which costs them the
+session they already had; and the moment a start is least visible on screen is exactly the
+moment somebody double-clicks a second time.
+
 **It opens one window with two panes**, engine on the left and the page server's output on
 the right, using Windows Terminal's own splitting. Nothing here draws a split view: a
 redrawn region is not a terminal, and you would lose scrollback, selection and search —

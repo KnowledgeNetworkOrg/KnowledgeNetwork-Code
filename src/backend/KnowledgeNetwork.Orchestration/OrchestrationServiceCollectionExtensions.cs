@@ -98,6 +98,11 @@ public static class OrchestrationServiceCollectionExtensions
         // watcher reading from it have to be looking at the same thing.
         services.AddSingleton<IPageServerOutput, PageServerOutput>();
 
+        // Whether a start of the page server is happening right now. One instance for the same
+        // reason as the line above: the half that starts it and the half that is asked about it
+        // have to be looking at the same fact, or the answer depends on who was asked.
+        services.AddSingleton<PageServerStart>();
+
         services.AddSingleton<IPageServer, PageServer>();
         services.AddSingleton<IOneFileStart, OneFileStart>();
 

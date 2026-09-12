@@ -39,11 +39,41 @@ public sealed record PageServerResult(
     string? LogPath = null,
     string? UntrackedReason = null);
 
+/// <summary>What is happening at the board's address.</summary>
+/// <remarks>
+/// Three answers rather than two, because the advice differs. Something on its way up wants
+/// waiting for; something that has gone wants restarting; nothing at all means this engine was
+/// never asked to serve a board and is simply an engine.
+/// </remarks>
+public enum BoardState
+{
+    /// <summary>Nothing is serving the board and no start is under way.</summary>
+    Absent,
+
+    /// <summary>A start is under way; the board has not come up yet.</summary>
+    Starting,
+
+    /// <summary>The board is answering.</summary>
+    Serving,
+}
+
+/// <param name="Url">Where the board is served.</param>
+/// <param name="State">What is happening there at the moment of asking.</param>
+public sealed record PageServerAddress(string Url, BoardState State);
+
 public interface IPageServer
 {
     Task<PageServerResult> EnsureRunningAsync(
         IProgress<string> say,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Where the board is, and what is happening there.</summary>
+    /// <remarks>
+    /// Asked by whatever is deciding whether to start this tool at all. The address is a setting
+    /// its owner may change, so nothing outside the engine can work it out — which is the whole
+    /// reason a running engine has to be able to say it.
+    /// </remarks>
+    Task<PageServerAddress> AddressAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -67,6 +97,7 @@ public interface IPageServer
 public sealed class PageServer(
     IProcessRunner processes,
     IPageServerOutput output,
+    PageServerStart starting,
     IOptions<StartupOptions> options) : IPageServer
 {
     private readonly StartupOptions _options = options.Value;
@@ -77,9 +108,14 @@ public sealed class PageServer(
         IProgress<string> say,
         CancellationToken cancellationToken = default)
     {
+        // Held for the whole of this, including the parts that can take minutes on a fresh machine.
+        // Anything asking meanwhile is told the board is on its way rather than missing, which is
+        // the difference between being advised to wait and being advised to close the window.
+        using var underWay = starting.Begin();
+
         var url = _options.PageUrl;
 
-        if (await AnswersAsync(url, cancellationToken))
+        if (await AddressProbe.AnswersAsync(url, cancellationToken))
         {
             say.Report($"The page server was already running at {url}, so it was left alone.");
 
@@ -112,6 +148,28 @@ public sealed class PageServer(
         await WaitUntilAnsweringAsync(url, vite, cancellationToken);
 
         return new PageServerResult(PageServerOutcome.Started, url, logPath, untrackedReason);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Answers for the address this engine would use, whether or not this engine is the one that
+    /// started what is serving there. That distinction matters to shutdown and to nothing else:
+    /// somebody asking where to point a browser wants the address, not its parentage.
+    /// </remarks>
+    public async Task<PageServerAddress> AddressAsync(CancellationToken cancellationToken = default)
+    {
+        var url = _options.PageUrl;
+
+        // Asked first, and believed over everything else. A board that answers is serving whoever
+        // started it and whatever this engine thinks it is in the middle of doing.
+        if (await AddressProbe.AnswersAsync(url, cancellationToken))
+        {
+            return new PageServerAddress(url, BoardState.Serving);
+        }
+
+        return new PageServerAddress(
+            url,
+            starting.UnderWay ? BoardState.Starting : BoardState.Absent);
     }
 
     /// <summary>Installs the browser-side dependencies when they are not there yet.</summary>
@@ -303,7 +361,7 @@ public sealed class PageServer(
                     RecentOutput());
             }
 
-            if (await AnswersAsync(url, cancellationToken))
+            if (await AddressProbe.AnswersAsync(url, cancellationToken))
             {
                 return;
             }
@@ -315,30 +373,6 @@ public sealed class PageServer(
             $"The page server did not answer at {url} within " +
             $"{_options.ReadyTimeout.TotalSeconds:0} seconds.",
             RecentOutput());
-    }
-
-    /// <summary>Whether anything is serving at that address.</summary>
-    /// <remarks>
-    /// Any reply counts, including an error page. The question is whether something is listening
-    /// and talking, not whether it likes the particular path asked for.
-    /// </remarks>
-    private static async Task<bool> AnswersAsync(string url, CancellationToken cancellationToken)
-    {
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-
-        try
-        {
-            using var response = await client.GetAsync(
-                url,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken);
-
-            return true;
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
     }
 
     /// <summary>The dev server's last words, for quoting when it would not start.</summary>
