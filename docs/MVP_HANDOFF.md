@@ -25,8 +25,10 @@ pull request opens, and left alone when a run fails. Which column each of those 
 on the settings page and unset by default, so the tool rearranges nobody's board uninvited.
 
 Measured against the MVP's own test — *open the app, see your real board, pick a card, press
-go, watch the agent work, end up with a pull request, without opening a terminal* — everything
-now works except *without opening a terminal*.
+go, watch the agent work, end up with a pull request, without opening a terminal* — ~~everything
+now works except *without opening a terminal*~~ **every part now exists, the last of them on
+2026-09-11.** Starting takes one double-click on `start.cmd`. The whole test has not been walked
+in one sitting since, because its last steps spend agent allowance; nothing known is missing.
 
 ~~**One absence remains** ... nothing carries the agent's output to the browser ... but they go
 to the log.~~ **Closed 2026-09-11 by #61**, and the sentence above was wrong in one detail worth
@@ -35,9 +37,12 @@ translated into this project's own words, read once by the code deciding whether
 and then discarded in memory. So the card was never "pipe an existing log to the browser" — it
 was "stop throwing away what already arrives", which is what landed.
 
-**What remains is not a card in this list.** Starting the tool takes two terminals, one for the
-engine and one for the browser-side server, which is the only part of the MVP's own test still
-failing. That is issue #58.
+~~**What remains is not a card in this list.** Starting the tool takes two terminals ... That is
+issue #58.~~ **Closed 2026-09-11 by #63.** Double-clicking `start.cmd` checks the machine, starts
+both halves, waits for each to answer and opens the board. One detail is worth carrying forward:
+the page server is put into a Windows process group that the operating system tears down with the
+engine, so a closed window cannot strand it holding its address — the same class of leak as the
+stranded working copies in #41, fixed here by not relying on an orderly shutdown at all.
 
 ## The cards, in build order
 
@@ -223,9 +228,10 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
   now holds `main` and one old analyser branch, `Refactor-Methods-Analyzer`.
 - ~~**`docs/MVP.md` still reads "last checked 2026-09-06".**~~ **Fixed 2026-09-11:** it now
   reads 4 of 4 capabilities done, with the done-test still failing on the terminal count.
-- **One thing is missing and is now a card.** Starting the app takes two terminals, which
-  quietly contradicts the MVP's own phrase *without opening a terminal*. Filed 2026-09-11 as
-  issue #58, which is explicitly interim — the settled long-term answer is a desktop shell.
+- ~~**One thing is missing and is now a card.** Starting the app takes two terminals~~ —
+  **closed 2026-09-11 by #63.** `start.cmd` in the repository root starts the whole tool. Still
+  explicitly interim: the settled long-term answer is a desktop shell, and both `docs/MVP.md` and
+  the script itself say so in place, so the stopgap cannot drift into being the plan.
 - ~~**There is no test project at all**~~ — **closed 2026-09-08.** There is one again, covering
   the orchestration code only, added alongside #30 because the streaming reader is exactly the
   kind of concurrent buffering code that breaks invisibly. It caught a real bug in its first run:

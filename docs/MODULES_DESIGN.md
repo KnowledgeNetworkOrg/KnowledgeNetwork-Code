@@ -45,8 +45,10 @@ writes back to GitHub (modules 11 and 12).~~
 its branch and opens a pull request, and a card's status is written back as the run moves.
 
 **Added 2026-09-11: watching.** Module 8 is built. Every module in this sketch now exists. What
-remains is not a module — starting the tool takes two terminals, which is issue #58, and runs are
-still held only in memory, which module 7 above now says is superseded and is issue #55.
+remains is not a module — ~~starting the tool takes two terminals, which is issue #58, and~~ runs
+are still held only in memory, which module 7 above now says is superseded and is issue #55.
+Starting was closed the same day by #63: one double-click, deliberately interim, and deliberately
+*not* a module — it is a way in to the modules below, and a desktop shell will replace it.
 
 ## The shape, in one picture
 

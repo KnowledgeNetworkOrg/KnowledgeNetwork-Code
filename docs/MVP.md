@@ -1,11 +1,23 @@
 # MVP — what "self-sufficient" means
 
-Status: **4 of 4 capabilities done. The done-test is not yet met.** Last checked 2026-09-11.
+Status: **4 of 4 capabilities done, and the last gap in the done-test is closed.** Last
+checked 2026-09-11.
 
-All four capabilities exist. The test below still fails on five words of itself — *without
-opening a terminal* — because starting the tool takes two of them, one for the engine and
-one for the browser-side server. That is issue #58, and it is the only thing between here
-and the bar as written.
+The test below used to fail on five words of itself — *without opening a terminal* —
+because starting the tool took two of them, one for the engine and one for the
+browser-side server. As of 2026-09-11 it takes one double-click on `start.cmd`, which
+checks the machine, starts both halves, waits for each to answer and opens the board.
+That was issue #58, and it is done.
+
+**What that means, stated carefully.** Every step of the test now exists and each has
+been checked on its own. The test has *not* been walked start to finish in one sitting
+since, because the last steps put a real agent on a real card and spend allowance — so
+that is a decision for whoever owns the allowance, not something to be claimed here. The
+honest statement is: nothing known is missing, and the end-to-end walk is unperformed.
+
+The one-file start is **deliberately interim**. The settled answer for a desktop shell is
+Electron, later. It should be read as the stopgap it is rather than quietly becoming the
+plan — see the note at the end of this file.
 
 This is the **first of the three parts** described in `VISION.md` — orchestration —
 working end to end. Nothing from the other two parts, verification and drawing what
@@ -157,6 +169,58 @@ condition rather than a permanent one, and the condition has been met — runs n
 have finished end to end. A machine shutdown with runs in flight then lost everything this
 tool owned. Runs are kept locally from here; the decision record says what is stored and,
 just as deliberately, what is not. Building it is issue #55.
+
+## How it starts — interim, and recorded as such
+
+Built 2026-09-11 for issue #58. Double-clicking `start.cmd` checks the machine, compiles
+the engine, starts both halves, waits for each to genuinely answer, opens the board, and
+prints what it started and where. Closing that window stops both.
+
+**It opens one window with two panes**, engine on the left and the page server's output on
+the right, using Windows Terminal's own splitting. Nothing here draws a split view: a
+redrawn region is not a terminal, and you would lose scrollback, selection and search —
+the things you actually want from a log. A machine without Windows Terminal falls back to
+one window with the page server's lines tagged.
+
+That choice forced a real trade-off worth recording, because it will come up again in any
+desktop shell. **Owning a process and displaying it cannot both belong to the terminal.**
+For Windows to guarantee the page server is torn down with the engine, the engine must be
+its parent; for its output to appear live in a pane, the terminal must be. The resolution
+is to separate *owning* from *displaying*: the engine owns it and hands its output out
+over a connection, and the pane holds that connection open for as long as it is there.
+
+**The first attempt handed it out through a file, and the file was the mistake.** A file
+outlives the session that wrote it, so a pane opening on one showed every previous session
+stacked above the current one — and the arrangement needed a rule to keep working at all,
+that a log must never be rotated underneath a live reader. A stream keeps nothing, so
+there is nothing to show by accident and no rule to remember. It is also the one part of
+this whole startup story that is not thrown away later: a desktop shell reads the same
+stream, and only the thing drawing it changes.
+
+**Both halves' output is also kept** beside the settings and working copies, but nothing
+displays those files any more — they are the copy you come back to afterwards, with the
+colour instructions taken out so they read in an editor. These are the tool's own health
+and nothing to do with `ADR-001`/`ADR-002`, which govern what a *run* records; that
+distinction is deliberate and should be preserved.
+
+**This is a stopgap and is written down as one so that it cannot quietly become the plan.**
+The settled answer for a desktop shell is Electron, later. Three things about the shape it
+took are worth keeping when that day comes, because they are the reasons it is not a script:
+
+- **Stopping is enforced, not requested.** The page server is placed in a Windows process
+  group marked to be torn down with the engine. A closed window or a hard kill cannot leave
+  it behind holding its address. That guarantee is reachable from the engine and not from a
+  shell script, which is what decided the language.
+- **A page server it did not start is left alone.** Reusing one that is already running
+  keeps browser state across the constant engine restarts of ordinary development, and means
+  this start never stops something it does not own.
+- **The order is the order a desktop shell needs too** — check, start the other half, wait
+  for a real answer, then show it. Written in the engine it is inherited by whatever wraps
+  it; written as a script it would be thrown away.
+
+What it deliberately does **not** do: prepare a local database. There is not one yet — that
+is issue #55 — and inventing a shape for it here would be storing on speculation, which
+`ADR-002-remembering-runs.md` rules out.
 
 ## Deliberately out
 

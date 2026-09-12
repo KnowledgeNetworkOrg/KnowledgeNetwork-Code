@@ -50,16 +50,14 @@ Two rules follow from that split, and both are load-bearing:
 
 ## Where it stands
 
-Three of the MVP's four capabilities work today. The board reads from a real GitHub
+All four of the MVP's capabilities work today. The board reads from a real GitHub
 project and renders it. Pressing **Run** on a card makes an isolated copy of the
 repository and sends a coding agent through three steps inside it — plan the card,
 make the changes, run the repository's own checks — with the tool writing a commit
-after each one. A run that changed something then ends with its branch pushed and a
-pull request open against it, linked to the card; and the card itself moves as the run
-goes, to whichever columns you chose on the settings page.
-
-Missing: watching a run from the browser while it happens. Until then a run is
-something you wait for rather than something you watch.
+after each one, and the agent's own words streaming to the browser as it works. A run
+that changed something then ends with its branch pushed and a pull request open against
+it, linked to the card; and the card itself moves as the run goes, to whichever columns
+you chose on the settings page.
 
 `docs/MVP.md` defines what "finished" means and tracks which pieces are done;
 `docs/MVP_HANDOFF.md` says where the build actually stopped and which cards close the
@@ -86,7 +84,7 @@ archaeology, not as a plan.
 ## Prerequisites
 
 - .NET 10 SDK — `global.json` pins 10.0.100 with `latestMinor` roll-forward
-- Node.js 18 or newer
+- Node.js 20 or newer — the browser-side dev server asks for 20.19 or 22.12 upwards
 - The GitHub CLI, logged in, with `project` and `repo` scopes. Project boards are
   GraphQL-only, and this drives `gh` rather than holding its own credentials.
 - The Claude Code CLI — this is the agent the tool runs
@@ -107,7 +105,51 @@ outside the tree.
 The shipped defaults name this author's own board on purpose: this is a personal
 instrument, not something distributed. Change them, or override them from Settings.
 
-Then, in two terminals:
+Then **double-click `start.cmd`** in the root of the repository.
+
+It checks that this machine has what it needs, installs the browser-side dependencies
+if they have never been installed, compiles the engine, starts both halves, waits until
+each genuinely answers, and opens the board in your browser. It prints what it started
+and where. If something is missing it says so in a sentence and stops without starting
+anything — a GitHub CLI signed in but lacking permission to read project boards is
+called out specifically, because that one otherwise fails much later as an empty board.
+
+**One window, two panes.** Where Windows Terminal is present, the engine gets the left
+pane and the page server's output the right. They are real terminal panes, so each
+scrolls, selects and searches independently — which is why nothing here draws a split
+view of its own. The divider between them is the terminal's, not this tool's, which is why
+no setting here changes it: hold Alt+Shift and press Left or Right to move it. The right
+pane says so at the top of itself, because the keystroke is the part you cannot guess.
+Dragging the divider with the mouse works too, but it is a thin target. On a machine
+without Windows Terminal it falls back to a single window with the page server's lines
+tagged `page |`.
+
+The right pane does not run the page server itself. The engine owns it, so that Windows
+can guarantee the two are torn down together, and only its owner can hear what it says.
+So the right pane is this same program in its other role: it holds a connection to the
+engine open and prints what arrives. Nothing is stored on the way, which is why the pane
+shows this session and no other.
+
+**Both halves' output is also kept**, under `%LOCALAPPDATA%\KnowledgeNetwork-Code\logs` —
+`engine.log` is a copy of everything the engine's pane showed, and `page-server.log` is
+everything the page server said, with the colour instructions taken out so it reads
+properly in an editor. They are the tool's own health, not a record of your runs; those
+are a separate thing with their own decisions. Nothing displays these files while the tool
+is running, so they simply accumulate, each capped with one previous file kept and tidied
+before a session starts.
+
+Closing the window stops both halves. That is enforced by the operating system rather
+than by good manners: the page server is put in a Windows process group marked to be
+torn down with the engine, so a hard kill or a closed window cannot leave it behind
+holding its address. A page server you started yourself is detected and left alone —
+this start only stops what it started.
+
+**`start.cmd` is deliberately interim.** The settled answer for a desktop shell is
+Electron, later; this is the honest stopgap until then, and should not quietly become
+the plan. Issue #58 carries the reasoning.
+
+Nothing above replaces running the halves separately, which is unchanged and is still
+the right thing when working on one of them:
 
 ```bash
 dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
@@ -126,10 +168,10 @@ The page calls `/api/board`, proxied to the backend in development. Swagger is a
 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests   # about 2 seconds
 ```
 
-Seventy tests over the orchestration code — reading the board, streaming a running
-program's output, the agent's three steps, and the commits the tool writes after each.
-Two of them launch a real agent and are skipped unless asked for, because they spend
-real allowance:
+A hundred and twenty tests over the orchestration code — reading the board, streaming a
+running program's output, the agent's three steps, the commits the tool writes after each,
+and what the page server says while it starts. Two of them launch a real agent and are
+skipped unless asked for, because they spend real allowance:
 
 ```bash
 KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests

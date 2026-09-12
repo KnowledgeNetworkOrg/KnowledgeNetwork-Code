@@ -263,6 +263,10 @@ plain `KnowledgeNetwork`, and that name now belongs to a *different* sibling. So
 ## Commands
 
 ```powershell
+# The whole tool, one file. Checks the machine, starts both halves, opens the board.
+# Deliberately interim: a desktop shell replaces it. Built for #58, see docs/MVP.md.
+.\start.cmd
+
 # Backend
 dotnet build src/KnowledgeNetwork.sln
 dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000

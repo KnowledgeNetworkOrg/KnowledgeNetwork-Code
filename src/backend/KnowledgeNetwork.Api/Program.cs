@@ -1,8 +1,110 @@
 using System.Text.Json.Serialization;
 using KnowledgeNetwork.Orchestration;
 using KnowledgeNetwork.Orchestration.Settings;
+using KnowledgeNetwork.Orchestration.Startup;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 
-var builder = WebApplication.CreateBuilder(args);
+// The second terminal pane, and the whole of it: this program told to show what the page server is
+// saying, rather than to be the engine. It connects to the engine the other pane is running and
+// prints what arrives, for as long as the pane is open.
+//
+// Answered here, before anything else exists, because none of the rest applies — no web host, no
+// settings, no board. It is this program rather than a shell command so that the pane's text
+// encoding, its waiting for an engine that is still starting, and its wording are all decided in
+// code instead of being escaped through a batch file, and so that the launcher depends on no
+// utility a machine might not have.
+if (args.Contains(PageServerWatch.Switch))
+{
+    try
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+    }
+    catch (IOException)
+    {
+        // No console to configure, which happens when this is being captured rather than watched.
+    }
+
+    // Said before connecting, so it sits above everything the page server goes on to say. The
+    // divider is the terminal's, not this tool's, so the pane is where it belongs — not in the
+    // engine's stream, which a desktop shell will one day read instead.
+    PageServerWatch.WriteResizeHint(Console.Out);
+
+    using var closing = new CancellationTokenSource();
+
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        closing.Cancel();
+    };
+
+    return await PageServerWatch.FollowAsync(
+        Console.Out,
+        PageServerWatch.EngineAddressFrom(args),
+        closing.Token);
+}
+
+// Set by the file you double-click, and by nothing else. Without it this is the plain engine it
+// has always been: an engine that insisted on checking a machine and opening a browser could not
+// be run by a test, by a script, or by anybody debugging only this half.
+//
+// Both switches are removed before the host reads the arguments. The host rejects a switch it does
+// not recognise rather than ignoring it, so passing these through would fail the start.
+var launching = args.Contains("--launch") || Environment.GetEnvironmentVariable("KN_LAUNCH") == "1";
+
+// Asked for when this runs in a terminal pane of its own. A pane closes the instant its program
+// ends, so without this a start that fails in two seconds would flash past unread — which is the
+// one case where the message mattered most.
+var pauseOnExit = args.Contains("--pause-on-exit");
+
+var hostArgs = args.Where(a => a is not ("--launch" or "--pause-on-exit")).ToArray();
+
+ConsoleTee? kept = null;
+string? keptFailure = null;
+
+if (launching)
+{
+    // Said explicitly because the console's default code page renders ordinary punctuation as
+    // rubbish, and this path is almost entirely prose meant to be read.
+    try
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+    }
+    catch (IOException)
+    {
+        // No console to configure, which happens when the output is being captured. Not a reason
+        // to refuse to start.
+    }
+
+    // Started before the host is built, deliberately. The console logger takes hold of the output
+    // stream when it is constructed, so anything installed after it would miss every log line.
+    kept = ConsoleTee.Start(LogFiles.Engine, out keptFailure);
+}
+
+var builder = WebApplication.CreateBuilder(hostArgs);
+
+if (launching)
+{
+    // One line per entry with a clock on it, rather than the framework's two. This window is now
+    // shared with a second pane and is narrower for it, and a log you scroll twice as far through
+    // is a log you stop reading.
+    builder.Logging.ClearProviders();
+    builder.Logging.AddSimpleConsole(options =>
+    {
+        options.SingleLine = true;
+        options.TimestampFormat = "HH:mm:ss ";
+    });
+
+    // The framework's own four startup lines are dropped on this path only. They say the same
+    // things the summary below says, less clearly, in the one mode where somebody is actually
+    // reading the window.
+    builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Warning);
+
+    // And its report of a failed start, which is a forty-line stack trace about a socket. The one
+    // cause that actually happens — the tool already running — is caught below and said in a
+    // sentence. Anything else still surfaces, because it is not caught and the runtime prints it.
+    builder.Logging.AddFilter("Microsoft.Extensions.Hosting.Internal.Host", LogLevel.None);
+}
 
 // The user's own settings, layered over the ones that ship with the tool. Added last so it wins:
 // appsettings.json holds defaults that are right for whoever built this and wrong for everybody
@@ -20,6 +122,14 @@ builder.Services.AddControllers().AddJsonOptions(options =>
 
 // Agent orchestration: reads the GitHub project board, and later runs agents against its cards.
 builder.Services.AddOrchestration(builder.Configuration);
+
+if (launching)
+{
+    // Set by the launcher only on the machine that has no Windows Terminal, and so no second pane
+    // following the page server's log. Applied after the module's own registration so it wins.
+    var echoPageServer = Environment.GetEnvironmentVariable("KN_ECHO_PAGE_SERVER") == "1";
+    builder.Services.Configure<StartupOptions>(options => options.EchoPageServer = echoPageServer);
+}
 
 // The Vite dev server runs on its own origin, so the board page can only call this API in
 // development if that origin is allowed explicitly.
@@ -40,7 +150,109 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors("frontend");
-app.UseHttpsRedirection();
+
+// Only where there is a secure address to redirect to. Locally there is not, and the rule then
+// complains once per request about a redirect it cannot work out — noise on every click, in front
+// of the one person who would read it.
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
+
 app.MapControllers();
 
-app.Run();
+var exitCode = 0;
+var failedWhileOpening = false;
+
+if (launching)
+{
+    var start = app.Services.GetRequiredService<IOneFileStart>();
+
+    if (keptFailure is not null)
+    {
+        // Said rather than swallowed. Everything still works; what is lost is the ability to read
+        // any of this back tomorrow, and discovering that tomorrow is too late to do anything.
+        Console.Out.WriteLine($"Note: this window is not being kept to a file ({keptFailure}).");
+    }
+
+    // Before anything starts listening, so a machine missing a prerequisite is told in words and
+    // left exactly as it was, rather than half-started.
+    if (!await start.CheckPrerequisitesAsync(Console.Out))
+    {
+        exitCode = 1;
+    }
+    else
+    {
+        // The rest waits until the engine is genuinely answering, because the page is served by
+        // the other half and that half immediately forwards to this one.
+        app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+        {
+            var addresses = app.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()?.Addresses ?? [];
+
+            var opened = await start.OpenTheBoardAsync(
+                Console.Out,
+                [.. addresses],
+                app.Lifetime.ApplicationStopping);
+
+            if (!opened)
+            {
+                // Half a tool is not worth leaving running. It has already said why.
+                failedWhileOpening = true;
+                app.Lifetime.StopApplication();
+            }
+        }));
+    }
+}
+
+if (exitCode == 0)
+{
+    try
+    {
+        app.Run();
+    }
+    catch (IOException ex) when (launching)
+    {
+        Console.Out.WriteLine();
+        Console.Out.WriteLine($"The engine could not claim its address. {ex.Message}");
+        Console.Out.WriteLine(
+            "Something else is already using it — most often a copy of this tool still running " +
+            "from an earlier start. Close it, or stop it in Task Manager, and try again.");
+        Console.Out.WriteLine();
+        exitCode = 1;
+    }
+}
+
+if (failedWhileOpening)
+{
+    exitCode = 1;
+}
+
+if (launching)
+{
+    if (pauseOnExit && exitCode != 0)
+    {
+        HoldTheWindowOpen();
+    }
+
+    kept?.Dispose();
+}
+
+return exitCode;
+
+/// <summary>Keeps a failed start on screen in a pane that would otherwise close instantly.</summary>
+static void HoldTheWindowOpen()
+{
+    Console.Out.WriteLine("Press any key to close this pane.");
+
+    try
+    {
+        Console.ReadKey(intercept: true);
+    }
+    catch (InvalidOperationException)
+    {
+        // No keyboard attached to this console, which happens when the output is being captured.
+        // Reading a line still works there, and waiting forever would be worse than not waiting.
+        Console.In.ReadLine();
+    }
+}

@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
+using KnowledgeNetwork.Orchestration.Startup;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
         services.Configure<StatusMappingOptions>(configuration.GetSection(StatusMappingOptions.SectionName));
         services.Configure<AgentOptions>(configuration.GetSection(AgentOptions.SectionName));
+        services.Configure<StartupOptions>(configuration.GetSection(StartupOptions.SectionName));
 
         // Bound from the configuration root rather than a section: where the settings file
         // lives cannot itself be read from the settings file.
@@ -84,6 +86,20 @@ public static class OrchestrationServiceCollectionExtensions
 
         services.AddSingleton<IRunStore, RunStore>();
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
+
+        // Starting the whole tool from one file. Registered here like everything else, but used
+        // only when the engine is told it is the one-file start; on an ordinary run nothing below
+        // is ever asked for. The page server is a single instance because it owns a live child
+        // process, and two owners of one process is two owners of one shutdown.
+        services.AddSingleton<IToolchainCheck, ToolchainCheck>();
+
+        // What the page server is saying, held in one place for everything that shows it. One
+        // instance for the same reason as the run event hub: the half writing to it and every
+        // watcher reading from it have to be looking at the same thing.
+        services.AddSingleton<IPageServerOutput, PageServerOutput>();
+
+        services.AddSingleton<IPageServer, PageServer>();
+        services.AddSingleton<IOneFileStart, OneFileStart>();
 
         return services;
     }
