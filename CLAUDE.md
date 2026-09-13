@@ -242,6 +242,7 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
 | `docs/ADR-001-step-commits.md` | how one step of a run hands work to the next | highest — a decision, with its open parts named |
 | `docs/ADR-002-remembering-runs.md` | why runs are stored locally after all, and what is stored | highest — a decision; it supersedes the "no local storage" rule |
+| `docs/RUN_STORE_DESIGN.md` | the schema for stored runs: what exists, which things get rows, the three shapes compared, the words, and how the layout grows when the flow changes | high — designed 2026-09-12, not yet built; the code wins once it exists |
 | `docs/LESSONS_FROM_OTHERS.md` | what Orca, Copilot, Codex, Devin and Claude Code do when an agent does not know what to do, and the mistakes Orca paid for | high — the evidence behind the 2026-09-10 decisions; dated, so re-check before quoting |
 | `README.md` | the premise, the layout, how to run it | high |
 | `docs/archive/` | everything written for the *deferred* graph direction | **very low** — archaeology |
