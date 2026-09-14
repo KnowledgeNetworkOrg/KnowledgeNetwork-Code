@@ -182,6 +182,12 @@ them. No code was edited to achieve that, and the cause was not chased.
 
 ## Still open — this is what blocks work
 
+**Re-settled 2026-09-14** by `ADR-004-steps-are-an-editable-list.md`: the first meaning
+below — an editable *sequence* — is now in, as one linear list a person edits from fixed
+kinds, the same list for every card. The second meaning stays as it was. The line about
+conditions further down still holds and is the whole reason this is not a workflow engine.
+The paragraph that follows is kept as the record of the position this reversed.
+
 **Settled 2026-09-10.** The stage question is answered in `VISION.md`, in the addendum of
 that date, after reading how Orca, Copilot, Codex, Devin and Claude Code each handle a
 run that does not know what to do (the evidence is in `LESSONS_FROM_OTHERS.md`). The

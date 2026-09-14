@@ -12,7 +12,9 @@ still current.
 ## Where the tool actually stops
 
 **Updated 2026-09-10.** A run has five steps — **prepare, understand, change, check, land**.
-**All five now do something.**
+**All five now do something.** **Since 2026-09-14** those five are the *default* list rather
+than a fixed one (`docs/ADR-004-steps-are-an-editable-list.md`); the tool runs exactly them
+until the cards under that record land.
 
 Pressing **Run** on a card creates a run, makes an isolated copy of the repository, cuts a branch
 for it, and then sends an agent through three steps inside it: plan the card, make the edits, run

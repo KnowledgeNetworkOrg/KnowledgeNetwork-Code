@@ -1,0 +1,171 @@
+# ADR-004 — The steps of a run are a list a person edits
+
+Decided 2026-09-14. Status: **accepted; the cards are named at the bottom.**
+
+This record **reverses** three earlier statements, deliberately and in writing:
+
+- `VISION.md`, addendum 2026-09-11: *what a person may tune is quantity, never shape.*
+- `VISION.md`, addendum 2026-09-10: *the five steps stay fixed; no card, repository or
+  configuration reorders them.*
+- `ADR-001-step-commits.md`, addendum 2026-09-07: *every run has all five, in that order,
+  always*, and *the list is not a workflow definition — nobody edits it.*
+
+It **keeps** everything those statements were protecting: no step has a condition; the person
+stands at the two ends of a run and never in the middle; GitHub owns task state; and there is
+no workflow engine. What changes is only who decides the membership and order of the list.
+
+## The problem
+
+The owner kept coming back to flexible steps, and asked three things at once: whether the
+steps to run should be a table that is generated whenever the workflow is tweaked; what the
+schema impact of that would be; and whether Entity Framework Core should be adopted from the
+start so that migrations and schema generation could follow the tweaks.
+
+Those run two different ideas together, and they have to be separated before either can be
+answered.
+
+## Two words that were being run together
+
+A **schema** is the shape of the store: which tables exist and which columns each has.
+**Data** is what is written into that shape. When a person adds a review step to their
+workflow, that is a new row in a table of step definitions. The table itself does not change,
+any more than adding a contact changes the shape of an address book. So "generate the table
+whenever the user tweaks the workflow" answers a question that never arises: the table is
+created once, and tweaks are rows.
+
+A **migration** is a developer's tool, not a user's. It is a recorded change to the shape,
+written when the program's needs change and replayed on the user's file the first time a newer
+version of the program opens it. It runs when the program changes, never when the user does
+something. No mainstream tool regenerates tables in response to a user's action at runtime,
+because a program that rewrites its own tables while running cannot read what it wrote
+yesterday. `LESSONS_FROM_OTHERS.md` records that Orca's worst recurring cost was a fixed list
+enforced by the database, which forced a table rebuild every time one word was added.
+Generating tables per workflow tweak would be that mistake in its most extreme form.
+
+So: **the flexibility is data, the shape is fixed, and neither needs a migration framework to
+make user tweaks possible.**
+
+## The decision
+
+### 1. A run's steps are a linear list chosen from fixed kinds
+
+The kinds are: **Prepare, Plan, Edit, Check, Review, Approve, Land.** A workflow is an ordered
+list of steps, each of one kind. A person edits that list. No step has a condition, a branch,
+or a loop: there is no "if the check fails, go back to edit". ADR-001 put the line exactly
+here — *a gate at a fixed point is the shape this project allows; a rule with a condition is
+the shape it rejects, because a condition is a workflow engine with the name filed off* — and
+this record keeps it.
+
+### 2. A step has a kind and a name, and its position is its identity
+
+The **kind** is the fixed word the engine dispatches on. The **name** is a label a person
+chose, free text, shown on the board. Today's five steps map as: Prepare is of kind Prepare,
+Understand of kind Plan, Change of kind Edit, Check of kind Check, Land of kind Land. Names may
+repeat — two review rounds are two steps named alike — so a step is addressed by its position
+in the run's list, never by its name. The run store already keys steps by position; the code
+moves to match.
+
+### 3. Prepare is always first and Land is always last
+
+A run needs a working copy to work in and something to publish what it did; both are the
+tool's own steps, and the trust boundary lives at them. Between those two the list is the
+person's. Nothing else about the list is fixed.
+
+### 4. Only a kind the engine can run may be chosen
+
+Review needs a second agent host, which the MVP excludes. Approve needs the person as a
+performer, which no card has built. Both kinds exist in the vocabulary now, so that the words
+are decided before any row holds them, and each appears in the editor the day its card lands.
+
+### 5. The definition is a table in the run store, and every run keeps its own copy
+
+One table, `Workflows`, in the same database as runs, holding for a workflow its steps in
+order: position, kind, name, performer, and any per-step setting. One workflow to begin with,
+called the default. This is the narrowed form of the "shape C" that `RUN_STORE_DESIGN.md`
+compared and set aside, and the design said then that it is reachable with a plain create-table
+and no rebuild of the runs table. It is the store's first upgrade — `PRAGMA user_version` goes
+to 2 — and the small upgrade runner the design deferred arrives with it.
+
+When a run starts it copies the workflow's list into its own row. That snapshot is what makes
+editing safe: an old run still shows the steps it actually had, a run in progress keeps the
+list it started with, and changing the workflow never touches a row. A run is drawable before
+it happens for the same reason it always was — its steps are known the moment it starts.
+
+### 6. Every rule keys on performer and state, never on a kind
+
+Restart, stop and resume (`ADR-003-steps-pushed-and-runs-resumed.md`) decide what to do by who
+performs a step and how it ended. None of them names a kind. That is what makes them generic
+over lists nobody has written yet.
+
+### 7. The quantity knobs are absorbed
+
+"How many review rounds before a person is required" was the one thing the 2026-09-11 addendum
+allowed a person to tune. In a list it is not a number but three Review entries in a row. The
+addendum's caution stands in a new form: which lists are actually worth having is to be learned
+by editing them, not decided now.
+
+### 8. Entity Framework Core stays out, and the trigger for it is named
+
+EF Core would give a way to record each change to the shape as code and apply it on startup,
+and a way to describe tables as C# classes. It would cost a package, a context class, mutable
+entity classes standing in for the immutable records this codebase uses everywhere, migration
+files, and command-line tooling. `RUN_STORE_DESIGN.md` rejected it for the friction with
+immutable records, and that friction is real. For one table with a text column, or two tables
+after the workflow table arrives, it is a lot of ceremony to replace a version number and a
+handful of add-column statements.
+
+Decided: **not now.** Adopt it by its own card, over the existing file with a baseline
+migration, when a situation clearly earns it — a third table, or a relationship between tables
+that has to change across versions. With one or two tables that baseline is trivial, so
+deferring costs almost nothing. What is ruled out is the stated reason: it will not make user
+tweaks easier, because user tweaks never need it.
+
+## What it costs, honestly
+
+The schema impact is near zero: one new field in each step entry, one new table, no change to
+any existing column. The cost is code. The engine runs the five steps today as five hardcoded
+calls in a fixed order, and the browser draws five hardcoded columns. The engine becomes a loop
+over whatever list the run carries, dispatching by kind; the browser draws whatever list it is
+given, with columns by kind rather than by name; and the code that finds a step by its name
+moves to position. None of that is hard, but it is the actual work, and none of it is in the
+database.
+
+One thing the reversed decisions bought is weakened, and it is accepted: **comparability across
+runs.** A board where every run has the same five steps is easier to read at a glance than one
+where lists differ. Columns by kind keep most of it — a run at its check sits under Check
+whichever check it is — and the strip on each run card shows its own list in full.
+
+## Schema and vocabulary
+
+- The step entry in the run's row gains `kind`. The kinds are words, spelled by enum names,
+  stored as text, validated by the code and never by the database, and only ever added — the
+  same three rules the other stored words follow in `RUN_STORE_DESIGN.md` §5.
+- The `Workflows` table is created by the first upgrade. Its shape is decided by the card that
+  builds it, within this record.
+- No migration touches `Runs`. Older rows without a kind can only exist from before the store's
+  first version shipped, and the store is built with the kind in it from its first row.
+
+## The cards
+
+Held under an epic of their own, in this order, each small enough for one run of the tool:
+
+1. **Steps are found by their position, not their name** — the code change §2 requires, with
+   no visible effect.
+2. **The engine runs whatever list of steps the run carries** — the loop by kind; the five
+   steps become the built-in default list rather than five calls.
+3. **A workflow table the run copies at start** — §5; the first upgrade of the store.
+4. **Edit the workflow from the browser** — a page where the person reorders, adds and removes
+   steps between Prepare and Land, from the kinds the engine can run.
+5. **The run board draws whatever steps a run has** — columns by kind, strips by list.
+
+Two existing cards become kinds: **Approve the plan before the agent writes code** (#57) is the
+Approve kind, and **A second agent reviews a finished pull request** (#59) is the Review kind.
+Each is split into runnable cards when its own open questions are answered.
+
+## Still open
+
+- **Whether a card may choose a workflow**, rather than every run using the one default. Not
+  yet: one list, edited in place. A per-card choice is a later decision and a reference column
+  on the run, which is a direct operation.
+- **What a waiting Approve step looks like** on both boards, and how long it may wait. Those
+  are #57's questions and stay there.

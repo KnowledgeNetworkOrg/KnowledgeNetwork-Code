@@ -492,6 +492,11 @@ columns are the five steps of `ADR-001` — prepare, understand, change, check, 
 are **facts about a process**. Forcing either into the other is what would produce the
 second board that needs reconciling, which capability 1 of `MVP.md` exists to avoid.
 
+**Since 2026-09-14** (`ADR-004-steps-are-an-editable-list.md`) a run's steps are a list a
+person edits, chosen from fixed *kinds*, and the columns below are those kinds rather than
+five names. Everything else in this section holds: a run still copies its list the moment it
+starts, so every step is still drawn before it runs.
+
 **The run board's columns are those five steps, and its cards are runs.** A run enters at
 prepare and moves right. Several runs are visible at once, each sitting at the step it has
 reached — which a single-run log view structurally cannot show, because it has no concept

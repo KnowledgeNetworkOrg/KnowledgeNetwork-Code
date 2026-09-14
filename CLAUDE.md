@@ -153,7 +153,11 @@ code, never agent-decided. This rule was reached independently in the sibling
 No workflow-engine dependency. The gated flow — build, verify, review, human approval,
 merge — is worth keeping as a *shape*, but GitHub is already the durable state machine
 (issue → branch → PR → review → merge), so a second checkpoint store buys complexity,
-not safety.
+not safety. **Since 2026-09-14 the steps of a run are a linear list a person edits**, chosen
+from fixed kinds (`docs/ADR-004-steps-are-an-editable-list.md`); the line that still makes
+this not a workflow engine is that **no step has a condition**. In the same decision, every
+step is pushed as it finishes and a run resumes in place from its last checkpoint
+(`docs/ADR-003-steps-pushed-and-runs-resumed.md`).
 
 ## An independent domain
 
@@ -242,6 +246,8 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
 | `docs/ADR-001-step-commits.md` | how one step of a run hands work to the next | highest — a decision, with its open parts named |
 | `docs/ADR-002-remembering-runs.md` | why runs are stored locally after all, and what is stored | highest — a decision; it supersedes the "no local storage" rule |
+| `docs/ADR-003-steps-pushed-and-runs-resumed.md` | every step is pushed as it finishes; a run is a lineage that resumes in place; what a run leaves behind and who reads it; the restart rule keyed on the performer | highest — a decision, 2026-09-14, with its open parts named |
+| `docs/ADR-004-steps-are-an-editable-list.md` | a run's steps are a linear list a person edits, from fixed kinds; why that is data and not schema; why Entity Framework stays out and what would bring it in | highest — a decision, 2026-09-14; it reverses the "five fixed steps" and "quantity, never shape" rules |
 | `docs/RUN_STORE_DESIGN.md` | the schema for stored runs: what exists, which things get rows, the three shapes compared, the words, and how the layout grows when the flow changes | high — designed 2026-09-12, not yet built; the code wins once it exists |
 | `docs/LESSONS_FROM_OTHERS.md` | what Orca, Copilot, Codex, Devin and Claude Code do when an agent does not know what to do, and the mistakes Orca paid for | high — the evidence behind the 2026-09-10 decisions; dated, so re-check before quoting |
 | `README.md` | the premise, the layout, how to run it | high |

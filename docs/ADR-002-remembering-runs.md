@@ -96,10 +96,14 @@ it seemed likely to matter.
 
 - **The schema, and the database itself.** Issue #55.
 - **Whether a stored run is ever deleted**, and by what — age, count, or only by hand.
-- **What a restart does with a run that was mid-step when the engine stopped.** It cannot
+- ~~**What a restart does with a run that was mid-step when the engine stopped.** It cannot
   be resumed: the agent process is gone. Whether it reads as failed, as stopped, or as
   something with its own name is undecided, and it overlaps with issue #54, which is about
-  what stopping a run means.
+  what stopping a run means.~~ **Closed 2026-09-14 by `ADR-003-steps-pushed-and-runs-resumed.md`:**
+  a step that was running is *failed*, with the sentence "The tool was stopped before this
+  step finished.", when its performer is the tool or the agent, because the process is gone;
+  it is left *waiting* when its performer is a person, because nothing was lost. The run is
+  then resumable from its last checkpoint — the attempt ended, not the run.
 - **Whether the store is also what stops a second run starting on a card that already has
   one.** Issue #56 can be answered from what is in memory today; whether it *should* be
   answered from the store instead is a separate question.

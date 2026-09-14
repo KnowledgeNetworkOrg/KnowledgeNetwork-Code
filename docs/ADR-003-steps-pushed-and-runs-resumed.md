@@ -1,0 +1,180 @@
+# ADR-003 — Every step is pushed as it finishes, and a run resumes in place
+
+Decided 2026-09-14. Status: **accepted; the cards are named at the bottom.** What is still
+open is listed there too, and it is open on purpose.
+
+This record extends `ADR-001-step-commits.md` and `ADR-002-remembering-runs.md`. It changes
+one rule of the first and closes one open item of each. Nothing else in either changes.
+
+## The problem
+
+The owner asked what a run has to leave behind so that three things are possible without
+anyone having watched it: **resuming** a run after a failure, a stop or a restart; **auditing**
+a run afterwards, by a person or by a second agent; and **trusting** the whole loop enough that
+the person is needed only at its two ends. The tool is a personal instrument on one machine,
+and its owner is not at the keyboard while a fleet of runs works. Whatever a run leaves behind
+is therefore the *only* account of it.
+
+Three facts about the code as it stood on 2026-09-14 shaped the answer:
+
+- Every agent step already ends in a commit on the run's branch, with the run's id, the step,
+  the commit it started from, the card, the agent and the outcome written as git trailers. A
+  failed step commits too. So the branch is already the record of what each step produced.
+- Only the last step pushed. A run that failed in the middle — the interesting kind — left its
+  commits on this machine only. Discard removes the folder but keeps the branch in the shared
+  clone while it has commits, so nothing was lost, but nothing outside the machine could see it
+  either, and the local clone is deletable by design.
+- The agent's session id arrived in its first event and was written to the log, then dropped.
+  Nothing kept it.
+
+## The decision
+
+Four rules, one model, and one boundary.
+
+### 1. A step ends in a commit and a push, and the tool does both
+
+ADR-001's rule 8 — *the tool commits; the agent never does* — gains a second verb. After every
+step commit, successful or failed, the tool pushes the branch. Failure is not a special case:
+a failed step already commits a marked failure, and that commit is pushed by the same rule as
+a successful one. There is no separate "push on failure" path to build or to get wrong.
+
+**A push that fails does not fail the step.** The work is committed locally and the step did
+its job. The failure is logged, and the next push sends everything not yet on GitHub, because
+that is how `git push` works. Only the landing step's push stays mandatory, as it is today,
+because without it there is no pull request. A flaky network must not turn twenty minutes of
+good work into a failed run.
+
+What it buys on one machine: the branch on GitHub is never more than one step behind the
+working copy; whatever a step produced is beside the pull request before the next step starts;
+a person can open the branch on GitHub during a run and read the plan while the agent is still
+editing; and the local clone becomes what Discard and the sweep already treat it as, a cache.
+
+What it costs: every run leaves a branch on GitHub, including failed ones. Merged runs are
+fine — the repository merges with merge commits, so the step history survives in `main`.
+Failed and abandoned branches accumulate until something removes them. See "Still open".
+
+### 2. A run is a lineage: one working copy, one branch, one row
+
+Pausing a run — a person pressing Stop, the tool being shut down mid-step, or a step waiting
+on a person — does not end the lineage, so **resuming continues it.** The row in the run store
+is an index and may be updated. The branch is the append-only truth. Every attempt at a step
+is a commit on the branch, so nothing is ever lost by updating the row.
+
+The alternative considered and rejected was a new run per resume, cut from the old run's
+checkpoint. It kept every attempt visible and never rewrote a row, but it needed a new branch
+per attempt, a new word for steps inherited from an earlier run, and a new way for the first
+step to start from somewhere other than `main` — all machinery to copy a record git already
+keeps.
+
+Two actions with two meanings follow. **Run**, on a card, starts a new run from `main`; it
+exists today. **Resume**, on a run, continues that run from its last checkpoint; it is new.
+
+### 3. Resume means this, and the tool does all of it
+
+- Anything the interrupted attempt left uncommitted in the working copy is committed as a
+  marked stop or failure, with the outcome word the step already carries, and pushed. Nothing
+  is thrown away — ADR-001's rule 7, applied to the leftovers.
+- The working copy's files are restored to the **last good checkpoint**, which is the commit the
+  previous step ended on, **without moving the branch**. The marker commit stays in history.
+  History on a run's branch is linear and only ever grows, so every push is a fast-forward and
+  there is never a force push.
+- The step's entry in the row goes back to running, with an **attempt** counter one higher.
+  Every step after it goes back to waiting.
+- The step runs again. Its commit carries the attempt number, so the branch reads as "plan,
+  change attempt 1 stopped, change attempt 2, check".
+
+A run whose working copy has been discarded cannot be resumed; Resume needs the folder, and
+Discard forfeits it. A run that failed at `prepare` has no working copy either, and the option
+left is Run again. Both are sensible boundaries, and they keep Discard meaning what it says.
+
+**Two kinds of resume; this builds one and records for the other.** Retry-from-checkpoint needs
+only git and is guaranteed to work. Continue-the-session — reviving the same agent with its
+memory intact — needs the session id, needs the agent host's own session file to still be on
+disk, and ties the run's memory to the agent host, which ADR-001's last open item already
+flagged as cutting against its own design. The session id is recorded from now on; continuation
+is built only if a real failure shows that the retry loses too much.
+
+### 4. What a step records, and where
+
+The row's step entry gains three facts: the **attempt** number, the **commit** the step ended on
+so that resume can find the checkpoint without reading git, and the agent's **session id**. A
+tool step fills the commit; an agent step fills all three; a person's step fills none of them.
+Older rows read them as empty, which the run store's rules already allow.
+
+The commit trailers gain three: `Attempt`, the attempt number; `Session`, the agent's session
+id; and `Cause`, what caused this attempt — `card` for a run started from the board, `person`
+for a resume, with `retry` reserved for an automatic retry if one is ever built. `Outcome`
+gains the word `stopped`. So each attempt's own record lives with its own commit, and the row
+holds only the current state.
+
+That closes ADR-001's open item on whether a trailer should record what caused a step: yes,
+and Orca's reason for it — its coordinator was mistaken for a worker underneath itself because
+only the performer was recorded — is the reason here.
+
+### The restart rule is keyed on the performer, never on the step
+
+ADR-002 left open what a restart does with a run that was mid-step. Decided: **a step that was
+running when the tool stopped is failed if its performer is the tool or the agent, because its
+process is gone; it keeps waiting if its performer is a person, because nothing was lost.** The
+failed step carries the sentence *"The tool was stopped before this step finished."* and every
+later step is skipped; the project board is not told. Such a run is then resumable under rule 3.
+
+That one rule handles an approval gate, a review round, and any step not yet invented, without
+naming any of them. It is what makes the structure generic: the tool never needs to know what a
+step is called to handle it. It needs who performs it, how it ended, and what it left behind.
+
+### What a run leaves behind, and who reads it
+
+Three layers of evidence, at three zooms, read from the top down and stopped when enough has
+been seen:
+
+| Layer | Holds | Read by | Survives |
+| --- | --- | --- | --- |
+| **the row** in the run store | what happened: each step, who did it, how it ended, one sentence, times, the attempt, the commit | someone glancing at the fleet | a restart, after #69 |
+| **the branch** on GitHub | what was produced: the plan as an empty commit, the edits, the check's verdict, every attempt, every assumption the agent wrote down, each with its trailers | a person or a second agent judging the result | everything, once pushed |
+| **the transcript** | why: every word the agent said and every tool it used | a person working out why an agent did something strange | not kept by this tool; the agent host keeps its own copy, findable by the session id |
+
+A second agent reviewing a run — the shape `LESSONS_FROM_OTHERS.md` says works — reads the
+first two layers and nothing else: the card, the plan, the diff per step, the assumptions. That
+is a complete, self-contained picture. The transcript stays disposable, as ADR-001 rule 1 says.
+
+This is also how the person stays out of the middle. They are needed at two doors: writing the
+card and judging the result. Everything between is recorded so that nobody needs to have
+watched. When a run fails overnight, the row says which step, the branch says what it produced
+up to there, and Resume starts from that point without anyone reconstructing state by hand.
+
+### The boundary: one computer, one person, one instance
+
+Reaffirmed, and used as a filter on this record. Nothing here reasons about a second machine or
+a second copy of the tool: the tool already refuses to start beside a running copy of itself,
+which keeps the run store at one writer, and pushes on a resumed run only add commits to the
+same branch. The reason for pushing is not that other machines could read the branch. It is
+that GitHub is where the person already looks, and that the local clone is deletable by design.
+
+## What is deliberately not here
+
+- **The brief exactly as it was sent to the agent.** Card text can be edited afterwards, so
+  "what was the agent told" can drift. Not kept: GitHub keeps an issue's edit history, and the
+  plan commit restates the task in the agent's own words.
+- **A `Paused` word.** A paused run is one whose current step is stopped, or waiting on a
+  person. The picture may say "paused"; the vocabulary does not need the word.
+- **Automatic retry.** Still a person's decision, as ADR-001 says. When it is built, three is
+  the borrowed ceiling, and `Cause: retry` is already reserved for it.
+
+## The cards
+
+- **Each step ends in a pushed commit the run remembers** — rule 1 and rule 4's row facts and
+  trailers, minus the attempt. Small, and runnable at any time.
+- **Stop a run that is under way**, #54 — now also commits the agent's leftovers as a marked
+  stop, with `Outcome: stopped`, and pushes it. A stop is the end of an attempt, not of the run.
+- **Runs are still there after the tool restarts**, #69 — the restart rule is worded by
+  performer, so the approval card never has to undo it.
+- **Resume a run from its last checkpoint** — rules 2 and 3, the attempt counter, `Cause`.
+
+## Still open
+
+- **What Discard does with a pushed branch.** Recommended: Discard also deletes the branch on
+  GitHub, so that Discard keeps meaning "forget this run entirely" and keeping the evidence
+  means not discarding. Not urgent, and not decided.
+- **Retry policy**, unchanged from ADR-001.
+- **Whether continue-the-session is ever built.** Rule 3 says when to ask.

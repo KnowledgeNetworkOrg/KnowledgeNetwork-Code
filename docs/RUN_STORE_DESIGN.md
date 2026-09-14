@@ -215,6 +215,7 @@ that will exist inside stored rows, taken from the enums in `RunModels.cs` today
 | step names | `Prepare`, `Understand`, `Change`, `Check`, `Land` | a review round (#59); an approval (#57). Under custom flows, a *kind* beside the name — `prepare`, `plan`, `edit`, `check`, `review`, `approve`, `land` — with the name left as the label a person sees |
 | performers | `Tool`, `Agent` | `Person`, for a step a human resolves (#57) — the trust boundary gains a third party |
 | step states | `Waiting`, `Running`, `Succeeded`, `Failed`, `Skipped` | `Stopped`, for a step a person ended on purpose (#54): a decision, not a fault |
+| step kinds — added 2026-09-14 by ADR-004 | `Prepare`, `Plan`, `Edit`, `Check`, `Review`, `Approve`, `Land`: the fixed vocabulary the engine dispatches on, stored beside the name from the store's first row; the name becomes the label a person sees | a new kind is a new capability of the engine, never a tweak |
 
 The run's own state (`Working`, `Idle`, `Failed`, `Finished`) is derived and not stored; when
 `Stopped` arrives it is derived too.
@@ -270,7 +271,10 @@ and the narration are all gone. Before the list can be asked for (one explicit c
 host is built, not a side effect of a constructor), every stored run is visited. A run with a
 step still `Running` is ended where it stood: that step `Failed` with *"The tool was stopped
 before this step finished."* and every later step `Skipped` — the shape `StopAsync` already
-makes, built with the same helpers. The board is **not** told; the status reporter's own comment
+makes, built with the same helpers. **Narrowed 2026-09-14 by ADR-003:** only when the running
+step's performer is the tool or the agent; a step a *person* performs is left waiting, because
+no process was lost. Today every step is one of the first two, so the behaviour is identical;
+the wording keeps the approval card from having to undo it. The board is **not** told; the status reporter's own comment
 applies, that moving a card backwards because a machine was switched off is worse than leaving
 it. Whether such a run should read `Stopped` once #54 has the word is #54's question. And every
 stored run's transcript is closed in the events hub, whatever its state, or a tab opening a
@@ -308,6 +312,47 @@ The short version of what an implementing session needs beyond the above.
 - The store is `SqliteRunStore` in `Runs/`; the in-memory `RunStore` goes; the interface and
   `RunEdits` stay. The coordinator gains the startup visit and the discard fallback; the
   workspace provider gains the rebuild; the registration and one line in `Program.cs` change.
+
+## 10. Addendum, 2026-09-14 — what ADR-003 and ADR-004 add
+
+Two decision records landed two days after this design and before it was built. Neither
+changes a column of `Runs`. Both change what a step's entry in the list holds, and one
+schedules the first upgrade.
+
+**The step entry gains four fields.** Each is one more property on `RunStep`, serialised by
+the same options, read as null or default on any row written before it existed:
+
+| Field | Holds | From |
+| --- | --- | --- |
+| `kind` | which of the fixed kinds this step is — the word the engine dispatches on. Written from the store's first row, so no row is ever without it | ADR-004 |
+| `attempt` | how many times this step has been started; 1 until a resume | ADR-003 |
+| `commit` | the commit the step ended on, so a resume finds its checkpoint without reading git | ADR-003 |
+| `sessionId` | the agent's own session id, kept so a continue-the-session resume could be built later; not read by anything today | ADR-003 |
+
+The same run as in §4, one step further on and with the new fields:
+
+```json
+{ "name": "Understand", "kind": "Plan", "performer": "Agent", "state": "Succeeded",
+  "attempt": 1, "commit": "4c1d9e2a…", "sessionId": "8f0c…",
+  "startedAt": "…", "finishedAt": "…", "detail": "Wrote a plan in 3 steps.", "durationSeconds": 212.4 }
+```
+
+**The restart rule is keyed on the performer** (§7, note added above). **Resume updates the
+row in place** — the step goes back to `Running` with `attempt` one higher and every later step
+back to `Waiting` — because a run is a lineage and its branch is the append-only record. Nothing
+about `Update` changes: it is still one immediate transaction applying a pure function.
+
+**Shape C arrives, narrowed.** ADR-004 makes the steps a list a person edits, so the flow
+becomes data after all — but as **one table, `Workflows`**, not the three sketched in §3, and
+with every run keeping its own copy of the list in its row exactly as §3 predicted. That table
+is created by `PRAGMA user_version = 2`, the first upgrade, and the small upgrade runner §6
+deferred is written for it: read the version, apply each step in order, set the version. Its
+exact columns belong to the card that builds it. `Runs` is not touched.
+
+**Entity Framework stays out**, confirmed 2026-09-14 with its trigger named in ADR-004: a third
+table, or a relationship between tables that must change across versions. A user editing a
+workflow is rows, not shape, and was never a reason for it.
+
 - Comments that state the old rule are corrected in the same change: the `Run` record's
   remarks, the `RunsController` remarks, the settings-store registration comment, and
   `useRuns.ts` in the browser. Documents likewise, with a dated line each: `MVP.md`,

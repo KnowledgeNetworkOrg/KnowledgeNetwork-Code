@@ -235,8 +235,10 @@ The reserved `needs-input` outcome in `ADR-001-step-commits.md` stays reserved. 
 exists because the platform can produce that state; it is not something this tool
 designs toward.
 
-This also settles what "flexible stages" may mean. **The five steps stay fixed.** No
-card, repository or configuration reorders them. The one variable point still on the
+This also settles what "flexible stages" may mean. ~~**The five steps stay fixed.** No
+card, repository or configuration reorders them.~~ **Superseded 2026-09-14 by
+`ADR-004-steps-are-an-editable-list.md`:** the steps are a linear list a person edits, chosen
+from fixed kinds; what stays fixed is that no step has a condition. The one variable point still on the
 table is a pause between *understand* and *change*, where the person approves the plan
 before code is written — a gate at one fixed point, as Devin and Claude Code's own plan
 mode do. It is not to be built until a run has finished end to end and the plan step's
@@ -318,6 +320,11 @@ is somebody else's work.
 
 ### What a person may tune is quantity, never shape
 
+**Reversed in part on 2026-09-14 by `ADR-004-steps-are-an-editable-list.md`.** The order and
+membership of a run's steps are now the person's to edit, as a linear list chosen from fixed
+kinds. The sentence below that still holds is the last one: a condition is not theirs to add.
+The section is kept as the record of the position this reversed.
+
 Stated 2026-09-11, settling what "customisable workflow" was allowed to mean.
 
 The 2026-09-10 addendum already fixed the shape: the five steps stay fixed, nothing
@@ -333,8 +340,9 @@ So what is left to tune is **how many, not what order**:
   borrowed number, from the automatic-retry ceiling in `LESSONS_FROM_OTHERS.md`, and it
   is borrowed rather than measured.
 
-Nothing else. Not the order of the steps, not which step is skipped, not a condition
-under which a different path is taken.
+~~Nothing else. Not the order of the steps, not which step is skipped,~~ not a condition
+under which a different path is taken. **The struck part was reversed 2026-09-14; the rest
+stands.**
 
 **And which of those knobs is worth exposing is to be learned from running it, not
 decided now.** Both numbers are written here as the *category* of thing that may be
@@ -343,3 +351,48 @@ nobody is asked about — is an open question, and the honest way to answer it i
 the tool with fixed numbers and find out where they chafe. Narrowing the choices is
 agreed; exactly where to narrow is not yet known, and guessing it is the pre-design this
 project moved away from.
+
+## Addendum, 2026-09-14 — the list is the person's, the ends are the person's, the machine is one
+
+Three decisions, reached in one conversation about what a run has to leave behind for a
+person to trust it. The records are `ADR-003-steps-pushed-and-runs-resumed.md` and
+`ADR-004-steps-are-an-editable-list.md`; this addendum says what they change about intent.
+
+### The steps of a run are a list the person edits
+
+The 2026-09-11 rule — quantity, never shape — is reversed in part. A run's steps are a
+**linear list chosen from fixed kinds**: prepare, plan, edit, check, review, approve, land.
+The person edits which steps a run has and in what order, between a prepare that is always
+first and a land that is always last. What does not change: **no step has a condition.** A
+list you can edit is configuration; a step that decides where to go next is a workflow engine,
+and that line holds. The human still stands at the two ends and never in the middle.
+
+Why the reversal is safe for the picture: a run copies its list into its own record the moment
+it starts, so every step is still drawn before it runs, and an old run still shows the steps
+it actually had. What it weakens is comparability across runs that have different lists; the
+board answers that by grouping runs by the *kind* of step they are at.
+
+### Trust comes from what a run leaves behind, read from the top down
+
+The person is needed at two doors, writing the card and judging the result, and a fleet is
+unattended between them. So what a run leaves behind is the only account of it, and it is kept
+at three depths: the **row** in the run store says what happened, step by step, in one sentence
+each; the **branch on GitHub** says what was produced, one pushed commit per step including
+every attempt and every assumption the agent wrote down; and the **transcript** says why, and
+stays disposable. A person glancing at the fleet reads the first. A person or a second agent
+judging a result reads the first two. Nobody needs to have watched.
+
+Two consequences are now rules. **Every step is pushed as it finishes**, not only the last, so
+the branch on GitHub is never more than one step behind. And **a run resumes in place**: a
+failure, a stop or a restart ends an attempt, not the run, and the same run continues from its
+last checkpoint on the same branch.
+
+### One computer, one person, one running copy of the tool
+
+Reaffirmed as a filter, and stated more sharply than before: **nothing here is designed for a
+second machine.** Reasoning across computers is a different and harder problem, and this
+project does not have the resources to design for it now. Any argument that begins "but from
+another machine" is out of scope by definition, including as a reason for pushing — the reason
+to push is that GitHub is where the person already looks, and that the local copy is
+deletable by design.
+

@@ -104,6 +104,11 @@ structure. An agent may **propose** breaking a step up. Creating the sub-steps a
 the commits is deterministic code we wrote. That is what makes the history trustworthy
 enough for later steps to build on.
 
+**Extended 2026-09-14 by `ADR-003-steps-pushed-and-runs-resumed.md`:** a step ends in a commit
+*and a push*, and the tool does both, after every step and whether it succeeded or failed. A
+push that fails does not fail the step; the next push carries what the last one could not.
+Only the landing step's push stays mandatory, because without it there is no pull request.
+
 ### 9. A step can also end by needing an answer
 
 Added 2026-09-07. Two outcomes are not enough. A step that cannot proceed because the task
@@ -150,6 +155,11 @@ What each is for:
 | `Board-Item` | the project-board handle needed to move the card |
 | `Agent` | which agent and version produced it, for when there is more than one |
 | `Outcome` | `succeeded`, `failed`, or `needs-input` (rule 9) |
+
+**Added 2026-09-14 by `ADR-003-steps-pushed-and-runs-resumed.md`:** three more trailers —
+`Attempt`, which attempt at this step the commit records; `Session`, the agent's session id;
+and `Cause`, what caused the attempt: `card`, `person` for a resume, `retry` reserved. `Outcome`
+gains the word `stopped`, for a step a person ended on purpose.
 
 **Trailers are not free-form.** Git only recognises a trailer block if it is the last
 paragraph and every line in it parses. A stray blank line, or a body paragraph that
@@ -204,7 +214,10 @@ the point of showing a run as a picture rather than a log is that the steps whic
 started yet are on screen too, so the shape of the work is visible in advance. That is
 impossible while the vocabulary is open, so it is settled here.
 
-**The five top-level steps are: prepare, understand, change, check, land.**
+**The five top-level steps are: prepare, understand, change, check, land.** **Since 2026-09-14
+these five are the *default* list rather than the fixed one** — `ADR-004-steps-are-an-editable-list.md`
+makes a run's steps a linear list a person edits, chosen from fixed kinds. The table and the
+reasoning below still describe the default exactly.
 
 | Step | Who performs it | What it ends with |
 | --- | --- | --- |
@@ -214,7 +227,9 @@ impossible while the vocabulary is open, so it is settled here.
 | **check** | the agent | a build and tests that pass, or a named failure |
 | **land** | the tool | a pushed branch, a pull request, and the card moved |
 
-Every run has all five, in that order, always. A run that stops early still has the steps it
+~~Every run has all five, in that order, always.~~ **Superseded 2026-09-14 by ADR-004:** every
+run has all of *its own* steps, copied from the workflow the moment it starts, with prepare
+always first and land always last. A run that stops early still has the steps it
 never reached; they are simply never started, which is itself information a person can see.
 
 **The first and last are deterministic code; the middle three are the agent.** That split is
@@ -250,9 +265,12 @@ agent decided what to do, which is the moment most worth catching before code is
 More stops being readable at a glance. These are meant to be drawn as a row on a card with
 several runs visible at once; a row of eleven is a log with extra ceremony.
 
-The list is also **not a workflow definition**. Nobody edits it, nothing about it is
+~~The list is also **not a workflow definition**. Nobody edits it, nothing about it is
 configurable, and no file declares it — that is the whole difference from the workflow
-engine this project rejected. It is a fixed vocabulary, and a fixed vocabulary can be drawn.
+engine this project rejected.~~ **Reversed 2026-09-14 by ADR-004:** a person edits the list,
+and a table in the run store holds it. What is still not a workflow engine, and still the
+whole difference, is that **no step has a condition**. The *kinds* remain a fixed vocabulary,
+and a fixed vocabulary can be drawn.
 
 **Hardcoded now, possibly generated later.** The list and who performs each step are written out
 on both sides — once in the backend, once in the browser — and that duplication is accepted
@@ -369,16 +387,22 @@ thought about:
 - **Parallel sub-steps.** Ruled out for now under rule 6, revisitable with evidence.
 - **Size guardrails beyond the depth cap.** Measure first.
 - **The trailer field names**, and which of them are required rather than optional.
-- **Whether a trailer should record what *caused* a step** — the card, a person resuming,
+- ~~**Whether a trailer should record what *caused* a step** — the card, a person resuming,
   a retry — as distinct from `Agent`, which records who performed it. Orca recorded the
   performer and not the cause, and its own coordinator was mistaken for a worker underneath
-  itself. Cheap to add before real runs exist; added 2026-09-10 to the list, not decided.
+  itself. Cheap to add before real runs exist; added 2026-09-10 to the list, not decided.~~
+  **Closed 2026-09-14 by `ADR-003-steps-pushed-and-runs-resumed.md`:** yes — the `Cause`
+  trailer, with `card`, `person` and a reserved `retry`.
 - ~~**Whether anything outside the branch indexes runs**, and what minimum it would hold.~~
   **Closed 2026-09-11 by `ADR-002-remembering-runs.md`:** yes, something does, and the
   minimum is named there. Rule 1 of this record is untouched — live output stays streamed
   and disposable, and a run's step history stays in its own branch. What is stored outside
   is the index and the few things that live nowhere else.
-- **How a `needs-input` step resumes** once one can exist — a fresh session handed the
+- ~~**How a `needs-input` step resumes** once one can exist — a fresh session handed the
   question and the answer, or the original session resumed with its memory intact. The
   second keeps more but puts the run's memory in the agent's session store rather than in
-  these commits, which cuts against the argument this record is built on.
+  these commits, which cuts against the argument this record is built on.~~ **Closed
+  2026-09-14 by `ADR-003-steps-pushed-and-runs-resumed.md`**, for every kind of resume and
+  not only this one: a fresh session, started from the last checkpoint commit. The session id
+  is recorded so that the second option can be built later if a real failure shows the first
+  loses too much; it is not built.
