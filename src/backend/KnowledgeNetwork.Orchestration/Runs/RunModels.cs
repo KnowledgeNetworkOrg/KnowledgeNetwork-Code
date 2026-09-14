@@ -17,6 +17,23 @@ public enum RunStepName
     Land,
 }
 
+/// <summary>The fixed kind of a step — what it is, as opposed to what a person calls it.</summary>
+/// <remarks>
+/// Decided 2026-09-14 by <c>ADR-004-steps-are-an-editable-list.md</c>: this is the fixed
+/// vocabulary the engine dispatches on, while <see cref="RunStep.Name"/> stays the label a person
+/// sees and can edit. A step's kind never changes; its name can.
+/// </remarks>
+public enum RunStepKind
+{
+    Prepare,
+    Plan,
+    Edit,
+    Check,
+    Review,
+    Approve,
+    Land,
+}
+
 /// <summary>Who performs a step. The trust boundary, made visible.</summary>
 /// <remarks>
 /// The tool's steps are deterministic git and GitHub calls. The agent's steps edit files and
@@ -61,6 +78,8 @@ public sealed record RunStep
 {
     public required RunStepName Name { get; init; }
 
+    public required RunStepKind Kind { get; init; }
+
     public required RunPerformer Performer { get; init; }
 
     public RunStepState State { get; init; } = RunStepState.Waiting;
@@ -87,11 +106,11 @@ public static class RunSteps
 {
     public static IReadOnlyList<RunStep> Initial() =>
     [
-        new() { Name = RunStepName.Prepare, Performer = RunPerformer.Tool },
-        new() { Name = RunStepName.Understand, Performer = RunPerformer.Agent },
-        new() { Name = RunStepName.Change, Performer = RunPerformer.Agent },
-        new() { Name = RunStepName.Check, Performer = RunPerformer.Agent },
-        new() { Name = RunStepName.Land, Performer = RunPerformer.Tool },
+        new() { Name = RunStepName.Prepare, Kind = RunStepKind.Prepare, Performer = RunPerformer.Tool },
+        new() { Name = RunStepName.Understand, Kind = RunStepKind.Plan, Performer = RunPerformer.Agent },
+        new() { Name = RunStepName.Change, Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
+        new() { Name = RunStepName.Check, Kind = RunStepKind.Check, Performer = RunPerformer.Agent },
+        new() { Name = RunStepName.Land, Kind = RunStepKind.Land, Performer = RunPerformer.Tool },
     ];
 }
 

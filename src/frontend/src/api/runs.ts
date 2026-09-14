@@ -19,6 +19,14 @@ export const RUN_STEPS = ['Prepare', 'Understand', 'Change', 'Check', 'Land'] as
 
 export type RunStepName = (typeof RUN_STEPS)[number]
 
+/**
+ * The fixed kind of a step — what it is, as opposed to the label a person sees.
+ *
+ * Added by ADR-004. `RunStepName` stays the label; this is the word the engine will dispatch on.
+ * Nothing reads it yet.
+ */
+export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Approve' | 'Land'
+
 /** Who does a step. The tool's steps are deterministic git and GitHub calls; the agent's edit files. */
 export type RunPerformer = 'Tool' | 'Agent'
 
@@ -51,6 +59,7 @@ export const STEP_PURPOSE: Record<RunStepName, string> = {
 
 export interface RunStep {
   name: RunStepName
+  kind: RunStepKind
   performer: RunPerformer
   state: RunStepState
   startedAt: string | null
