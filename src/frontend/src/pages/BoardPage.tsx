@@ -190,6 +190,13 @@ const runsFor = (card: BoardCard, runs: Run[]) =>
     ? []
     : runs.filter((run) => run.cardNumber === card.number && run.repository === card.repository)
 
+/**
+ * Shared by the ordinary "Run" button and the two buttons the confirmation footer shows, so a
+ * card asking twice still looks like one footer rather than a different control bolted on.
+ */
+const RUN_BUTTON_CLASS =
+  'flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:text-gray-700 disabled:hover:bg-transparent'
+
 function Card({
   card,
   showRepository,
@@ -203,6 +210,7 @@ function Card({
 }) {
   const [isStarting, setIsStarting] = useState(false)
   const [failedToStart, setFailedToStart] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
 
   const live = runs.filter((run) => run.state === 'Working' || run.state === 'Idle')
   const canRun = card.repository !== null
@@ -223,6 +231,22 @@ function Card({
     } finally {
       setIsStarting(false)
     }
+  }
+
+  // A card with no runs starts one immediately, as it always has. A card that already has a run
+  // asks first — starting a second run on purpose stays one click away, but it is no longer the
+  // default click, since that second run is what opened a competing pull request before this.
+  const handleRunPressed = () => {
+    if (runs.length === 0) {
+      void run()
+    } else {
+      setConfirming(true)
+    }
+  }
+
+  const runAgain = () => {
+    setConfirming(false)
+    void run()
   }
 
   return (
@@ -280,46 +304,118 @@ function Card({
         a fact about work that is over.
       */}
       {(!isFinished || runs.length > 0) && (
-        <div className="flex items-center justify-between gap-2 border-t border-gray-800 px-3 py-1.5">
-          {/* Says a run exists for this card without repeating what the run board already shows. */}
-          {live.length > 0 ? (
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-blue-300">
-              <Play size={10} className="shrink-0 fill-current" />
-              <span className="truncate">
-                {live.length === 1
-                  ? `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
-                  : `${live.length} runs`}
-              </span>
-            </span>
+        <div className="border-t border-gray-800 px-3 py-1.5">
+          {confirming ? (
+            <>
+              <p className="text-xs leading-relaxed text-gray-400">
+                <ConfirmationText runs={runs} />
+              </p>
+              <div className="mt-1.5 flex items-center justify-end gap-2">
+                <button type="button" onClick={() => setConfirming(false)} className={RUN_BUTTON_CLASS}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={runAgain}
+                  disabled={isStarting}
+                  className={RUN_BUTTON_CLASS}
+                >
+                  {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+                  Run again
+                </button>
+              </div>
+            </>
           ) : (
-            <span className="text-xs text-gray-700">
-              {runs.length === 0
-                ? 'no runs'
-                : `${runs.length} run${runs.length === 1 ? '' : 's'}, none live`}
-            </span>
-          )}
+            <div className="flex items-center justify-between gap-2">
+              {/* Says a run exists for this card without repeating what the run board already shows. */}
+              {live.length > 0 ? (
+                <span className="flex min-w-0 items-center gap-1.5 text-xs text-blue-300">
+                  <Play size={10} className="shrink-0 fill-current" />
+                  <span className="truncate">
+                    {live.length === 1
+                      ? `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
+                      : `${live.length} runs`}
+                  </span>
+                </span>
+              ) : (
+                <span className="text-xs text-gray-700">
+                  {runs.length === 0
+                    ? 'no runs'
+                    : `${runs.length} run${runs.length === 1 ? '' : 's'}, none live`}
+                </span>
+              )}
 
-          {!isFinished && (
-            <button
-              type="button"
-              onClick={() => void run()}
-              disabled={isStarting || !canRun}
-              title={
-                canRun
-                  ? 'Copy the repository, cut a branch, and start a run'
-                  : 'This card is a draft on the project, so there is no repository to run against'
-              }
-              className="flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:text-gray-700 disabled:hover:bg-transparent"
-            >
-              {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-              Run
-            </button>
+              {!isFinished && (
+                <button
+                  type="button"
+                  onClick={handleRunPressed}
+                  disabled={isStarting || !canRun}
+                  title={
+                    canRun
+                      ? 'Copy the repository, cut a branch, and start a run'
+                      : 'This card is a draft on the project, so there is no repository to run against'
+                  }
+                  className={RUN_BUTTON_CLASS}
+                >
+                  {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+                  Run
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
     </article>
   )
 }
+
+/**
+ * The question the confirmation footer asks, in the order the card sets: a run still going beats
+ * an earlier pull request beats however the last run simply ended. Only one of these is ever
+ * true at once for a given card, since the branches are checked in that order.
+ */
+function ConfirmationText({ runs }: { runs: Run[] }) {
+  const live = runs.some((run) => run.state === 'Working' || run.state === 'Idle')
+  if (live) return <>A run is already working on this card.</>
+
+  const byRecency = mostRecentFirst(runs)
+  const withPullRequest = byRecency.find(
+    (run) => run.pullRequestNumber !== null && run.pullRequestUrl !== null,
+  )
+
+  if (withPullRequest && withPullRequest.pullRequestUrl !== null) {
+    return (
+      <>
+        An earlier run opened pull request{' '}
+        <a
+          href={withPullRequest.pullRequestUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium text-emerald-400 hover:text-emerald-300"
+        >
+          #{withPullRequest.pullRequestNumber}
+        </a>
+        .
+      </>
+    )
+  }
+
+  const mostRecent = byRecency[0]
+  const ending =
+    mostRecent.state === 'Failed'
+      ? `failed at ${(mostRecent.currentStep ?? 'the end').toLowerCase()}`
+      : 'finished without a pull request'
+
+  return (
+    <>
+      {runs.length > 1 ? `${runs.length} earlier runs; the last ${ending}.` : `The last run ${ending}.`}
+    </>
+  )
+}
+
+/** Newest first, so "the most recent run" is simply the first element. */
+const mostRecentFirst = (runs: Run[]) =>
+  [...runs].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
 
 function Chip({ children, className }: { children: React.ReactNode; className: string }) {
   return (
