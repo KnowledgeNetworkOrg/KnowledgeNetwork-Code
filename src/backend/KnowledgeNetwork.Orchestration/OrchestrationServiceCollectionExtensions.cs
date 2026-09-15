@@ -9,6 +9,7 @@ using KnowledgeNetwork.Orchestration.Startup;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration;
 
@@ -53,9 +54,6 @@ public static class OrchestrationServiceCollectionExtensions
         // that two runs starting together cannot both decide a clone is missing.
         services.AddSingleton<IWorkspaceProvider, WorkspaceProvider>();
 
-        // Runs are held in memory for now, so the store and the coordinator that writes to it
-        // must be the same instance for everyone. When storage becomes durable this stops being
-        // a requirement and stays a sensible default.
         // One owner of the settings file, so two saves cannot interleave into a half-written one.
         services.AddSingleton<ISettingsStore, SettingsStore>();
 
@@ -84,7 +82,12 @@ public static class OrchestrationServiceCollectionExtensions
         // Saying so on the project board, where a person put the card in the first place.
         services.AddSingleton<IRunStatusReporter, RunStatusReporter>();
 
-        services.AddSingleton<IRunStore, RunStore>();
+        // Runs are held in a SQLite file rather than in memory, so stopping and starting the tool
+        // keeps every run. One instance for the same reason as the run event hub: the coordinator
+        // writing to it and everyone reading from it have to be looking at the same store.
+        services.AddSingleton<IRunStore>(provider => new SqliteRunStore(
+            RunsDatabaseFile.Resolve(configuration[RunsDatabaseFile.PathKey]),
+            provider.GetRequiredService<ILogger<SqliteRunStore>>()));
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used

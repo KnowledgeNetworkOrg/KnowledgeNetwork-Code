@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using KnowledgeNetwork.Orchestration;
+using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -142,6 +143,12 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
+
+// Ends any run a previous start left mid-step: its agent is gone, so it is failed where it stood
+// rather than shown as working forever. Called here, not from a constructor, so it happens once
+// as the tool is actually starting rather than whenever something first asks for the coordinator
+// — and so it runs on both an ordinary start and the one-file start.
+await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
 
 if (app.Environment.IsDevelopment())
 {

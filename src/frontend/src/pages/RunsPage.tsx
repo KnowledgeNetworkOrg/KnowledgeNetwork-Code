@@ -65,7 +65,7 @@ export function RunsPage({
         <h2 className="text-xl font-semibold text-gray-100">Runs</h2>
         <p className="text-sm text-gray-400">
           {hasLoaded
-            ? `${runs.length} run${runs.length === 1 ? '' : 's'} on this machine, lost when the app stops`
+            ? `${runs.length} run${runs.length === 1 ? '' : 's'} on this machine, kept even if the tool restarts`
             : 'Reading…'}
         </p>
       </header>

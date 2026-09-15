@@ -122,9 +122,11 @@ public static class RunSteps
 /// doing and whether it is done. A run only knows what happened while an agent was pointed at a
 /// card, which is meaningless anywhere but this machine.
 /// <para>
-/// Held in memory to begin with, by decision: guessing a database schema before watching real
-/// runs is the pre-design this project moved away from. Losing run history on restart is the
-/// cost, and at this stage it is not one.
+/// Held in a SQLite file, so stopping and starting the tool keeps every run. That was not always
+/// true: guessing a database schema before watching real runs was the pre-design this project
+/// moved away from, and losing run history on restart was an accepted cost while runs were still
+/// being built. <c>docs/ADR-002-remembering-runs.md</c> decided that cost was no longer worth
+/// paying.
 /// </para>
 /// </remarks>
 public sealed record Run

@@ -40,6 +40,16 @@ public interface IRunCoordinator
     /// </summary>
     /// <returns>False if there is no such run.</returns>
     Task<bool> DiscardAsync(string id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Visits every stored run once, meant to be called right after the tool starts.
+    /// </summary>
+    /// <remarks>
+    /// No run survives a restart live — the agent process, this coordinator's background task and
+    /// the narration are all gone with the process that made them. A run left with a step
+    /// <c>Running</c> is ended where it stood rather than shown as working forever.
+    /// </remarks>
+    Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed class RunCoordinator(
@@ -127,6 +137,39 @@ public sealed class RunCoordinator(
         runs.Remove(id);
 
         return true;
+    }
+
+    /// <summary>
+    /// Ends every run a restart left mid-step, so none of them sits showing "running" forever
+    /// with no process left to finish it.
+    /// </summary>
+    /// <remarks>
+    /// Only a step performed by the tool or the agent is ended this way — a step a person
+    /// performs, once that exists, is left waiting, because nothing was lost when the tool
+    /// stopped. The project board is never told: moving a card backwards because a machine was
+    /// switched off is worse than leaving it where its owner put it. Every stored run's
+    /// transcript is closed regardless, or a tab that opens a finished run's transcript after a
+    /// restart waits forever for an end that will now never arrive.
+    /// </remarks>
+    public Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default)
+    {
+        foreach (var run in runs.All())
+        {
+            var interrupted = run.Steps.FirstOrDefault(step =>
+                step.State == RunStepState.Running
+                && step.Performer is RunPerformer.Tool or RunPerformer.Agent);
+
+            if (interrupted is not null)
+            {
+                runs.Update(run.Id, current => current
+                    .Failed(interrupted.Name, "The tool was stopped before this step finished.")
+                    .SkipAfter(interrupted.Name));
+            }
+
+            events.Close(run.Id);
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>

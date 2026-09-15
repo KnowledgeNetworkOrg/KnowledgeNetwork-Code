@@ -12,8 +12,9 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// <remarks>
 /// The second of two boards, and deliberately not the same board. The GitHub project board holds
 /// <em>decisions a person made</em> — what needs doing, and whether it is done. This holds
-/// <em>facts about a process</em>, which mean nothing anywhere but here and are gone when the
-/// application stops. They are never merged, so neither can drift from the other.
+/// <em>facts about a process</em>, which mean nothing anywhere but here, kept in a database file
+/// that survives the application stopping. They are never merged, so neither can drift from the
+/// other.
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Workspaces;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
@@ -352,6 +353,129 @@ public sealed class RunCoordinatorTests
         Assert.Contains(run.Id, hub.Forgotten);
     }
 
+    /// <summary>
+    /// The startup visit that ends whatever a restart left mid-step. No agent survives a
+    /// restart, so a run left "running" would otherwise sit that way forever.
+    /// </summary>
+    [Fact]
+    public async Task Ending_interrupted_runs_fails_a_running_step_and_skips_what_comes_after_it()
+    {
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+
+            using var coordinator = NewCoordinator(store, reporter);
+
+            var run = NewStoredRun()
+                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
+                .Starting(RunStepName.Understand);
+
+            store.Add(run);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var after = store.Find(run.Id)!;
+
+            Assert.Equal(RunStepState.Succeeded, State(after, RunStepName.Prepare));
+            Assert.Equal(RunStepState.Failed, State(after, RunStepName.Understand));
+            Assert.Equal(
+                "The tool was stopped before this step finished.",
+                Step(after, RunStepName.Understand).Detail);
+
+            // "Skipped" and "waiting" look different on purpose: a step nobody will now reach
+            // must not look like it is still coming.
+            Assert.Equal(RunStepState.Skipped, State(after, RunStepName.Change));
+            Assert.Equal(RunStepState.Skipped, State(after, RunStepName.Check));
+            Assert.Equal(RunStepState.Skipped, State(after, RunStepName.Land));
+
+            // Moving a card because a machine had a bad minute is worse than leaving it where its
+            // owner put it, so the board is never told about this.
+            Assert.Empty(reporter.Told);
+        });
+    }
+
+    [Fact]
+    public async Task Ending_interrupted_runs_leaves_a_finished_run_exactly_as_it_was()
+    {
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+
+            using var coordinator = NewCoordinator(store, reporter);
+
+            var finished = NewStoredRun()
+                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
+                .Succeeded(RunStepName.Understand, "Wrote a plan.")
+                .Succeeded(RunStepName.Change, "Made the change.")
+                .Succeeded(RunStepName.Check, "The checks passed.")
+                .Succeeded(RunStepName.Land, "Pushed the branch and opened pull request #50.") with
+            {
+                PullRequestNumber = 50,
+                PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+            };
+
+            store.Add(finished);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var after = store.Find(finished.Id)!;
+
+            Assert.Equal(RunState.Finished, after.State);
+            Assert.Equal(50, after.PullRequestNumber);
+            Assert.Equal("https://github.com/someone/some-repo/pull/50", after.PullRequestUrl);
+
+            foreach (var step in after.Steps)
+            {
+                Assert.Equal(RunStepState.Succeeded, step.State);
+            }
+
+            Assert.Empty(reporter.Told);
+        });
+    }
+
+    [Fact]
+    public async Task Ending_interrupted_runs_closes_the_transcript_of_every_stored_run()
+    {
+        await WithFreshStore(async store =>
+        {
+            var hub = new PretendEventHub();
+
+            using var coordinator = NewCoordinator(store, events: hub);
+
+            var running = NewStoredRun("aaaaaaaa").Starting(RunStepName.Understand);
+            var finished = NewStoredRun("bbbbbbbb")
+                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
+                .Succeeded(RunStepName.Understand, "Wrote a plan.")
+                .Succeeded(RunStepName.Change, "Made the change.")
+                .Succeeded(RunStepName.Check, "The checks passed.")
+                .Succeeded(RunStepName.Land, "Pushed the branch and opened pull request #50.");
+
+            store.Add(running);
+            store.Add(finished);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            Assert.Contains(running.Id, hub.Closed);
+            Assert.Contains(finished.Id, hub.Closed);
+        });
+    }
+
+    [Fact]
+    public async Task Ending_interrupted_runs_is_safe_on_an_empty_store()
+    {
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+
+            using var coordinator = NewCoordinator(store, reporter);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            Assert.Empty(store.All());
+            Assert.Empty(reporter.Told);
+        });
+    }
+
     private sealed class RecordingSteps(ConcurrentQueue<string> handed) : IAgentStepRunner
     {
         public Task<AgentStepResult> RunAsync(
@@ -373,48 +497,115 @@ public sealed class RunCoordinatorTests
         IRunStatusReporter? reporter = null,
         IRunEventHub? events = null)
     {
-        var store = new RunStore();
-        var workspaces = new PretendWorkspaces();
+        return await WithFreshStore(async store =>
+        {
+            var workspaces = new PretendWorkspaces();
 
-        using var coordinator = new RunCoordinator(
+            using var coordinator = new RunCoordinator(
+                store,
+                workspaces,
+                new PretendBriefs(),
+                steps,
+                landing ?? new PretendLanding(),
+                reporter ?? new PretendReporter(),
+                events ?? new PretendEventHub(),
+                NullLogger<RunCoordinator>.Instance);
+
+            var started = await coordinator.StartAsync(new StartRunRequest
+            {
+                Repository = "someone/some-repo",
+                CardNumber = 31,
+                CardTitle = "The agent steps",
+            });
+
+            // The run happens on its own task, because a first clone takes minutes and nothing
+            // should wait on that to draw a card. So this waits for it rather than assuming it is
+            // done.
+            for (var attempt = 0; attempt < 100; attempt++)
+            {
+                var current = store.Find(started.Id)!;
+
+                if (current.State is RunState.Failed or RunState.Finished)
+                {
+                    // Also the only place the pretend working copy gets cleaned up, which
+                    // exercises discarding a run at the same time.
+                    await coordinator.DiscardAsync(started.Id);
+
+                    Assert.Single(workspaces.Released);
+
+                    return current;
+                }
+
+                await Task.Delay(50);
+            }
+
+            throw new TimeoutException("The run never settled.");
+        });
+    }
+
+    /// <summary>
+    /// A fresh <see cref="SqliteRunStore"/> on its own temporary file, per the rule that tests
+    /// never touch this machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>.
+    /// </summary>
+    private static Task WithFreshStore(Func<SqliteRunStore, Task> body) =>
+        WithFreshStore(async store =>
+        {
+            await body(store);
+
+            return true;
+        });
+
+    private static async Task<T> WithFreshStore<T>(Func<SqliteRunStore, Task<T>> body)
+    {
+        var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
+
+        try
+        {
+            var store = new SqliteRunStore(
+                Path.Combine(folder, "runs.db"), NullLogger<SqliteRunStore>.Instance);
+
+            return await body(store);
+        }
+        finally
+        {
+            // The pool otherwise keeps the file open and the delete below fails.
+            SqliteConnection.ClearAllPools();
+
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    private static Run NewStoredRun(string id = "aaaaaaaa") => new()
+    {
+        Id = id,
+        Repository = "someone/some-repo",
+        CardNumber = 31,
+        CardTitle = "The agent steps",
+        StartedAt = DateTimeOffset.UtcNow,
+        Steps = RunSteps.Initial(),
+    };
+
+    /// <summary>A coordinator whose only interesting dependency is the store it is given — for
+    /// tests of <see cref="RunCoordinator.EndInterruptedRunsAsync"/>, which never launches a step.</summary>
+    private static RunCoordinator NewCoordinator(
+        IRunStore store,
+        IRunStatusReporter? reporter = null,
+        IRunEventHub? events = null) =>
+        new(
             store,
-            workspaces,
+            new PretendWorkspaces(),
             new PretendBriefs(),
-            steps,
-            landing ?? new PretendLanding(),
+            new PretendSteps(PretendSteps.Fine),
+            new PretendLanding(),
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
             NullLogger<RunCoordinator>.Instance);
-
-        var started = await coordinator.StartAsync(new StartRunRequest
-        {
-            Repository = "someone/some-repo",
-            CardNumber = 31,
-            CardTitle = "The agent steps",
-        });
-
-        // The run happens on its own task, because a first clone takes minutes and nothing should
-        // wait on that to draw a card. So this waits for it rather than assuming it is done.
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            var current = store.Find(started.Id)!;
-
-            if (current.State is RunState.Failed or RunState.Finished)
-            {
-                // Also the only place the pretend working copy gets cleaned up, which exercises
-                // discarding a run at the same time.
-                await coordinator.DiscardAsync(started.Id);
-
-                Assert.Single(workspaces.Released);
-
-                return current;
-            }
-
-            await Task.Delay(50);
-        }
-
-        throw new TimeoutException("The run never settled.");
-    }
 
     private static RunStep Step(Run run, RunStepName name) =>
         run.Steps.Single(step => step.Name == name);
