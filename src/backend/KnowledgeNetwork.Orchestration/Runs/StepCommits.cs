@@ -97,10 +97,29 @@ public interface IStepCommits
 
     /// <summary>Writes the commit and returns what it is called.</summary>
     Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Pushes a working copy's branch to <c>origin</c>, so the branch on GitHub is never far
+    /// behind what is on disk.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws.</b> A step that otherwise succeeded must not be turned into a failure by a
+    /// push that could not reach the network, so every way this can go wrong is caught here and
+    /// turned into a plain <c>false</c>. The next push carries what this one could not, because
+    /// that is how <c>git push</c> works.
+    /// </remarks>
+    /// <returns>Whether the push succeeded.</returns>
+    Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default);
 }
 
 public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : IStepCommits
 {
+    /// <summary>
+    /// Longer than an ordinary git command, because this one talks to GitHub. The same generous
+    /// allowance the landing step's own push uses.
+    /// </summary>
+    private static readonly TimeSpan PushTimeout = TimeSpan.FromMinutes(5);
+
     public async Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default)
     {
         var result = await git.RunAsync(directory, ["rev-parse", "HEAD"], cancellationToken: cancellationToken);
@@ -245,6 +264,31 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
             {
                 // A scratch file left in the temporary folder is not worth failing a step over.
             }
+        }
+    }
+
+    public async Task<bool> PushAsync(
+        string directory,
+        string branch,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // --set-upstream so that anyone opening the working copy by hand afterwards finds a
+            // branch that knows where it belongs, the same as the landing step's own push.
+            await git.RunAsync(
+                directory,
+                ["push", "--set-upstream", "origin", branch],
+                PushTimeout,
+                cancellationToken);
+
+            return true;
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Could not push {Branch} in {Directory}", branch, directory);
+
+            return false;
         }
     }
 }

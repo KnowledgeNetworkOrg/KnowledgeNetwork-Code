@@ -66,6 +66,10 @@ export interface RunStep {
   finishedAt: string | null
   /** One sentence: what this step did, or why it could not. Never raw output. */
   detail: string | null
+  /** The commit this step ended on, once it has written one. */
+  commit: string | null
+  /** The agent's own id for this conversation, when an agent performed this step. */
+  sessionId: string | null
   durationSeconds: number | null
 }
 

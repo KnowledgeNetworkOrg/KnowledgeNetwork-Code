@@ -152,6 +152,19 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
+    public async Task Pushing_with_no_remote_reports_failure_rather_than_throwing()
+    {
+        // A run's working copy always has a remote in production, but the push method must never
+        // assume that: a step that otherwise succeeded must not crash because the network is the
+        // one thing that did not cooperate.
+        using var repository = await TempRepository.NewAsync();
+
+        var pushed = await repository.Commits.PushAsync(repository.Path, "main");
+
+        Assert.False(pushed);
+    }
+
+    [NeedsGitFact]
     public async Task Knows_when_nothing_in_the_working_copy_has_moved()
     {
         // Only the working copy can answer "did this run change anything": whether a model edits

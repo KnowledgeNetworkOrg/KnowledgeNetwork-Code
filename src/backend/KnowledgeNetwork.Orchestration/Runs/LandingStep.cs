@@ -69,7 +69,7 @@ public sealed class LandingStep(
         {
             return Failed(
                 $"Nothing was published, because the {Name(broken.Name)} step failed. "
-                + "The branch stays on this machine.");
+                + "The branch is on GitHub without a pull request.");
         }
 
         DiffSize size;
@@ -105,7 +105,8 @@ public sealed class LandingStep(
                 Succeeded = true,
                 Detail =
                     "No pull request was opened, because the run ended with the code exactly as it "
-                    + "started. There is nothing for anyone to review. The branch stays on this machine.",
+                    + "started. There is nothing for anyone to review. The branch is on GitHub "
+                    + "without a pull request.",
             };
         }
 
@@ -189,7 +190,9 @@ public sealed class LandingStep(
         body.AppendLine(
             "A coding agent did this card inside an isolated copy of the repository. Every commit "
             + "on the branch was written by the tool rather than by the agent: the agent edits "
-            + "files and nothing else, and is denied git, the GitHub CLI and docker while it works.");
+            + "files and nothing else, and is denied git, the GitHub CLI and docker while it works. "
+            + "Every step was pushed to GitHub as soon as it finished, so the branch was readable "
+            + "there while the run was still working.");
         body.AppendLine();
 
         if (run.CardNumber is { } number)

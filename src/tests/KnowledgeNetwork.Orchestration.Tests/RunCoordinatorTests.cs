@@ -70,7 +70,34 @@ internal sealed class PretendSteps(Func<RunStepName, AgentStepResult> answer) : 
         Detail = $"The {step} step went fine.",
         Message = $"what {step} produced",
         Commit = "abcdef1234567890",
+        SessionId = $"sess-{step}",
     };
+}
+
+/// <summary>Answers the commit questions without touching git, for tests where sequencing is the point.</summary>
+internal sealed class PretendCommits : IStepCommits
+{
+    public const string Head = "9f3b0cbdeadbeef0000000000000000000000000";
+
+    public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Head);
+
+    public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    public Task<DiffSize> MeasureAsync(
+        string directory, string from, string to, CancellationToken cancellationToken = default) =>
+        Task.FromResult(DiffSize.Nothing);
+
+    public Task<IReadOnlyList<string>> MessagesAsync(
+        string directory, string from, string to, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+
+    public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Head);
+
+    public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
+        Task.FromResult(true);
 }
 
 /// <summary>Landing that opens nothing, and remembers whether it was ever asked to.</summary>
@@ -182,6 +209,11 @@ public sealed class RunCoordinatorTests
 
         // Landing has to know which branch to ask GitHub to merge into, so prepare records it.
         Assert.Equal("main", run.BaseBranch);
+
+        // Land records the commit the branch ended at, asked of the working copy rather than
+        // taken from anything landing said, and no session id because it is the tool's own step.
+        Assert.Equal(PretendCommits.Head, Step(run, RunStepName.Land).Commit);
+        Assert.Null(Step(run, RunStepName.Land).SessionId);
     }
 
     [Fact]
@@ -257,6 +289,38 @@ public sealed class RunCoordinatorTests
         // account as well, but a run that failed should not get as far as asking.
         Assert.False(landing.WasAsked);
         Assert.Equal(RunStepState.Skipped, State(run, RunStepName.Land));
+    }
+
+    [Fact]
+    public async Task Records_the_commit_and_session_id_a_successful_step_reported()
+    {
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine));
+
+        var understand = Step(run, RunStepName.Understand);
+
+        Assert.Equal("abcdef1234567890", understand.Commit);
+        Assert.Equal("sess-Understand", understand.SessionId);
+    }
+
+    [Fact]
+    public async Task Records_the_commit_and_session_id_a_failed_step_reported_too()
+    {
+        var steps = new PretendSteps(step => step == RunStepName.Change
+            ? new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The change step failed: the agent finished but changed no files.",
+                Commit = "1234567890abcdef",
+                SessionId = "sess-failed",
+            }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(steps);
+
+        var change = Step(run, RunStepName.Change);
+
+        Assert.Equal("1234567890abcdef", change.Commit);
+        Assert.Equal("sess-failed", change.SessionId);
     }
 
     [Fact]
@@ -495,7 +559,8 @@ public sealed class RunCoordinatorTests
         IAgentStepRunner steps,
         ILandingStep? landing = null,
         IRunStatusReporter? reporter = null,
-        IRunEventHub? events = null)
+        IRunEventHub? events = null,
+        IStepCommits? commits = null)
     {
         return await WithFreshStore(async store =>
         {
@@ -507,6 +572,7 @@ public sealed class RunCoordinatorTests
                 new PretendBriefs(),
                 steps,
                 landing ?? new PretendLanding(),
+                commits ?? new PretendCommits(),
                 reporter ?? new PretendReporter(),
                 events ?? new PretendEventHub(),
                 NullLogger<RunCoordinator>.Instance);
@@ -603,6 +669,7 @@ public sealed class RunCoordinatorTests
             new PretendBriefs(),
             new PretendSteps(PretendSteps.Fine),
             new PretendLanding(),
+            new PretendCommits(),
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
             NullLogger<RunCoordinator>.Instance);

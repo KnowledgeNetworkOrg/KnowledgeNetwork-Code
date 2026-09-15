@@ -66,4 +66,20 @@ public static class RunEdits
 
     public static Run Noting(this Run run, RunStepName name, string detail) =>
         run.WithStep(name, step => step with { Detail = detail });
+
+    /// <summary>
+    /// Records the commit a step ended on and the agent's session id, without disturbing anything
+    /// else about the step.
+    /// </summary>
+    /// <remarks>
+    /// Null means "nothing new to say" rather than "clear this": both fields start null and are
+    /// only ever set once a step actually has a value to report, so a missing value here never
+    /// blanks out one already stored.
+    /// </remarks>
+    public static Run Recording(this Run run, RunStepName name, string? commit, string? sessionId) =>
+        run.WithStep(name, step => step with
+        {
+            Commit = commit ?? step.Commit,
+            SessionId = sessionId ?? step.SessionId,
+        });
 }

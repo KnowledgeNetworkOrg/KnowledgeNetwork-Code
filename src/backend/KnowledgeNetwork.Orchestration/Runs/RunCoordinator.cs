@@ -58,6 +58,7 @@ public sealed class RunCoordinator(
     ITaskBriefBuilder briefs,
     IAgentStepRunner steps,
     ILandingStep landing,
+    IStepCommits commits,
     IRunStatusReporter reporter,
     IRunEventHub events,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
@@ -259,12 +260,12 @@ public sealed class RunCoordinator(
             {
                 logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step, result.Detail);
 
-                await StopAsync(runId, step, result.Detail);
+                await StopAsync(runId, step, result.Detail, result.Commit, result.SessionId);
 
                 return;
             }
 
-            runs.Update(runId, run => run.Succeeded(step, result.Detail));
+            runs.Update(runId, run => run.Succeeded(step, result.Detail).Recording(step, result.Commit, result.SessionId));
 
             handover = result.Message;
         }
@@ -322,12 +323,20 @@ public sealed class RunCoordinator(
             return;
         }
 
+        // Asked of the working copy rather than taken from anything landing returned, because
+        // landing itself does not always push — a run that changed nothing does not, and by the
+        // time it does the branch is usually already at this commit from the last step's own push.
+        var landCommit = finished.Directory is { } directory
+            ? await commits.HeadAsync(directory, _stopping.Token)
+            : null;
+
         var landed = runs.Update(runId, run => (run with
         {
             PullRequestNumber = result.PullRequestNumber,
             PullRequestUrl = result.PullRequestUrl,
         })
-        .Succeeded(RunStepName.Land, result.Detail));
+        .Succeeded(RunStepName.Land, result.Detail)
+        .Recording(RunStepName.Land, landCommit, sessionId: null));
 
         // Only when there is something to review. A run that correctly published nothing has not
         // produced anything for a person to look at, so saying it had would be a lie on the board.
@@ -428,9 +437,15 @@ public sealed class RunCoordinator(
     /// moment is unmapped by default.
     /// </para>
     /// </remarks>
-    private async Task StopAsync(string runId, RunStepName step, string detail)
+    private async Task StopAsync(
+        string runId,
+        RunStepName step,
+        string detail,
+        string? commit = null,
+        string? sessionId = null)
     {
-        var stopped = runs.Update(runId, run => run.Failed(step, detail).SkipAfter(step));
+        var stopped = runs.Update(
+            runId, run => run.Failed(step, detail).Recording(step, commit, sessionId).SkipAfter(step));
 
         if (stopped is not null)
         {

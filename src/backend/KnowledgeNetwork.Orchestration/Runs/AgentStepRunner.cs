@@ -21,6 +21,9 @@ public sealed record AgentStepResult
     /// <summary>The commit this step ended in, when it managed to write one.</summary>
     public string? Commit { get; init; }
 
+    /// <summary>The agent's own id for this conversation, when it announced one.</summary>
+    public string? SessionId { get; init; }
+
     public AgentOutcome Outcome { get; init; }
 }
 
@@ -79,6 +82,15 @@ public sealed class AgentStepRunner(
 
         var commit = await RecordAsync(run, step, stepBase, watched, verdict, directory, cancellationToken);
 
+        // The push happens whether the step succeeded or failed, so the branch on GitHub is never
+        // more than one step behind the working copy. A step whose commit could not be written has
+        // nothing to push, and a push that fails does not fail the step — it is only logged, inside
+        // the push method itself, and the next push carries what this one could not.
+        if (commit is not null && run.Branch is { Length: > 0 } branch)
+        {
+            await commits.PushAsync(directory, branch, cancellationToken);
+        }
+
         var size = commit is null
             ? DiffSize.Nothing
             : await commits.MeasureAsync(directory, stepBase, commit, cancellationToken);
@@ -89,6 +101,7 @@ public sealed class AgentStepRunner(
             Detail = Explain(step, watched, verdict, size, commit),
             Message = watched.Message,
             Commit = commit,
+            SessionId = watched.SessionId,
             Outcome = watched.Outcome,
         };
     }
@@ -114,6 +127,12 @@ public sealed class AgentStepRunner(
         public int Refusals { get; init; }
 
         public double? AllowanceUsed { get; init; }
+
+        /// <summary>
+        /// The agent's own id for this conversation, read off whichever of its first and last
+        /// events carried one.
+        /// </summary>
+        public string? SessionId { get; init; }
     }
 
     private async Task<Watched> WatchAsync(
@@ -128,6 +147,7 @@ public sealed class AgentStepRunner(
         var duration = TimeSpan.Zero;
         var refusals = 0;
         double? allowance = null;
+        string? sessionId = null;
 
         try
         {
@@ -142,6 +162,10 @@ public sealed class AgentStepRunner(
 
                 switch (next)
                 {
+                    case AgentRunStarted started:
+                        sessionId ??= started.SessionId;
+                        break;
+
                     case AgentRefused:
                         refusals++;
                         break;
@@ -154,6 +178,7 @@ public sealed class AgentStepRunner(
                         outcome = finished.Outcome;
                         message = finished.Text;
                         duration = finished.Duration;
+                        sessionId ??= finished.SessionId;
                         break;
                 }
             }
@@ -182,6 +207,7 @@ public sealed class AgentStepRunner(
             Duration = duration,
             Refusals = refusals,
             AllowanceUsed = allowance,
+            SessionId = sessionId,
         };
     }
 
@@ -268,7 +294,8 @@ public sealed class AgentStepRunner(
                     Subject = Subject(run, step, verdict.Succeeded),
                     Body = watched.Message.Length > 0 ? watched.Message : "The agent said nothing.",
                     StageEverything = verdict.StageEverything,
-                    Trailers = Trailers(run, name, stepBase, verdict.Succeeded, await agent.DescribeAsync(cancellationToken)),
+                    Trailers = Trailers(
+                        run, name, stepBase, verdict.Succeeded, await agent.DescribeAsync(cancellationToken), watched.SessionId),
                 },
                 cancellationToken);
         }
@@ -310,7 +337,8 @@ public sealed class AgentStepRunner(
         string step,
         string stepBase,
         bool succeeded,
-        string agentDescription)
+        string agentDescription,
+        string? sessionId)
     {
         var trailers = new List<KeyValuePair<string, string>>
         {
@@ -330,6 +358,11 @@ public sealed class AgentStepRunner(
         }
 
         trailers.Add(new KeyValuePair<string, string>("Agent", agentDescription));
+
+        if (sessionId is { Length: > 0 })
+        {
+            trailers.Add(new KeyValuePair<string, string>("Session", sessionId));
+        }
 
         // "needs-input" is the third value ADR-001 reserves. No step can reach it today, because
         // the agent launches with its question tool switched off precisely so an unattended run

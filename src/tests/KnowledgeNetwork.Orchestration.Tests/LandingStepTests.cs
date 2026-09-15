@@ -259,6 +259,7 @@ public sealed class LandingStepTests
 
         Assert.Contains("No pull request was opened", result.Detail);
         Assert.Contains("exactly as it started", result.Detail);
+        Assert.Contains("is on GitHub without a pull request", result.Detail);
     }
 
     [NeedsGitFact]
@@ -279,6 +280,7 @@ public sealed class LandingStepTests
         Assert.Null(github.Asked);
         Assert.False(await repository.OriginHasBranchAsync(Branch), "a failed run's branch was pushed");
         Assert.Contains("check step failed", result.Detail);
+        Assert.Contains("is on GitHub without a pull request", result.Detail);
     }
 
     [NeedsGitFact]

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
@@ -35,9 +36,12 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
         Task.FromResult("claude-code test");
 
     /// <summary>An agent that says something and stops, having touched nothing.</summary>
-    public static ScriptedAgent Saying(string text, AgentOutcome outcome = AgentOutcome.Succeeded) =>
+    public static ScriptedAgent Saying(
+        string text,
+        AgentOutcome outcome = AgentOutcome.Succeeded,
+        string? sessionId = "session") =>
         new(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
-            [new AgentRunFinished(outcome, text, TimeSpan.FromSeconds(2), 3, 0.1m, "session")]));
+            [new AgentRunFinished(outcome, text, TimeSpan.FromSeconds(2), 3, 0.1m, sessionId)]));
 
     /// <summary>An agent that never starts, the way a missing or broken CLI would not.</summary>
     public static ScriptedAgent ThatCannotStart(string reason) =>
@@ -216,6 +220,97 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task Pushes_the_runs_branch_to_the_remote_after_a_successful_step()
+    {
+        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var runner = new AgentStepRunner(
+            agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+
+        var run = NewRun(repository.Directory) with { Branch = repository.Branch };
+        var result = await runner.RunAsync(run, RunStepName.Understand, Brief, "");
+
+        Assert.True(result.Succeeded);
+        Assert.True(
+            await repository.OriginHasBranchAsync(repository.Branch), "the branch never reached the remote");
+    }
+
+    [NeedsGitFact]
+    public async Task Pushes_the_runs_branch_to_the_remote_after_a_failed_step_too()
+    {
+        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+
+        var agent = ScriptedAgent.Saying("I have made all the required changes.");
+        var runner = new AgentStepRunner(
+            agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+
+        var run = NewRun(repository.Directory) with { Branch = repository.Branch };
+        var result = await runner.RunAsync(run, RunStepName.Change, Brief, "");
+
+        Assert.False(result.Succeeded);
+        Assert.True(
+            await repository.OriginHasBranchAsync(repository.Branch),
+            "a failed step's commit never reached the remote");
+    }
+
+    [NeedsGitFact]
+    public async Task A_push_that_fails_does_not_fail_the_step_and_is_only_logged()
+    {
+        // The working copy here has no remote at all, the way it would if the network were the
+        // one thing not to cooperate. Either way the step's own result must not change.
+        using var repository = await TempRepository.NewAsync();
+        var pushLog = new RecordingLogger<StepCommits>();
+        var commits = new StepCommits(repository.Git, pushLog);
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var runner = new AgentStepRunner(agent, commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+
+        var result = await runner.RunAsync(NewRun(repository.Path), RunStepName.Understand, Brief, "");
+
+        Assert.True(result.Succeeded);
+        Assert.Contains("plan", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(pushLog.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    [NeedsGitFact]
+    public async Task The_result_carries_the_session_id_the_agent_announced()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var result = await Run(repository, agent, RunStepName.Understand);
+
+        Assert.Equal("session", result.SessionId);
+    }
+
+    [NeedsGitFact]
+    public async Task Writes_the_session_trailer_when_there_is_a_session_id()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        await Run(repository, agent, RunStepName.Understand);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("session", trailers["Session"]);
+    }
+
+    [NeedsGitFact]
+    public async Task Leaves_out_the_session_trailer_when_there_is_no_session_id()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none", sessionId: null);
+        await Run(repository, agent, RunStepName.Understand);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.False(trailers.ContainsKey("Session"));
+    }
+
+    [NeedsGitFact]
     public async Task A_run_with_no_working_copy_stops_instead_of_guessing_where_to_work()
     {
         var runner = new AgentStepRunner(
@@ -316,5 +411,26 @@ public sealed class AgentStepRunnerTests
         StartedAt = DateTimeOffset.UtcNow,
         Steps = RunSteps.Initial(),
         Directory = directory,
+        Branch = "run/31-the-agent-steps-0badcafe",
     };
+}
+
+/// <summary>A logger that keeps what it was told, so a test can check a warning was actually logged.</summary>
+internal sealed class RecordingLogger<T> : ILogger<T>
+{
+    public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(
+        LogLevel logLevel,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        Entries.Add((logLevel, formatter(state, exception)));
+    }
 }

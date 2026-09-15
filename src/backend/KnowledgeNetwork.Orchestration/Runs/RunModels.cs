@@ -94,6 +94,12 @@ public sealed record RunStep
     /// </summary>
     public string? Detail { get; init; }
 
+    /// <summary>The commit this step ended on, once it has written one.</summary>
+    public string? Commit { get; init; }
+
+    /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
+    public string? SessionId { get; init; }
+
     /// <summary>Whole seconds this step took, once it has finished.</summary>
     public double? DurationSeconds =>
         StartedAt is { } started && FinishedAt is { } finished
