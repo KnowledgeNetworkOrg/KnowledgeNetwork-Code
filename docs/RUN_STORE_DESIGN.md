@@ -1,13 +1,14 @@
 # The run store — a schema design
 
-**Designed 2026-09-12. Status: not built.** `ADR-002-remembering-runs.md` decides *that* runs are
+**Designed 2026-09-12. Status: built, 2026-09-14 (issues #68 and #69).** `ADR-002-remembering-runs.md` decides *that* runs are
 kept and names the minimum. This decides the *shape*: what things exist, which of them get rows,
 how the rows relate, and how the layout grows when the flow changes — which the owner expects
-it to, within weeks. Building it is issue #55 and waits on the owner saying go.
+it to, within weeks. It was built as issues #68 and #69; where this design and the code disagree, the code wins.
 
-The code this stores is `src/backend/KnowledgeNetwork.Orchestration/Runs/RunModels.cs`; the
-in-memory store it replaces is `RunStore.cs` beside it. Both are the truth about what a run
-holds today, and this design stores that and nothing more.
+The code this stores is `src/backend/KnowledgeNetwork.Orchestration/Runs/RunModels.cs`, and the
+store itself is `SqliteRunStore.cs` beside it. The in-memory store this replaced, `RunStore.cs`,
+was deleted when #69 merged on 2026-09-14; what survives of it is the step-editing helpers, now
+in `RunEdits.cs`.
 
 ## 1. What exists
 
@@ -214,11 +215,11 @@ that will exist inside stored rows, taken from the enums in `RunModels.cs` today
 | --- | --- | --- |
 | step names | `Prepare`, `Understand`, `Change`, `Check`, `Land` | a review round (#59); an approval (#57). Under custom flows, a *kind* beside the name — `prepare`, `plan`, `edit`, `check`, `review`, `approve`, `land` — with the name left as the label a person sees |
 | performers | `Tool`, `Agent` | `Person`, for a step a human resolves (#57) — the trust boundary gains a third party |
-| step states | `Waiting`, `Running`, `Succeeded`, `Failed`, `Skipped` | `Stopped`, for a step a person ended on purpose (#54): a decision, not a fault |
+| step states | `Waiting`, `Running`, `Succeeded`, `Failed`, `Skipped` | `Cancelled`, for a step a person ended on purpose (#54): a decision, not a fault. Reserved as `Stopped` when this was written; renamed by the 2026-09-15 addendum to `ADR-003-steps-pushed-and-runs-resumed.md`, before any row held it |
 | step kinds — added 2026-09-14 by ADR-004 | `Prepare`, `Plan`, `Edit`, `Check`, `Review`, `Approve`, `Land`: the fixed vocabulary the engine dispatches on, stored beside the name from the store's first row; the name becomes the label a person sees | a new kind is a new capability of the engine, never a tweak |
 
 The run's own state (`Working`, `Idle`, `Failed`, `Finished`) is derived and not stored; when
-`Stopped` arrives it is derived too.
+`Cancelled` arrives it is derived too.
 
 Every addition above is a new word in a text field: an enum value and nothing else. That is
 the whole reason for the next three rules.
@@ -228,8 +229,8 @@ the whole reason for the next three rules.
    first entry in the upgrade machinery this version does not build. Because the words are
    spelled by enum names, *renaming an enum value is a stored-data change* and is treated as one.
 2. **The code validates the words; the database never does.** No `CHECK` constraint on any word
-   list. Extending one in SQLite is a table rebuild, done by hand without an ORM, and `Stopped`
-   is already on the backlog.
+   list. Extending one in SQLite is a table rebuild, done by hand without an ORM, and
+   `Cancelled` is already on the backlog.
 3. **A row the store cannot read is skipped and logged, never fatal.** One damaged list must not
    blank the board.
 
@@ -276,7 +277,8 @@ step's performer is the tool or the agent; a step a *person* performs is left wa
 no process was lost. Today every step is one of the first two, so the behaviour is identical;
 the wording keeps the approval card from having to undo it. The board is **not** told; the status reporter's own comment
 applies, that moving a card backwards because a machine was switched off is worse than leaving
-it. Whether such a run should read `Stopped` once #54 has the word is #54's question. And every
+it. Whether such a run should read `Cancelled` once #54 has the word is #54's question — decided
+since: it does not, because a machine being switched off is not a person's decision. And every
 stored run's transcript is closed in the events hub, whatever its state, or a tab opening a
 finished run's transcript after a restart gets an empty stream that never ends.
 

@@ -169,3 +169,25 @@ Each is split into runnable cards when its own open questions are answered.
   on the run, which is a direct operation.
 - **What a waiting Approve step looks like** on both boards, and how long it may wait. Those
   are #57's questions and stay there.
+
+## Addendum, 2026-09-15 — Who may review, and which word a step shows
+
+Decided by the owner while reviewing the board. Both narrow §2 and §4 rather than reversing
+anything.
+
+- **A reviewer may be a second fresh session of the same agent provider.** §4 said "Review
+  needs a second agent host, which the MVP excludes". The reason for wanting a second reader
+  was independence from the session that wrote the code, and a fresh session with no memory of
+  that work already gives it. A different vendor is a stronger form of independence and stays a
+  later option, not a requirement. So the kind Review is performed by `Agent`, and Review
+  becomes choosable when its card lands rather than when a second host does.
+- **Approve stays unchoosable until its card lands.** Unchanged, and now stated as behaviour: a
+  list containing an Approve step is refused at start, in a sentence, because there is no
+  performer who could do it.
+- **A step shows its kind's word, and the default list's names are the kind words.** §2 keeps
+  the name as a person's free-text label; this decides what a person sees before anyone renames
+  anything. The default list is therefore Prepare, Plan, Edit, Check, Land, and the run board's
+  headings read "plan" and "edit" where they read "understand" and "change" today. That visible
+  rename is accepted deliberately: the word on screen and the word the engine dispatches on
+  being the same thing is worth more than the familiarity of the old two. Runs already stored
+  keep whatever names they were stored with.

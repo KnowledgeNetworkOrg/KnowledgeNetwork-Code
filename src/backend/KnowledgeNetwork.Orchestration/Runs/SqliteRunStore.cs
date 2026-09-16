@@ -13,9 +13,9 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// </summary>
 /// <remarks>
 /// Modelled exactly on <c>SettingsFile</c>: a location a person can override, defaulting to the
-/// same local application-data folder everything else this tool owns already lives in. Nothing
-/// calls <see cref="Resolve"/> yet — this store is not registered anywhere — but the next card
-/// will.
+/// same local application-data folder everything else this tool owns already lives in. Since
+/// 2026-09-14 this store is the one <c>IRunStore</c> the tool registers, and the path it is
+/// given comes from here.
 /// </remarks>
 public static class RunsDatabaseFile
 {

@@ -178,3 +178,38 @@ that GitHub is where the person already looks, and that the local clone is delet
   means not discarding. Not urgent, and not decided.
 - **Retry policy**, unchanged from ADR-001.
 - **Whether continue-the-session is ever built.** Rule 3 says when to ask.
+
+## Addendum, 2026-09-15 — Cancel, and what Discard undoes
+
+Decided by the owner while reviewing the board. Words are added and one reserved word is
+renamed before anything holds it; nothing already built changes.
+
+- **The word is `Cancelled`, not `Stopped`.** A person ending a run on purpose *cancels* it,
+  and the button says Cancel. No row holds `Stopped` yet — it was reserved above and in
+  `RUN_STORE_DESIGN.md` §5 and never written — so this is a renaming of something unbuilt
+  rather than a broken promise about stored words. The step's commit carries
+  `Outcome: cancelled`.
+- **Cancel does what a stop was going to do, and one thing more.** It tries to end the agent
+  immediately, commits and pushes whatever the agent had done, keeps the working copy, opens no
+  pull request — and **moves the project card back to the column it was in when Run was
+  pressed**. That column is recorded when the run starts, so a reset needs no guess about which
+  column a board calls its first. A card whose column was never recorded is left alone.
+- **A cancelled run is an ending, not a failure.** It stays on the run board, drawn apart from
+  red, and resuming it from its checkpoint stays possible.
+- **Discard is offered only when a run is not working.** While a run works, the action offered
+  is Cancel. This replaces the earlier idea that Discard would stop a run first: two actions
+  with two meanings are clearer than one that silently does both.
+- **Discard undoes what the run published.** This closes the open item above. An open pull
+  request from that run is **closed, never merged**, and its branch is deleted on GitHub; a run
+  that opened no pull request has its branch deleted too. The project card goes back to its
+  recorded column. **A merged pull request is never touched** — its work is in main, so nothing
+  is closed, nothing is deleted and the card is not moved; Discard then only forgets the run
+  and releases its working copy. So Discard keeps meaning "forget this run entirely", and
+  keeping the evidence means not discarding.
+- **Both ask first.** Cancel and Discard each show a confirmation in the browser naming what
+  will happen, because both destroy something a person cannot get back with one click.
+- **Resuming a run moves its card to In progress**, the same moment a fresh run reports. A
+  resumed run is work happening again, and the board should say so.
+
+The restart rule is untouched: a run interrupted by the tool stopping is still *failed*, with
+its own sentence, because a machine being switched off is not a decision about a run.
