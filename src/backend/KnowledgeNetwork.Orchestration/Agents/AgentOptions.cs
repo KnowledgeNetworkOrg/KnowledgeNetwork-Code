@@ -24,14 +24,17 @@ public sealed class AgentOptions
     public string Effort { get; set; } = "xhigh";
 
     /// <summary>
-    /// How long one agent step may take before its process tree is killed.
+    /// How long one agent step may take before its process tree is killed. 0, the default, means
+    /// no limit.
     /// </summary>
     /// <remarks>
-    /// A limit exists only so a wedged run eventually fails instead of holding a working copy
-    /// open forever. It is deliberately generous: killing an agent that was working fine is a
-    /// worse outcome than waiting.
+    /// There was a 30-minute limit until 2026-09-16, and the owner removed it: a limit cannot tell
+    /// a wedged agent from one doing a long piece of honest work, and killing the second is worse
+    /// than waiting. What replaces it is still only a goal — once a step has run longer than some
+    /// time, something looks at it and judges whether it is stuck — and nothing does that yet. A
+    /// person can still cancel a run by hand, and a positive number here brings a hard limit back.
     /// </remarks>
-    public int StepTimeoutMinutes { get; set; } = 30;
+    public int StepTimeoutMinutes { get; set; }
 
     /// <summary>
     /// Whether to ask for token-by-token output.
@@ -45,5 +48,6 @@ public sealed class AgentOptions
     /// </remarks>
     public bool IncludePartialMessages { get; set; }
 
-    public TimeSpan StepTimeout => TimeSpan.FromMinutes(StepTimeoutMinutes);
+    /// <summary>The limit as a span, or null when there is none.</summary>
+    public TimeSpan? StepTimeout => StepTimeoutMinutes > 0 ? TimeSpan.FromMinutes(StepTimeoutMinutes) : null;
 }
