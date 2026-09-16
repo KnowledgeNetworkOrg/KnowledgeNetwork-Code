@@ -1,0 +1,109 @@
+# ADR-005 — What a run holds, and when it lets go
+
+Decided 2026-09-16. Status: **accepted; the cards are #90 and #91.**
+
+This record fills a gap rather than reversing anything. `MODULES_DESIGN.md` §3 decided that
+releasing a working copy is unconditional *"and whatever sequences a run decides whether to call
+it."* Releasing was built. The job of deciding when to call it was never given to anything except
+Discard.
+
+## The problem
+
+Nobody presses Discard on a run that went well. They merge its pull request and archive its
+card, and the run keeps everything it was holding, forever.
+
+Measured on 2026-09-16: four runs whose pull requests had merged still held a working copy each
+and a local branch each. The working copies came to **940 MB**. The run behind each one had long
+since been forgotten, because they predated the runs database. They were removed by hand.
+
+The size was the surprise. A checkout of this repository is about 3 MB. The rest of each copy,
+about 250 MB, is the front end's downloaded packages (about 160 MB) and compiler output (about
+100 MB), because a run installs and builds inside its own copy so that it can check its work. That
+is the price of isolating runs from each other, and it will be paid on every run, so something has
+to take the copies away again.
+
+GitHub's side was not clean by itself either. The repository setting that deletes a branch when
+its pull request merges is **off**. The merged branches had been deleted on GitHub by hand.
+
+## What a run holds
+
+| What | Where | Needed for |
+| --- | --- | --- |
+| the working copy | disk, about 250 MB | the agent working; resuming a failed or cancelled run (ADR-003 §3) |
+| the local branch | the shared clone | nothing beyond the GitHub branch — every step is pushed (ADR-003 §1) |
+| the branch on GitHub | GitHub | reviewing the pull request; the record of a run with no pull request |
+| the live transcript | the tool's memory, up to 4 MB | watching a run. Already lost on any restart (ADR-001) |
+| the pull request | GitHub | the permanent record |
+| the row | the runs database | the run board's history |
+| the card | the project board | the person's own housekeeping |
+
+**The principle: keep the history, let go of what the run holds, and let go only once nothing can
+come back for it.** The row, the pull request and the card are history. The working copy, the
+local branch and the transcript are holdings. The GitHub branch is a holding once a pull request
+page carries the same commits, and history when nothing else does.
+
+## The decision
+
+What a run lets go of depends on how it ended.
+
+| How the run ended | What it lets go of | When | Card |
+| --- | --- | --- | --- |
+| working, or idle | nothing | — | — |
+| finished, pull request open | nothing | — | — |
+| **finished, pull request merged or closed** | working copy, local branch, transcript, GitHub branch | at startup, and when the run board opens | #90 |
+| **finished, no pull request** | working copy, local branch, transcript. The GitHub branch stays: it is the only record of why nothing changed | the same | #90 |
+| **failed or cancelled** | working copy, local branch, transcript, once it ended a set number of days ago. The GitHub branch stays | at startup | #91 |
+| discarded | everything, row included; merged work untouched | when a person presses Discard | #89 |
+| a folder no run names | the folder | at startup | #41 |
+
+With these, every way a run can end has an owner.
+
+### The rules that make it safe
+
+- **The trigger is the pull request merging or closing, never the card being archived.** A merge
+  is a fact the tool reads from GitHub; archiving is housekeeping a person may never do, or may do
+  first. A closed pull request counts the same as a merged one: a person rejected the work, and
+  GitHub keeps its commits on the pull request page with a one-click "Restore branch".
+- **Nothing is released unless GitHub already has the same tip.** Every step is pushed, so a local
+  branch ahead of GitHub means a push failed, and then the local copy is the only copy.
+- **Nothing an attempt did is thrown away** (ADR-003). Before a failed or cancelled run's working
+  copy goes, whatever the agent left uncommitted is committed and pushed, the way resuming does
+  first. If that push fails, the copy stays.
+- **The tool deletes GitHub branches itself** rather than relying on the repository setting, which
+  is off here and may be off anywhere.
+- **The row stays.** A released run stays on the run board. Clearing its working-copy folder on
+  the row is the whole record that it holds nothing: no new column, and nothing stored "in case".
+- **No timer.** Startup and the run board opening are the only triggers. Expiry is measured in
+  days and is checked only at startup.
+
+### The one setting
+
+**Release a failed or cancelled run's working copy after this many days**: 14 by default, 0 for
+never, on the settings page. The owner chose this over the recommendation that was put to them,
+and one alternative was ruled out without being put.
+
+- **Never release automatically, and show how much disk each ended run holds** — the recommendation.
+  Safest, but it leaves the cost to be noticed.
+- **Release immediately on failure.** It would make every failure unresumable, which defeats
+  ADR-003's resume.
+
+Releasing forfeits resume and nothing else. Run again on the card is always there, and the branch
+on GitHub keeps what the attempt produced.
+
+## What is deliberately not here
+
+- **Deleting a stored run.** Whether a row is ever deleted, and by age, count or hand, stays open
+  in epic #67. Releasing holdings does not answer it.
+- **Archiving cards.** Always a person's choice, one card at a time (#86).
+- **Shrinking what a run costs.** Sharing downloaded packages or build output between working
+  copies is a different lever, and a riskier one, because isolation is the point of a working copy.
+  Not needed while teardown exists.
+- **The shared clone of each repository.** A few megabytes per repository, and reused by every
+  run. A clone left behind when a repository stops being configured, like the one from before this
+  repository moved to its organisation, is removed by hand.
+
+## Still open
+
+- **Whether releasing should also happen when a pull request merges while the run board is already
+  open.** #90 checks when the board opens, not while it sits open. Revisit only if merged copies
+  are seen lingering in practice.
