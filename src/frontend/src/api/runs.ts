@@ -10,20 +10,22 @@
 import { request, postJson, ApiError } from './http'
 
 /**
- * The five steps every run has, in order.
+ * The kinds of step in the default list, in order — which are the run board's columns.
  *
- * Fixed by the addendum to ADR-001, and being fixed is what makes the run board possible: a step
- * can only be drawn before it happens if it is known before the run starts.
+ * A run is placed by the kind of the step it is at, never by that step's name, because a name is
+ * only a label. The board learns about kinds outside the default list later.
  */
-export const RUN_STEPS = ['Prepare', 'Understand', 'Change', 'Check', 'Land'] as const
+export const RUN_STEPS = ['Prepare', 'Plan', 'Edit', 'Check', 'Land'] as const
 
-export type RunStepName = (typeof RUN_STEPS)[number]
+export type RunColumn = (typeof RUN_STEPS)[number]
+
+/** A step's name: a label a person sees, which two steps in one run may share. */
+export type RunStepName = string
 
 /**
  * The fixed kind of a step — what it is, as opposed to the label a person sees.
  *
- * Added by ADR-004. `RunStepName` stays the label; this is the word the engine will dispatch on.
- * Nothing reads it yet.
+ * Added by ADR-004. This is the word the engine dispatches on.
  */
 export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Approve' | 'Land'
 
@@ -40,19 +42,19 @@ export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished'
  * A property of the step rather than of the run, which is why the run board can say it once on a
  * column heading instead of repeating it on every card.
  */
-export const STEP_PERFORMER: Record<RunStepName, RunPerformer> = {
+export const STEP_PERFORMER: Record<RunColumn, RunPerformer> = {
   Prepare: 'Tool',
-  Understand: 'Agent',
-  Change: 'Agent',
+  Plan: 'Agent',
+  Edit: 'Agent',
   Check: 'Agent',
   Land: 'Tool',
 }
 
 /** What each step is for, in the fewest words that are still true. */
-export const STEP_PURPOSE: Record<RunStepName, string> = {
+export const STEP_PURPOSE: Record<RunColumn, string> = {
   Prepare: 'a working copy and a branch',
-  Understand: 'a plan, and nothing else',
-  Change: 'the edits the card asked for',
+  Plan: 'a plan, and nothing else',
+  Edit: 'the edits the card asked for',
   Check: 'a build and tests that pass',
   Land: 'a pull request, and the card moved',
 }
@@ -95,7 +97,7 @@ export interface Run {
    */
   pullRequestNumber: number | null
   pullRequestUrl: string | null
-  /** The first step that has not succeeded — which is the column this run sits in. */
+  /** The name of the first step that has not succeeded. The board places a run by that step's kind. */
   currentStep: RunStepName | null
   state: RunState
   finishedAt: string | null

@@ -315,7 +315,7 @@ public sealed class LandingStepTests
             CardNumber = 35,
             CardTitle = "Land a finished run as a pull request",
             StartedAt = DateTimeOffset.UtcNow,
-            Steps = RunSteps.Initial(),
+            Steps = Workflow.Default.NewSteps(),
             Branch = repository.Branch,
             Directory = repository.Directory,
             BaseBranch = "main",

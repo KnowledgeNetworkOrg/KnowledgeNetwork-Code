@@ -22,6 +22,7 @@ import {
   STEP_PURPOSE,
   discardRun,
   type Run,
+  type RunColumn,
   type RunState,
   type RunStep,
   type RunStepName,
@@ -105,12 +106,19 @@ export function RunsPage({
 }
 
 /**
- * Which column a run sits in: the first step it has not finished.
+ * Which column a run sits in: the kind of the first step it has not finished.
  *
- * A run that finished everything is shown under the step it finished at, because that is where a
- * person last saw it and where its result lives.
+ * By kind rather than name, so a run whose steps a person renamed, or one stored under the old
+ * names, still lands in the right column. A run that finished everything is shown under land,
+ * because that is where a person last saw it and where its result lives. A kind with no column of
+ * its own — review or approve, which no default run has — is shown under land too until the board
+ * draws those kinds.
  */
-const columnOf = (run: Run): RunStepName => run.currentStep ?? 'Land'
+const columnOf = (run: Run): RunColumn => {
+  const kind = run.steps.find((step) => step.state !== 'Succeeded')?.kind ?? 'Land'
+
+  return (RUN_STEPS as readonly string[]).includes(kind) ? (kind as RunColumn) : 'Land'
+}
 
 function Legend() {
   return (
@@ -138,7 +146,7 @@ function StepColumn({
   onToggle,
   onDiscarded,
 }: {
-  step: RunStepName
+  step: RunColumn
   runs: Run[]
   expanded: string | null
   onToggle: (id: string) => void

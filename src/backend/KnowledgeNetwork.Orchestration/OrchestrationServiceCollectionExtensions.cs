@@ -88,6 +88,8 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IRunStore>(provider => new SqliteRunStore(
             RunsDatabaseFile.Resolve(configuration[RunsDatabaseFile.PathKey]),
             provider.GetRequiredService<ILogger<SqliteRunStore>>()));
+        // The built-in list of steps. The card that stores the workflow replaces this line.
+        services.AddSingleton<IWorkflowSource, DefaultWorkflowSource>();
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used

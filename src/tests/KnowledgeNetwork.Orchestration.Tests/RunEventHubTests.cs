@@ -20,8 +20,8 @@ public sealed class RunEventHubTests
         var hub = new RunEventHub();
         const string runId = "aaaaaaaa";
 
-        hub.Publish(runId, 1, RunStepName.Understand, new AgentSaid("first"));
-        hub.Publish(runId, 1, RunStepName.Understand, new AgentSaid("second"));
+        hub.Publish(runId, 1, "Plan", new AgentSaid("first"));
+        hub.Publish(runId, 1, "Plan", new AgentSaid("second"));
 
         // Closed so the watch below ends on its own once the backlog is replayed, rather than
         // sitting and waiting for a live tail this test has no more events for.
@@ -67,8 +67,8 @@ public sealed class RunEventHubTests
         // background task.
         await Task.Delay(100);
 
-        hub.Publish(runId, 2, RunStepName.Change, new AgentSaid("live one"));
-        hub.Publish(runId, 2, RunStepName.Change, new AgentSaid("live two"));
+        hub.Publish(runId, 2, "Edit", new AgentSaid("live one"));
+        hub.Publish(runId, 2, "Edit", new AgentSaid("live two"));
 
         await watching.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -122,7 +122,7 @@ public sealed class RunEventHubTests
             // listening without closing the connection.
             var registering = enumerator.MoveNextAsync().AsTask();
 
-            hub.Publish(runId, 1, RunStepName.Understand, new AgentSaid("first"));
+            hub.Publish(runId, 1, "Plan", new AgentSaid("first"));
 
             Assert.True(await registering.WaitAsync(TimeSpan.FromSeconds(5)));
 
@@ -130,7 +130,7 @@ public sealed class RunEventHubTests
             {
                 for (var i = 0; i < 10_000; i++)
                 {
-                    hub.Publish(runId, 1, RunStepName.Understand, new AgentSaid($"line {i}"));
+                    hub.Publish(runId, 1, "Plan", new AgentSaid($"line {i}"));
                 }
             });
 

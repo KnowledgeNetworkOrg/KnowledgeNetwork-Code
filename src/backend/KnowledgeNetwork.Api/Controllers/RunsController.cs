@@ -43,8 +43,8 @@ public class RunsController(IRunCoordinator runs, IRunEventHub events) : Control
         runs.Find(id) is { } run ? Ok(run) : NotFound(new { error = $"There is no run called '{id}'." });
 
     /// <summary>
-    /// Watches one run's narration: the agent's own words from inside <c>understand</c>,
-    /// <c>change</c> and <c>check</c>, tagged with which step produced them.
+    /// Watches one run's narration: the agent's own words from inside each of its steps, tagged
+    /// with which step produced them.
     /// </summary>
     /// <remarks>
     /// Server-sent events, not a websocket — the traffic only ever flows one way, and this
@@ -124,7 +124,17 @@ public class RunsController(IRunCoordinator runs, IRunEventHub events) : Control
         // Anything else wrong with the name is caught by workspace provisioning, which already
         // explains itself in a sentence. Letting it fail there means the board shows the failure
         // rather than the browser swallowing it.
-        var run = await runs.StartAsync(request, cancellationToken);
+        Run run;
+
+        try
+        {
+            run = await runs.StartAsync(request, cancellationToken);
+        }
+        catch (ArgumentException ex)
+        {
+            // The list of steps cannot be run at all; the message is already a sentence.
+            return BadRequest(new { error = ex.Message });
+        }
 
         return AcceptedAtAction(nameof(Get), new { id = run.Id }, run);
     }

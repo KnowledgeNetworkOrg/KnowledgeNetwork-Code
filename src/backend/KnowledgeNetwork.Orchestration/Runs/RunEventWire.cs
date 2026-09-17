@@ -21,7 +21,7 @@ public sealed record RunEventWire
     /// <summary>What a reconnecting browser tab de-duplicates on, after a backlog replay.</summary>
     public required long Sequence { get; init; }
 
-    public required RunStepName Step { get; init; }
+    public required string Step { get; init; }
 
     /// <summary>Where the step that produced this event sits in the run, counted from 0.</summary>
     public required int Position { get; init; }

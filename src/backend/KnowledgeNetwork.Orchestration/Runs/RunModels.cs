@@ -1,22 +1,5 @@
 namespace KnowledgeNetwork.Orchestration.Runs;
 
-/// <summary>
-/// The five steps every run has, in order.
-/// </summary>
-/// <remarks>
-/// Fixed by the addendum to <c>ADR-001-step-commits.md</c>, and being fixed is the point: a run
-/// can only be drawn <em>before</em> it happens if its steps are known before it starts. This is
-/// a vocabulary, not a workflow definition — nothing configures it and no file declares it.
-/// </remarks>
-public enum RunStepName
-{
-    Prepare,
-    Understand,
-    Change,
-    Check,
-    Land,
-}
-
 /// <summary>The fixed kind of a step — what it is, as opposed to what a person calls it.</summary>
 /// <remarks>
 /// Decided 2026-09-14 by <c>ADR-004-steps-are-an-editable-list.md</c>: this is the fixed
@@ -76,7 +59,11 @@ public enum RunState
 /// <summary>One step of one run.</summary>
 public sealed record RunStep
 {
-    public required RunStepName Name { get; init; }
+    /// <summary>
+    /// The label a person sees. Free text, and two steps in one run may share it; nothing in the
+    /// engine decides by it — <see cref="Kind"/> is what decides.
+    /// </summary>
+    public required string Name { get; init; }
 
     public required RunStepKind Kind { get; init; }
 
@@ -107,17 +94,64 @@ public sealed record RunStep
             : null;
 }
 
-/// <summary>The five steps, in order, none of them started.</summary>
-public static class RunSteps
+/// <summary>One step of a workflow, before any run has copied it.</summary>
+public sealed record WorkflowStep
 {
-    public static IReadOnlyList<RunStep> Initial() =>
-    [
-        new() { Name = RunStepName.Prepare, Kind = RunStepKind.Prepare, Performer = RunPerformer.Tool },
-        new() { Name = RunStepName.Understand, Kind = RunStepKind.Plan, Performer = RunPerformer.Agent },
-        new() { Name = RunStepName.Change, Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
-        new() { Name = RunStepName.Check, Kind = RunStepKind.Check, Performer = RunPerformer.Agent },
-        new() { Name = RunStepName.Land, Kind = RunStepKind.Land, Performer = RunPerformer.Tool },
-    ];
+    public required RunStepKind Kind { get; init; }
+
+    public required string Name { get; init; }
+
+    public required RunPerformer Performer { get; init; }
+}
+
+/// <summary>An ordered list of steps a run copies when it starts.</summary>
+/// <remarks>
+/// Decided by <c>ADR-004-steps-are-an-editable-list.md</c>: the steps are data, not calls. A run
+/// keeps its own copy, so changing a workflow never rewrites a run already stored.
+/// </remarks>
+public sealed record Workflow
+{
+    public required string Name { get; init; }
+
+    public required IReadOnlyList<WorkflowStep> Steps { get; init; }
+
+    /// <summary>
+    /// The built-in list: prepare, plan, edit, check, land, each named for its own kind — decided
+    /// by the owner on 2026-09-15, so the word on screen is the word the engine dispatches on.
+    /// </summary>
+    public static Workflow Default { get; } = new()
+    {
+        Name = "Default",
+        Steps =
+        [
+            Step(RunStepKind.Prepare),
+            Step(RunStepKind.Plan),
+            Step(RunStepKind.Edit),
+            Step(RunStepKind.Check),
+            Step(RunStepKind.Land),
+        ],
+    };
+
+    /// <summary>
+    /// Who performs a step of this kind: the tool for prepare and land, the agent for plan, edit,
+    /// check and review. Null for approve, which a person performs — a word
+    /// <see cref="RunPerformer"/> does not have until the approval card adds it.
+    /// </summary>
+    public static RunPerformer? PerformerOf(RunStepKind kind) => kind switch
+    {
+        RunStepKind.Prepare or RunStepKind.Land => RunPerformer.Tool,
+        RunStepKind.Plan or RunStepKind.Edit or RunStepKind.Check or RunStepKind.Review => RunPerformer.Agent,
+        _ => null,
+    };
+
+    /// <summary>This workflow's steps as a new run holds them, none of them started.</summary>
+    public IReadOnlyList<RunStep> NewSteps() => NewSteps(Steps);
+
+    public static IReadOnlyList<RunStep> NewSteps(IEnumerable<WorkflowStep> steps) =>
+        steps.Select(step => new RunStep { Name = step.Name, Kind = step.Kind, Performer = step.Performer }).ToList();
+
+    private static WorkflowStep Step(RunStepKind kind) =>
+        new() { Kind = kind, Name = kind.ToString(), Performer = PerformerOf(kind)!.Value };
 }
 
 /// <summary>
@@ -184,7 +218,7 @@ public sealed record Run
     /// The step this run is sitting at: the first that has not succeeded. Null once every step
     /// has. This is the run board's column.
     /// </summary>
-    public RunStepName? CurrentStep =>
+    public string? CurrentStep =>
         Steps.FirstOrDefault(step => step.State != RunStepState.Succeeded)?.Name;
 
     /// <summary>

@@ -28,18 +28,17 @@ public sealed record AgentStepResult
     public AgentOutcome Outcome { get; init; }
 }
 
-/// <summary>Performs one of the three agent steps: understand, change, check.</summary>
+/// <summary>Performs one agent step of kind plan, edit or check.</summary>
 public interface IAgentStepRunner
 {
     /// <param name="position">
-    /// Where the step sits in the run, counted from 0. It is what the step's events and commit are
-    /// labelled with, because two steps can share a name.
+    /// Where the step sits in the run, counted from 0. The step is read from there, and its
+    /// <em>kind</em> chooses the prompt; its events and commit are labelled with the position,
+    /// because two steps can share a name.
     /// </param>
-    /// <param name="step">The step's name, which still chooses the prompt.</param>
     Task<AgentStepResult> RunAsync(
         Run run,
         int position,
-        RunStepName step,
         TaskBrief brief,
         string previous,
         CancellationToken cancellationToken = default);
@@ -49,7 +48,7 @@ public interface IAgentStepRunner
 /// Runs an agent against a card and records what it did as a commit.
 /// </summary>
 /// <remarks>
-/// The three agent steps differ in two things only: the prompt they send, and what they do with
+/// The agent's kinds of step differ in two things only: the prompt they send, and what they do with
 /// the working copy afterwards. Everything else — launching under the locked-down configuration,
 /// following the stream, writing the commit and its trailers, turning the outcome into a sentence
 /// somebody can read — is shared, which is why they live in one class rather than three.
@@ -63,11 +62,15 @@ public sealed class AgentStepRunner(
     public async Task<AgentStepResult> RunAsync(
         Run run,
         int position,
-        RunStepName step,
         TaskBrief brief,
         string previous,
         CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(position);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
+
+        var step = run.Steps[position];
+
         if (run.Directory is not { } directory)
         {
             return new AgentStepResult
@@ -79,14 +82,14 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var watched = await WatchAsync(run.Id, position, step, directory, Prompt(step, brief, previous), cancellationToken);
+        var watched = await WatchAsync(run.Id, position, step.Name, directory, Prompt(step.Kind, brief, previous), cancellationToken);
 
         // Only the working copy knows whether anything was really edited: whether a model works
         // through the shell or through the file tools is the model's own habit, so the events
         // cannot be trusted to say.
         var touchedFiles = await commits.AnythingChangedAsync(directory, cancellationToken);
 
-        var verdict = Judge(step, watched, touchedFiles);
+        var verdict = Judge(step.Kind, watched, touchedFiles);
 
         var commit = await RecordAsync(run, position, step, stepBase, watched, verdict, directory, cancellationToken);
 
@@ -114,12 +117,12 @@ public sealed class AgentStepRunner(
         };
     }
 
-    private static string Prompt(RunStepName step, TaskBrief brief, string previous) => step switch
+    private static string Prompt(RunStepKind kind, TaskBrief brief, string previous) => kind switch
     {
-        RunStepName.Understand => AgentPrompts.Understand(brief),
-        RunStepName.Change => AgentPrompts.Change(brief, previous),
-        RunStepName.Check => AgentPrompts.Check(brief, previous),
-        _ => throw new ArgumentOutOfRangeException(nameof(step), step, "Only the agent's own steps run here."),
+        RunStepKind.Plan => AgentPrompts.Understand(brief),
+        RunStepKind.Edit => AgentPrompts.Change(brief, previous),
+        RunStepKind.Check => AgentPrompts.Check(brief, previous),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Only plan, edit and check steps run here."),
     };
 
     /// <summary>Everything worth keeping from one agent run.</summary>
@@ -146,7 +149,7 @@ public sealed class AgentStepRunner(
     private async Task<Watched> WatchAsync(
         string runId,
         int position,
-        RunStepName step,
+        string step,
         string directory,
         string prompt,
         CancellationToken cancellationToken)
@@ -231,29 +234,29 @@ public sealed class AgentStepRunner(
     /// change only if the working copy actually differs. And a check is a pass only if the agent
     /// said so in the one word it was asked for.
     /// </remarks>
-    private static Verdict Judge(RunStepName step, Watched watched, bool touchedFiles)
+    private static Verdict Judge(RunStepKind kind, Watched watched, bool touchedFiles)
     {
         if (watched.Outcome != AgentOutcome.Succeeded)
         {
             // A failed run still commits, so the failure can be examined rather than guessed at.
-            // Understand stages nothing even then: it was told not to edit, and sweeping up files
+            // A plan stages nothing even then: it was told not to edit, and sweeping up files
             // it was not supposed to create would hide the fact that it did.
-            return new Verdict(false, step != RunStepName.Understand, null);
+            return new Verdict(false, kind != RunStepKind.Plan, null);
         }
 
-        return step switch
+        return kind switch
         {
-            RunStepName.Understand => new Verdict(
+            RunStepKind.Plan => new Verdict(
                 watched.Message.Length > 0,
                 false,
                 watched.Message.Length > 0 ? null : "the agent produced no plan"),
 
-            RunStepName.Change => new Verdict(
+            RunStepKind.Edit => new Verdict(
                 touchedFiles,
                 true,
                 touchedFiles ? null : "the agent finished but changed no files"),
 
-            RunStepName.Check => Passed(watched.Message) switch
+            RunStepKind.Check => Passed(watched.Message) switch
             {
                 true => new Verdict(true, true, null),
                 false => new Verdict(false, true, FirstLine(watched.Message)),
@@ -286,14 +289,14 @@ public sealed class AgentStepRunner(
     private async Task<string?> RecordAsync(
         Run run,
         int position,
-        RunStepName step,
+        RunStep step,
         string stepBase,
         Watched watched,
         Verdict verdict,
         string directory,
         CancellationToken cancellationToken)
     {
-        var name = step.ToString().ToLowerInvariant();
+        var name = step.Name.ToLowerInvariant();
 
         try
         {
@@ -301,7 +304,7 @@ public sealed class AgentStepRunner(
                 new StepCommitRequest
                 {
                     Directory = directory,
-                    Subject = Subject(run, step, verdict.Succeeded),
+                    Subject = Subject(run, step.Kind, verdict.Succeeded),
                     Body = watched.Message.Length > 0 ? watched.Message : "The agent said nothing.",
                     StageEverything = verdict.StageEverything,
                     Trailers = Trailers(
@@ -319,15 +322,15 @@ public sealed class AgentStepRunner(
         }
     }
 
-    private static string Subject(Run run, RunStepName step, bool succeeded)
+    private static string Subject(Run run, RunStepKind kind, bool succeeded)
     {
         var card = run.CardNumber is { } number ? $"#{number}" : "card";
         var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";
 
-        var verb = step switch
+        var verb = kind switch
         {
-            RunStepName.Understand => succeeded ? "Plan" : "Failed to plan",
-            RunStepName.Change => succeeded ? "Change" : "Failed to change",
+            RunStepKind.Plan => succeeded ? "Plan" : "Failed to plan",
+            RunStepKind.Edit => succeeded ? "Change" : "Failed to change",
             _ => succeeded ? "Check" : "Failed check",
         };
 
@@ -386,7 +389,7 @@ public sealed class AgentStepRunner(
 
     /// <summary>The sentence the board shows. No jargon, no stack traces, no raw output.</summary>
     private static string Explain(
-        RunStepName step,
+        RunStep step,
         Watched watched,
         Verdict verdict,
         DiffSize size,
@@ -414,15 +417,15 @@ public sealed class AgentStepRunner(
         {
             var because = verdict.Because ?? FirstLine(watched.Message);
 
-            return $"The {step.ToString().ToLowerInvariant()} step failed: {because}.{recorded}";
+            return $"The {step.Name.ToLowerInvariant()} step failed: {because}.{recorded}";
         }
 
-        return step switch
+        return step.Kind switch
         {
-            RunStepName.Understand =>
+            RunStepKind.Plan =>
                 $"Read the card and wrote a plan in {watched.Duration.TotalSeconds:0}s.{recorded}",
 
-            RunStepName.Change =>
+            RunStepKind.Edit =>
                 $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
 
             _ => size.IsNothing

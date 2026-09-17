@@ -129,7 +129,7 @@ public sealed class RunStatusReporterTests
                 CardTitle = "Write the card's status back as a run progresses",
                 ItemId = itemId,
                 StartedAt = DateTimeOffset.UtcNow,
-                Steps = RunSteps.Initial(),
+                Steps = Workflow.Default.NewSteps(),
             },
             moment);
     }

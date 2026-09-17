@@ -16,7 +16,7 @@ public sealed record RunPublishedEvent
     public required long Sequence { get; init; }
 
     /// <summary>The name of the step that produced this event.</summary>
-    public required RunStepName Step { get; init; }
+    public required string Step { get; init; }
 
     /// <summary>
     /// Where the step that produced this event sits in the run, counted from 0. Unlike the name,
@@ -46,7 +46,7 @@ public sealed record RunPublishedEvent
 public interface IRunEventHub
 {
     /// <summary>Publishes one event from a step, into the run's backlog and to every open watcher.</summary>
-    void Publish(string runId, int position, RunStepName step, AgentEvent @event);
+    void Publish(string runId, int position, string step, AgentEvent @event);
 
     /// <summary>
     /// Watches one run: first everything already published — the backlog, for a tab that opens
@@ -99,7 +99,7 @@ public sealed class RunEventHub : IRunEventHub
     private readonly ConcurrentDictionary<string, RunStream> _streams =
         new(StringComparer.OrdinalIgnoreCase);
 
-    public void Publish(string runId, int position, RunStepName step, AgentEvent @event) =>
+    public void Publish(string runId, int position, string step, AgentEvent @event) =>
         Stream(runId).Publish(position, step, @event);
 
     public IAsyncEnumerable<RunPublishedEvent> WatchAsync(
@@ -139,7 +139,7 @@ public sealed class RunEventHub : IRunEventHub
         private long _nextSequence = 1;
         private bool _closed;
 
-        public void Publish(int position, RunStepName step, AgentEvent @event)
+        public void Publish(int position, string step, AgentEvent @event)
         {
             RunPublishedEvent published;
             List<ChannelWriter<RunPublishedEvent>>? fell = null;

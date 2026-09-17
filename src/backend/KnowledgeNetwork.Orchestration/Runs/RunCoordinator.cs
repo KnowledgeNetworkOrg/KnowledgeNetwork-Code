@@ -7,13 +7,13 @@ using Microsoft.Extensions.Logging;
 namespace KnowledgeNetwork.Orchestration.Runs;
 
 /// <summary>
-/// Starts runs and moves them along their five steps.
+/// Starts runs and moves them along whatever list of steps each one carries.
 /// </summary>
 /// <remarks>
-/// <b>All five now do something.</b> Prepare cuts a working copy; understand, change and check
-/// are performed by an agent inside it, each ending in a commit; land pushes the branch and opens
-/// the pull request. The first and last are deterministic git and GitHub calls and the middle
-/// three are the agent, which is the trust boundary this project is built on — and because the
+/// <b>The engine decides by a step's kind, never its name.</b> Prepare, always first, cuts a
+/// working copy; plan, edit and check are performed by an agent inside it, each ending in a
+/// commit; land, always last, pushes the branch and opens the pull request. The first and last
+/// are deterministic git and GitHub calls and the ones between are the agent, which is the trust boundary this project is built on — and because the
 /// split falls exactly on step edges, a run's picture can show who did each part.
 /// <para>
 /// It is also the only thing that tells the project board a run is happening — the card taken when
@@ -29,6 +29,10 @@ public interface IRunCoordinator
     /// it finishes — a first clone of a large repository takes minutes, and nothing should wait
     /// on that to draw a card.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The list of steps cannot be run at all. Its message is a sentence a person can read, and
+    /// no run is created.
+    /// </exception>
     Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default);
 
     IReadOnlyList<Run> All();
@@ -61,6 +65,7 @@ public sealed class RunCoordinator(
     IStepCommits commits,
     IRunStatusReporter reporter,
     IRunEventHub events,
+    IWorkflowSource workflows,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
     /// <summary>Prepare is always the first step; ADR-004 fixes it there, as it fixes land last.</summary>
@@ -81,6 +86,13 @@ public sealed class RunCoordinator(
 
     public Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {
+        var list = workflows.Steps();
+
+        if (Unrunnable(list) is { } refusal)
+        {
+            throw new ArgumentException(refusal);
+        }
+
         var run = runs.Add(new Run
         {
             Id = WorkspaceNames.NewId(),
@@ -90,7 +102,7 @@ public sealed class RunCoordinator(
             CardUrl = request.CardUrl,
             ItemId = request.ItemId,
             StartedAt = DateTimeOffset.UtcNow,
-            Steps = RunSteps.Initial(),
+            Steps = Workflow.NewSteps(list),
         }
         // Marked as under way here rather than in the background step, so a run is never briefly
         // shown as idle in the instant between being created and its first step being picked up.
@@ -103,6 +115,40 @@ public sealed class RunCoordinator(
         _ = Task.Run(() => WorkAsync(run.Id), _stopping.Token);
 
         return Task.FromResult(run);
+    }
+
+    /// <summary>
+    /// Why a list of steps cannot be run at all, or null when it can.
+    /// </summary>
+    /// <remarks>
+    /// Checked once, at start, before a run exists. Prepare must come first because every other
+    /// step works inside the copy it makes, and land last because it is what publishes the work.
+    /// An approve step is performed by a person, and there is no such performer until the approval
+    /// card adds one. Anything else about a list is the business of whoever edits it.
+    /// </remarks>
+    private static string? Unrunnable(IReadOnlyList<WorkflowStep> list)
+    {
+        if (list.Count == 0)
+        {
+            return "This list of steps is empty. A run needs at least a prepare step first and a land step last.";
+        }
+
+        if (list[0].Kind != RunStepKind.Prepare)
+        {
+            return "A run's first step must be a prepare step, because every other step works inside the copy it makes.";
+        }
+
+        if (list[^1].Kind != RunStepKind.Land)
+        {
+            return "A run's last step must be a land step, because nothing else publishes the work.";
+        }
+
+        if (list.Any(step => step.Kind == RunStepKind.Approve))
+        {
+            return "This list has an approve step, and this tool has nobody who can perform one yet.";
+        }
+
+        return null;
     }
 
     public IReadOnlyList<Run> All() => runs.All();
@@ -203,10 +249,10 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// The whole run: a working copy, the three steps the agent performs inside it, then landing.
+    /// The whole run: a working copy, the steps the agent performs inside it, then landing.
     /// </summary>
     /// <remarks>
-    /// One background task rather than five, because the steps are strictly sequential — each one
+    /// One background task rather than one per step, because the steps are strictly sequential — each one
     /// is handed what the last one produced — and because a run that is abandoned halfway needs
     /// exactly one thing to stop.
     /// </remarks>
@@ -253,7 +299,7 @@ public sealed class RunCoordinator(
         // next step can see simply by standing in the working copy.
         var handover = "";
 
-        // Every step between the first, prepare, and the last, land, is the agent's.
+        // Every step between the first, prepare, and the last, land, is decided by its kind.
         for (var position = PreparePosition + 1; position < prepared.Steps.Count - 1; position++)
         {
             runs.Update(runId, run => run.Starting(position));
@@ -266,13 +312,22 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            var step = current.Steps[position].Name;
+            var step = current.Steps[position];
+
+            if (step.Kind is not (RunStepKind.Plan or RunStepKind.Edit or RunStepKind.Check))
+            {
+                // Refused here, once the run is under way, rather than at start: the list was
+                // runnable in shape, and failing the step says exactly where it stopped.
+                await StopAsync(runId, position, $"This tool cannot run a step of kind {step.Kind} yet.");
+
+                return;
+            }
 
             AgentStepResult result;
 
             try
             {
-                result = await steps.RunAsync(current, position, step, brief, handover, _stopping.Token);
+                result = await steps.RunAsync(current, position, brief, handover, _stopping.Token);
             }
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
@@ -282,7 +337,7 @@ public sealed class RunCoordinator(
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Run {RunId} failed during {Step}", runId, step);
+                logger.LogError(ex, "Run {RunId} failed during {Step}", runId, step.Name);
 
                 await StopAsync(runId, position, $"The {Name(step)} step could not be run: {ex.Message}");
 
@@ -291,7 +346,7 @@ public sealed class RunCoordinator(
 
             if (!result.Succeeded)
             {
-                logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step, result.Detail);
+                logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step.Name, result.Detail);
 
                 await StopAsync(runId, position, result.Detail, result.Commit, result.SessionId);
 
@@ -495,7 +550,7 @@ public sealed class RunCoordinator(
         events.Close(runId);
     }
 
-    private static string Name(RunStepName step) => step.ToString().ToLowerInvariant();
+    private static string Name(RunStep step) => step.Name.ToLowerInvariant();
 
     public void Dispose()
     {

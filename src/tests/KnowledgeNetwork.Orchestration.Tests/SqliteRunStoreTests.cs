@@ -213,7 +213,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         CardUrl = "https://github.com/someone/some-repo/issues/31",
         ItemId = "PVTI_abc123",
         StartedAt = DateTimeOffset.UtcNow,
-        Steps = RunSteps.Initial(),
+        Steps = Workflow.Default.NewSteps(),
         Branch = "run/31-the-agent-steps-a3f21b9c",
         Directory = @"C:\work\a3f21b9c",
         BaseBranch = "main",

@@ -49,8 +49,8 @@ public sealed class RealAgentStepTests
         var runner = NewRunner();
         var run = NewRun(repository.Path);
 
-        // 1. Understand — a plan, and nothing else.
-        var understood = await runner.RunAsync(run, 1, RunStepName.Understand, brief, "");
+        // 1. Plan — a plan, and nothing else.
+        var understood = await runner.RunAsync(run, 1, brief, "");
 
         Assert.True(understood.Succeeded, understood.Detail);
         Assert.NotNull(understood.Commit);
@@ -58,12 +58,12 @@ public sealed class RealAgentStepTests
 
         var afterPlanning = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("understand", afterPlanning["Step"]);
+        Assert.Equal("plan", afterPlanning["Step"]);
         Assert.Equal("succeeded", afterPlanning["Outcome"]);
         Assert.StartsWith("claude-code ", afterPlanning["Agent"]);
 
         // 2. Change — the edits the card asked for, handed the plan the last step produced.
-        var changed = await runner.RunAsync(run, 2, RunStepName.Change, brief, understood.Message);
+        var changed = await runner.RunAsync(run, 2, brief, understood.Message);
 
         Assert.True(changed.Succeeded, changed.Detail);
         Assert.NotNull(changed.Commit);
@@ -73,12 +73,12 @@ public sealed class RealAgentStepTests
         Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
         Assert.Contains("greeting.js", await FilesInHeadAsync(repository));
 
-        Assert.Equal("change", (await repository.TrailersOfHeadAsync())["Step"]);
+        Assert.Equal("edit", (await repository.TrailersOfHeadAsync())["Step"]);
 
         // 3. Check — asserted loosely on purpose. Whether a build passes is the agent's finding,
         // not this test's; what is being proven here is that the step reaches a clear verdict and
         // records it either way.
-        var checkd = await runner.RunAsync(run, 3, RunStepName.Check, brief, changed.Message);
+        var checkd = await runner.RunAsync(run, 3, brief, changed.Message);
 
         Assert.NotNull(checkd.Commit);
         Assert.NotEmpty(checkd.Detail);
@@ -122,7 +122,7 @@ public sealed class RealAgentStepTests
         CardNumber = 1,
         CardTitle = "Say goodbye as well as hello",
         StartedAt = DateTimeOffset.UtcNow,
-        Steps = RunSteps.Initial(),
+        Steps = Workflow.Default.NewSteps(),
         Directory = directory,
     };
 }

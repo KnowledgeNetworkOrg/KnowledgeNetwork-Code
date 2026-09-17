@@ -166,7 +166,7 @@ public sealed class LandingStep(
 
     private static LandingResult Failed(string detail) => new() { Succeeded = false, Detail = detail };
 
-    private static string Name(RunStepName step) => step.ToString().ToLowerInvariant();
+    private static string Name(string step) => step.ToLowerInvariant();
 
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
     private static string Title(Run run) =>
