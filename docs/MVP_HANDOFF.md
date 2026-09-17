@@ -242,5 +242,5 @@ the file tools — it is the model's habit, not the CLI's. Only the working copy
   `ADR-002-remembering-runs.md`.** It was a recorded decision rather than an oversight, and it
   said to revisit once runs exist. Runs exist, and a shutdown with runs in flight lost which
   pull request came from which run, what each step said, and where each working copy was. Runs
-  are kept locally from here; building it is card #55, and the stranded-working-copy consequence
-  is card #41, which depends on it.
+  are kept locally from here; ~~building it is card #55~~ **built 2026-09-16 (#68, #69, #70)**, and the
+  stranded-working-copy consequence is card #41, which depends on it.

@@ -1,6 +1,7 @@
 # ADR-002 — Runs are remembered outside their branch
 
-Decided 2026-09-11. Status: **accepted in principle; the shape is issue #55.** What is
+Decided 2026-09-11. Status: ~~**accepted in principle; the shape is issue #55.**~~ **Accepted and built
+2026-09-16** — issues #68, #69 and #70; the shape is `RUN_STORE_DESIGN.md`. What is
 still open is listed at the bottom, and it is open on purpose.
 
 This record supersedes one rule, and it is the only rule it touches: **"there is no local
@@ -94,7 +95,8 @@ it seemed likely to matter.
 
 ## Still open
 
-- **The schema, and the database itself.** Issue #55.
+- ~~**The schema, and the database itself.** Issue #55.~~ **Closed 2026-09-16:** designed in
+  `RUN_STORE_DESIGN.md` and built as #68, #69 and #70.
 - **Whether a stored run is ever deleted**, and by what — age, count, or only by hand.
 - ~~**What a restart does with a run that was mid-step when the engine stopped.** It cannot
   be resumed: the agent process is gone. Whether it reads as failed, as stopped, or as

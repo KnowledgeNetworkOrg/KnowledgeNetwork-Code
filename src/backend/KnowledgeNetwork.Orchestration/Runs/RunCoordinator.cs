@@ -112,12 +112,14 @@ public sealed class RunCoordinator(
 
     public async Task<bool> DiscardAsync(string id, CancellationToken cancellationToken = default)
     {
-        if (runs.Find(id) is null)
+        if (runs.Find(id) is not { } run)
         {
             return false;
         }
 
-        if (_workspaces.TryRemove(id, out var workspace))
+        var workspace = _workspaces.TryRemove(id, out var held) ? held : RebuildWorkspace(run);
+
+        if (workspace is not null)
         {
             try
             {
@@ -138,6 +140,34 @@ public sealed class RunCoordinator(
         runs.Remove(id);
 
         return true;
+    }
+
+    /// <summary>
+    /// The handle to a run's working copy, rebuilt from what was stored when it was made.
+    /// </summary>
+    /// <remarks>
+    /// Handles are held in memory, so a run started before the tool last restarted has none here,
+    /// while its folder is still on disk. Null when the run never got a working copy — it failed
+    /// at <c>prepare</c> — or when its stored repository name is unusable, which is logged: the
+    /// run is still forgotten either way.
+    /// </remarks>
+    private Workspace? RebuildWorkspace(Run run)
+    {
+        if (run is not { Directory: { } directory, Branch: { } branch, BaseBranch: { } baseBranch, BaseCommit: { } baseCommit })
+        {
+            return null;
+        }
+
+        try
+        {
+            return workspaces.Rebuild(run.Repository, directory, branch, baseBranch, baseCommit, run.StartedAt);
+        }
+        catch (WorkspaceException ex)
+        {
+            logger.LogWarning(ex, "Could not rebuild the working copy for run {RunId}", run.Id);
+
+            return null;
+        }
     }
 
     /// <summary>

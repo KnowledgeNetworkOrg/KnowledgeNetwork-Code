@@ -168,7 +168,8 @@ exactly the pre-design this project moved away from. That was a decision with an
 condition rather than a permanent one, and the condition has been met — runs now exist and
 have finished end to end. A machine shutdown with runs in flight then lost everything this
 tool owned. Runs are kept locally from here; the decision record says what is stored and,
-just as deliberately, what is not. Building it is issue #55.
+just as deliberately, what is not. ~~Building it is issue #55.~~ **Built 2026-09-16** as #68,
+#69 and #70.
 
 ## How it starts — interim, and recorded as such
 
@@ -241,9 +242,11 @@ took are worth keeping when that day comes, because they are the reasons it is n
   for a real answer, then show it. Written in the engine it is inherited by whatever wraps
   it; written as a script it would be thrown away.
 
-What it deliberately does **not** do: prepare a local database. There is not one yet — that
+What it deliberately does **not** do: prepare a local database. ~~There is not one yet — that
 is issue #55 — and inventing a shape for it here would be storing on speculation, which
-`ADR-002-remembering-runs.md` rules out.
+`ADR-002-remembering-runs.md` rules out.~~ **Changed 2026-09-16:** there is one now, built as
+#68, #69 and #70. This script still does not prepare it, because the tool creates its own
+database file and table the first time it starts.
 
 ## Deliberately out
 

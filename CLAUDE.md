@@ -143,7 +143,8 @@ A small local database holds **execution** records (which agent ran, when, its l
 worktree, its PR); it does **not** hold task state, because GitHub does. This was held off
 while runs were still being built and is live again as of 2026-09-11 —
 `docs/ADR-002-remembering-runs.md` says what it holds and, as deliberately, what it does
-not. Building it is issue #55.
+not. ~~Building it is issue #55.~~ **Built 2026-09-16:** #68, #69 and #70 finished #55, so runs —
+and the working copies they name — survive a restart.
 
 **The agent edits files and nothing else.** Git and GitHub operations are deterministic
 code, never agent-decided. This rule was reached independently in the sibling

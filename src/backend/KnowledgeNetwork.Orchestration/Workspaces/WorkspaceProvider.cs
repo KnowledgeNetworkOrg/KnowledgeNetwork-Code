@@ -47,6 +47,24 @@ public interface IWorkspaceProvider
     /// </para>
     /// </remarks>
     Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Rebuilds the handle to a working copy made earlier, from details written down when it was
+    /// made. Runs no git, and neither checks nor creates anything on disk.
+    /// </summary>
+    /// <remarks>
+    /// Handles live in memory, so a restart loses them, while the folders they point at stay on
+    /// disk. This is what lets those folders still be given back. It takes plain values rather
+    /// than a run on purpose: this code knows nothing about runs, and should not start.
+    /// </remarks>
+    /// <exception cref="WorkspaceException">The repository is not a usable name.</exception>
+    Workspace Rebuild(
+        string repository,
+        string directory,
+        string branch,
+        string baseBranch,
+        string baseCommit,
+        DateTimeOffset createdAt);
 }
 
 public sealed partial class WorkspaceProvider(
@@ -70,7 +88,7 @@ public sealed partial class WorkspaceProvider(
         var (owner, name) = SplitRepository(request.Repository);
         var repository = $"{owner}/{name}";
         var root = Options.ResolveRoot();
-        var cache = Path.Combine(root, "repos", owner, name);
+        var cache = CachePath(root, owner, name);
 
         var gate = Gates.GetOrAdd(cache, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
@@ -161,6 +179,41 @@ public sealed partial class WorkspaceProvider(
             gate.Release();
         }
     }
+
+    public Workspace Rebuild(
+        string repository,
+        string directory,
+        string branch,
+        string baseBranch,
+        string baseCommit,
+        DateTimeOffset createdAt)
+    {
+        var (owner, name) = SplitRepository(repository);
+
+        // Folders are named "<card>-<id>", so the id is whatever follows the last dash. Releasing
+        // only uses it in a log line, so a folder named some other way costs nothing but that.
+        var folder = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var dash = folder.LastIndexOf('-');
+
+        return new Workspace
+        {
+            Id = dash < 0 ? folder : folder[(dash + 1)..],
+            Repository = $"{owner}/{name}",
+            Directory = directory,
+            Branch = branch,
+            BaseBranch = baseBranch,
+            BaseCommit = baseCommit,
+            CreatedAt = createdAt,
+            CachePath = CachePath(Options.ResolveRoot(), owner, name),
+        };
+    }
+
+    /// <summary>
+    /// Where a repository's shared clone lives. One rule, used both when a working copy is made
+    /// and when its handle is rebuilt, so the two can never disagree.
+    /// </summary>
+    private static string CachePath(string root, string owner, string name) =>
+        Path.Combine(root, "repos", owner, name);
 
     /// <summary>
     /// Makes sure the shared clone exists and is current. Called with the repository's gate held.

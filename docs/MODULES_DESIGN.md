@@ -45,8 +45,9 @@ writes back to GitHub (modules 11 and 12).~~
 its branch and opens a pull request, and a card's status is written back as the run moves.
 
 **Added 2026-09-11: watching.** Module 8 is built. Every module in this sketch now exists. What
-remains is not a module — ~~starting the tool takes two terminals, which is issue #58, and~~ runs
-are still held only in memory, which module 7 above now says is superseded and is issue #55.
+remains is not a module — ~~starting the tool takes two terminals, which is issue #58, and~~ ~~runs
+are still held only in memory, which module 7 above now says is superseded and is issue #55.~~
+**Built 2026-09-16:** runs are stored locally and survive a restart (#68, #69, #70).
 Starting was closed the same day by #63: one double-click, deliberately interim, and deliberately
 *not* a module — it is a way in to the modules below, and a desktop shell will replace it.
 
@@ -378,7 +379,7 @@ produce, then persist the shape that turned out to matter, because the cost of b
 losing run history on restart and at that stage it was not a cost. Both halves have now
 happened — runs have produced a shape worth storing, and a restart turned out to cost
 something after all. This module gets a local store. What it holds is named in the decision
-record; building it is issue #55.
+record; ~~building it is issue #55~~ **built 2026-09-16 as #68, #69 and #70**.
 
 **Narrowed by `ADR-001-step-commits.md`.** Because every step of a run ends in a git
 commit, the run's own branch already holds its step history — what ran, in what order,

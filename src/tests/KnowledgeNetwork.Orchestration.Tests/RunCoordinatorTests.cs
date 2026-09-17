@@ -10,7 +10,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// <summary>A working copy that is only a folder, so a run can be sequenced without a network.</summary>
 internal sealed class PretendWorkspaces : IWorkspaceProvider
 {
-    public List<string> Released { get; } = [];
+    public List<Workspace> Released { get; } = [];
 
     public Task<Workspace> CreateAsync(
         WorkspaceRequest request,
@@ -33,7 +33,7 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
 
     public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
     {
-        Released.Add(workspace.Id);
+        Released.Add(workspace);
 
         try
         {
@@ -45,6 +45,24 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
 
         return Task.CompletedTask;
     }
+
+    public Workspace Rebuild(
+        string repository,
+        string directory,
+        string branch,
+        string baseBranch,
+        string baseCommit,
+        DateTimeOffset createdAt) => new()
+    {
+        Id = "rebuilt0",
+        Repository = repository,
+        Directory = directory,
+        Branch = branch,
+        BaseBranch = baseBranch,
+        BaseCommit = baseCommit,
+        CreatedAt = createdAt,
+        CachePath = directory,
+    };
 }
 
 /// <summary>Steps that report whatever the test told them to, without launching anything.</summary>
@@ -418,6 +436,85 @@ public sealed class RunCoordinatorTests
     }
 
     /// <summary>
+    /// A restart loses every working-copy handle held in memory, while the folders stay on disk.
+    /// Discard has to give those folders back all the same.
+    /// </summary>
+    [Fact]
+    public async Task Discarding_after_a_restart_releases_the_working_copy_the_run_stored()
+    {
+        var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
+        var database = Path.Combine(folder, "runs.db");
+
+        try
+        {
+            var run = NewStoredRun()
+                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
+                with
+                {
+                    Directory = Path.Combine(folder, "runs", "31-aaaaaaaa"),
+                    Branch = "run/31-the-agent-steps-aaaaaaaa",
+                    BaseBranch = "main",
+                    BaseCommit = PretendCommits.Head,
+                };
+
+            var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+
+            using (NewCoordinator(first))
+            {
+                first.Add(run);
+            }
+
+            // A second coordinator on the same file is what the tool looks like after a restart:
+            // the run is stored, but no handle to its working copy is held anywhere.
+            var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+            var workspaces = new PretendWorkspaces();
+
+            using var after = NewCoordinator(store, workspaces: workspaces);
+
+            Assert.True(await after.DiscardAsync(run.Id));
+
+            var released = Assert.Single(workspaces.Released);
+
+            Assert.Equal(run.Directory, released.Directory);
+            Assert.Equal(run.Branch, released.Branch);
+            Assert.Equal(run.BaseCommit, released.BaseCommit);
+            Assert.Null(store.Find(run.Id));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Discarding_a_run_that_never_got_a_working_copy_releases_nothing()
+    {
+        await WithFreshStore(async store =>
+        {
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = NewCoordinator(store, workspaces: workspaces);
+
+            var run = NewStoredRun().Failed(RunStepName.Prepare, "The repository could not be copied.");
+
+            store.Add(run);
+
+            Assert.True(await coordinator.DiscardAsync(run.Id));
+
+            Assert.Empty(workspaces.Released);
+            Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>
     /// The startup visit that ends whatever a restart left mid-step. No agent survives a
     /// restart, so a run left "running" would otherwise sit that way forever.
     /// </summary>
@@ -662,10 +759,11 @@ public sealed class RunCoordinatorTests
     private static RunCoordinator NewCoordinator(
         IRunStore store,
         IRunStatusReporter? reporter = null,
-        IRunEventHub? events = null) =>
+        IRunEventHub? events = null,
+        IWorkspaceProvider? workspaces = null) =>
         new(
             store,
-            new PretendWorkspaces(),
+            workspaces ?? new PretendWorkspaces(),
             new PretendBriefs(),
             new PretendSteps(PretendSteps.Fine),
             new PretendLanding(),
