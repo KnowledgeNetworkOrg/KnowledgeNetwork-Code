@@ -23,7 +23,9 @@ is the price of isolating runs from each other, and it will be paid on every run
 to take the copies away again.
 
 GitHub's side was not clean by itself either. The repository setting that deletes a branch when
-its pull request merges is **off**. The merged branches had been deleted on GitHub by hand.
+its pull request merges was **off** at the time. The merged branches had been deleted on GitHub
+by hand. (It was turned on here on 2026-09-17. The decision below does not lean on it, because
+it may be off on anyone else's repository.)
 
 ## What a run holds
 
@@ -70,7 +72,8 @@ With these, every way a run can end has an owner.
   copy goes, whatever the agent left uncommitted is committed and pushed, the way resuming does
   first. If that push fails, the copy stays.
 - **The tool deletes GitHub branches itself** rather than relying on the repository setting, which
-  is off here and may be off anywhere.
+  may be off anywhere. (It was turned on here on 2026-09-17, after this was decided. That changes
+  nothing: the tool still cannot assume it.)
 - **The row stays.** A released run stays on the run board. Clearing its working-copy folder on
   the row is the whole record that it holds nothing: no new column, and nothing stored "in case".
 - **No timer.** Startup and the run board opening are the only triggers. Expiry is measured in

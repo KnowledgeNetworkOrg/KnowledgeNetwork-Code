@@ -49,9 +49,15 @@ working copy; whatever a step produced is beside the pull request before the nex
 a person can open the branch on GitHub during a run and read the plan while the agent is still
 editing; and the local clone becomes what Discard and the sweep already treat it as, a cache.
 
-What it costs: every run leaves a branch on GitHub, including failed ones. Merged runs are
-fine — the repository merges with merge commits, so the step history survives in `main`.
-Failed and abandoned branches accumulate until something removes them. See "Still open".
+What it costs: every run leaves a branch on GitHub, including failed ones. Failed and
+abandoned branches accumulate until something removes them. See "Still open".
+
+**Corrected 2026-09-17.** The paragraph above used to add that merged runs were fine, because
+the repository merged with merge commits and so a run's step commits survived in `main`.
+Neither half holds now. The repository squash-merges, which replaces a whole pull request with
+one commit, and `main`'s past was rebuilt to match (issue #108). A merged run's step commits
+now live only on its pull request's page. Where a run's record should live instead is being
+decided; everything else in this record stands.
 
 ### 2. A run is a lineage: one working copy, one branch, one row
 

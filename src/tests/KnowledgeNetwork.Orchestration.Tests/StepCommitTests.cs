@@ -27,7 +27,7 @@ public sealed class StepCommitTests
             [
                 new("Run-Id", "a3f21b9c"),
                 new("Step", "understand"),
-                new("Step-Base", "9f3b0cb"),
+                new("Step-Base", "f6eba0c"),
                 new("Card", "alwaysmiddle/KnowledgeNetwork-Code#31"),
                 new("Agent", "claude-code 2.1.265"),
                 new("Outcome", "succeeded"),

@@ -187,7 +187,7 @@ as `steps`**. One run, part-way through:
 
 ```json
 [
-  { "name": "Prepare",    "performer": "Tool",  "state": "Succeeded", "startedAt": "2026-09-12T14:03:22.1234567+00:00", "finishedAt": "2026-09-12T14:03:41.0000000+00:00", "detail": "Copied the repository and cut run/33-watch-a-run-live-127f33c4 from main at 2908bde.", "durationSeconds": 18.9 },
+  { "name": "Prepare",    "performer": "Tool",  "state": "Succeeded", "startedAt": "2026-09-12T14:03:22.1234567+00:00", "finishedAt": "2026-09-12T14:03:41.0000000+00:00", "detail": "Copied the repository and cut run/33-watch-a-run-live-127f33c4 from main at 7cff4d9.", "durationSeconds": 18.9 },
   { "name": "Understand", "performer": "Agent", "state": "Running",   "startedAt": "2026-09-12T14:03:41.0000000+00:00", "finishedAt": null, "detail": null, "durationSeconds": null },
   { "name": "Change",     "performer": "Agent", "state": "Waiting",   "startedAt": null, "finishedAt": null, "detail": null, "durationSeconds": null },
   { "name": "Check",      "performer": "Agent", "state": "Waiting",   "startedAt": null, "finishedAt": null, "detail": null, "durationSeconds": null },
