@@ -137,7 +137,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     public void The_steps_column_holds_the_vocabulary_words_not_numbers()
     {
         var store = NewStore();
-        var run = NewRun().Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.");
+        var run = NewRun().Succeeded(0, "Copied the repository and cut a branch.");
 
         store.Add(run);
 

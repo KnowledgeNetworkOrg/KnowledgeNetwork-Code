@@ -50,7 +50,7 @@ public sealed class RealAgentStepTests
         var run = NewRun(repository.Path);
 
         // 1. Understand — a plan, and nothing else.
-        var understood = await runner.RunAsync(run, RunStepName.Understand, brief, "");
+        var understood = await runner.RunAsync(run, 1, RunStepName.Understand, brief, "");
 
         Assert.True(understood.Succeeded, understood.Detail);
         Assert.NotNull(understood.Commit);
@@ -63,7 +63,7 @@ public sealed class RealAgentStepTests
         Assert.StartsWith("claude-code ", afterPlanning["Agent"]);
 
         // 2. Change — the edits the card asked for, handed the plan the last step produced.
-        var changed = await runner.RunAsync(run, RunStepName.Change, brief, understood.Message);
+        var changed = await runner.RunAsync(run, 2, RunStepName.Change, brief, understood.Message);
 
         Assert.True(changed.Succeeded, changed.Detail);
         Assert.NotNull(changed.Commit);
@@ -78,7 +78,7 @@ public sealed class RealAgentStepTests
         // 3. Check — asserted loosely on purpose. Whether a build passes is the agent's finding,
         // not this test's; what is being proven here is that the step reaches a clear verdict and
         // records it either way.
-        var checkd = await runner.RunAsync(run, RunStepName.Check, brief, changed.Message);
+        var checkd = await runner.RunAsync(run, 3, RunStepName.Check, brief, changed.Message);
 
         Assert.NotNull(checkd.Commit);
         Assert.NotEmpty(checkd.Detail);

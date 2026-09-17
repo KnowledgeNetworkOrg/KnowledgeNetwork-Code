@@ -70,14 +70,18 @@ internal sealed class PretendSteps(Func<RunStepName, AgentStepResult> answer) : 
 {
     public ConcurrentQueue<RunStepName> Ran { get; } = new();
 
+    public ConcurrentQueue<int> RanAt { get; } = new();
+
     public Task<AgentStepResult> RunAsync(
         Run run,
+        int position,
         RunStepName step,
         TaskBrief brief,
         string previous,
         CancellationToken cancellationToken = default)
     {
         Ran.Enqueue(step);
+        RanAt.Enqueue(position);
 
         return Task.FromResult(answer(step));
     }
@@ -164,7 +168,7 @@ internal sealed class PretendEventHub : IRunEventHub
 
     public List<string> Forgotten { get; } = [];
 
-    public void Publish(string runId, RunStepName step, AgentEvent @event)
+    public void Publish(string runId, int position, RunStepName step, AgentEvent @event)
     {
     }
 
@@ -208,6 +212,9 @@ public sealed class RunCoordinatorTests
         Assert.Equal(
             [RunStepName.Understand, RunStepName.Change, RunStepName.Check],
             steps.Ran.ToArray());
+
+        // Everything between prepare, the first step, and land, the last.
+        Assert.Equal([1, 2, 3], steps.RanAt.ToArray());
 
         foreach (var step in run.Steps)
         {
@@ -436,6 +443,65 @@ public sealed class RunCoordinatorTests
     }
 
     /// <summary>
+    /// Steps are addressed by position, because two steps in one run can share a name.
+    /// </summary>
+    [Fact]
+    public void An_edit_by_position_changes_only_that_step_when_two_share_a_name()
+    {
+        var run = NewStoredRun() with
+        {
+            Steps =
+            [
+                new() { Name = RunStepName.Prepare, Kind = RunStepKind.Prepare, Performer = RunPerformer.Tool },
+                new() { Name = RunStepName.Change, Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
+                new() { Name = RunStepName.Change, Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
+                new() { Name = RunStepName.Land, Kind = RunStepKind.Land, Performer = RunPerformer.Tool },
+            ],
+        };
+
+        var edited = run.Succeeded(2, "The second one.");
+
+        Assert.Equal(RunStepState.Waiting, edited.Steps[1].State);
+        Assert.Null(edited.Steps[1].Detail);
+        Assert.Equal(RunStepState.Succeeded, edited.Steps[2].State);
+        Assert.Equal("The second one.", edited.Steps[2].Detail);
+    }
+
+    [Fact]
+    public void Skipping_after_a_position_leaves_that_step_and_those_before_it_alone()
+    {
+        var run = NewStoredRun().SkipAfter(1);
+
+        Assert.Equal(RunStepState.Waiting, run.Steps[0].State);
+        Assert.Equal(RunStepState.Waiting, run.Steps[1].State);
+        Assert.All(run.Steps.Skip(2), step => Assert.Equal(RunStepState.Skipped, step.State));
+    }
+
+    [Fact]
+    public void The_current_position_is_the_first_step_that_has_not_succeeded()
+    {
+        var fresh = NewStoredRun();
+
+        Assert.Equal(0, fresh.CurrentPosition);
+
+        var fourDone = fresh.Succeeded(0, "a").Succeeded(1, "b").Succeeded(2, "c").Succeeded(3, "d");
+
+        Assert.Equal(4, fourDone.CurrentPosition);
+        Assert.Null(fourDone.Succeeded(4, "e").CurrentPosition);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    public void An_edit_at_a_position_outside_the_list_throws(int position)
+    {
+        var run = NewStoredRun();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => run.Succeeded(position, "nowhere"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => run.SkipAfter(position));
+    }
+
+    /// <summary>
     /// A restart loses every working-copy handle held in memory, while the folders stay on disk.
     /// Discard has to give those folders back all the same.
     /// </summary>
@@ -448,7 +514,7 @@ public sealed class RunCoordinatorTests
         try
         {
             var run = NewStoredRun()
-                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
+                .Succeeded(0, "Copied the repository and cut a branch.")
                 with
                 {
                     Directory = Path.Combine(folder, "runs", "31-aaaaaaaa"),
@@ -503,7 +569,7 @@ public sealed class RunCoordinatorTests
 
             using var coordinator = NewCoordinator(store, workspaces: workspaces);
 
-            var run = NewStoredRun().Failed(RunStepName.Prepare, "The repository could not be copied.");
+            var run = NewStoredRun().Failed(0, "The repository could not be copied.");
 
             store.Add(run);
 
@@ -528,8 +594,8 @@ public sealed class RunCoordinatorTests
             using var coordinator = NewCoordinator(store, reporter);
 
             var run = NewStoredRun()
-                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
-                .Starting(RunStepName.Understand);
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Starting(1);
 
             store.Add(run);
 
@@ -565,11 +631,11 @@ public sealed class RunCoordinatorTests
             using var coordinator = NewCoordinator(store, reporter);
 
             var finished = NewStoredRun()
-                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
-                .Succeeded(RunStepName.Understand, "Wrote a plan.")
-                .Succeeded(RunStepName.Change, "Made the change.")
-                .Succeeded(RunStepName.Check, "The checks passed.")
-                .Succeeded(RunStepName.Land, "Pushed the branch and opened pull request #50.") with
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Succeeded(2, "Made the change.")
+                .Succeeded(3, "The checks passed.")
+                .Succeeded(4, "Pushed the branch and opened pull request #50.") with
             {
                 PullRequestNumber = 50,
                 PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -603,13 +669,13 @@ public sealed class RunCoordinatorTests
 
             using var coordinator = NewCoordinator(store, events: hub);
 
-            var running = NewStoredRun("aaaaaaaa").Starting(RunStepName.Understand);
+            var running = NewStoredRun("aaaaaaaa").Starting(1);
             var finished = NewStoredRun("bbbbbbbb")
-                .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
-                .Succeeded(RunStepName.Understand, "Wrote a plan.")
-                .Succeeded(RunStepName.Change, "Made the change.")
-                .Succeeded(RunStepName.Check, "The checks passed.")
-                .Succeeded(RunStepName.Land, "Pushed the branch and opened pull request #50.");
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Succeeded(2, "Made the change.")
+                .Succeeded(3, "The checks passed.")
+                .Succeeded(4, "Pushed the branch and opened pull request #50.");
 
             store.Add(running);
             store.Add(finished);
@@ -641,6 +707,7 @@ public sealed class RunCoordinatorTests
     {
         public Task<AgentStepResult> RunAsync(
             Run run,
+            int position,
             RunStepName step,
             TaskBrief brief,
             string previous,

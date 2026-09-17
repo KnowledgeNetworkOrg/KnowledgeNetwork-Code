@@ -23,6 +23,9 @@ public sealed record RunEventWire
 
     public required RunStepName Step { get; init; }
 
+    /// <summary>Where the step that produced this event sits in the run, counted from 0.</summary>
+    public required int Position { get; init; }
+
     public required DateTimeOffset At { get; init; }
 
     /// <summary>
@@ -76,6 +79,7 @@ public sealed record RunEventWire
     {
         Sequence = published.Sequence,
         Step = published.Step,
+        Position = published.Position,
         At = published.At,
         Kind = kind,
     };

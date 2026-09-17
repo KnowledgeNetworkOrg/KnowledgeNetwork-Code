@@ -15,8 +15,14 @@ public sealed record RunPublishedEvent
 {
     public required long Sequence { get; init; }
 
-    /// <summary>Which of the three agent-performed steps produced this event.</summary>
+    /// <summary>The name of the step that produced this event.</summary>
     public required RunStepName Step { get; init; }
+
+    /// <summary>
+    /// Where the step that produced this event sits in the run, counted from 0. Unlike the name,
+    /// it tells apart two steps that share one.
+    /// </summary>
+    public required int Position { get; init; }
 
     public required DateTimeOffset At { get; init; }
 
@@ -40,7 +46,7 @@ public sealed record RunPublishedEvent
 public interface IRunEventHub
 {
     /// <summary>Publishes one event from a step, into the run's backlog and to every open watcher.</summary>
-    void Publish(string runId, RunStepName step, AgentEvent @event);
+    void Publish(string runId, int position, RunStepName step, AgentEvent @event);
 
     /// <summary>
     /// Watches one run: first everything already published — the backlog, for a tab that opens
@@ -93,8 +99,8 @@ public sealed class RunEventHub : IRunEventHub
     private readonly ConcurrentDictionary<string, RunStream> _streams =
         new(StringComparer.OrdinalIgnoreCase);
 
-    public void Publish(string runId, RunStepName step, AgentEvent @event) =>
-        Stream(runId).Publish(step, @event);
+    public void Publish(string runId, int position, RunStepName step, AgentEvent @event) =>
+        Stream(runId).Publish(position, step, @event);
 
     public IAsyncEnumerable<RunPublishedEvent> WatchAsync(
         string runId, CancellationToken cancellationToken = default) =>
@@ -133,7 +139,7 @@ public sealed class RunEventHub : IRunEventHub
         private long _nextSequence = 1;
         private bool _closed;
 
-        public void Publish(RunStepName step, AgentEvent @event)
+        public void Publish(int position, RunStepName step, AgentEvent @event)
         {
             RunPublishedEvent published;
             List<ChannelWriter<RunPublishedEvent>>? fell = null;
@@ -151,6 +157,7 @@ public sealed class RunEventHub : IRunEventHub
                 {
                     Sequence = _nextSequence++,
                     Step = step,
+                    Position = position,
                     At = DateTimeOffset.UtcNow,
                     Event = @event,
                 };

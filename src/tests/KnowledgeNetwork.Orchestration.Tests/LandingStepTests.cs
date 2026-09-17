@@ -274,7 +274,7 @@ public sealed class LandingStepTests
         var result = await Land(
             repository,
             github,
-            run => run.Failed(RunStepName.Check, "The check step failed: two tests fail."));
+            run => run.Failed(3, "The check step failed: two tests fail."));
 
         Assert.False(result.Succeeded);
         Assert.Null(github.Asked);
@@ -321,10 +321,10 @@ public sealed class LandingStepTests
             BaseBranch = "main",
             BaseCommit = repository.BaseCommit,
         }
-            .Succeeded(RunStepName.Prepare, "Copied the repository and cut a branch.")
-            .Succeeded(RunStepName.Understand, "Read the card and wrote a plan in 12s.")
-            .Succeeded(RunStepName.Change, "Changed 1 file, 1 line added and 0 removed in 30s.")
-            .Succeeded(RunStepName.Check, "The build and tests passed.");
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Read the card and wrote a plan in 12s.")
+            .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 30s.")
+            .Succeeded(3, "The build and tests passed.");
 
         var landing = new LandingStep(
             repository.Git,

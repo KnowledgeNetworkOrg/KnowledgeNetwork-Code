@@ -1,3 +1,4 @@
+using System.Globalization;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
@@ -30,8 +31,14 @@ public sealed record AgentStepResult
 /// <summary>Performs one of the three agent steps: understand, change, check.</summary>
 public interface IAgentStepRunner
 {
+    /// <param name="position">
+    /// Where the step sits in the run, counted from 0. It is what the step's events and commit are
+    /// labelled with, because two steps can share a name.
+    /// </param>
+    /// <param name="step">The step's name, which still chooses the prompt.</param>
     Task<AgentStepResult> RunAsync(
         Run run,
+        int position,
         RunStepName step,
         TaskBrief brief,
         string previous,
@@ -55,6 +62,7 @@ public sealed class AgentStepRunner(
 {
     public async Task<AgentStepResult> RunAsync(
         Run run,
+        int position,
         RunStepName step,
         TaskBrief brief,
         string previous,
@@ -71,7 +79,7 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var watched = await WatchAsync(run.Id, step, directory, Prompt(step, brief, previous), cancellationToken);
+        var watched = await WatchAsync(run.Id, position, step, directory, Prompt(step, brief, previous), cancellationToken);
 
         // Only the working copy knows whether anything was really edited: whether a model works
         // through the shell or through the file tools is the model's own habit, so the events
@@ -80,7 +88,7 @@ public sealed class AgentStepRunner(
 
         var verdict = Judge(step, watched, touchedFiles);
 
-        var commit = await RecordAsync(run, step, stepBase, watched, verdict, directory, cancellationToken);
+        var commit = await RecordAsync(run, position, step, stepBase, watched, verdict, directory, cancellationToken);
 
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
         // more than one step behind the working copy. A step whose commit could not be written has
@@ -137,6 +145,7 @@ public sealed class AgentStepRunner(
 
     private async Task<Watched> WatchAsync(
         string runId,
+        int position,
         RunStepName step,
         string directory,
         string prompt,
@@ -158,7 +167,7 @@ public sealed class AgentStepRunner(
                 // Every event, not only the three kinds below that this step's own verdict needs.
                 // Until this existed that was the whole gap: a run's narration was translated into
                 // this project's own words and then read by nobody but this switch.
-                events.Publish(runId, step, next);
+                events.Publish(runId, position, step, next);
 
                 switch (next)
                 {
@@ -191,7 +200,7 @@ public sealed class AgentStepRunner(
 
             // Published as well as logged, so opening this step shows why nothing happened rather
             // than an empty transcript. AgentTrouble already exists for exactly this situation.
-            events.Publish(runId, step, new AgentTrouble(ex.Message));
+            events.Publish(runId, position, step, new AgentTrouble(ex.Message));
 
             return new Watched
             {
@@ -276,6 +285,7 @@ public sealed class AgentStepRunner(
 
     private async Task<string?> RecordAsync(
         Run run,
+        int position,
         RunStepName step,
         string stepBase,
         Watched watched,
@@ -295,7 +305,7 @@ public sealed class AgentStepRunner(
                     Body = watched.Message.Length > 0 ? watched.Message : "The agent said nothing.",
                     StageEverything = verdict.StageEverything,
                     Trailers = Trailers(
-                        run, name, stepBase, verdict.Succeeded, await agent.DescribeAsync(cancellationToken), watched.SessionId),
+                        run, name, position, stepBase, verdict.Succeeded, await agent.DescribeAsync(cancellationToken), watched.SessionId),
                 },
                 cancellationToken);
         }
@@ -335,6 +345,7 @@ public sealed class AgentStepRunner(
     private static IReadOnlyList<KeyValuePair<string, string>> Trailers(
         Run run,
         string step,
+        int position,
         string stepBase,
         bool succeeded,
         string agentDescription,
@@ -344,6 +355,7 @@ public sealed class AgentStepRunner(
         {
             new("Run-Id", run.Id),
             new("Step", step),
+            new("Step-Position", position.ToString(CultureInfo.InvariantCulture)),
             new("Step-Base", stepBase),
         };
 

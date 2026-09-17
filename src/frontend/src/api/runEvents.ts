@@ -23,6 +23,8 @@ export interface RunEvent {
   /** What a reconnecting tab de-duplicates on, after the backlog is replayed again. */
   sequence: number
   step: RunStepName
+  /** Where the step sits in the run, from 0. Unused until the board draws steps by position. */
+  position: number
   at: string
   kind: RunEventKind
   text: string | null

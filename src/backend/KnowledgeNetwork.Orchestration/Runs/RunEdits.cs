@@ -1,31 +1,42 @@
 namespace KnowledgeNetwork.Orchestration.Runs;
 
 /// <summary>Small edits to a run's steps, so callers do not rebuild the list by hand each time.</summary>
+/// <remarks>
+/// Every edit addresses a step by its <b>position</b> — a zero-based index into
+/// <see cref="Run.Steps"/> — and never by its name. A run's steps are a list a person edits
+/// (<c>docs/ADR-004-steps-are-an-editable-list.md</c>), so two review rounds are two steps with
+/// the same name, and only the position tells them apart.
+/// </remarks>
 public static class RunEdits
 {
-    public static Run WithStep(this Run run, RunStepName name, Func<RunStep, RunStep> change) =>
-        run with
-        {
-            Steps = [.. run.Steps.Select(step => step.Name == name ? change(step) : step)],
-        };
+    /// <exception cref="ArgumentOutOfRangeException">The run has no step at that position.</exception>
+    public static Run WithStep(this Run run, int position, Func<RunStep, RunStep> change)
+    {
+        Within(run, position);
 
-    public static Run Starting(this Run run, RunStepName name) =>
-        run.WithStep(name, step => step with
+        return run with
+        {
+            Steps = [.. run.Steps.Select((step, index) => index == position ? change(step) : step)],
+        };
+    }
+
+    public static Run Starting(this Run run, int position) =>
+        run.WithStep(position, step => step with
         {
             State = RunStepState.Running,
             StartedAt = DateTimeOffset.UtcNow,
         });
 
-    public static Run Succeeded(this Run run, RunStepName name, string detail) =>
-        run.WithStep(name, step => step with
+    public static Run Succeeded(this Run run, int position, string detail) =>
+        run.WithStep(position, step => step with
         {
             State = RunStepState.Succeeded,
             FinishedAt = DateTimeOffset.UtcNow,
             Detail = detail,
         });
 
-    public static Run Failed(this Run run, RunStepName name, string detail) =>
-        run.WithStep(name, step => step with
+    public static Run Failed(this Run run, int position, string detail) =>
+        run.WithStep(position, step => step with
         {
             State = RunStepState.Failed,
             FinishedAt = DateTimeOffset.UtcNow,
@@ -39,33 +50,24 @@ public static class RunEdits
     /// A run that failed at step two should not leave three steps looking like they are still
     /// coming. "Skipped" and "waiting" look different on the board on purpose.
     /// </remarks>
-    public static Run SkipAfter(this Run run, RunStepName name)
+    public static Run SkipAfter(this Run run, int position)
     {
-        var reached = false;
+        Within(run, position);
 
         return run with
         {
             Steps =
             [
-                .. run.Steps.Select(step =>
-                {
-                    if (step.Name == name)
-                    {
-                        reached = true;
-
-                        return step;
-                    }
-
-                    return reached && step.State == RunStepState.Waiting
+                .. run.Steps.Select((step, index) =>
+                    index > position && step.State == RunStepState.Waiting
                         ? step with { State = RunStepState.Skipped }
-                        : step;
-                }),
+                        : step),
             ],
         };
     }
 
-    public static Run Noting(this Run run, RunStepName name, string detail) =>
-        run.WithStep(name, step => step with { Detail = detail });
+    public static Run Noting(this Run run, int position, string detail) =>
+        run.WithStep(position, step => step with { Detail = detail });
 
     /// <summary>
     /// Records the commit a step ended on and the agent's session id, without disturbing anything
@@ -76,10 +78,19 @@ public static class RunEdits
     /// only ever set once a step actually has a value to report, so a missing value here never
     /// blanks out one already stored.
     /// </remarks>
-    public static Run Recording(this Run run, RunStepName name, string? commit, string? sessionId) =>
-        run.WithStep(name, step => step with
+    public static Run Recording(this Run run, int position, string? commit, string? sessionId) =>
+        run.WithStep(position, step => step with
         {
             Commit = commit ?? step.Commit,
             SessionId = sessionId ?? step.SessionId,
         });
+
+    private static void Within(Run run, int position)
+    {
+        if (position < 0 || position >= run.Steps.Count)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(position), position, $"The run has {run.Steps.Count} steps, numbered from 0.");
+        }
+    }
 }

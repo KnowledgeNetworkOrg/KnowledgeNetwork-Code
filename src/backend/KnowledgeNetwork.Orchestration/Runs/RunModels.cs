@@ -187,6 +187,27 @@ public sealed record Run
     public RunStepName? CurrentStep =>
         Steps.FirstOrDefault(step => step.State != RunStepState.Succeeded)?.Name;
 
+    /// <summary>
+    /// Where this run is sitting, as a zero-based position in <see cref="Steps"/>: the first step
+    /// that has not succeeded. Null once every step has.
+    /// </summary>
+    /// <remarks>
+    /// The position, not the name, is what identifies a step, because two steps in one run can
+    /// share a name. <see cref="CurrentStep"/> stays for the browser, which still reads names.
+    /// </remarks>
+    public int? CurrentPosition
+    {
+        get
+        {
+            for (var position = 0; position < Steps.Count; position++)
+            {
+                if (Steps[position].State != RunStepState.Succeeded) return position;
+            }
+
+            return null;
+        }
+    }
+
     public RunState State
     {
         get

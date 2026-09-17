@@ -98,6 +98,7 @@ public sealed class AgentStepRunnerTests
         var trailers = await repository.TrailersOfHeadAsync();
 
         Assert.Equal("understand", trailers["Step"]);
+        Assert.Equal("1", trailers["Step-Position"]);
         Assert.Equal("someone/some-repo#31", trailers["Card"]);
         Assert.Equal("succeeded", trailers["Outcome"]);
     }
@@ -229,7 +230,7 @@ public sealed class AgentStepRunnerTests
             agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
-        var result = await runner.RunAsync(run, RunStepName.Understand, Brief, "");
+        var result = await runner.RunAsync(run, 1, RunStepName.Understand, Brief, "");
 
         Assert.True(result.Succeeded);
         Assert.True(
@@ -246,7 +247,7 @@ public sealed class AgentStepRunnerTests
             agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
-        var result = await runner.RunAsync(run, RunStepName.Change, Brief, "");
+        var result = await runner.RunAsync(run, 2, RunStepName.Change, Brief, "");
 
         Assert.False(result.Succeeded);
         Assert.True(
@@ -266,7 +267,7 @@ public sealed class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunner(agent, commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
-        var result = await runner.RunAsync(NewRun(repository.Path), RunStepName.Understand, Brief, "");
+        var result = await runner.RunAsync(NewRun(repository.Path), 1, RunStepName.Understand, Brief, "");
 
         Assert.True(result.Succeeded);
         Assert.Contains("plan", result.Detail, StringComparison.OrdinalIgnoreCase);
@@ -323,7 +324,7 @@ public sealed class AgentStepRunnerTests
             new RunEventHub(),
             NullLogger<AgentStepRunner>.Instance);
 
-        var result = await runner.RunAsync(NewRun(directory: null), RunStepName.Understand, Brief, "");
+        var result = await runner.RunAsync(NewRun(directory: null), 1, RunStepName.Understand, Brief, "");
 
         Assert.False(result.Succeeded);
         Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
@@ -342,7 +343,7 @@ public sealed class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.");
         var runner = new AgentStepRunner(agent, repository.Commits, hub, NullLogger<AgentStepRunner>.Instance);
 
-        await runner.RunAsync(NewRun(repository.Path), RunStepName.Understand, Brief, "");
+        await runner.RunAsync(NewRun(repository.Path), 1, RunStepName.Understand, Brief, "");
 
         hub.Close(runId);
 
@@ -355,6 +356,7 @@ public sealed class AgentStepRunnerTests
 
         var finished = Assert.Single(published, e => e.Event is AgentRunFinished);
         Assert.Equal(RunStepName.Understand, finished.Step);
+        Assert.Equal(1, finished.Position);
     }
 
     [NeedsGitFact]
@@ -372,7 +374,7 @@ public sealed class AgentStepRunnerTests
             hub,
             NullLogger<AgentStepRunner>.Instance);
 
-        var result = await runner.RunAsync(NewRun(repository.Path), RunStepName.Change, Brief, "");
+        var result = await runner.RunAsync(NewRun(repository.Path), 2, RunStepName.Change, Brief, "");
 
         Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
 
@@ -388,6 +390,7 @@ public sealed class AgentStepRunnerTests
         var trouble = Assert.Single(published, e => e.Event is AgentTrouble);
 
         Assert.Equal(RunStepName.Change, trouble.Step);
+        Assert.Equal(2, trouble.Position);
         Assert.Contains("PATH", Assert.IsType<AgentTrouble>(trouble.Event).Reason);
     }
 
@@ -399,7 +402,10 @@ public sealed class AgentStepRunnerTests
     {
         var runner = new AgentStepRunner(agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
-        return await runner.RunAsync(NewRun(repository.Path), step, Brief, previous);
+        // The standard five-step list, so a step's position follows from its name here.
+        var position = RunSteps.Initial().ToList().FindIndex(s => s.Name == step);
+
+        return await runner.RunAsync(NewRun(repository.Path), position, step, Brief, previous);
     }
 
     private static Run NewRun(string? directory) => new()

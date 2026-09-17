@@ -64,8 +64,8 @@ public sealed class LandingStep(
         // A run that failed must not open a pull request at all. Nothing above this calls landing
         // after a failure, and the guard is here anyway: this is the one step that makes work
         // public, so it states its own condition rather than trusting its caller to have.
-        if (run.Steps.FirstOrDefault(step =>
-                step.Name != RunStepName.Land && step.State == RunStepState.Failed) is { } broken)
+        // Every step except the last, which is always landing itself.
+        if (run.Steps.SkipLast(1).FirstOrDefault(step => step.State == RunStepState.Failed) is { } broken)
         {
             return Failed(
                 $"Nothing was published, because the {Name(broken.Name)} step failed. "
@@ -206,8 +206,7 @@ public sealed class LandingStep(
         body.AppendLine("## What the run did");
         body.AppendLine();
 
-        foreach (var step in run.Steps.Where(step =>
-            step.Name != RunStepName.Land && step.Detail is { Length: > 0 }))
+        foreach (var step in run.Steps.SkipLast(1).Where(step => step.Detail is { Length: > 0 }))
         {
             body.AppendLine($"- **{Name(step.Name)}** — {step.Detail}");
         }
