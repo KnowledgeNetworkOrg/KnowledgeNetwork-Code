@@ -191,3 +191,40 @@ anything.
   rename is accepted deliberately: the word on screen and the word the engine dispatches on
   being the same thing is worth more than the familiarity of the old two. Runs already stored
   keep whatever names they were stored with.
+
+## Addendum, 2026-09-16 — The board's columns are stages, not kinds
+
+Decided by the owner while looking at how a run with review rounds would be drawn. It narrows
+how a list is *shown*; nothing about how it runs changes.
+
+- **Five fixed stages: plan, plan-review, implementation, review, land.** They are the run
+  board's columns, always all five, in that order. One column per kind was the earlier plan
+  (#79 as first written); it made a run with several review rounds bounce between the edit and
+  review columns, and it would have grown a column for every kind added.
+- **Every step belongs to one stage, and a stage holds any number of steps.** The list stays
+  a list of any length; the columns stay a kanban. A run sits in the stage of its current step,
+  and its card's strip still shows every step in order.
+- **A step's stage is stored on the step, with a default from its kind and its place.** Prepare
+  and Plan default to plan, Approve to plan-review, Review to plan-review before any Edit and to
+  review after one, Edit and Check to implementation, Land to land — and a default is never
+  earlier than the stage of the step before it, so a fix-up edit after a review stays in review.
+  Storing it, rather than only deriving it, is what lets a person place a step differently later.
+- **Stages never go backwards along a list**, checked at start like "prepare first, land last".
+  A run only ever moves left to right on the board.
+- **A stage decides where a run is drawn, never what runs next.** This is why it does not break
+  §1's rule that no step has a condition.
+- **Each run takes a snapshot of the configured workflow, and that snapshot is the run's own
+  list to edit; a passed stage is never reopened.** Starting a run copies the workflow's list onto
+  the run. From then on the two are separate: editing the workflow changes runs started later, and
+  editing a run's list changes that run only — this is how one run's later stages are customised.
+  Finished work is addressed by position — each step's commit and transcript carry it, and a
+  restart resumes by it — so nothing before the current step may move. A person may change a run's
+  list in exactly one way: **while the run is failed or paused, add, remove or reorder steps in
+  stages the run has not yet entered.** The stage the run is in and every stage before it are
+  locked, so the board never shows a run going back. A check that fails in implementation is
+  therefore answered by adding steps under review, not by another implementation step. The same
+  checks as at start apply to the edited list: land last, stages never backwards. Neither the
+  agent nor the tool ever changes the list — that would be a condition in disguise. Not built;
+  recorded so #77 and #78 do not design against it.
+- **A node-based picture is the longer-term intent**, stated by the owner, and not scheduled.
+  Kanban columns stay the picture for now; nothing here depends on them being columns.
