@@ -124,7 +124,10 @@ public sealed class RunCoordinator(
     /// Checked once, at start, before a run exists. Prepare must come first because every other
     /// step works inside the copy it makes, and land last because it is what publishes the work.
     /// An approve step is performed by a person, and there is no such performer until the approval
-    /// card adds one. Anything else about a list is the business of whoever edits it.
+    /// card adds one. The list's stages must never move backwards and must end in Land, so the
+    /// board only ever shows a run moving left to right — since a default stage is never earlier
+    /// than the step before it, only an explicitly given stage can trip either of those. Anything
+    /// else about a list is the business of whoever edits it.
     /// </remarks>
     private static string? Unrunnable(IReadOnlyList<WorkflowStep> list)
     {
@@ -146,6 +149,22 @@ public sealed class RunCoordinator(
         if (list.Any(step => step.Kind == RunStepKind.Approve))
         {
             return "This list has an approve step, and this tool has nobody who can perform one yet.";
+        }
+
+        var stages = Workflow.DefaultStages(list.Select(step => (step.Kind, step.Stage)));
+
+        for (var position = 1; position < stages.Count; position++)
+        {
+            if (stages[position] < stages[position - 1])
+            {
+                return "This list's steps move backwards on the board: a step's stage must never "
+                    + "come before the stage of the step before it, so a run only ever moves forward.";
+            }
+        }
+
+        if (stages[^1] != RunStage.Land)
+        {
+            return "A run's last step must sit in the land stage, because that is where the board shows a finished run.";
         }
 
         return null;

@@ -10,14 +10,17 @@
 import { request, postJson, ApiError } from './http'
 
 /**
- * The kinds of step in the default list, in order — which are the run board's columns.
+ * The run board's five fixed columns, in order — and the order a run moves through them.
  *
- * A run is placed by the kind of the step it is at, never by that step's name, because a name is
- * only a label. The board learns about kinds outside the default list later.
+ * Decided 2026-09-16, replacing one column per step kind: a run with several review rounds was
+ * otherwise bouncing between columns as each one ran. A stage says only where a run is drawn; it
+ * never decides what runs next, which the engine still decides by a step's kind alone.
  */
-export const RUN_STEPS = ['Prepare', 'Plan', 'Edit', 'Check', 'Land'] as const
+export const STAGES = ['Plan', 'PlanReview', 'Implementation', 'Review', 'Land'] as const
 
-export type RunColumn = (typeof RUN_STEPS)[number]
+export type RunStage = (typeof STAGES)[number]
+
+export type RunColumn = RunStage
 
 /** A step's name: a label a person sees, which two steps in one run may share. */
 export type RunStepName = string
@@ -36,26 +39,21 @@ export type RunStepState = 'Waiting' | 'Running' | 'Succeeded' | 'Failed' | 'Ski
 
 export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished'
 
-/**
- * Which steps belong to the tool and which to the agent.
- *
- * A property of the step rather than of the run, which is why the run board can say it once on a
- * column heading instead of repeating it on every card.
- */
-export const STEP_PERFORMER: Record<RunColumn, RunPerformer> = {
-  Prepare: 'Tool',
-  Plan: 'Agent',
-  Edit: 'Agent',
-  Check: 'Agent',
-  Land: 'Tool',
+/** The heading word for each column. */
+export const STAGE_LABEL: Record<RunStage, string> = {
+  Plan: 'plan',
+  PlanReview: 'plan-review',
+  Implementation: 'implementation',
+  Review: 'review',
+  Land: 'land',
 }
 
-/** What each step is for, in the fewest words that are still true. */
-export const STEP_PURPOSE: Record<RunColumn, string> = {
-  Prepare: 'a working copy and a branch',
-  Plan: 'a plan, and nothing else',
-  Edit: 'the edits the card asked for',
-  Check: 'a build and tests that pass',
+/** What each stage is for, in the fewest words that are still true. */
+export const STAGE_PURPOSE: Record<RunStage, string> = {
+  Plan: 'a working copy, and a plan',
+  PlanReview: 'the plan judged before any code is written',
+  Implementation: 'the edits the card asked for, built and tested',
+  Review: 'the result judged, and fixed where it fell short',
   Land: 'a pull request, and the card moved',
 }
 
@@ -63,6 +61,7 @@ export interface RunStep {
   name: RunStepName
   kind: RunStepKind
   performer: RunPerformer
+  stage: RunStage
   state: RunStepState
   startedAt: string | null
   finishedAt: string | null
@@ -97,8 +96,13 @@ export interface Run {
    */
   pullRequestNumber: number | null
   pullRequestUrl: string | null
-  /** The name of the first step that has not succeeded. The board places a run by that step's kind. */
+  /** The name of the first step that has not succeeded. */
   currentStep: RunStepName | null
+  /**
+   * Where this run sits, as a zero-based index into `steps`: the first step that has not
+   * succeeded. Null once every step has — the board then places the run by its last step's stage.
+   */
+  currentPosition: number | null
   state: RunState
   finishedAt: string | null
 }

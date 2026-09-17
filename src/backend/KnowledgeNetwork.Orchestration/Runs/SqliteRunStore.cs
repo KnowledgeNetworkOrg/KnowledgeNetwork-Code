@@ -227,7 +227,24 @@ public sealed class SqliteRunStore : IRunStore
     {
         try
         {
-            var steps = JsonSerializer.Deserialize<List<RunStep>>(row.Steps, JsonOptions) ?? [];
+            var stored = JsonSerializer.Deserialize<List<StoredStep>>(row.Steps, JsonOptions) ?? [];
+            var stages = Workflow.DefaultStages(stored.Select(step => (step.Kind, step.Stage)));
+
+            var steps = stored
+                .Select((step, index) => new RunStep
+                {
+                    Name = step.Name,
+                    Kind = step.Kind,
+                    Performer = step.Performer,
+                    Stage = stages[index],
+                    State = step.State,
+                    StartedAt = step.StartedAt,
+                    FinishedAt = step.FinishedAt,
+                    Detail = step.Detail,
+                    Commit = step.Commit,
+                    SessionId = step.SessionId,
+                })
+                .ToList();
 
             run = row.ToRun(steps);
 
@@ -241,6 +258,39 @@ public sealed class SqliteRunStore : IRunStore
 
             return false;
         }
+    }
+
+    /// <summary>
+    /// A step exactly as <see cref="RunStep"/>, except its stage is nullable.
+    /// </summary>
+    /// <remarks>
+    /// Deserializing straight into <see cref="RunStep"/> would silently turn a missing stage — the
+    /// shape every row written before this card has — into stage Plan, its zero value, with nothing
+    /// to say whether that was actually stored or just defaulted. Reading into this shape first
+    /// keeps the two apart, so <see cref="Workflow.DefaultStages"/> can fill in only the ones that
+    /// are genuinely missing, computed over the row's own list.
+    /// </remarks>
+    private sealed record StoredStep
+    {
+        public required string Name { get; init; }
+
+        public required RunStepKind Kind { get; init; }
+
+        public required RunPerformer Performer { get; init; }
+
+        public RunStage? Stage { get; init; }
+
+        public RunStepState State { get; init; } = RunStepState.Waiting;
+
+        public DateTimeOffset? StartedAt { get; init; }
+
+        public DateTimeOffset? FinishedAt { get; init; }
+
+        public string? Detail { get; init; }
+
+        public string? Commit { get; init; }
+
+        public string? SessionId { get; init; }
     }
 
     /// <summary>

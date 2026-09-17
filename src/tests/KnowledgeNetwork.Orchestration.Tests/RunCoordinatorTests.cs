@@ -547,6 +547,110 @@ public sealed class RunCoordinatorTests
         });
     }
 
+    [Fact]
+    public void The_default_lists_steps_get_the_stages_plan_plan_implementation_implementation_land()
+    {
+        Assert.Equal(
+            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Implementation, RunStage.Land],
+            Workflow.Default.NewSteps().Select(step => step.Stage));
+    }
+
+    [Fact]
+    public void A_fix_up_review_round_keeps_its_edit_and_check_in_the_review_stage()
+    {
+        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Review,
+            RunStepKind.Edit,
+            RunStepKind.Check,
+            RunStepKind.Review,
+            RunStepKind.Edit,
+            RunStepKind.Check,
+            RunStepKind.Land));
+
+        Assert.Equal(
+            [
+                RunStage.Plan,
+                RunStage.Plan,
+                RunStage.PlanReview,
+                RunStage.Implementation,
+                RunStage.Implementation,
+                RunStage.Review,
+                RunStage.Review,
+                RunStage.Review,
+                RunStage.Land,
+            ],
+            steps.Select(step => step.Stage));
+    }
+
+    [Fact]
+    public void A_given_stage_is_kept_when_it_is_not_earlier_than_the_step_before()
+    {
+        var kinds = AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
+
+        var withGivenStage = kinds
+            .Select((step, index) => index == 2 ? step with { Stage = RunStage.Review } : step)
+            .ToList();
+
+        var steps = Workflow.NewSteps(withGivenStage);
+
+        Assert.Equal(RunStage.Review, steps[2].Stage);
+
+        // The step after an explicitly given stage still takes it as "the step before", so Check
+        // is carried along to Review rather than dropping back to Implementation.
+        Assert.Equal(RunStage.Review, steps[3].Stage);
+    }
+
+    [Fact]
+    public async Task A_list_whose_given_stages_go_backwards_is_refused_before_any_run_exists()
+    {
+        await WithFreshStore(async store =>
+        {
+            var kinds = AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
+
+            var backwards = kinds
+                .Select((step, index) => index switch
+                {
+                    2 => step with { Stage = RunStage.Review },
+                    3 => step with { Stage = RunStage.Implementation },
+                    _ => step,
+                })
+                .ToList();
+
+            using var coordinator = NewCoordinator(store, workflows: new ListSource(backwards));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+
+            Assert.EndsWith(".", refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task A_list_whose_last_step_is_not_in_the_land_stage_is_refused_before_any_run_exists()
+    {
+        await WithFreshStore(async store =>
+        {
+            var kinds = AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
+
+            var landOutOfStage = kinds
+                .Select((step, index) => index == 4 ? step with { Stage = RunStage.Review } : step)
+                .ToList();
+
+            using var coordinator = NewCoordinator(store, workflows: new ListSource(landOutOfStage));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+
+            Assert.EndsWith(".", refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
     /// <summary>
     /// Steps are addressed by position, because two steps in one run can share a name.
     /// </summary>

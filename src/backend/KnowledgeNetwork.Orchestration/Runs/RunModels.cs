@@ -56,6 +56,25 @@ public enum RunState
     Finished,
 }
 
+/// <summary>
+/// The run board's five fixed columns. A step's stage says only where a run carrying it is drawn —
+/// never what runs next, which the engine still decides by <see cref="RunStepKind"/> alone.
+/// </summary>
+/// <remarks>
+/// Decided 2026-09-16, replacing one column per kind: a run with several review rounds was
+/// otherwise bouncing between columns as each one ran. The order below is both the columns' order
+/// and the order a run moves through them — <see cref="RunCoordinator"/> refuses a list whose
+/// stages ever move backwards along it, so nothing may compare two stages except by this order.
+/// </remarks>
+public enum RunStage
+{
+    Plan,
+    PlanReview,
+    Implementation,
+    Review,
+    Land,
+}
+
 /// <summary>One step of one run.</summary>
 public sealed record RunStep
 {
@@ -68,6 +87,18 @@ public sealed record RunStep
     public required RunStepKind Kind { get; init; }
 
     public required RunPerformer Performer { get; init; }
+
+    /// <summary>
+    /// Which of the run board's five columns this step is drawn under.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately not <c>required</c>, unlike the rest of this record: a run stored before stages
+    /// existed has none of this in its JSON, and <see cref="SqliteRunStore"/> needs to tell "no
+    /// stage was stored" apart from "stage Plan was stored", which is this property's zero value,
+    /// before it fills the gap in — so it reads steps into a shape of its own where the field is
+    /// nullable, and only builds a <see cref="RunStep"/> once every step has a real answer.
+    /// </remarks>
+    public RunStage Stage { get; init; }
 
     public RunStepState State { get; init; } = RunStepState.Waiting;
 
@@ -102,6 +133,13 @@ public sealed record WorkflowStep
     public required string Name { get; init; }
 
     public required RunPerformer Performer { get; init; }
+
+    /// <summary>
+    /// The stage this step is placed under, when someone has moved it away from its kind's default
+    /// — that editing is a later card's business, not this one's. Null means "work out the default
+    /// for where this step sits", via <see cref="Workflow.DefaultStages"/>.
+    /// </summary>
+    public RunStage? Stage { get; init; }
 }
 
 /// <summary>An ordered list of steps a run copies when it starts.</summary>
@@ -147,8 +185,74 @@ public sealed record Workflow
     /// <summary>This workflow's steps as a new run holds them, none of them started.</summary>
     public IReadOnlyList<RunStep> NewSteps() => NewSteps(Steps);
 
-    public static IReadOnlyList<RunStep> NewSteps(IEnumerable<WorkflowStep> steps) =>
-        steps.Select(step => new RunStep { Name = step.Name, Kind = step.Kind, Performer = step.Performer }).ToList();
+    public static IReadOnlyList<RunStep> NewSteps(IEnumerable<WorkflowStep> steps)
+    {
+        var list = steps.ToList();
+        var stages = DefaultStages(list.Select(step => (step.Kind, step.Stage)));
+
+        return list
+            .Select((step, index) => new RunStep
+            {
+                Name = step.Name,
+                Kind = step.Kind,
+                Performer = step.Performer,
+                Stage = stages[index],
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Every step's stage on the run board, resolved left to right along a list.
+    /// </summary>
+    /// <remarks>
+    /// An explicitly given stage is kept exactly as given. Everything else takes its kind's own
+    /// stage — Prepare and Plan sit in Plan; Approve and a Review with no Edit before it in the
+    /// list sit in PlanReview, and a Review with one sits in Review; Edit and Check sit in
+    /// Implementation; Land sits in Land — or the stage of the step before it, whichever is later,
+    /// so a fix-up edit and check that follow a review stay in Review rather than sending the run
+    /// back to Implementation.
+    /// <para>
+    /// Shared rather than private to either caller: <see cref="RunCoordinator"/> resolves a list's
+    /// stages before any run exists, to refuse one that would move backwards or not end in Land,
+    /// and <see cref="SqliteRunStore"/> resolves the same rule to fill in stages for a run stored
+    /// before this card, whose JSON has none.
+    /// </para>
+    /// </remarks>
+    public static IReadOnlyList<RunStage> DefaultStages(IEnumerable<(RunStepKind Kind, RunStage? Given)> steps)
+    {
+        var resolved = new List<RunStage>();
+        RunStage? previous = null;
+        var sawEdit = false;
+
+        foreach (var (kind, given) in steps)
+        {
+            var own = KindStage(kind, sawEdit);
+            var stage = given ?? Later(own, previous);
+
+            resolved.Add(stage);
+            previous = stage;
+
+            if (kind == RunStepKind.Edit)
+            {
+                sawEdit = true;
+            }
+        }
+
+        return resolved;
+    }
+
+    private static RunStage Later(RunStage stage, RunStage? previous) =>
+        previous is { } value && value > stage ? value : stage;
+
+    private static RunStage KindStage(RunStepKind kind, bool sawEditBefore) => kind switch
+    {
+        RunStepKind.Prepare or RunStepKind.Plan => RunStage.Plan,
+        RunStepKind.Approve => RunStage.PlanReview,
+        RunStepKind.Review => sawEditBefore ? RunStage.Review : RunStage.PlanReview,
+        RunStepKind.Edit or RunStepKind.Check => RunStage.Implementation,
+        RunStepKind.Land => RunStage.Land,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This step kind has no stage."),
+    };
 
     private static WorkflowStep Step(RunStepKind kind) =>
         new() { Kind = kind, Name = kind.ToString(), Performer = PerformerOf(kind)!.Value };

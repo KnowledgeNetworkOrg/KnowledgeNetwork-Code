@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import {
   AlertTriangle,
   Bot,
@@ -17,15 +17,14 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import {
-  RUN_STEPS,
-  STEP_PERFORMER,
-  STEP_PURPOSE,
+  STAGES,
+  STAGE_LABEL,
+  STAGE_PURPOSE,
   discardRun,
   type Run,
   type RunColumn,
   type RunState,
   type RunStep,
-  type RunStepName,
   type RunStepState,
 } from '../api/runs'
 import type { RunEvent } from '../api/runEvents'
@@ -35,8 +34,9 @@ import { StepTranscript } from '../components/StepTranscript'
 /**
  * The run board: the second of two boards, and deliberately not the same board.
  *
- * Its columns are the five steps of a run, which are facts about a process. The GitHub board's
- * columns are decisions a person made. Neither is derived from the other, so neither can drift.
+ * Its columns are the five stages every run's steps are grouped into, which are facts about a
+ * process. The GitHub board's columns are decisions a person made. Neither is derived from the
+ * other, so neither can drift.
  *
  * The point of drawing it this way rather than as a log is that every step is on screen before it
  * runs. A view of only what has already happened leaves the shape of the run in the reader's head,
@@ -84,11 +84,11 @@ export function RunsPage({
       <Legend />
 
       <div className="flex gap-4 overflow-x-auto pb-4">
-        {RUN_STEPS.map((step) => (
+        {STAGES.map((stage) => (
           <StepColumn
-            key={step}
-            step={step}
-            runs={runs.filter((run) => columnOf(run) === step)}
+            key={stage}
+            stage={stage}
+            runs={runs.filter((run) => columnOf(run) === stage)}
             expanded={expanded}
             onToggle={(id) => setExpanded((current) => (current === id ? null : id))}
             onDiscarded={onChanged}
@@ -106,18 +106,17 @@ export function RunsPage({
 }
 
 /**
- * Which column a run sits in: the kind of the first step it has not finished.
+ * Which column a run sits in: the stage of the step at its current position.
  *
- * By kind rather than name, so a run whose steps a person renamed, or one stored under the old
- * names, still lands in the right column. A run that finished everything is shown under land,
- * because that is where a person last saw it and where its result lives. A kind with no column of
- * its own — review or approve, which no default run has — is shown under land too until the board
- * draws those kinds.
+ * By position rather than name, so two steps sharing a name are never confused. A run that
+ * finished everything has no current position, so it is shown under the stage of its last step —
+ * which is Land, because that is always the last step of a runnable list.
  */
 const columnOf = (run: Run): RunColumn => {
-  const kind = run.steps.find((step) => step.state !== 'Succeeded')?.kind ?? 'Land'
+  const step =
+    run.currentPosition !== null ? run.steps[run.currentPosition] : run.steps[run.steps.length - 1]
 
-  return (RUN_STEPS as readonly string[]).includes(kind) ? (kind as RunColumn) : 'Land'
+  return step.stage
 }
 
 function Legend() {
@@ -140,42 +139,28 @@ function Legend() {
 }
 
 function StepColumn({
-  step,
+  stage,
   runs,
   expanded,
   onToggle,
   onDiscarded,
 }: {
-  step: RunColumn
+  stage: RunColumn
   runs: Run[]
   expanded: string | null
   onToggle: (id: string) => void
   onDiscarded: () => void
 }) {
-  const isTool = STEP_PERFORMER[step] === 'Tool'
-
   return (
     <section className="flex w-80 shrink-0 flex-col rounded-xl bg-gray-800/60">
-      <header
-        className={clsx(
-          'rounded-t-xl border-t-2 border-b border-gray-700 px-4 py-3',
-          isTool ? 'border-t-cyan-500/70' : 'border-t-violet-500/70',
-        )}
-      >
+      <header className="rounded-t-xl border-t-2 border-b border-gray-700 border-t-gray-500/70 px-4 py-3">
         <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-2 font-medium text-gray-200">
-            {isTool ? (
-              <Wrench size={14} className="text-cyan-400" />
-            ) : (
-              <Bot size={14} className="text-violet-400" />
-            )}
-            {step.toLowerCase()}
-          </h3>
+          <h3 className="font-medium text-gray-200">{STAGE_LABEL[stage]}</h3>
           <span className="rounded-full bg-gray-700 px-2 py-0.5 text-xs text-gray-300">
             {runs.length}
           </span>
         </div>
-        <p className="mt-1 text-xs text-gray-500">{STEP_PURPOSE[step]}</p>
+        <p className="mt-1 text-xs text-gray-500">{STAGE_PURPOSE[stage]}</p>
       </header>
 
       <div className="flex flex-col gap-3 p-3">
@@ -214,8 +199,9 @@ function RunCard({
 
   // One connection for the whole run, opened only while a step's transcript is actually showing,
   // and reused across switching which step is open — never one connection per card on the board.
-  const [openStep, setOpenStep] = useState<RunStepName | null>(null)
-  const events = useRunEvents(openStep ? run.id : null)
+  // Tracked by position, not name, because two steps in one run can share a name.
+  const [openPosition, setOpenPosition] = useState<number | null>(null)
+  const events = useRunEvents(openPosition !== null ? run.id : null)
 
   const discard = async () => {
     setIsDiscarding(true)
@@ -249,12 +235,18 @@ function RunCard({
 
         <p className="text-sm leading-snug text-gray-100">{run.cardTitle || run.repository}</p>
 
-        {/* The whole run in one strip: five segments, one per step, in order. */}
+        {/* The whole run in one strip: one segment per step, in order, keyed by position because
+            two steps can share a name. A wider gap marks where the stage changes, so the strip
+            reads as groups. */}
         <div className="mt-3 flex gap-0.5" aria-hidden>
-          {run.steps.map((step) => (
+          {run.steps.map((step, index) => (
             <span
-              key={step.name}
-              className={clsx('h-1.5 flex-1 rounded-full', segmentColour(step.state))}
+              key={index}
+              className={clsx(
+                'h-1.5 flex-1 rounded-full',
+                segmentColour(step.state),
+                index > 0 && run.steps[index - 1].stage !== step.stage && 'ml-1.5',
+              )}
             />
           ))}
         </div>
@@ -291,7 +283,7 @@ function RunCard({
           className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-300"
         >
           {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          {isExpanded ? 'Hide steps' : 'All five steps'}
+          {isExpanded ? 'Hide steps' : `All ${run.steps.length} steps`}
         </button>
 
         <button
@@ -308,17 +300,27 @@ function RunCard({
 
       {isExpanded && (
         <ol className="border-t border-gray-800 px-3 py-2">
-          {run.steps.map((step) => (
-            <StepRow
-              key={step.name}
-              step={step}
-              isOpen={openStep === step.name}
-              onToggleOpen={() =>
-                setOpenStep((current) => (current === step.name ? null : step.name))
-              }
-              events={events.filter((event) => event.step === step.name)}
-            />
-          ))}
+          {run.steps.map((step, index) => {
+            const startsStage = index === 0 || run.steps[index - 1].stage !== step.stage
+
+            return (
+              <Fragment key={index}>
+                {startsStage && (
+                  <li className="mt-2 mb-1 list-none text-[11px] font-semibold tracking-wide text-gray-600 uppercase first:mt-0">
+                    {STAGE_LABEL[step.stage]}
+                  </li>
+                )}
+                <StepRow
+                  step={step}
+                  isOpen={openPosition === index}
+                  onToggleOpen={() =>
+                    setOpenPosition((current) => (current === index ? null : index))
+                  }
+                  events={events.filter((event) => event.position === index)}
+                />
+              </Fragment>
+            )
+          })}
         </ol>
       )}
     </article>

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Dapper;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Data.Sqlite;
@@ -182,6 +183,68 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_run_stored_with_no_stage_on_its_steps_reads_back_with_each_steps_default_stage()
+    {
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveStageFromStoredSteps(run.Id);
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.Equal(
+            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Implementation, RunStage.Land],
+            found!.Steps.Select(step => step.Stage));
+    }
+
+    [Fact]
+    public void All_also_fills_in_default_stages_for_a_run_stored_with_none()
+    {
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveStageFromStoredSteps(run.Id);
+
+        var all = store.All();
+        var found = Assert.Single(all);
+
+        Assert.Equal(
+            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Implementation, RunStage.Land],
+            found.Steps.Select(step => step.Stage));
+    }
+
+    [Fact]
+    public void A_runs_stages_survive_being_written_and_read_back()
+    {
+        var store = NewStore();
+
+        var run = NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.Equal(run.Steps.Select(step => step.Stage), found!.Steps.Select(step => step.Stage));
+        AssertSameRun(run, found!);
+    }
+
+    [Fact]
     public void A_file_whose_user_version_is_higher_than_one_is_refused()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
@@ -202,6 +265,30 @@ public sealed class SqliteRunStoreTests : IDisposable
         using var connection = new SqliteConnection($"Data Source={_path}");
         connection.Open();
         connection.Execute("UPDATE Runs SET Steps = @Steps WHERE Id = @Id", new { Steps = "not json", Id = id });
+    }
+
+    /// <summary>
+    /// Rewrites a stored row's steps with the "stage" field stripped out of each one, standing in
+    /// for a run written before this field existed.
+    /// </summary>
+    private void RemoveStageFromStoredSteps(string id)
+    {
+        using var connection = new SqliteConnection($"Data Source={_path}");
+        connection.Open();
+
+        var stepsText = connection.QuerySingle<string>(
+            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = id });
+
+        var steps = JsonNode.Parse(stepsText)!.AsArray();
+
+        foreach (var step in steps)
+        {
+            step!.AsObject().Remove("stage");
+        }
+
+        connection.Execute(
+            "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
+            new { Steps = steps.ToJsonString(), Id = id });
     }
 
     private static Run NewRun(string id = "a3f21b9c") => new()

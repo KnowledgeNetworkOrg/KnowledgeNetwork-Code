@@ -6,8 +6,6 @@
  * .NET's discriminated-union types. See RunEventWire.cs for why: the same "translate at the
  * boundary" rule this project already applies to a vendor's own JSON.
  */
-import type { RunStepName } from './runs'
-
 export type RunEventKind =
   | 'started'
   | 'said'
@@ -22,8 +20,8 @@ export type RunEventKind =
 export interface RunEvent {
   /** What a reconnecting tab de-duplicates on, after the backlog is replayed again. */
   sequence: number
-  step: RunStepName
-  /** Where the step sits in the run, from 0. Unused until the board draws steps by position. */
+  step: string
+  /** Where the step sits in the run, from 0. What a step's transcript is filtered by. */
   position: number
   at: string
   kind: RunEventKind
