@@ -89,6 +89,18 @@ archaeology, not as a plan.
   GraphQL-only, and this drives `gh` rather than holding its own credentials.
 - The Claude Code CLI — this is the agent the tool runs
 
+The first two are checked before anything is built, so a machine without them is told
+what is missing in a sentence rather than shown a compiler error. The check runs as
+part of `start.cmd`, and on its own:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File check-toolchain.ps1
+```
+
+It reports and stops — it installs nothing and changes nothing, because these are large
+programs and where they go is your decision rather than a start script's. The GitHub CLI
+and the agent are reported by the engine instead, once it is able to run.
+
 ## Running it
 
 Which board it mirrors, and which column names it writes back, are set on the
@@ -107,9 +119,11 @@ instrument, not something distributed. Change them, or override them from Settin
 
 Then **double-click `start.cmd`** in the root of the repository.
 
-It checks that this machine has what it needs, installs the browser-side dependencies
-if they have never been installed, compiles the engine, starts both halves, waits until
-each genuinely answers, and opens the board in your browser. It prints what it started
+It checks that this machine has what it needs before it builds anything — the .NET SDK
+and Node come first, so a missing one is named rather than left to surface as a compiler
+error. Then it installs the browser-side dependencies if they have never been installed,
+compiles the engine, starts both halves, waits until each genuinely answers, and opens
+the board in your browser. It prints what it started
 and where. If something is missing it says so in a sentence and stops without starting
 anything — a GitHub CLI signed in but lacking permission to read project boards is
 called out specifically, because that one otherwise fails much later as an empty board.

@@ -14,9 +14,11 @@ rem  role: it connects to the engine and prints what the page server is saying,
 rem  as it says it. Nothing is stored on the way, so the pane shows this session
 rem  and no other.
 rem
-rem  Everything else happens inside the engine, not here: checking what this
-rem  machine has, starting the page server, waiting for both halves to really
-rem  answer, and opening your board.
+rem  Everything else happens inside the engine, not here: checking the rest of what
+rem  this machine has, starting the page server, waiting for both halves to really
+rem  answer, and opening your board. The one exception is the .NET SDK and Node,
+rem  asked about just before the build - they are needed before there is an engine
+rem  to check anything at all.
 rem
 rem  Before any of that it asks whether the tool is already running, and hands
 rem  over to it if so: no build, no second engine, just your board. A running
@@ -150,6 +152,16 @@ rem  Built every time, so the program that runs is the source as it stands. Its
 rem  output is kept rather than shown: on success it is five lines nobody reads,
 rem  and on failure it is the only thing worth reading.
 :compile
+
+rem  What is on this machine is asked before anything is built, because the one
+rem  program the engine cannot check for itself is the one that compiles it: without
+rem  the .NET SDK the build fails here, and a compiler log is the wrong place to find
+rem  out that a program is missing. The check reports and stops, and installs nothing;
+rem  it carries its own execution-policy argument, because Windows PowerShell refuses
+rem  to run any script without one.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0check-toolchain.ps1"
+if errorlevel 1 goto :failed
+
 echo.
 echo Building the engine...
 set "BUILDLOG=%TEMP%\knowledgenetwork-build.log"
