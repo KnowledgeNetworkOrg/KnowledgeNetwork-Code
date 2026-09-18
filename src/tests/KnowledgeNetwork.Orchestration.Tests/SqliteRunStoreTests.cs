@@ -245,17 +245,67 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_file_whose_user_version_is_higher_than_one_is_refused()
+    public void A_file_whose_user_version_is_higher_than_two_is_refused()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 2;");
+            connection.Execute("PRAGMA user_version = 3;");
         }
 
         var exception = Assert.Throws<InvalidOperationException>(NewStore);
 
         Assert.Contains("newer version of this tool", exception.Message);
+    }
+
+    [Fact]
+    public void A_run_keeps_the_agent_it_chose_through_a_restart()
+    {
+        var run = NewRun() with { Agent = "opencode" };
+
+        NewStore().Add(run);
+
+        Assert.Equal("opencode", NewStore().Find(run.Id)!.Agent);
+    }
+
+    [Fact]
+    public void A_version_one_file_gains_the_agent_column_and_its_runs_read_back_as_claude()
+    {
+        // The layout exactly as version 1 wrote it, before a run named its agent.
+        using (var connection = new SqliteConnection($"Data Source={_path}"))
+        {
+            connection.Open();
+            connection.Execute(
+                """
+                CREATE TABLE Runs (
+                    Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
+                    Repository        TEXT    NOT NULL,
+                    CardNumber        INTEGER,
+                    CardTitle         TEXT    NOT NULL,
+                    CardUrl           TEXT,
+                    ItemId            TEXT,
+                    StartedAt         TEXT    NOT NULL,
+                    Branch            TEXT,
+                    Directory         TEXT,
+                    BaseBranch        TEXT,
+                    BaseCommit        TEXT,
+                    PullRequestNumber INTEGER,
+                    PullRequestUrl    TEXT,
+                    Steps             TEXT    NOT NULL
+                );
+                INSERT INTO Runs (Id, Repository, CardTitle, StartedAt, Steps)
+                VALUES ('0ld0ne01', 'someone/some-repo', 'An old run', '2026-09-10T09:00:00+00:00', '[]');
+                PRAGMA user_version = 1;
+                """);
+        }
+
+        var store = NewStore();
+
+        Assert.Equal("claude", store.Find("0ld0ne01")!.Agent);
+
+        // And a second start, with the column already there, opens the file without trying to
+        // add it again.
+        Assert.NotNull(NewStore().Find("0ld0ne01"));
     }
 
     private SqliteRunStore NewStore() => new(_path, NullLogger<SqliteRunStore>.Instance);
@@ -313,6 +363,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         Assert.Equal(expected.Id, actual.Id);
         Assert.Equal(expected.Repository, actual.Repository);
+        Assert.Equal(expected.Agent, actual.Agent);
         Assert.Equal(expected.CardNumber, actual.CardNumber);
         Assert.Equal(expected.CardTitle, actual.CardTitle);
         Assert.Equal(expected.CardUrl, actual.CardUrl);

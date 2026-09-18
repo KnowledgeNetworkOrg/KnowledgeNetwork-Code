@@ -97,7 +97,7 @@ public sealed class RealAgentStepTests
             NullLogger<AgentRunner>.Instance);
 
         return new AgentStepRunner(
-            agent,
+            new TestAgentRegistry(agent),
             NewCommits(),
             new RunRecordFile(NullLogger<RunRecordFile>.Instance),
             new RunEventHub(),

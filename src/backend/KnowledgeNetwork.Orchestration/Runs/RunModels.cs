@@ -281,6 +281,13 @@ public sealed record Run
     /// <summary>The repository as <c>owner/name</c>.</summary>
     public required string Repository { get; init; }
 
+    /// <summary>Which agent performs this run's coding steps, <c>claude</c> or <c>opencode</c>.</summary>
+    /// <remarks>
+    /// The default is Claude Code, which was this tool's only agent until opencode arrived. A run
+    /// keeps its own choice, so it survives a restart and a workflow edit.
+    /// </remarks>
+    public string Agent { get; init; } = "claude";
+
     /// <summary>The issue number this run is doing, when the card has one behind it.</summary>
     public int? CardNumber { get; init; }
 
@@ -368,6 +375,9 @@ public sealed record Run
 public sealed record StartRunRequest
 {
     public required string Repository { get; init; }
+
+    /// <summary>Which agent to run this card with, <c>claude</c> or <c>opencode</c>. Empty means Claude Code.</summary>
+    public string? Agent { get; init; }
 
     public int? CardNumber { get; init; }
 

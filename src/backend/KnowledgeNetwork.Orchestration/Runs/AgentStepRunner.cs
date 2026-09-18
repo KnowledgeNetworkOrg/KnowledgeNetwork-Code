@@ -54,7 +54,7 @@ public interface IAgentStepRunner
 /// somebody can read — is shared, which is why they live in one class rather than three.
 /// </remarks>
 public sealed class AgentStepRunner(
-    IAgentRunner agent,
+    IAgentRunnerRegistry agents,
     IStepCommits commits,
     IRunRecordFile record,
     IRunEventHub events,
@@ -71,6 +71,7 @@ public sealed class AgentStepRunner(
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
 
         var step = run.Steps[position];
+        var agent = agents.Get(run.Agent);
 
         if (run.Directory is not { } directory)
         {
@@ -83,7 +84,7 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var watched = await WatchAsync(run.Id, position, step.Name, directory, Prompt(step.Kind, brief, previous), cancellationToken);
+        var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, Prompt(step.Kind, brief, previous), cancellationToken);
 
         // Only the working copy knows whether anything was really edited: whether a model works
         // through the shell or through the file tools is the model's own habit, so the events
@@ -103,7 +104,7 @@ public sealed class AgentStepRunner(
         // next step's rebuild fills them in. That is accepted rather than worked around.
         await record.WriteAsync(Marked(run, position, verdict), directory, cancellationToken);
 
-        var commit = await RecordAsync(run, position, step, stepBase, watched, verdict, directory, cancellationToken);
+        var commit = await RecordAsync(agent, run, position, step, stepBase, watched, verdict, directory, cancellationToken);
 
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
         // more than one step behind the working copy. A step whose commit could not be written has
@@ -175,6 +176,7 @@ public sealed class AgentStepRunner(
     }
 
     private async Task<Watched> WatchAsync(
+        IAgentRunner agent,
         string runId,
         int position,
         string step,
@@ -315,6 +317,7 @@ public sealed class AgentStepRunner(
     }
 
     private async Task<string?> RecordAsync(
+        IAgentRunner agent,
         Run run,
         int position,
         RunStep step,

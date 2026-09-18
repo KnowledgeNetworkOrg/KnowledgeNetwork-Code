@@ -283,7 +283,7 @@ public sealed class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunner(
-            agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 1, Brief, "");
@@ -294,13 +294,30 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task A_run_that_chose_opencode_is_worked_by_opencode_and_not_by_claude_code()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var claude = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var opencode = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var runner = new AgentStepRunner(
+            new TestAgentRegistry(claude, opencode), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+
+        var result = await runner.RunAsync(NewRun(repository.Path) with { Agent = "opencode" }, 1, Brief, "");
+
+        Assert.True(result.Succeeded);
+        Assert.Single(opencode.Prompts);
+        Assert.Empty(claude.Prompts);
+    }
+
+    [NeedsGitFact]
     public async Task Pushes_the_runs_branch_to_the_remote_after_a_failed_step_too()
     {
         using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
 
         var agent = ScriptedAgent.Saying("I have made all the required changes.");
         var runner = new AgentStepRunner(
-            agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 2, Brief, "");
@@ -321,7 +338,7 @@ public sealed class AgentStepRunnerTests
         var commits = new StepCommits(repository.Git, pushLog);
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(agent, commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(new TestAgentRegistry(agent), commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var result = await runner.RunAsync(NewRun(repository.Path), 1, Brief, "");
 
@@ -371,7 +388,7 @@ public sealed class AgentStepRunnerTests
     public async Task A_run_with_no_working_copy_stops_instead_of_guessing_where_to_work()
     {
         var runner = new AgentStepRunner(
-            ScriptedAgent.Saying("anything"),
+            new TestAgentRegistry(ScriptedAgent.Saying("anything")),
             new StepCommits(
                 new KnowledgeNetwork.Orchestration.Git.GitRunner(
                     new KnowledgeNetwork.Orchestration.Processes.ProcessRunner(),
@@ -398,7 +415,7 @@ public sealed class AgentStepRunnerTests
         var runId = NewRun(repository.Path).Id;
 
         var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.");
-        var runner = new AgentStepRunner(agent, repository.Commits, Record, hub, NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(new TestAgentRegistry(agent), repository.Commits, Record, hub, NullLogger<AgentStepRunner>.Instance);
 
         await runner.RunAsync(NewRun(repository.Path), 1, Brief, "");
 
@@ -426,7 +443,7 @@ public sealed class AgentStepRunnerTests
         var runId = NewRun(repository.Path).Id;
 
         var runner = new AgentStepRunner(
-            ScriptedAgent.ThatCannotStart("claude was not found on PATH."),
+            new TestAgentRegistry(ScriptedAgent.ThatCannotStart("claude was not found on PATH.")),
             repository.Commits,
             Record,
             hub,
@@ -458,7 +475,7 @@ public sealed class AgentStepRunnerTests
         RunStepKind kind,
         string previous = "")
     {
-        var runner = new AgentStepRunner(agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         // The default list holds each kind once, so the kind is enough to find the position.
         var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == kind);
@@ -473,7 +490,7 @@ public sealed class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Path) with
         {
@@ -498,7 +515,7 @@ public sealed class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("PASS\ndotnet test");
-        var runner = new AgentStepRunner(agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Path) with { Steps = Workflow.NewSteps(Kinds(
             RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Check, RunStepKind.Check, RunStepKind.Land)) };

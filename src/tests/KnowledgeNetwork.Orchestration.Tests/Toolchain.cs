@@ -18,6 +18,13 @@ internal static class Toolchain
     /// <summary>Whether the Claude Code CLI is available.</summary>
     internal static readonly bool HasClaudeCli = CanRun("claude", "--version");
 
+    /// <summary>
+    /// Whether the opencode CLI is available, found the way the runner finds it — a bare name does
+    /// not start npm's Windows wrapper.
+    /// </summary>
+    internal static readonly bool HasOpencodeCli =
+        CanRun(KnowledgeNetwork.Orchestration.Agents.OpencodeExecutable.Resolve("opencode"), "--version");
+
     /// <summary>Whether git is available. Step commits are written with the real thing.</summary>
     internal static readonly bool HasGit = CanRun("git", "--version");
 
@@ -88,6 +95,25 @@ internal sealed class NeedsClaudeCliFact : FactAttribute
         else if (!Toolchain.HasClaudeCli)
         {
             Skip = "The claude CLI is not on PATH.";
+        }
+    }
+}
+
+/// <summary>
+/// A test that launches the real opencode CLI. Skipped unless it is asked for, because it spends
+/// allowance.
+/// </summary>
+internal sealed class NeedsOpencodeCliFact : FactAttribute
+{
+    public NeedsOpencodeCliFact()
+    {
+        if (!Toolchain.AgentTestsRequested)
+        {
+            Skip = "Set KN_RUN_AGENT_TESTS=1 to run this: it launches a real agent and spends allowance.";
+        }
+        else if (!Toolchain.HasOpencodeCli)
+        {
+            Skip = "The opencode CLI is not on PATH.";
         }
     }
 }

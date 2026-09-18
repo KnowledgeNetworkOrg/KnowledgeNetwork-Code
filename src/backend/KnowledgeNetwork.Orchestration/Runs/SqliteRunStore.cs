@@ -76,7 +76,7 @@ public sealed class SqliteRunStore : IRunStore
 
         var version = connection.ExecuteScalar<long>("PRAGMA user_version");
 
-        if (version > 1)
+        if (version > 2)
         {
             throw new InvalidOperationException(
                 $"The runs database at '{fullPath}' was written by a newer version of this tool " +
@@ -88,6 +88,7 @@ public sealed class SqliteRunStore : IRunStore
             CREATE TABLE IF NOT EXISTS Runs (
                 Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
                 Repository        TEXT    NOT NULL,
+                Agent             TEXT    NOT NULL DEFAULT 'claude',
                 CardNumber        INTEGER,
                 CardTitle         TEXT    NOT NULL,
                 CardUrl           TEXT,
@@ -103,8 +104,24 @@ public sealed class SqliteRunStore : IRunStore
             );
             """);
 
+        // Version 2 added the Agent column. A database written before that has no column, and
+        // CREATE TABLE IF NOT EXISTS will not add one, so it is added here and every old run is
+        // backfilled to Claude Code. The column and the version number are written in one
+        // transaction: a crash between the two would otherwise leave a version-1 file that already
+        // has the column, and every later start would fail trying to add it again.
+        using (var upgrade = connection.BeginTransaction())
+        {
+            if (version == 1)
+            {
+                connection.Execute("ALTER TABLE Runs ADD COLUMN Agent TEXT NOT NULL DEFAULT 'claude';", transaction: upgrade);
+            }
+
+            connection.Execute("PRAGMA user_version = 2;", transaction: upgrade);
+
+            upgrade.Commit();
+        }
+
         connection.Execute("PRAGMA journal_mode = 'WAL';");
-        connection.Execute("PRAGMA user_version = 1;");
     }
 
     public Run Add(Run run)
@@ -114,10 +131,10 @@ public sealed class SqliteRunStore : IRunStore
         connection.Execute(
             """
             INSERT OR REPLACE INTO Runs
-                (Id, Repository, CardNumber, CardTitle, CardUrl, ItemId, StartedAt,
+                (Id, Repository, Agent, CardNumber, CardTitle, CardUrl, ItemId, StartedAt,
                  Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps)
             VALUES
-                (@Id, @Repository, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedAt,
+                (@Id, @Repository, @Agent, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedAt,
                  @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps)
             """,
             RunRow.From(run));
@@ -177,6 +194,7 @@ public sealed class SqliteRunStore : IRunStore
             """
             UPDATE Runs SET
                 Repository = @Repository,
+                Agent = @Agent,
                 CardNumber = @CardNumber,
                 CardTitle = @CardTitle,
                 CardUrl = @CardUrl,
@@ -303,6 +321,8 @@ public sealed class SqliteRunStore : IRunStore
 
         public required string Repository { get; init; }
 
+        public string Agent { get; init; } = "claude";
+
         public int? CardNumber { get; init; }
 
         public required string CardTitle { get; init; }
@@ -333,6 +353,7 @@ public sealed class SqliteRunStore : IRunStore
         {
             Id = run.Id,
             Repository = run.Repository,
+            Agent = run.Agent,
             CardNumber = run.CardNumber,
             CardTitle = run.CardTitle,
             CardUrl = run.CardUrl,
@@ -351,6 +372,7 @@ public sealed class SqliteRunStore : IRunStore
         {
             Id = Id,
             Repository = Repository,
+            Agent = Agent,
             CardNumber = CardNumber,
             CardTitle = CardTitle,
             CardUrl = CardUrl,

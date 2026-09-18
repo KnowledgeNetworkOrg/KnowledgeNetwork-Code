@@ -548,6 +548,24 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task An_agent_this_tool_does_not_know_is_refused_before_any_run_exists()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo", Agent = "codex" }));
+
+            // A sentence a person can read, naming what they asked for and what there is.
+            Assert.Contains("codex", refused.Message);
+            Assert.Contains("claude", refused.Message);
+            Assert.Null(refused.ParamName);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
     public void The_default_lists_steps_get_the_stages_plan_plan_implementation_implementation_land()
     {
         Assert.Equal(
@@ -944,6 +962,7 @@ public sealed class RunCoordinatorTests
                 workspaces,
                 new PretendBriefs(),
                 steps,
+                new TestAgentRegistry(ScriptedAgent.Saying("")),
                 landing ?? new PretendLanding(),
                 commits ?? new PretendCommits(),
                 reporter ?? new PretendReporter(),
@@ -1044,6 +1063,7 @@ public sealed class RunCoordinatorTests
             workspaces ?? new PretendWorkspaces(),
             new PretendBriefs(),
             new PretendSteps(PretendSteps.Fine),
+            new TestAgentRegistry(ScriptedAgent.Saying("")),
             new PretendLanding(),
             new PretendCommits(),
             reporter ?? new PretendReporter(),

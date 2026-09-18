@@ -24,6 +24,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
         services.Configure<StatusMappingOptions>(configuration.GetSection(StatusMappingOptions.SectionName));
         services.Configure<AgentOptions>(configuration.GetSection(AgentOptions.SectionName));
+        services.Configure<OpencodeOptions>(configuration.GetSection(OpencodeOptions.SectionName));
         services.Configure<StartupOptions>(configuration.GetSection(StartupOptions.SectionName));
 
         // Bound from the configuration root rather than a section: where the settings file
@@ -57,10 +58,13 @@ public static class OrchestrationServiceCollectionExtensions
         // One owner of the settings file, so two saves cannot interleave into a half-written one.
         services.AddSingleton<ISettingsStore, SettingsStore>();
 
-        // Launching an agent, and turning its output into this project's own words. Registered as
-        // an interface so a second agent — Codex as a reviewer is the likely one — is a second
-        // implementation here rather than a change everywhere above.
-        services.AddSingleton<IAgentRunner, AgentRunner>();
+        // Launching an agent, and turning its output into this project's own words. Each agent is
+        // registered by name in a registry, so a run names the one it uses — claude or opencode —
+        // and a second agent is another implementation and another registry entry rather than a
+        // change everywhere above.
+        services.AddSingleton<AgentRunner>();
+        services.AddSingleton<OpencodeAgentRunner>();
+        services.AddSingleton<IAgentRunnerRegistry, AgentRunnerRegistry>();
 
         // Turning a card into instructions, which needs the issue's own words. The board query
         // does not fetch them, because drawing a card never needed them.

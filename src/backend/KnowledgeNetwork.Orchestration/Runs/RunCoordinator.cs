@@ -61,6 +61,7 @@ public sealed class RunCoordinator(
     IWorkspaceProvider workspaces,
     ITaskBriefBuilder briefs,
     IAgentStepRunner steps,
+    IAgentRunnerRegistry agents,
     ILandingStep landing,
     IStepCommits commits,
     IRunStatusReporter reporter,
@@ -93,10 +94,19 @@ public sealed class RunCoordinator(
             throw new ArgumentException(refusal);
         }
 
+        var agent = string.IsNullOrWhiteSpace(request.Agent) ? "claude" : request.Agent.Trim();
+
+        if (!agents.Supports(agent))
+        {
+            throw new ArgumentException(
+                $"Unknown agent '{agent}'. Known agents: {string.Join(", ", agents.Names)}.");
+        }
+
         var run = runs.Add(new Run
         {
             Id = WorkspaceNames.NewId(),
             Repository = request.Repository.Trim(),
+            Agent = agent,
             CardNumber = request.CardNumber,
             CardTitle = request.CardTitle?.Trim() ?? "",
             CardUrl = request.CardUrl,
