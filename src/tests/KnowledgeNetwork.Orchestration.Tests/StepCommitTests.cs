@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
@@ -162,6 +163,92 @@ public sealed class StepCommitTests
         var pushed = await repository.Commits.PushAsync(repository.Path, "main");
 
         Assert.False(pushed);
+    }
+
+    [NeedsGitFact]
+    public async Task A_change_only_under_the_bookkeeping_folder_is_not_a_change_the_run_made()
+    {
+        // The run writes its own record into the working copy and commits it on purpose. Without
+        // the path filter, a run whose agent changed nothing would look as though it had changed
+        // one file, and would open a pointless pull request rather than saying it changed nothing.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
+
+        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+    }
+
+    [NeedsGitFact]
+    public async Task A_commit_that_only_touched_the_bookkeeping_folder_measures_as_nothing()
+    {
+        // The same rule asked the other way round, because the landing step decides whether to
+        // open a pull request from this answer rather than from the one above.
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
+
+        var after = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Plan #31",
+            StageEverything = true,
+        });
+
+        var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
+
+        Assert.True(size.IsNothing);
+        Assert.Equal("no files", size.Describe());
+    }
+
+    [NeedsGitFact]
+    public async Task Commits_a_named_path_even_when_it_was_told_not_to_stage_anything()
+    {
+        // The step that is only supposed to have thought still has to carry the run's record
+        // forward, and that record cannot ride on the flag which exists to stop such a step
+        // committing files. Everything else it finds must still be left where it is.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
+        await repository.WriteAsync("stray.txt", "the agent should not have written this");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Plan #31",
+            Body = "A plan.",
+            StageEverything = false,
+            AlsoStage = [".kncode/runs/a3f21b9c.md"],
+        });
+
+        var committed = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.Contains(".kncode/runs/a3f21b9c.md", committed.StandardOutput);
+        Assert.DoesNotContain("stray.txt", committed.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task A_named_path_that_is_not_there_is_a_warning_rather_than_a_lost_commit()
+    {
+        // A path named here is something carried alongside the step rather than the step's own
+        // work. Whatever was going to write it may have failed quietly, and git refuses a pathspec
+        // matching nothing — which without this would take the record of the step down with it.
+        using var repository = await TempRepository.NewAsync();
+        var log = new RecordingLogger<StepCommits>();
+        var commits = new StepCommits(repository.Git, log);
+
+        await commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Plan #31",
+            Body = "A plan.",
+            AlsoStage = [".kncode/runs/never-written.md"],
+        });
+
+        Assert.Equal(2, await repository.CommitCountAsync());
+        Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warning);
     }
 
     [NeedsGitFact]

@@ -44,6 +44,17 @@ public sealed record StepCommitRequest
     /// have thought, which then commits nothing but its own message.
     /// </summary>
     public bool StageEverything { get; init; }
+
+    /// <summary>
+    /// Individual paths to commit as well, whether or not <see cref="StageEverything"/> is set.
+    /// </summary>
+    /// <remarks>
+    /// A list of paths rather than a flag named after whatever wants them, so that this stays
+    /// ignorant of what its callers are carrying. The step that is only supposed to have thought
+    /// still has to commit the run's own record, and that record cannot ride on a flag which exists
+    /// precisely to keep such a step from committing files.
+    /// </remarks>
+    public IReadOnlyList<string> AlsoStage { get; init; } = [];
 }
 
 /// <summary>
@@ -120,6 +131,22 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
     /// </summary>
     private static readonly TimeSpan PushTimeout = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// Everything except the tool's own bookkeeping folder, as git spells a pathspec.
+    /// </summary>
+    /// <remarks>
+    /// One rule, and both questions below are asked through it: <b>nothing under
+    /// <see cref="RunRecordFile.Folder"/> ever counts as a change the run made.</b> The run writes
+    /// its own record into the working copy and commits it on purpose, so without this a run whose
+    /// agent changed nothing would look as though it had changed one file — and would open a
+    /// pointless pull request instead of reporting that it ended where it started.
+    /// <para>
+    /// Shared between the two rather than written out twice, because the two answers going out of
+    /// step would be a bug nobody could see from either one alone.
+    /// </para>
+    /// </remarks>
+    private static readonly string[] ExceptBookkeeping = [".", $":(exclude){RunRecordFile.Folder}"];
+
     public async Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default)
     {
         var result = await git.RunAsync(directory, ["rev-parse", "HEAD"], cancellationToken: cancellationToken);
@@ -133,7 +160,7 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
     {
         var result = await git.RunAsync(
             directory,
-            ["status", "--porcelain"],
+            ["status", "--porcelain", "--", .. ExceptBookkeeping],
             cancellationToken: cancellationToken);
 
         return result.StandardOutput.Trim().Length > 0;
@@ -147,7 +174,7 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
     {
         var result = await git.RunAsync(
             directory,
-            ["diff", "--numstat", from, to],
+            ["diff", "--numstat", from, to, "--", .. ExceptBookkeeping],
             cancellationToken: cancellationToken);
 
         var files = 0;
@@ -229,6 +256,26 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
             if (request.StageEverything)
             {
                 await git.RunAsync(request.Directory, ["add", "--all"], cancellationToken: cancellationToken);
+            }
+
+            foreach (var path in request.AlsoStage)
+            {
+                // Asked without throwing, and a refusal is logged rather than raised. A path here
+                // is something committed alongside the step rather than the step's own work, and
+                // one that could not be staged — because whatever was going to write it did not —
+                // must not take the record of the step down with it. Staging a path that has been
+                // deleted records the deletion, which is how the record is cleared away at the end.
+                var staged = await git.TryRunAsync(
+                    request.Directory,
+                    ["add", "--", path],
+                    cancellationToken: cancellationToken);
+
+                if (!staged.Succeeded)
+                {
+                    logger.LogWarning(
+                        "Could not stage {Path} in {Directory}: {Stderr}",
+                        path, request.Directory, staged.StandardError.Trim());
+                }
             }
 
             await git.RunAsync(

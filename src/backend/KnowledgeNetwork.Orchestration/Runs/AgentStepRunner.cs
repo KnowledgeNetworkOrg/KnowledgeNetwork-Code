@@ -56,6 +56,7 @@ public interface IAgentStepRunner
 public sealed class AgentStepRunner(
     IAgentRunner agent,
     IStepCommits commits,
+    IRunRecordFile record,
     IRunEventHub events,
     ILogger<AgentStepRunner> logger) : IAgentStepRunner
 {
@@ -91,6 +92,17 @@ public sealed class AgentStepRunner(
 
         var verdict = Judge(step.Kind, watched, touchedFiles);
 
+        // After the question above and before the commit below, and the order is not optional:
+        // written any earlier, the file would be a change in the working copy, and the tool would
+        // believe the agent had edited something when it had not.
+        //
+        // The run handed over carries this step already marked with its outcome, built here from
+        // the verdict rather than read back from the store, so the page shows the step being
+        // committed as succeeded or failed rather than still running. It shows no commit and no
+        // sentence for it, because both are produced by the very commit that carries the file; the
+        // next step's rebuild fills them in. That is accepted rather than worked around.
+        await record.WriteAsync(Marked(run, position, verdict), directory, cancellationToken);
+
         var commit = await RecordAsync(run, position, step, stepBase, watched, verdict, directory, cancellationToken);
 
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
@@ -116,6 +128,22 @@ public sealed class AgentStepRunner(
             Outcome = watched.Outcome,
         };
     }
+
+    /// <summary>
+    /// The run as it stands the instant before its commit is written: this step ended, with the
+    /// outcome the verdict gave it.
+    /// </summary>
+    /// <remarks>
+    /// Deliberately without the sentence and without the commit. Neither exists yet — the sentence
+    /// needs the size of the commit that has not been written, and the commit is the one about to
+    /// carry this very file — and writing either would mean printing something that is not known.
+    /// </remarks>
+    private static Run Marked(Run run, int position, Verdict verdict) =>
+        run.WithStep(position, step => step with
+        {
+            State = verdict.Succeeded ? RunStepState.Succeeded : RunStepState.Failed,
+            FinishedAt = DateTimeOffset.UtcNow,
+        });
 
     private static string Prompt(RunStepKind kind, TaskBrief brief, string previous) => kind switch
     {
@@ -307,6 +335,11 @@ public sealed class AgentStepRunner(
                     Subject = Subject(run, step.Kind, verdict.Succeeded),
                     Body = watched.Message.Length > 0 ? watched.Message : "The agent said nothing.",
                     StageEverything = verdict.StageEverything,
+
+                    // Named on its own rather than swept up by the flag above, because the step
+                    // that is only supposed to have thought has that flag switched off and still
+                    // has to carry the run's record forward.
+                    AlsoStage = [record.PathOf(run)],
                     Trailers = Trailers(
                         run, name, position, stepBase, verdict.Succeeded, await agent.DescribeAsync(cancellationToken), watched.SessionId),
                 },

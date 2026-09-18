@@ -111,6 +111,28 @@ internal sealed class TempOriginRepository : IDisposable
             Directory, ["commit", "--allow-empty", "--cleanup=whitespace", "--message", message]);
     }
 
+    public async Task<int> CommitCountAsync()
+    {
+        var result = await Git.RunAsync(Directory, ["rev-list", "--count", "HEAD"]);
+
+        return int.Parse(result.StandardOutput.Trim());
+    }
+
+    public async Task<string> MessageOfHeadAsync()
+    {
+        var result = await Git.RunAsync(Directory, ["log", "-1", "--format=%B"]);
+
+        return result.StandardOutput;
+    }
+
+    /// <summary>The paths one commit touched, which is how "and nothing else" is checked.</summary>
+    public async Task<string> FilesInHeadAsync()
+    {
+        var result = await Git.RunAsync(Directory, ["show", "--name-only", "--format=", "HEAD"]);
+
+        return result.StandardOutput.Trim();
+    }
+
     /// <summary>Whether the branch has arrived at the far end.</summary>
     public async Task<bool> OriginHasBranchAsync(string branch)
     {
@@ -146,19 +168,34 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>Set to make opening fail, for the case where the push worked and this did not.</summary>
     public string? Refuse { get; init; }
 
-    public Task<PullRequest> OpenAsync(
+    /// <summary>
+    /// Run at the moment the pull request is asked for, so a test can see what had and had not yet
+    /// happened by then.
+    /// </summary>
+    /// <remarks>
+    /// The only way to check an ordering from the outside. Landing must open the pull request
+    /// before it clears the run's record away, and afterwards both are simply done — nothing left
+    /// on disk says which came first.
+    /// </remarks>
+    public Func<Task>? WhenAsked { get; init; }
+
+    public async Task<PullRequest> OpenAsync(
         NewPullRequest request,
         CancellationToken cancellationToken = default)
     {
         Asked = request;
+
+        if (WhenAsked is { } look)
+        {
+            await look();
+        }
 
         if (Refuse is { } why)
         {
             throw new GitHubCliException(why);
         }
 
-        return Task.FromResult(
-            new PullRequest(50, $"https://github.com/{request.Repository}/pull/50"));
+        return new PullRequest(50, $"https://github.com/{request.Repository}/pull/50");
     }
 }
 
@@ -303,32 +340,125 @@ public sealed class LandingStepTests
         Assert.Contains("GitHub said no.", result.Detail);
     }
 
+    [NeedsGitFact]
+    public async Task Opens_the_pull_request_before_it_clears_the_runs_record_away()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await RecordOnBranchAsync(repository, NewRun(repository));
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var presentWhenAsked = false;
+        var commitsWhenAsked = 0;
+
+        var github = new PretendPullRequests
+        {
+            WhenAsked = async () =>
+            {
+                presentWhenAsked = File.Exists(RecordPath(repository));
+                commitsWhenAsked = await repository.CommitCountAsync();
+            },
+        };
+
+        var result = await Land(repository, github);
+
+        Assert.True(result.Succeeded);
+
+        // The ordering is the whole point: had the pull request failed to open, the run's account
+        // of itself would still have been on the branch for somebody to read.
+        Assert.True(presentWhenAsked, "the record was cleared away before the pull request existed");
+
+        // Gone afterwards, in exactly one commit that says so and touches nothing else. Because it
+        // is added partway along the branch and removed before the end, the pull request's overall
+        // diff shows nothing for it at all.
+        Assert.False(File.Exists(RecordPath(repository)));
+        Assert.Equal(commitsWhenAsked + 1, await repository.CommitCountAsync());
+        Assert.Contains("Remove the run record now that #50 carries it", await repository.MessageOfHeadAsync());
+        Assert.Equal(".kncode/runs/0badcafe.md", await repository.FilesInHeadAsync());
+    }
+
+    [NeedsGitFact]
+    public async Task A_pull_request_that_could_not_be_opened_leaves_the_record_where_it_is()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await RecordOnBranchAsync(repository, NewRun(repository));
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests { Refuse = "GitHub said no." };
+        var result = await Land(repository, github);
+
+        Assert.False(result.Succeeded);
+
+        // Nobody has been asked to review the work, so the readable account of it has to stay
+        // where the only person who might look for it would find it.
+        Assert.True(File.Exists(RecordPath(repository)), "the record was cleared away by a failed landing");
+        Assert.True(await repository.OriginHasBranchAsync(Branch));
+    }
+
+    [NeedsGitFact]
+    public async Task A_run_that_changed_nothing_still_says_so_although_its_record_is_on_the_branch()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        // The only thing committed on this branch is the run's own record. That is the tool's
+        // bookkeeping rather than work the run did, so the run ended exactly where it started and
+        // there is nothing for anyone to review.
+        await RecordOnBranchAsync(repository, NewRun(repository));
+
+        var github = new PretendPullRequests();
+        var result = await Land(repository, github);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.PullRequestNumber);
+        Assert.Null(github.Asked);
+        Assert.Contains("exactly as it started", result.Detail);
+        Assert.False(await repository.OriginHasBranchAsync(Branch), "a branch with nothing in it was pushed");
+    }
+
+    private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
+
+    private static Run NewRun(TempOriginRepository repository) => new Run
+    {
+        Id = "0badcafe",
+        Repository = "someone/some-repo",
+        CardNumber = 35,
+        CardTitle = "Land a finished run as a pull request",
+        StartedAt = DateTimeOffset.UtcNow,
+        Steps = Workflow.Default.NewSteps(),
+        Branch = repository.Branch,
+        Directory = repository.Directory,
+        BaseBranch = "main",
+        BaseCommit = repository.BaseCommit,
+    }
+        .Succeeded(0, "Copied the repository and cut a branch.")
+        .Succeeded(1, "Read the card and wrote a plan in 12s.")
+        .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 30s.")
+        .Succeeded(3, "The build and tests passed.");
+
+    /// <summary>Where the run's own record sits inside the working copy.</summary>
+    private static string RecordPath(TempOriginRepository repository) =>
+        Path.Combine(repository.Directory, ".kncode", "runs", "0badcafe.md");
+
+    /// <summary>Puts the run's record on the branch, the way an agent step would have.</summary>
+    private static async Task RecordOnBranchAsync(TempOriginRepository repository, Run run)
+    {
+        await Record.WriteAsync(run, repository.Directory);
+        await repository.Git.RunAsync(repository.Directory, ["add", "--", Record.PathOf(run)]);
+        await repository.CommitAsync("Plan #35 — Land a finished run as a pull request");
+    }
+
     private static async Task<LandingResult> Land(
         TempOriginRepository repository,
         IPullRequestClient github,
         Func<Run, Run>? adjust = null)
     {
-        var run = new Run
-        {
-            Id = "0badcafe",
-            Repository = "someone/some-repo",
-            CardNumber = 35,
-            CardTitle = "Land a finished run as a pull request",
-            StartedAt = DateTimeOffset.UtcNow,
-            Steps = Workflow.Default.NewSteps(),
-            Branch = repository.Branch,
-            Directory = repository.Directory,
-            BaseBranch = "main",
-            BaseCommit = repository.BaseCommit,
-        }
-            .Succeeded(0, "Copied the repository and cut a branch.")
-            .Succeeded(1, "Read the card and wrote a plan in 12s.")
-            .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 30s.")
-            .Succeeded(3, "The build and tests passed.");
+        var run = NewRun(repository);
 
         var landing = new LandingStep(
             repository.Git,
             repository.Commits,
+            Record,
             github,
             NullLogger<LandingStep>.Instance);
 

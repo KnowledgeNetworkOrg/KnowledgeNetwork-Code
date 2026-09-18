@@ -24,13 +24,14 @@ public sealed record LandingResult
 /// The <c>land</c> step: publishes what the other steps built.
 /// </summary>
 /// <remarks>
-/// The last of the five steps, and the second of the two the tool performs itself. Whether to open
-/// a pull request, what to put in it and when, are decisions made by code we wrote — the agent is
+/// Always the last step, and the second of the two the tool performs itself. Whether to open a
+/// pull request, what to put in it and when, are decisions made by code we wrote — the agent is
 /// denied git and the GitHub CLI at launch, so it could not do any of this if it wanted to.
 /// <para>
-/// <b>It commits nothing of its own.</b> <c>ADR-001-step-commits.md</c> is explicit that
-/// <c>prepare</c> and <c>land</c> bracket the work rather than doing it: a commit from either
-/// would carry no diff and no meaning.
+/// <b>It commits nothing of the run's own work.</b> <c>ADR-001-step-commits.md</c> is explicit that
+/// <c>prepare</c> and <c>land</c> bracket the work rather than doing it, and that still holds. The
+/// one commit this step writes carries no work at all: it removes the readable record the run kept
+/// on its branch while it was working, once the pull request carries the same account.
 /// </para>
 /// </remarks>
 public interface ILandingStep
@@ -41,6 +42,7 @@ public interface ILandingStep
 public sealed class LandingStep(
     IGitRunner git,
     IStepCommits commits,
+    IRunRecordFile record,
     IPullRequestClient pullRequests,
     ILogger<LandingStep> logger) : ILandingStep
 {
@@ -155,6 +157,9 @@ public sealed class LandingStep(
                 + $"nobody has been asked to review it: {ex.Message}");
         }
 
+        // Only now, with the pull request open and already carrying the whole account of the run.
+        await ClearRecordAsync(run, directory, branch, opened.Number, cancellationToken);
+
         return new LandingResult
         {
             Succeeded = true,
@@ -162,6 +167,65 @@ public sealed class LandingStep(
             PullRequestNumber = opened.Number,
             PullRequestUrl = opened.Url,
         };
+    }
+
+    /// <summary>
+    /// Takes the run's own record off the branch, now that the pull request carries the same account.
+    /// </summary>
+    /// <remarks>
+    /// <b>Last, and only once the pull request is open.</b> If the pull request cannot be opened,
+    /// the run's account stays on the branch where somebody can still read it; if the removal
+    /// cannot be pushed, the pull request already holds everything and the file left behind is
+    /// harmless. Doing it the other way round would trade a readable failure for an unreadable one.
+    /// <para>
+    /// Because the file is added partway along the branch and removed before the end, the pull
+    /// request's overall diff shows nothing for it at all — it is in neither the branch's first
+    /// state nor its last. That is the intended result rather than an accident of ordering.
+    /// </para>
+    /// <para>
+    /// Nothing here can fail the landing. The work is public by the time this runs, and a leftover
+    /// bookkeeping file is not a reason to tell anyone that a published run failed.
+    /// </para>
+    /// </remarks>
+    private async Task ClearRecordAsync(
+        Run run,
+        string directory,
+        string branch,
+        int number,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await record.RemoveAsync(run, directory, cancellationToken);
+
+            await commits.WriteAsync(
+                new StepCommitRequest
+                {
+                    Directory = directory,
+                    Subject = $"Remove the run record now that #{number} carries it",
+                    Body =
+                        "The run kept a readable account of itself on this branch while it was "
+                        + "working. The pull request now carries the same account, so the file is "
+                        + "cleared away here and never reaches the branch this merges into.",
+
+                    // The record and nothing else, so the one thing this commit is able to say is
+                    // that the record is gone.
+                    StageEverything = false,
+                    AlsoStage = [record.PathOf(run)],
+                    Trailers = [new("Run-Id", run.Id), new("Outcome", "succeeded")],
+                },
+                cancellationToken);
+
+            await commits.PushAsync(directory, branch, cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Run {RunId} opened pull request #{Number} but could not clear its record away",
+                run.Id,
+                number);
+        }
     }
 
     private static LandingResult Failed(string detail) => new() { Succeeded = false, Detail = detail };

@@ -96,7 +96,12 @@ public sealed class RealAgentStepTests
             Options.Create(new AgentOptions { StepTimeoutMinutes = 10 }),
             NullLogger<AgentRunner>.Instance);
 
-        return new AgentStepRunner(agent, NewCommits(), new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        return new AgentStepRunner(
+            agent,
+            NewCommits(),
+            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            new RunEventHub(),
+            NullLogger<AgentStepRunner>.Instance);
     }
 
     private static IStepCommits NewCommits() =>

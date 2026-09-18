@@ -79,6 +79,62 @@ public sealed class AgentStepRunnerTests
         Body = "Make understand, change and check real.",
     };
 
+    /// <summary>
+    /// The real one rather than a stand-in, because what ends up inside a step's commit is part of
+    /// what these tests are checking, and a pretend one would put nothing there.
+    /// </summary>
+    private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
+
+    [NeedsGitFact]
+    public async Task A_finished_step_carries_the_runs_own_record_in_its_commit()
+    {
+        // The plan step is the hard case: it is told to commit no files at all, and still has to
+        // carry the run's record forward, because otherwise the branch on GitHub would be readable
+        // only from the step that happened to edit something.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+
+        Assert.True((await Run(repository, agent, RunStepKind.Plan)).Succeeded);
+
+        var committed = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.Contains(".kncode/runs/a3f21b9c.md", committed.StandardOutput);
+
+        // And the version in that commit shows the step it is committing already marked with how
+        // it ended, rather than still running.
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains("### 2. plan — agent — succeeded", page.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task An_agent_that_only_damaged_the_record_is_still_an_agent_that_changed_nothing()
+    {
+        // The agent works in the same folder as the record and can edit or delete it. Nothing under
+        // the tool's own bookkeeping folder may ever count as work the run did — otherwise this run
+        // would be judged a successful change and would go on to open a pull request with no
+        // change in it.
+        using var repository = await TempRepository.NewAsync();
+
+        // A first step, so the record is on the branch and the damage below is a real modification
+        // rather than an untracked file.
+        Assert.True(
+            (await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan)).Succeeded);
+
+        var meddling = ScriptedAgent.Editing(
+            ".kncode/runs/a3f21b9c.md",
+            "the agent scribbled over the record\n",
+            "I have made all the required changes.");
+
+        var result = await Run(repository, meddling, RunStepKind.Edit);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("changed no files", result.Detail);
+    }
+
     [NeedsGitFact]
     public async Task Understand_records_the_plan_as_a_commit_that_changes_nothing()
     {
@@ -227,7 +283,7 @@ public sealed class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunner(
-            agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+            agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 1, Brief, "");
@@ -244,7 +300,7 @@ public sealed class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Saying("I have made all the required changes.");
         var runner = new AgentStepRunner(
-            agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+            agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 2, Brief, "");
@@ -265,7 +321,7 @@ public sealed class AgentStepRunnerTests
         var commits = new StepCommits(repository.Git, pushLog);
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(agent, commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(agent, commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var result = await runner.RunAsync(NewRun(repository.Path), 1, Brief, "");
 
@@ -321,6 +377,7 @@ public sealed class AgentStepRunnerTests
                     new KnowledgeNetwork.Orchestration.Processes.ProcessRunner(),
                     NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
                 NullLogger<StepCommits>.Instance),
+            Record,
             new RunEventHub(),
             NullLogger<AgentStepRunner>.Instance);
 
@@ -341,7 +398,7 @@ public sealed class AgentStepRunnerTests
         var runId = NewRun(repository.Path).Id;
 
         var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.");
-        var runner = new AgentStepRunner(agent, repository.Commits, hub, NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(agent, repository.Commits, Record, hub, NullLogger<AgentStepRunner>.Instance);
 
         await runner.RunAsync(NewRun(repository.Path), 1, Brief, "");
 
@@ -371,6 +428,7 @@ public sealed class AgentStepRunnerTests
         var runner = new AgentStepRunner(
             ScriptedAgent.ThatCannotStart("claude was not found on PATH."),
             repository.Commits,
+            Record,
             hub,
             NullLogger<AgentStepRunner>.Instance);
 
@@ -400,7 +458,7 @@ public sealed class AgentStepRunnerTests
         RunStepKind kind,
         string previous = "")
     {
-        var runner = new AgentStepRunner(agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         // The default list holds each kind once, so the kind is enough to find the position.
         var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == kind);
@@ -415,7 +473,7 @@ public sealed class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Path) with
         {
@@ -440,7 +498,7 @@ public sealed class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("PASS\ndotnet test");
-        var runner = new AgentStepRunner(agent, repository.Commits, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunner(agent, repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
 
         var run = NewRun(repository.Path) with { Steps = Workflow.NewSteps(Kinds(
             RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Check, RunStepKind.Check, RunStepKind.Land)) };
