@@ -69,7 +69,7 @@ public sealed class ProcessRunner : IProcessRunner
     {
         var startInfo = new ProcessStartInfo
         {
-            FileName = request.FileName,
+            FileName = ResolveBatchFile(request.FileName),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -137,6 +137,53 @@ public sealed class ProcessRunner : IProcessRunner
 
         return new ProcessResult(process.ExitCode, await stdoutTask, await stderrTask);
     }
+
+    /// <summary>
+    /// The path to start for <paramref name="fileName"/>: a batch file is named in full, and
+    /// everything else is left to the runtime to resolve.
+    /// </summary>
+    /// <remarks>
+    /// Windows runs a <c>.cmd</c> or <c>.bat</c> through <c>cmd.exe</c>, and the runtime hands that
+    /// shell the name it was given rather than the path it looked up. So inside the batch file
+    /// <c>%0</c> is the bare name and <c>%~dp0</c> — the folder the script uses to find its own
+    /// files — comes out as the working directory instead. npm is a batch file, and npm finds its
+    /// own modules relative to <c>%~dp0</c>, so started by bare name in some other folder it goes
+    /// looking under that folder and dies with <c>MODULE_NOT_FOUND</c>. Naming it in full is what
+    /// makes <c>%~dp0</c> mean what the script expects. A real executable needs none of this: a bare
+    /// <c>node</c> starts from any directory, so only batch files are touched.
+    /// </remarks>
+    private static string ResolveBatchFile(string fileName)
+    {
+        if (!OperatingSystem.IsWindows() || Path.IsPathRooted(fileName))
+        {
+            return fileName;
+        }
+
+        var extension = Path.GetExtension(fileName);
+
+        if (!extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".bat", StringComparison.OrdinalIgnoreCase))
+        {
+            return fileName;
+        }
+
+        foreach (var directory in SearchPath())
+        {
+            var candidate = Path.Combine(directory, fileName);
+
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        // Left as given, so the failure to start says what was looked for.
+        return fileName;
+    }
+
+    private static IEnumerable<string> SearchPath() =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static void TryKill(Process process)
     {
