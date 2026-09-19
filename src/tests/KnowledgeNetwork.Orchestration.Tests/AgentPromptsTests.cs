@@ -94,6 +94,23 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Understand_Always_AsksForOutOfScopeAndVerifyBeforeAssumptions()
+    {
+        // The Edit step needs to know where to stop, and the Review step needs something concrete
+        // to check against. Assumptions stays last because landing collects it from every step.
+        var prompt = AgentPrompts.Understand(Brief);
+
+        var outOfScope = prompt.IndexOf("\"Out of scope:\"", StringComparison.Ordinal);
+        var verify = prompt.IndexOf("\"Verify:\"", StringComparison.Ordinal);
+        var assumptions = prompt.IndexOf("\"Assumptions:\"", StringComparison.Ordinal);
+
+        Assert.True(outOfScope >= 0, "the plan prompt asks for an Out of scope: line");
+        Assert.True(verify >= 0, "the plan prompt asks for a Verify: line");
+        Assert.True(outOfScope < assumptions && verify < assumptions,
+            "Assumptions: is asked for after Out of scope: and Verify:");
+    }
+
+    [Fact]
     public void Change_Always_IncludesPlanText()
     {
         Assert.Contains("1. Do the thing.", AgentPrompts.Change(Brief, "1. Do the thing."));

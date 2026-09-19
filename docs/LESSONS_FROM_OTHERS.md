@@ -137,7 +137,7 @@ Both are one-line rules and neither ever needed a migration:
 ## The reference that stopped
 
 vibe-kanban, the tool this repository's board is modelled on, was sunset in April 2026
-and no fork has taken it over. `CLAUDE.md` carries the detail. The lesson is already
+and no fork has taken it over. `PROJECT_HISTORY.md` carries the detail. The lesson is already
 applied — read it, lift from it with attribution, never depend on it — and is repeated
 here only so the list of lessons is complete.
 

@@ -105,7 +105,12 @@ public static class AgentPrompts
         Reply with:
         1. A short numbered plan, one line per step.
         2. A line beginning "Files:" listing the files you expect to change.
-        3. A line beginning "Assumptions:" naming anything the card left ambiguous and what you
+        3. A line beginning "Out of scope:" naming what this card must not change, taken from the
+           card where it says so. Write "Out of scope: nothing stated" if it does not.
+        4. A line beginning "Verify:" stating one end-to-end check that would show the change
+           works — something a person could observe, not only "tests pass" — followed by the
+           exact build and test commands on the next lines.
+        5. A line beginning "Assumptions:" naming anything the card left ambiguous and what you
            decided to assume. Write "Assumptions: none" if there were none.
         """;
 
