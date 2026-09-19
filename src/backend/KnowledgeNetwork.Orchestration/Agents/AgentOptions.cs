@@ -7,7 +7,7 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// <b>Every value here is stated rather than inherited, and that is the point.</b> A launched
 /// agent otherwise picks up the host machine's own configuration — model, effort, output style,
 /// plugins, skills. On the machine the streaming spike ran on that meant 77 tools and 57 skills
-/// loaded into runs needing neither. A run is only reproducible if the runner says what it wants.
+/// loaded into runs needing neither. A run is only reproducible if the harness says what it wants.
 /// </remarks>
 public sealed class AgentOptions
 {

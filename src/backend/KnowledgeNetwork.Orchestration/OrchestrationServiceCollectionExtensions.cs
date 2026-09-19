@@ -62,9 +62,9 @@ public static class OrchestrationServiceCollectionExtensions
         // registered by name in a registry, so a run names the one it uses — claude or opencode —
         // and a second agent is another implementation and another registry entry rather than a
         // change everywhere above.
-        services.AddSingleton<AgentRunner>();
-        services.AddSingleton<OpencodeAgentRunner>();
-        services.AddSingleton<IAgentRunnerRegistry, AgentRunnerRegistry>();
+        services.AddSingleton<ClaudeCodeHarness>();
+        services.AddSingleton<OpencodeHarness>();
+        services.AddSingleton<IAgentHarnessRegistry, AgentHarnessRegistry>();
 
         // Turning a card into instructions, which needs the issue's own words. The board query
         // does not fetch them, because drawing a card never needed them.

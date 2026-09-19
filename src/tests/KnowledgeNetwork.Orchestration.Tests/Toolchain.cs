@@ -19,7 +19,7 @@ internal static class Toolchain
     internal static readonly bool HasClaudeCli = CanRun("claude", "--version");
 
     /// <summary>
-    /// Whether the opencode CLI is available, found the way the runner finds it — a bare name does
+    /// Whether the opencode CLI is available, found the way the harness finds it — a bare name does
     /// not start npm's Windows wrapper.
     /// </summary>
     internal static readonly bool HasOpencodeCli =

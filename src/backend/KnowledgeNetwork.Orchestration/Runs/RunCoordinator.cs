@@ -61,7 +61,7 @@ public sealed class RunCoordinator(
     IWorkspaceProvider workspaces,
     ITaskBriefBuilder briefs,
     IAgentStepRunner steps,
-    IAgentRunnerRegistry agents,
+    IAgentHarnessRegistry agents,
     ILandingStep landing,
     IStepCommits commits,
     IRunStatusReporter reporter,
@@ -100,6 +100,22 @@ public sealed class RunCoordinator(
         {
             throw new ArgumentException(
                 $"Unknown agent '{agent}'. Known agents: {string.Join(", ", agents.Names)}.");
+        }
+
+        // A step may name its own agent (ADR-006), and that name must be one this tool can run
+        // before a run exists, in the same sentence as the run's own. A step that names none is
+        // not an error: it runs under the run's default.
+        foreach (var stepAgent in list
+            .Select(step => step.Agent)
+            .OfType<string>()
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim()))
+        {
+            if (!agents.Supports(stepAgent))
+            {
+                throw new ArgumentException(
+                    $"Unknown agent '{stepAgent}'. Known agents: {string.Join(", ", agents.Names)}.");
+            }
         }
 
         var run = runs.Add(new Run

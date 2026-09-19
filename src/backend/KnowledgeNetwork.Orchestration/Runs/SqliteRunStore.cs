@@ -261,6 +261,8 @@ public sealed class SqliteRunStore : IRunStore
                     Detail = step.Detail,
                     Commit = step.Commit,
                     SessionId = step.SessionId,
+                    Agent = step.Agent,
+                    Model = step.Model,
                 })
                 .ToList();
 
@@ -297,6 +299,16 @@ public sealed class SqliteRunStore : IRunStore
         public required RunPerformer Performer { get; init; }
 
         public RunStage? Stage { get; init; }
+
+        /// <summary>
+        /// The step's own agent, or null for the run's default. Null in every row written before a
+        /// step could name one; no database upgrade is needed, because the step list is one JSON
+        /// column and a list grows a field.
+        /// </summary>
+        public string? Agent { get; init; }
+
+        /// <summary>The step's own model, or null for the configured one.</summary>
+        public string? Model { get; init; }
 
         public RunStepState State { get; init; } = RunStepState.Waiting;
 

@@ -277,7 +277,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     /// </para>
     /// <para>
     /// The launch line here is the one recorded in issue #31 and is not this project's copy of it.
-    /// Owning that line is the agent runner's job, not the pipe's; this only needs a real agent to
+    /// Owning that line is the agent harness's job, not the pipe's; this only needs a real agent to
     /// point at.
     /// </para>
     /// </remarks>

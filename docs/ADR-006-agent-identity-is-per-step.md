@@ -1,0 +1,140 @@
+# ADR-006 — The agent belongs to the step, and a run only carries a default
+
+Decided 2026-09-18. Status: **accepted; the cards are named at the bottom.** Open parts are
+listed there and are open on purpose.
+
+This record **extends** `ADR-004-steps-are-an-editable-list.md` §5 (*"position, kind, name,
+performer, and any per-step setting"*) and its addendum of 2026-09-15 (*a reviewer may be a
+second fresh session or a different vendor*). It **agrees with** `ADR-001-step-commits.md` §3,
+whose `Agent` trailer is already written per step. It **re-reads** the `Agent` field that
+`#115` put on the run as the run's *default* rather than the run's fact; the storage is kept,
+not reversed.
+
+## The problem
+
+`#115` named the agent on the run — one name for the whole run — because when opencode
+arrived a run used one agent, and opencode only had to be reachable. It was the smallest thing
+that let a second agent exist. It is not the shape this tool is heading for:
+
+- **A review should be able to be a different agent from the one that wrote the code.** The
+  point of a reviewer is independence, and a different model — or a different vendor — is a
+  stronger form of it than a fresh session of the same provider. `ADR-004`'s addendum of
+  2026-09-15 says exactly this and leaves the different-vendor option open.
+- **Different stages may run under different agents** — a planner, an implementer, a
+  reviewer — without that being three separate runs.
+- `#81` asks whether a cross-cutting architecture reviewer is a separate agent, which cannot
+  be answered while the agent is a property of the whole run.
+
+So "which agent produced this" is a fact about a **step**, and it belongs where the rest of a
+step's facts already live.
+
+## The decision
+
+### 1. A step names the agent and model that perform it
+
+`RunStep` gains `Agent` and `Model`, both optional. A step that names neither is performed by
+the run's default. The step's **kind** still chooses the prompt and the verdict; the agent only
+chooses who acts on it, so `ADR-004`'s dispatch by kind is untouched.
+
+### 2. The run keeps a default, and it is still Claude Code
+
+`Run.Agent` stays, and so does the database column and version 2 that `#115` wrote. It is
+re-read as **the run's default agent**, not the run's whole identity: a run started with no
+choice is a Claude Code run, exactly as today. A run-level default model may join it later;
+until a chooser exists there is nothing to set it from.
+
+### 3. A workflow sets it per step, and a run copies it
+
+`WorkflowStep` gains agent and model, which is the "per-step setting" `ADR-004` §5 reserved.
+The run copies them at start like the rest of its list, so editing a workflow never rewrites a
+run already stored — the same rule `ADR-004` §5 already sets for everything else on a step.
+
+### 4. The agent is resolved when the step runs, and a model is an override
+
+`AgentStepRunner` asks the registry for `step.Agent ?? run.Agent` instead of the run's name
+alone. The chosen model travels with the request — `AgentRunRequest` gains `Model` — and each
+runner uses it in place of its configured default. Nothing above the runner needs to know which
+CLI a name means; that was already true and stays true.
+
+### 5. Storage costs nothing new
+
+A run's steps are stored as one JSON list, so two optional members are a **list that grows a
+field**, which `RUN_STORE_DESIGN.md` already allows: an old row lacks them and reads as null,
+which means "the run's default". There is **no database migration and no version change**. The
+only schema already in place is `Runs.Agent`, and it does not move.
+
+### 6. The fixed rule does not move
+
+Whoever performs a step, the central rule is the same: **the agent edits files and nothing
+else** — git, the GitHub CLI and docker denied, and it may not stop to ask a question. `#112`
+states this as the one thing a person may not choose, and this record keeps it: making the
+agent per-step must not make the deny list per-step, and for opencode the deny list stays in
+the agent definition the tool hands over, out of a repository's reach.
+
+### 7. The granularity is a stage's, not a sub-part's
+
+In practice the agent changes between **stages** — a planner, an implementer, a reviewer — not
+between a step and a "self review" or the implementation work inside it. The field lives on the
+step anyway, for two reasons: kind, stage, performer and position already live there, so there
+is no second concept to invent; and a review round **is** a step, so the one thing the owner
+asked for — a different agent reviewing — is a step-level fact by construction. A run that
+wants one agent per stage simply sets the same agent on each step of that stage.
+
+## What is shown, and where
+
+| Surface | What it says | State |
+| --- | --- | --- |
+| the step commit's `Agent` trailer | the agent and its version, per step | already written per step |
+| the run record `.kncode/runs/{id}.md` | the agent on each step; named once at the top when every step agrees | to do |
+| the pull request body | the agent that performed each listed step | to do |
+| the run board | the agent on each step; the run card names one agent when they all agree, and says "mixed" when they do not | to do |
+
+Two words for two things, deliberately: the **stored step** holds the registry name (`claude`,
+`opencode`), which is what the registry dispatches on, and the **trailer** holds the human
+description and version (`claude-code 2.1.269`), which is what a reader wants.
+
+## What it costs, honestly
+
+The schema impact is near zero and the code change is small: resolve the runner per step and
+thread one `Model` through the request. The real cost is that **"which agent did this run use?"
+stops being one field.** The answer is uniform or per-step, and every surface that used to
+print one name now has to decide what to print when the steps disagree. The rule chosen here:
+name the agent when they agree, say "mixed" when they do not, and let opening the run show the
+per-step truth.
+
+The second cost is that the chooser `#112` gains a shape rather than being a single dropdown:
+a **run-level default**, chosen on the board or in Settings, and a **per-step override**, which
+belongs to the workflow editor (`#78`) because it is part of a list a person edits, not to the
+Run button.
+
+## The cards
+
+Held under `#113`, in this order:
+
+1. **A run resolves the agent for each step, and the run's name is a default** — §1, §2, §4,
+   §5's storage, and the per-step validation at start (a step naming an unknown agent is refused
+   before any run exists, as the run's name already is). No visible change on its own.
+2. **A workflow step carries its agent and model** — §3, with the workflow table (`#77`) it
+   belongs to.
+3. **Show which agent did each step** — the run record, the pull request and the run board above.
+   This is the second "still to do" of `#113` and becomes per-step rather than one name.
+4. **Choose the agent and model** — `#112`'s feature, now a run-level default plus the
+   per-step override `#78` edits. Needs `#114` for whether an agent is installed, signed in and
+   ready before a run is allowed to name it.
+
+The review cards use this directly: **`#59`** and **`#98`** choose the agent for the Review
+step, and **`#99`** fixes what a Review reports; a different reviewer agent is now a setting on
+that step rather than a redesign.
+
+## Still open
+
+- **Whether a model is chosen separately from an agent, or always implied by it.** The field
+  shape allows a step to name a model without naming an agent; whether the interface offers
+  that is `#112`'s and `#114`'s question.
+- **Where the list of models comes from** — typed in, or asked of each CLI. `#114` carries it.
+- **Whether the run-level default survives once per-step is the norm**, or is replaced by the
+  workflow naming an agent on its first agent step. Not decided; keeping it costs one column
+  that is already there.
+- **Whether a different agent changes how a step is judged.** It should not: `AgentStepRunner`
+  decides by kind, and a review that wants a different test of the reviewer is a different kind
+  of step, not a different agent. Recorded so nobody keys a verdict off the agent's name.

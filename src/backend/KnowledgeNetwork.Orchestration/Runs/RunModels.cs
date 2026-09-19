@@ -100,6 +100,24 @@ public sealed record RunStep
     /// </remarks>
     public RunStage Stage { get; init; }
 
+    /// <summary>
+    /// Which agent performs this step, when it is not the run's own. Null means the run's default,
+    /// <see cref="Run.Agent"/>.
+    /// </summary>
+    /// <remarks>
+    /// Optional for the same reason <see cref="Stage"/> is: a step stored before an agent could be
+    /// chosen for it has no such field in its JSON, and null must keep meaning "the run's default"
+    /// rather than being filled in with a guess. Decided by
+    /// <c>ADR-006-agent-identity-is-per-step.md</c>.
+    /// </remarks>
+    public string? Agent { get; init; }
+
+    /// <summary>
+    /// Which model this step's agent runs with, when it is not the configured one. Null means the
+    /// configured model.
+    /// </summary>
+    public string? Model { get; init; }
+
     public RunStepState State { get; init; } = RunStepState.Waiting;
 
     public DateTimeOffset? StartedAt { get; init; }
@@ -140,6 +158,16 @@ public sealed record WorkflowStep
     /// for where this step sits", via <see cref="Workflow.DefaultStages"/>.
     /// </summary>
     public RunStage? Stage { get; init; }
+
+    /// <summary>
+    /// The agent that performs this step, when it is not the run's own. Null means the run's
+    /// default; a different vendor may review or run a later stage.
+    /// </summary>
+    /// <remarks>Decided by <c>ADR-006-agent-identity-is-per-step.md</c>.</remarks>
+    public string? Agent { get; init; }
+
+    /// <summary>The model this step's agent runs with, when it is not the configured one.</summary>
+    public string? Model { get; init; }
 }
 
 /// <summary>An ordered list of steps a run copies when it starts.</summary>
@@ -197,6 +225,11 @@ public sealed record Workflow
                 Kind = step.Kind,
                 Performer = step.Performer,
                 Stage = stages[index],
+
+                // Blank means "not set" rather than a name to look up, and trimming here keeps the
+                // name the run stores identical to the one StartAsync validated against the registry.
+                Agent = string.IsNullOrWhiteSpace(step.Agent) ? null : step.Agent.Trim(),
+                Model = string.IsNullOrWhiteSpace(step.Model) ? null : step.Model.Trim(),
             })
             .ToList();
     }
@@ -281,10 +314,13 @@ public sealed record Run
     /// <summary>The repository as <c>owner/name</c>.</summary>
     public required string Repository { get; init; }
 
-    /// <summary>Which agent performs this run's coding steps, <c>claude</c> or <c>opencode</c>.</summary>
+    /// <summary>
+    /// The run's default agent, <c>claude</c> or <c>opencode</c>. A step that names its own agent
+    /// overrides it; see <c>ADR-006-agent-identity-is-per-step.md</c>.
+    /// </summary>
     /// <remarks>
     /// The default is Claude Code, which was this tool's only agent until opencode arrived. A run
-    /// keeps its own choice, so it survives a restart and a workflow edit.
+    /// keeps its own choice, so a step that names none survives a restart and a workflow edit.
     /// </remarks>
     public string Agent { get; init; } = "claude";
 

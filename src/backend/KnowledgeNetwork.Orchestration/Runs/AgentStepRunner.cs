@@ -54,7 +54,7 @@ public interface IAgentStepRunner
 /// somebody can read — is shared, which is why they live in one class rather than three.
 /// </remarks>
 public sealed class AgentStepRunner(
-    IAgentRunnerRegistry agents,
+    IAgentHarnessRegistry agents,
     IStepCommits commits,
     IRunRecordFile record,
     IRunEventHub events,
@@ -71,7 +71,7 @@ public sealed class AgentStepRunner(
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
 
         var step = run.Steps[position];
-        var agent = agents.Get(run.Agent);
+        var agent = agents.Get(step.Agent ?? run.Agent);
 
         if (run.Directory is not { } directory)
         {
@@ -84,7 +84,7 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, Prompt(step.Kind, brief, previous), cancellationToken);
+        var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, Prompt(step.Kind, brief, previous), step.Model, cancellationToken);
 
         // Only the working copy knows whether anything was really edited: whether a model works
         // through the shell or through the file tools is the model's own habit, so the events
@@ -176,12 +176,13 @@ public sealed class AgentStepRunner(
     }
 
     private async Task<Watched> WatchAsync(
-        IAgentRunner agent,
+        IAgentHarness agent,
         string runId,
         int position,
         string step,
         string directory,
         string prompt,
+        string? model,
         CancellationToken cancellationToken)
     {
         var outcome = AgentOutcome.Failed;
@@ -194,7 +195,7 @@ public sealed class AgentStepRunner(
         try
         {
             await foreach (var next in agent.RunAsync(
-                new AgentRunRequest { WorkingDirectory = directory, Prompt = prompt },
+                new AgentRunRequest { WorkingDirectory = directory, Prompt = prompt, Model = model },
                 cancellationToken))
             {
                 // Every event, not only the three kinds below that this step's own verdict needs.
@@ -317,7 +318,7 @@ public sealed class AgentStepRunner(
     }
 
     private async Task<string?> RecordAsync(
-        IAgentRunner agent,
+        IAgentHarness agent,
         Run run,
         int position,
         RunStep step,

@@ -29,7 +29,7 @@ public sealed class OpencodeEventReaderTests
         Assert.Equal(Model, started.Model);
         Assert.False(string.IsNullOrWhiteSpace(started.SessionId));
 
-        // opencode does not announce its loaded tools on the wire, so this is the runner's own zero.
+        // opencode does not announce its loaded tools on the wire, so this is the reader's own zero.
         Assert.Equal(0, started.ToolCount);
     }
 

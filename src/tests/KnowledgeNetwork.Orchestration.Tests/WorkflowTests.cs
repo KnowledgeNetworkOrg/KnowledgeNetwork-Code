@@ -33,6 +33,57 @@ public sealed class WorkflowTests
     }
 
     [Fact]
+    public void NewSteps_StepNamesAgentAndModel_KeepsThem()
+    {
+        var steps = Workflow.NewSteps(
+        [
+            new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+            new()
+            {
+                Kind = RunStepKind.Plan,
+                Name = "Plan",
+                Performer = RunPerformer.Agent,
+                Agent = "opencode",
+                Model = "opencode/deepseek-v4-flash-vision-exp",
+            },
+            new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+        ]);
+
+        Assert.Equal("opencode", steps[1].Agent);
+        Assert.Equal("opencode/deepseek-v4-flash-vision-exp", steps[1].Model);
+        Assert.Null(steps[0].Agent);
+    }
+
+    [Fact]
+    public void NewSteps_StepAgentHasSurroundingWhitespace_TrimsIt()
+    {
+        // StartAsync validates the trimmed name, so the run must store the trimmed one; otherwise a
+        // padded name passes start-up and is then refused by a lookup that never trims.
+        var steps = Workflow.NewSteps(
+        [
+            new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+            new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Agent = "  opencode  ", Model = " opus " },
+            new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+        ]);
+
+        Assert.Equal("opencode", steps[1].Agent);
+        Assert.Equal("opus", steps[1].Model);
+    }
+
+    [Fact]
+    public void NewSteps_StepAgentIsBlank_LeavesItNull()
+    {
+        var steps = Workflow.NewSteps(
+        [
+            new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+            new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Agent = "   " },
+            new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+        ]);
+
+        Assert.Null(steps[1].Agent);
+    }
+
+    [Fact]
     public void NewSteps_ReviewRound_KeepsEditAndCheckInReviewStage()
     {
         var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(

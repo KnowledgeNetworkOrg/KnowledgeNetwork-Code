@@ -367,6 +367,32 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_StepNamesUnknownAgent_RefusedBeforeAnyRunExists()
+    {
+        // A step may name its own agent (ADR-006). It has to be one this tool can run, checked at
+        // start in the same sentence as the run's own, before any run exists.
+        await WithFreshStore(async store =>
+        {
+            var list = new List<WorkflowStep>
+            {
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Agent = "codex" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            };
+
+            using var coordinator = NewCoordinator(store, workflows: new ListSource(list));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+
+            Assert.Contains("codex", refused.Message);
+            Assert.Contains("claude", refused.Message);
+            Assert.Null(refused.ParamName);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_StagesGoBackwards_ThrowsBeforeStoring()
     {
         await WithFreshStore(async store =>

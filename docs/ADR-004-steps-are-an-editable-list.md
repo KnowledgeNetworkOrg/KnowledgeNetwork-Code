@@ -180,7 +180,10 @@ anything.
   was independence from the session that wrote the code, and a fresh session with no memory of
   that work already gives it. A different vendor is a stronger form of independence and stays a
   later option, not a requirement. So the kind Review is performed by `Agent`, and Review
-  becomes choosable when its card lands rather than when a second host does.
+  becomes choosable when its card lands rather than when a second host does. **Made reachable
+  2026-09-18 by `ADR-006-agent-identity-is-per-step.md`**, which puts the agent and model on the
+  step: a different vendor reviewing, or a different agent per stage, is a setting on a step
+  rather than a second run.
 - **Approve stays unchoosable until its card lands.** Unchanged, and now stated as behaviour: a
   list containing an Approve step is refused at start, in a sentence, because there is no
   performer who could do it.

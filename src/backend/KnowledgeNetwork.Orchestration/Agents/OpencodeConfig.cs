@@ -7,7 +7,7 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// </summary>
 /// <remarks>
 /// opencode turns a run into this project's central rule through a permission ruleset carried by an
-/// agent, not through a CLI flag the way Claude Code takes <c>--disallowedTools</c>. So the runner
+/// agent, not through a CLI flag the way Claude Code takes <c>--disallowedTools</c>. So the harness
 /// defines that agent and hands it over in <c>OPENCODE_CONFIG_CONTENT</c>.
 /// <para>
 /// That variable, rather than a config file somewhere, for two reasons. opencode layers its configs

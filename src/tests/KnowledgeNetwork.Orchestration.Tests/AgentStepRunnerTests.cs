@@ -257,6 +257,71 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_StepNamesItsOwnAgent_UsesThatAgent()
+    {
+        // The run's default is Claude Code; the plan step overrides it. Proving both agents work in
+        // one run is the point of putting the choice on the step.
+        using var repository = await TempRepository.NewAsync();
+
+        var claude = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var opencode = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var runner = new AgentStepRunner(
+            new TestAgentRegistry(claude, opencode), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+
+        // Position 1 names opencode; position 2 names none, so it is the run's default, Claude Code.
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Agent = "opencode" },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]),
+        };
+
+        await runner.RunAsync(run, 1, Brief, "");
+        await runner.RunAsync(run, 2, Brief, "the plan");
+
+        Assert.Single(opencode.Prompts);
+        Assert.Single(claude.Prompts);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepNamesAModel_PutsItOnTheRequest()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var runner = new AgentStepRunner(
+            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Model = "opus" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]),
+        };
+
+        Assert.True((await runner.RunAsync(run, 1, Brief, "")).Succeeded);
+        Assert.Equal("opus", Assert.Single(agent.Requests).Model);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepNamesNoModel_LeavesRequestModelNull()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+
+        Assert.True((await Run(repository, agent, RunStepKind.Plan)).Succeeded);
+        Assert.Null(Assert.Single(agent.Requests).Model);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_StepFails_PushesBranch()
     {
         using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
@@ -419,7 +484,7 @@ public sealed class AgentStepRunnerTests
 
     private static async Task<AgentStepResult> Run(
         TempRepository repository,
-        IAgentRunner agent,
+        IAgentHarness agent,
         RunStepKind kind,
         string previous = "")
     {
@@ -563,11 +628,11 @@ public sealed class AgentStepRunnerTests
     /// <summary>A step runner driving the real Claude Code CLI and real git.</summary>
     private static AgentStepRunner NewRealRunner()
     {
-        var agent = new AgentRunner(
+        var agent = new ClaudeCodeHarness(
             new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
             new ProcessRunner(),
             Options.Create(new AgentOptions { StepTimeoutMinutes = 10 }),
-            NullLogger<AgentRunner>.Instance);
+            NullLogger<ClaudeCodeHarness>.Instance);
 
         var commits = new StepCommits(
             new KnowledgeNetwork.Orchestration.Git.GitRunner(

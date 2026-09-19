@@ -12,16 +12,20 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// does with it is covered here.
 /// </remarks>
 internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<AgentEvent>>> script)
-    : IAgentRunner
+    : IAgentHarness
 {
     /// <summary>Every prompt the step runner sent, so a test can check what was actually asked.</summary>
     public List<string> Prompts { get; } = [];
+
+    /// <summary>Every request the step runner sent, so a test can check the agent and model too.</summary>
+    public List<AgentRunRequest> Requests { get; } = [];
 
     public async IAsyncEnumerable<AgentEvent> RunAsync(
         AgentRunRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         Prompts.Add(request.Prompt);
+        Requests.Add(request);
 
         foreach (var next in await script(request))
         {

@@ -88,7 +88,7 @@ public sealed class OpencodeEventReader(string model)
         _sessionId ??= Text(o, "sessionID");
 
         // opencode does not announce its loaded tools or model on the wire, so these are the
-        // runner's own words rather than something read off the stream.
+        // harness's own words rather than something read off the stream.
         return [new AgentRunStarted(_model, _sessionId, 0)];
     }
 

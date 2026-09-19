@@ -7,7 +7,7 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// <b>Why this exists at all.</b> Claude Code emits its own JSON shapes. Sending those straight
 /// to a browser would weld the screen to one vendor's format, and a second agent could then never
 /// be added without rewriting the page. So everything a run produces is translated into this
-/// small vocabulary on the way out, and nothing above the agent runner ever sees vendor JSON.
+/// small vocabulary on the way out, and nothing above the agent harness ever sees vendor JSON.
 /// <para>
 /// The set is deliberately short. Every kind here was observed in a real run during the streaming
 /// spike (issue #29); nothing is included because it might one day be useful.
@@ -23,7 +23,7 @@ public abstract record AgentEvent;
 /// </param>
 /// <param name="ToolCount">
 /// How many tools the agent loaded. Worth carrying because it is the number that showed the
-/// launch configuration was being inherited from the machine rather than stated by the runner.
+/// launch configuration was being inherited from the machine rather than stated by the harness.
 /// </param>
 public sealed record AgentRunStarted(string Model, string? SessionId, int ToolCount) : AgentEvent;
 
@@ -79,7 +79,7 @@ public sealed record AgentRefused(string Reason) : AgentEvent;
 public sealed record AgentAllowance(double? FiveHourUsed, double? SevenDayUsed) : AgentEvent;
 
 /// <summary>
-/// The agent runner itself had a problem — a line that did not parse, or the CLI complaining on
+/// The agent harness itself had a problem — a line that did not parse, or the CLI complaining on
 /// its error stream.
 /// </summary>
 /// <remarks>

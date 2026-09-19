@@ -9,17 +9,17 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// Runs opencode inside a working copy and reports what it does, as it does it.
 /// </summary>
 /// <remarks>
-/// The second <see cref="IAgentRunner"/>. opencode trades the same shape of streamed events that
-/// Claude Code does, and the same denial of git, the GitHub CLI, docker and questions — the rules
-/// live in an agent handed over in <see cref="OpencodeConfig"/> rather than in flags, so the differences are the
-/// <c>--format json</c> output, the prompt handed over on standard input, and the reader that turns
-/// its events into this project's own.
+/// The second <see cref="IAgentHarness"/>. opencode produces the same shape of streamed events that
+/// Claude Code does, and the same denial of git, the GitHub CLI, docker and questions. The rules
+/// live in an agent handed over in <see cref="OpencodeConfig"/> rather than in flags, so the
+/// differences are the <c>--format json</c> output, the prompt handed over on standard input, and
+/// the reader that turns its events into this project's own.
 /// </remarks>
-public sealed class OpencodeAgentRunner(
+public sealed class OpencodeHarness(
     IStreamingProcessRunner processes,
     IProcessRunner collect,
     IOptions<OpencodeOptions> options,
-    ILogger<OpencodeAgentRunner> logger) : IAgentRunner
+    ILogger<OpencodeHarness> logger) : IAgentHarness
 {
     private readonly OpencodeOptions _options = options.Value;
 
@@ -30,7 +30,8 @@ public sealed class OpencodeAgentRunner(
         AgentRunRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var reader = new OpencodeEventReader(_options.Model);
+        var model = request.Model ?? _options.Model;
+        var reader = new OpencodeEventReader(model);
         var sawFinish = false;
 
         var launch = new StreamingProcessRequest
@@ -42,13 +43,13 @@ public sealed class OpencodeAgentRunner(
             Timeout = request.Timeout ?? _options.StepTimeout,
             Environment = new Dictionary<string, string>
             {
-                [OpencodeConfig.Variable] = OpencodeConfig.Content(_options.AgentName, _options.Model),
+                [OpencodeConfig.Variable] = OpencodeConfig.Content(_options.AgentName, model),
             },
         };
 
         logger.LogInformation(
             "Launching opencode ({Model}, agent {Agent}) in {Directory}",
-            _options.Model, _options.AgentName, request.WorkingDirectory);
+            model, _options.AgentName, request.WorkingDirectory);
 
         await foreach (var next in processes.StreamAsync(launch, cancellationToken).AsJsonLines(logger, cancellationToken))
         {

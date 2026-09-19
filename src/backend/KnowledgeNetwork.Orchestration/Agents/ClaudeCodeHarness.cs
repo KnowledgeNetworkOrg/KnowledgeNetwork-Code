@@ -5,60 +5,11 @@ using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Agents;
 
-/// <summary>What to ask an agent to do, and where.</summary>
-public sealed record AgentRunRequest
-{
-    /// <summary>The working copy the agent runs inside. It sees this directory and nothing above it.</summary>
-    public required string WorkingDirectory { get; init; }
-
-    /// <summary>
-    /// The instructions. Handed over on standard input, which is then closed, so nothing needs
-    /// quoting and newlines survive verbatim.
-    /// </summary>
-    public required string Prompt { get; init; }
-
-    /// <summary>Overrides the configured time limit for this one run.</summary>
-    public TimeSpan? Timeout { get; init; }
-}
-
-/// <summary>
-/// Launches a coding agent inside a working copy and reports what it does, as it does it.
-/// </summary>
-/// <remarks>
-/// <b>This is where the project's central rule becomes code.</b> "The agent edits files and
-/// nothing else" is not a convention enforced by hope: git, the GitHub CLI and docker are denied
-/// at launch, and anything that would stop to ask a person is refused rather than waited on. Every
-/// git and GitHub action in this tool is deterministic code elsewhere.
-/// <para>
-/// The interface deals only in <see cref="AgentEvent"/>, never in the vendor's own JSON, so a
-/// second agent is a second implementation here rather than a change everywhere above.
-/// </para>
-/// </remarks>
-public interface IAgentRunner
-{
-    /// <summary>
-    /// Runs the agent, handing over each event while it is still working.
-    /// </summary>
-    /// <remarks>
-    /// Throws <see cref="ProcessRunException"/> if the agent could not be started at all — there
-    /// is no subscription to report that into, so it is the one failure that is an exception.
-    /// </remarks>
-    IAsyncEnumerable<AgentEvent> RunAsync(
-        AgentRunRequest request,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Which agent and version this is, as <c>claude-code 2.1.265</c>, for the record a step
-    /// commit leaves behind.
-    /// </summary>
-    Task<string> DescribeAsync(CancellationToken cancellationToken = default);
-}
-
-public sealed class AgentRunner(
+public sealed class ClaudeCodeHarness(
     IStreamingProcessRunner processes,
     IProcessRunner collect,
     IOptions<AgentOptions> options,
-    ILogger<AgentRunner> logger) : IAgentRunner
+    ILogger<ClaudeCodeHarness> logger) : IAgentHarness
 {
     private readonly AgentOptions _options = options.Value;
 
@@ -87,12 +38,13 @@ public sealed class AgentRunner(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var settings = await IsolatedSettingsAsync(cancellationToken);
+        var model = request.Model ?? _options.Model;
         var sawFinish = false;
 
         var launch = new StreamingProcessRequest
         {
             FileName = "claude",
-            Arguments = Arguments(settings),
+            Arguments = Arguments(settings, model),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -100,7 +52,7 @@ public sealed class AgentRunner(
 
         logger.LogInformation(
             "Launching the agent ({Model}, effort {Effort}) in {Directory}",
-            _options.Model, _options.Effort, request.WorkingDirectory);
+            model, _options.Effort, request.WorkingDirectory);
 
         await foreach (var next in processes.StreamAsync(launch, cancellationToken).AsJsonLines(logger, cancellationToken))
         {
@@ -177,7 +129,7 @@ public sealed class AgentRunner(
         }
     }
 
-    private IReadOnlyList<string> Arguments(string settings)
+    private IReadOnlyList<string> Arguments(string settings, string model)
     {
         var args = new List<string>
         {
@@ -195,11 +147,11 @@ public sealed class AgentRunner(
         [
             "--permission-mode", "bypassPermissions",
 
-            // The agent-side half of the rule the git runner already enforces: anything that
+            // The agent-side half of the rule the git side already enforces: anything that
             // would stop and ask a person is refused instead of waited on.
             "--permission-prompts", "none",
 
-            "--model", _options.Model,
+            "--model", model,
             "--effort", _options.Effort,
             "--disallowedTools", .. Denied,
 

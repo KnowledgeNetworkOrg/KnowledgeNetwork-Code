@@ -269,6 +269,75 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_StepNamesAgentAndModel_RoundTripsThem()
+    {
+        var store = NewStore();
+
+        var run = NewRun() with
+        {
+            Steps = Workflow.NewSteps(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new()
+                {
+                    Kind = RunStepKind.Plan,
+                    Name = "Plan",
+                    Performer = RunPerformer.Agent,
+                    Agent = "opencode",
+                    Model = "opencode/deepseek-v4-flash-vision-exp",
+                },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]),
+        };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.Equal("opencode", found!.Steps[1].Agent);
+        Assert.Equal("opencode/deepseek-v4-flash-vision-exp", found.Steps[1].Model);
+
+        // A step that names none stays null — the run's default — rather than an empty string.
+        Assert.Null(found.Steps[0].Agent);
+        Assert.Null(found.Steps[2].Model);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutAgent_ReadBackAsNull()
+    {
+        // The shape every row written before a step could name an agent has. No database upgrade is
+        // involved: the step list is one JSON column, and a list grows a field.
+        var store = NewStore();
+
+        var run = NewRun() with
+        {
+            Steps = Workflow.NewSteps(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new()
+                {
+                    Kind = RunStepKind.Plan,
+                    Name = "Plan",
+                    Performer = RunPerformer.Agent,
+                    Agent = "opencode",
+                    Model = "a-model",
+                },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]),
+        };
+
+        store.Add(run);
+        RemoveAgentAndModelFromStoredSteps(run.Id);
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.All(found!.Steps, step => Assert.Null(step.Agent));
+        Assert.All(found.Steps, step => Assert.Null(step.Model));
+    }
+
+    [Fact]
     public void Constructor_VersionOneFile_AddsAgentColumnAsClaude()
     {
         // The layout exactly as version 1 wrote it, before a run named its agent.
@@ -334,6 +403,31 @@ public sealed class SqliteRunStoreTests : IDisposable
         foreach (var step in steps)
         {
             step!.AsObject().Remove("stage");
+        }
+
+        connection.Execute(
+            "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
+            new { Steps = steps.ToJsonString(), Id = id });
+    }
+
+    /// <summary>
+    /// Rewrites a stored row's steps with the "agent" and "model" fields stripped out of each one,
+    /// standing in for a run written before a step could name its own agent.
+    /// </summary>
+    private void RemoveAgentAndModelFromStoredSteps(string id)
+    {
+        using var connection = new SqliteConnection($"Data Source={_path}");
+        connection.Open();
+
+        var stepsText = connection.QuerySingle<string>(
+            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = id });
+
+        var steps = JsonNode.Parse(stepsText)!.AsArray();
+
+        foreach (var step in steps)
+        {
+            step!.AsObject().Remove("agent");
+            step.AsObject().Remove("model");
         }
 
         connection.Execute(
