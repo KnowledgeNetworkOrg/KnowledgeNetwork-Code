@@ -5,8 +5,8 @@ tool's interface is built in, and what puts a window around it. It records two
 decisions, the reasoning behind them, what was *not* verified, and the question still
 blocking work.
 
-It does not repeat `CLAUDE.md` or `docs/MVP.md`. Read those first for what this
-repository is and what "finished" means.
+It does not repeat `CLAUDE.md` or the MVP's record at `docs/archive/MVP.md`. Read those
+first for what this repository is and what "finished" meant.
 
 ## The question that started it
 
@@ -229,7 +229,7 @@ browser (card #33).
 
 ## A correction owed to another document
 
-`docs/MVP_HANDOFF.md` is wrong in two places, found 2026-09-08 and not yet fixed. It
+`docs/archive/MVP_HANDOFF.md` is wrong in two places, found 2026-09-08 and not yet fixed. It
 says the board holds seven open cards; the live board shows five. It says card #33
 absorbed two others and that the originals should not be looked for; both of those were
 in fact built and closed as done, and the run screen it says is missing exists.

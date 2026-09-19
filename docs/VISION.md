@@ -1,7 +1,8 @@
 # Vision — what this tool is for
 
-Written 2026-09-06. This is **intent, not status.** For what actually works today,
-read `MVP.md`.
+Written 2026-09-06. This is **intent, not status.** The first part of it, the MVP, was
+built and finished; its record is archived at `archive/MVP.md`. For what works today, see
+the repository `README.md`.
 
 ## The premise
 
@@ -80,7 +81,8 @@ pinned to regions — that is a change of surface, not a change of premise. What
 survive any such change is the rule underneath it: *GitHub owns the work, this tool
 owns the running of it.* The picture is a projection of state GitHub already holds.
 
-This part is the MVP. See `MVP.md`.
+This part was the MVP — the first part, working end to end — and it is complete. Its
+record is archived at `archive/MVP.md`.
 
 ## 2. Verify — gates the work has to pass
 
@@ -147,14 +149,19 @@ Two constraints survive from the earlier direction and must not be lost if this 
   identity across versions, approximated versus real-build references, and whether
   nodes are types or members.
 
-## How the parts relate to the MVP
+## The MVP was part one, and it is complete
 
-The MVP is **the first part, working end to end** — see the board, run an agent on a
-card, watch it, land the result. Nothing from parts two or three is in it.
+**Added 2026-09-18.** The MVP was **the first part, working end to end** — see the board,
+run an agent on a card, watch it, land the result. It was built and finished, its last gap
+closing on 2026-09-11, and it is no longer the boundary this project is judged against. Its
+record — the done-test, the four capabilities and their status — is archived at
+`archive/MVP.md`.
 
-That ordering is deliberate. Verification and visualisation are both improvements to a
-loop that does not exist yet. There is no point gating output nobody can produce, or
-drawing changes nobody has made.
+Being past the MVP does **not** promote parts two or three. Verification and visualisation
+remain **candidates, not a schedule**, and nothing here starts them. Both are improvements
+to a loop that now exists, which is a reason to consider them rather than an instruction to
+build them. What changed on 2026-09-18 is only that part one is behind us instead of in
+front of us.
 
 ## What this is not
 
@@ -313,6 +320,14 @@ is a destination rather than a plan — the same distinction already applied to 
 analysers. What the claim does is settle arguments in advance: a feature that only makes
 sense against a hosted, remote, text-first setup has to justify itself against this, and
 "the competitors have it" is not that justification.
+
+**Superseded 2026-09-18 by `ADR-006-agent-identity-is-per-step.md`.** "The MVP is still
+Claude Code only" above is no longer true: the tool runs **two agents** — Claude Code, still
+the default, and opencode — and the agent and model belong to a step, with a run carrying
+only a default. A second agent earned its place the way the scope rule above allows:
+comparing runs is how a person judges them, and that needs the difference visible. The rest
+still holds — a local model is a destination rather than a plan, this is not a schedule, and
+the parked analysers stay parked.
 
 **The test it gives.** For any proposed piece of work: does this make the local,
 self-hosted, looked-at case better? Work that only improves the hosted-and-remote case

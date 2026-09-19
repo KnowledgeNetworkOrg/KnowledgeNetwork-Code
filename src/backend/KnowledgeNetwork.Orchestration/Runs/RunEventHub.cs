@@ -33,7 +33,7 @@ public sealed record RunPublishedEvent
 /// Holds each run's recent narration and lets any number of browser tabs watch it.
 /// </summary>
 /// <remarks>
-/// This is module 8 of <c>docs/MODULES_DESIGN.md</c>: an agent's events already flow through this
+/// This is module 8 of <c>docs/archive/MODULES_DESIGN.md</c>: an agent's events already flow through this
 /// project's own vocabulary (<see cref="AgentEvent"/>) while a step runs, but until this existed
 /// only one reader ever saw them — the code deciding whether a step succeeded — and then they were
 /// gone. This is the place that keeps them, so a browser tab can catch up on a run already under

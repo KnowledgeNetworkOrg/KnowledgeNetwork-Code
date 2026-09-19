@@ -33,7 +33,7 @@ rem  gone, because the advice differs: the first wants waiting for and the
 rem  second wants restarting, and they look identical from outside.
 rem
 rem  Deliberately interim. The settled answer for a desktop shell is Electron,
-rem  later. See docs/MVP.md and issues #58 and #64.
+rem  later. See docs/archive/MVP.md and issues #58 and #64.
 rem ---------------------------------------------------------------------------
 
 setlocal

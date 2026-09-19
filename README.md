@@ -22,9 +22,9 @@ Three parts, and the tool is the loop they make:
 **Work goes out as a picture and comes back as a picture.** The loop closes when the
 third part feeds the first.
 
-Only the first part is being built right now. `docs/VISION.md` says what each part
-means, what exists, and what is still undecided; `docs/MVP.md` says where the first
-part has got to.
+The first part, the MVP, is built and finished; its record is archived at
+`docs/archive/MVP.md`. `docs/VISION.md` says what each part means, what exists, and
+what is still undecided.
 
 ## The one idea worth knowing
 
@@ -50,7 +50,7 @@ Two rules follow from that split, and both are load-bearing:
 
 ## Where it stands
 
-All four of the MVP's capabilities work today. The board reads from a real GitHub
+The first part — the MVP — works end to end today. The board reads from a real GitHub
 project and renders it. Pressing **Run** on a card makes an isolated copy of the
 repository and sends a coding agent through three steps inside it — plan the card,
 make the changes, run the repository's own checks — with the tool writing a commit
@@ -59,9 +59,8 @@ that changed something then ends with its branch pushed and a pull request open 
 it, linked to the card; and the card itself moves as the run goes, to whichever columns
 you chose on the settings page.
 
-`docs/MVP.md` defines what "finished" means and tracks which pieces are done;
-`docs/MVP_HANDOFF.md` says where the build actually stopped and which cards close the
-gap, in order.
+The MVP's record — what "finished" meant and which pieces met it — is archived at
+`docs/archive/MVP.md`. Current work is tracked on the board this tool itself reads.
 
 ## What else is in the tree
 
@@ -87,7 +86,7 @@ archaeology, not as a plan.
 - Node.js 20 or newer — the browser-side dev server asks for 20.19 or 22.12 upwards
 - The GitHub CLI, logged in, with `project` and `repo` scopes. Project boards are
   GraphQL-only, and this drives `gh` rather than holding its own credentials.
-- The Claude Code CLI — this is the agent the tool runs
+- The Claude Code CLI — the default agent the tool runs
 
 The first two are checked before anything is built, so a machine without them is told
 what is missing in a sentence rather than shown a compiler error. The check runs as
@@ -210,11 +209,8 @@ src/
   tools/                             # parked: an analyser test harness
 docs/
   VISION.md                          # the three parts, and what is undecided
-  MVP.md                             # what finished means
-  MVP_HANDOFF.md                     # where the build stopped, and what is next
-  MODULES_DESIGN.md                  # the pieces the MVP still needs
   ADR-001-step-commits.md            # how run steps hand off work: git commits
-  archive/                           # the previous direction
+  archive/                           # the previous direction, and the completed MVP
 CLAUDE.md                            # orientation for agents — read first
 .claude/settings.json                # commands agents may run here without asking
 ```

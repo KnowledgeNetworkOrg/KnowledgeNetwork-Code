@@ -1,11 +1,18 @@
 # Handover — building the MVP from here
 
+> **Archived 2026-09-18 — the MVP is complete.** This bridge document said where the build
+> stood and which cards closed the gap, written while the MVP was in progress. Part one
+> finished on 2026-09-11, so it is history: kept for the traps it recorded and how the
+> ordering was decided. `docs/VISION.md` holds the premise; the board holds current work.
+
 **Written 2026-09-08, updated 2026-09-10.** This is a bridge document, not a design document.
 It says where the tool actually stops today, which cards close the gap, in what order, and which
 traps are worth knowing before walking into them.
 
-Read `CLAUDE.md` first for what this repo is, then `docs/MVP.md` for what "finished" means.
-This file assumes both and does not repeat them. `docs/MODULES_DESIGN.md` sketches the pieces;
+Read `CLAUDE.md` first for what this repo is, then the MVP's record at
+`docs/archive/MVP.md` for what "finished" meant.
+This file assumes both and does not repeat them. `docs/archive/MODULES_DESIGN.md` sketches
+the pieces;
 `docs/ADR-001-step-commits.md` decides how one step of a run hands work to the next. Both are
 still current.
 

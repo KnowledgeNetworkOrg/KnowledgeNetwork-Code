@@ -1,5 +1,12 @@
 # MVP — what "self-sufficient" means
 
+> **Archived 2026-09-18 — the MVP is complete, and this is no longer the boundary.**
+> This file defined the first part of the premise (see `docs/VISION.md`) and tracked it
+> to completion. That phase is over: the tool is no longer judged against this document,
+> and `CLAUDE.md` no longer sends anyone here. It is kept as the record of what
+> "self-sufficient" was taken to mean and what was built to meet it. Do not read it as
+> current scope.
+
 Status: **4 of 4 capabilities done, and the last gap in the done-test is closed.** Last
 checked 2026-09-11.
 
@@ -59,8 +66,15 @@ What is not built yet is sketched into modules, with a recommended build order, 
 
 ### 2. Run an agent on a card — **done**
 
-Pick a card, get an isolated copy of the repository, launch Claude Code inside it
+Pick a card, get an isolated copy of the repository, launch a coding agent inside it
 pointed at that card's issue.
+
+**Two agents can do the work, and the choice belongs to the step**, added 2026-09-18.
+Claude Code is the default and opencode is the second. A run carries only a default agent,
+while each step may name its own agent and model, which is what lets a reviewer be a
+different agent from the one that wrote the code
+(`ADR-006-agent-identity-is-per-step.md`). The central rule — the agent edits files and
+nothing else — holds for every agent and every model.
 
 Isolation is per task. Two agents running at once must not see each other's edits,
 which means a separate working copy each, not a shared one. Asking for a workspace
@@ -253,8 +267,9 @@ database file and table the first time it starts.
 - **Claude Design integration.** The eventual intent is to orchestrate between
   GitHub issues and Claude Design. While this tool is at conception stage it stays
   isolated. Do not wire it in and do not design toward it.
-- **Every other agent CLI.** Claude Code only. Codex as a reviewer is the most
-  likely second, and it is still not first.
+- **Every other agent CLI beyond Claude Code and opencode.** A third is not
+  scheduled; Codex as a reviewer remains the most likely candidate. Which agent runs
+  a card, and setting an agent up on the machine, are live work — `#122` and `#114`.
 - **Drawing what changed.** The Roslyn analysers stay parked. Turning an agent's
   code changes into a picture is the *third part of the vision*, not part of the
   MVP — there is nothing to draw until agents are producing changes here.

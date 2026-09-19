@@ -28,15 +28,17 @@ third part feeds the first.
 
 **Where this is heading, stated 2026-09-11:** local language models on hardware its owner
 controls, driven from a picture. That is the differentiation claim and it is a filter on
-scope, not a plan — the MVP is still Claude Code only, and nothing here schedules a second
-agent host. A review gate is explicitly *not* the difference; GitHub's and OpenAI's coding
-agents already review their own pull requests. `docs/VISION.md` carries the full statement,
-including why this is consistent with "one person, one machine" rather than a softening of
-it.
+scope, not a plan; breadth is never a reason to build. The tool runs **two agents today** —
+Claude Code, still the default, and opencode — and the **agent and model belong to a step**,
+with a run carrying only a default (`docs/ADR-006-agent-identity-is-per-step.md`). A review
+gate is explicitly *not* the difference; GitHub's and OpenAI's coding agents already review
+their own pull requests. `docs/VISION.md` carries the full statement, including why this is
+consistent with "one person, one machine" rather than a softening of it.
 
-Only part one is being built. `docs/MVP.md` is part one, end to end. Do not start work
-on parts two or three without saying so — the ordering is deliberate, because both
-improve a loop that does not exist yet.
+Part one — the MVP — is built and finished; its record is archived at
+`docs/archive/MVP.md`, and it is no longer the boundary the tool is judged against.
+Parts two and three are candidates, not a schedule: do not start work on them without
+saying so.
 
 **Settled 2026-09-08 — who it is for, and which parts are the point.** This is a
 **personal instrument and it stays small**: one person, one machine, no accounts, no
@@ -71,28 +73,37 @@ Everything that used to sit under "Genuinely open" in this file — stable cross
 node identity, approximated vs real-build references, member-level vs type-level
 nodes — is parked with the analyzers. Do not resume it without saying so.
 
-## MVP scope
+## Scope now
 
-Defined in full, with a done-test and per-capability status, in `docs/MVP.md`. Read that
-before proposing scope. In summary — deliberately narrow. In:
+**Part one — the MVP — is complete.** Its record is archived at `docs/archive/MVP.md`,
+and it is no longer the boundary the tool is judged against. What is built today:
 
 - a kanban board synced from a GitHub project, **pull-based first** (poll, cache,
   render); webhooks and events are phase two, and are a change of trigger, not a redesign
 - issues pulled from the project; card status written back as agents progress
-- **Claude Code only** as the agent
+- **Claude Code and opencode** as agents, Claude Code the default; the **agent and model
+  belong to a step**, and a run carries only a default
+  (`docs/ADR-006-agent-identity-is-per-step.md`)
 - one isolated working copy per task, live streamed output, deterministic commit /
   push / PR
 
-Out, on purpose:
+Not started, and deliberately **not scheduled** — `docs/VISION.md` carries the full
+statement and the reasons:
 
-- **Claude Design ("design studio") integration.** The intent is to orchestrate between
-  GitHub issues and Claude Design eventually, and the design-pull skill may be promoted
-  to user level so it becomes reachable. While this tool is at conception stage it stays
-  **isolated** — do not wire it in, do not design toward it.
-- every other agent CLI (Codex as a reviewer is the most likely second, not the first)
-- **drawing what changed** and **gated verification** — parts three and two of the
-  premise. Deferred by ordering, not rejected. A *workflow engine*, as opposed to the
-  gated shape, is rejected outright — see below.
+- **part two, gated verification** — a means, not a goal; the only working version lives
+  in the sibling `KnowledgeNetwork`
+- **part three, drawing what changed** — the parked analysers' destination; they stay
+  parked
+- **a workflow engine** — rejected outright: GitHub is already the durable state machine
+- **every other agent CLI** beyond the two above (a third is not scheduled; Codex as a
+  reviewer remains the most likely candidate)
+- **Claude Design ("design studio") integration** — the design-pull skill may move to user
+  level so it is reachable, but this tool stays **isolated** from it: do not wire it in,
+  do not design toward it
+
+The two-agent work is live on the board: showing which agent did each step (`#121`),
+choosing one (`#122`) and setting an agent up on this machine (`#114`). None of that is
+part two — "two agents" is not "gated verification landed".
 
 ## The reference implementation
 
@@ -239,14 +250,11 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | Source | Holds | Trust |
 | --- | --- | --- |
 | GitHub issues + the project board | current work | highest |
-| this file | the premise, the pivot, and the MVP boundary | highest |
+| this file | the premise, the pivot, and where scope stands | highest |
 | `docs/VISION.md` | the three parts, and what is undecided | highest — but it is *intent*, never status |
 | `CONTRIBUTING.md` | how code is written: names follow the domain, tests are named `Member_Context_ExpectedResult`, and a test class and its file are named after the class it tests | highest — follow it in every change |
 | `AGENTS.md` | points agents other than Claude Code, such as opencode, to `CONTRIBUTING.md` and to this file | high — a pointer; it holds no rules of its own |
 | the code and its comments | what the analyzers actually do | high |
-| `docs/MVP.md` | what "finished" means, and which parts are done | highest |
-| `docs/MVP_HANDOFF.md` | where the build actually stopped, the remaining cards in order, and the traps | highest — but it is dated, so check its claims still hold |
-| `docs/MODULES_DESIGN.md` | the pieces the MVP still needs, and what each owns | high — a sketch, not a contract |
 | `docs/ADR-001-step-commits.md` | how one step of a run hands work to the next | highest — a decision, with its open parts named |
 | `docs/ADR-002-remembering-runs.md` | why runs are stored locally after all, and what is stored | highest — a decision; it supersedes the "no local storage" rule |
 | `docs/ADR-003-steps-pushed-and-runs-resumed.md` | every step is pushed as it finishes; a run is a lineage that resumes in place; what a run leaves behind and who reads it; the restart rule keyed on the performer | highest — a decision, 2026-09-14, with its open parts named |
@@ -256,7 +264,8 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | `docs/RUN_STORE_DESIGN.md` | the schema for stored runs: what exists, which things get rows, the three shapes compared, the words, and how the layout grows when the flow changes | high — designed 2026-09-12, built 2026-09-14; the code wins where they disagree |
 | `docs/LESSONS_FROM_OTHERS.md` | what Orca, Copilot, Codex, Devin and Claude Code do when an agent does not know what to do, and the mistakes Orca paid for | high — the evidence behind the 2026-09-10 decisions; dated, so re-check before quoting |
 | `README.md` | the premise, the layout, how to run it | high |
-| `docs/archive/` | everything written for the *deferred* graph direction | **very low** — archaeology |
+| `docs/archive/MVP.md`, `MVP_HANDOFF.md`, `MODULES_DESIGN.md` | the completed MVP: its done-test and capabilities, and the bridge and design notes written while building it | low — a finished phase, kept as a record |
+| `docs/archive/` | everything else in the folder: the *deferred* graph direction | **very low** — archaeology |
 
 `docs/archive/CURRENT_REALITY.md` presents itself as verified status but is a 2025
 snapshot; it was already stale before the pivot and is now two directions out of date.
@@ -276,7 +285,8 @@ plain `KnowledgeNetwork`, and that name now belongs to a *different* sibling. So
 
 ```powershell
 # The whole tool, one file. Checks the machine, starts both halves, opens the board.
-# Deliberately interim: a desktop shell replaces it. Built for #58, see docs/MVP.md.
+# Deliberately interim: a desktop shell replaces it. Built for #58; part one is
+# complete and its record is archived at docs/archive/MVP.md.
 .\start.cmd
 
 # Backend
@@ -295,10 +305,9 @@ npm run lint
 
 ## Session start
 
-1. Read `docs/MVP.md` before proposing anything — the boundary is deliberate. Read
-   `docs/VISION.md` if the question is *why* something is in or out.
-2. If the work is *building the MVP*, read `docs/MVP_HANDOFF.md` next: where the build
-   stopped, the remaining cards in order, and the traps already paid for.
-3. Read the GitHub project board and open issues for current work.
-4. Before trusting anything in `docs/`, assume it is stale; it describes a direction that
-   is no longer being built.
+1. Read `docs/VISION.md` first: it holds the premise, which is the frame now that the MVP
+   is complete, and what remains undecided. The MVP's own record is archived at
+   `docs/archive/MVP.md`.
+2. Read the GitHub project board and open issues for current work — the cards are there.
+3. Before trusting anything in `docs/`, assume it is stale; several documents describe the
+   MVP phase or a direction that is no longer being built.

@@ -1,12 +1,17 @@
 # Modules — the pieces the MVP still needs
 
+> **Archived 2026-09-18 — the MVP is complete.** This sketched the pieces the MVP still
+> needed; part one finished on 2026-09-11. Kept as the record of how the modules were
+> shaped and named. Current decisions live in the ADRs under `docs/`; `docs/VISION.md`
+> holds the premise.
+
 Sketched 2026-09-06. This is a **rough shape, not a contract.** It exists so the remaining
 work has names and seams before anyone starts typing, and so the order of building is a
 decision rather than an accident. Expect it to be wrong in detail; the first real agent
 run is what corrects it.
 
-Read `MVP.md` first — it says what "finished" means. This says what has to be built to get
-there.
+Read the MVP's record at `archive/MVP.md` first — it says what "finished" meant. This says
+what has to be built to get there.
 
 `ADR-001-step-commits.md` decides how one step of a run hands its work to the next — each
 step ends in a git commit. Modules 7 and 11 below are shaped by that decision.
@@ -75,8 +80,8 @@ A run is a pipeline. Each stage is a module, and each arrow is a place a run can
   [ board write-back ] move the card to "In review"
 ```
 
-The left column is capabilities 2 and 4 in `MVP.md`; the branch to the right is
-capability 3.
+The left column is capabilities 2 and 4 in the MVP's record, `archive/MVP.md`; the branch
+to the right is capability 3.
 
 ## The modules
 
