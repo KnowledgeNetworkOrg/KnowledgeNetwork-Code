@@ -4,25 +4,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
-/// <summary>A throwaway folder standing in for a run's working copy.</summary>
-internal sealed class TempFolder : IDisposable
-{
-    public TempFolder() => Path = System.IO.Directory.CreateTempSubdirectory("kn-record-").FullName;
-
-    public string Path { get; }
-
-    public void Dispose()
-    {
-        try
-        {
-            System.IO.Directory.Delete(Path, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
-        {
-        }
-    }
-}
-
 /// <summary>
 /// The page a run writes about itself into its own working copy.
 /// </summary>
@@ -79,7 +60,7 @@ public sealed class RunRecordFileTests
         """;
 
     [Fact]
-    public async Task Renders_every_step_in_order_with_times_only_where_there_are_times()
+    public async Task WriteAsync_FiveSteps_RendersExpectedPage()
     {
         using var folder = new TempFolder();
 
@@ -91,15 +72,16 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
-    public void Names_the_file_after_the_run_so_two_runs_can_never_collide()
+    public void PathOf_Always_NamedAfterRunId()
     {
+        // Named after the run, so two runs can never collide.
         // The path is handed straight to git as a pathspec by the step runner, so it is spelled
         // the way git spells one: relative to the working copy, and forward-slashed.
         Assert.Equal(".kncode/runs/7a3f2b91.md", New().PathOf(FiveSteps()));
     }
 
     [Fact]
-    public async Task Renders_both_steps_of_a_repeated_name_because_names_are_not_unique()
+    public async Task WriteAsync_RepeatedStepName_RendersBoth()
     {
         // A run carries any number of steps in any order, including two with the same name. The
         // position is what tells them apart, which is why the heading is numbered.
@@ -125,7 +107,7 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
-    public async Task Leaves_out_where_the_run_was_cut_from_until_prepare_has_actually_succeeded()
+    public async Task WriteAsync_PrepareNotSucceeded_OmitsWhereCutFrom()
     {
         // Keyed on the step having succeeded, not on the two fields being filled in. Until the
         // working copy exists there is no branch it was cut from, and a row saying so invents one.
@@ -149,7 +131,7 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
-    public async Task Replaces_what_was_there_rather_than_adding_to_it()
+    public async Task WriteAsync_FileExists_ReplacesIt()
     {
         // The agent works in this same folder and may edit or delete the file. Rebuilding it whole
         // every time is what makes that harmless: it repairs itself at the very next step.
@@ -171,7 +153,7 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
-    public async Task A_folder_that_cannot_be_written_to_is_a_warning_and_not_a_failed_run()
+    public async Task WriteAsync_FolderUnwritable_LogsWarning()
     {
         // A file sitting where the folder needs to go, which is the portable way to make a write
         // impossible. A run must never fail because a bookkeeping file could not be written.
@@ -186,7 +168,7 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
-    public async Task Removing_a_record_that_was_never_written_says_nothing_and_throws_nothing()
+    public async Task RemoveAsync_NoRecord_DoesNothing()
     {
         using var folder = new TempFolder();
 
@@ -194,7 +176,7 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
-    public async Task Removing_a_record_takes_the_file_away()
+    public async Task RemoveAsync_RecordExists_DeletesFile()
     {
         using var folder = new TempFolder();
 

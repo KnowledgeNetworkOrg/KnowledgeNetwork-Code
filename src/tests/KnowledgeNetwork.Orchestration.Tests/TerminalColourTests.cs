@@ -21,7 +21,7 @@ public sealed class TerminalColourTests
     private const char Escape = (char)27;
 
     [Fact]
-    public void A_coloured_line_keeps_its_words_and_loses_its_instructions()
+    public void Strip_ColouredLine_KeepsOnlyWords()
     {
         // What the dev server actually prints when it is ready, colours and all.
         var coloured =
@@ -32,7 +32,7 @@ public sealed class TerminalColourTests
     }
 
     [Fact]
-    public void A_line_that_was_never_coloured_is_left_exactly_as_it_was()
+    public void Strip_PlainLine_ReturnsItUnchanged()
     {
         const string plain = "8:42:11 PM [vite] page reload src/App.tsx";
 
@@ -47,7 +47,7 @@ public sealed class TerminalColourTests
     /// the colour codes would leave those behind, and a file full of them reads as corruption.
     /// </remarks>
     [Fact]
-    public void Instructions_that_move_the_cursor_rather_than_colour_it_go_too()
+    public void Strip_CursorMovement_RemovesIt()
     {
         Assert.Equal(
             "building...",

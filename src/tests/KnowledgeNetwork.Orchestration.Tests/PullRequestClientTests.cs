@@ -4,34 +4,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace KnowledgeNetwork.Orchestration.Tests;
 
 /// <summary>
-/// A stand-in for the GitHub CLI that answers with whatever the test says, and reads the body file
-/// it was pointed at before it disappears.
-/// </summary>
-internal sealed class PretendGh(string output) : IGhCliRunner
-{
-    public IReadOnlyList<string> Args { get; private set; } = [];
-
-    /// <summary>What was actually in the file the CLI was told to read the body from.</summary>
-    public string Body { get; private set; } = "";
-
-    public async Task<string> RunAsync(
-        IReadOnlyList<string> args,
-        CancellationToken cancellationToken = default)
-    {
-        Args = args;
-
-        var at = args.ToList().IndexOf("--body-file");
-
-        if (at >= 0 && at + 1 < args.Count)
-        {
-            Body = await File.ReadAllTextAsync(args[at + 1], cancellationToken);
-        }
-
-        return output;
-    }
-}
-
-/// <summary>
 /// Opening a pull request, which is the only thing in this tool that writes to GitHub.
 /// </summary>
 /// <remarks>
@@ -43,7 +15,7 @@ internal sealed class PretendGh(string output) : IGhCliRunner
 public sealed class PullRequestClientTests
 {
     [Fact]
-    public async Task States_where_the_pull_request_goes_rather_than_letting_it_be_inferred()
+    public async Task OpenAsync_Always_NamesRepositoryHeadAndBase()
     {
         var gh = new PretendGh("https://github.com/someone/some-repo/pull/50\n");
         var opened = await Open(gh);
@@ -62,7 +34,7 @@ public sealed class PullRequestClientTests
     }
 
     [Fact]
-    public async Task Sends_the_body_as_a_file_rather_than_as_an_argument()
+    public async Task OpenAsync_Always_SendsBodyAsFile()
     {
         var gh = new PretendGh("https://github.com/someone/some-repo/pull/50");
 
@@ -75,7 +47,7 @@ public sealed class PullRequestClientTests
     }
 
     [Fact]
-    public async Task Complains_when_the_CLI_says_something_that_is_not_an_address()
+    public async Task OpenAsync_ReplyIsNotAddress_Throws()
     {
         var gh = new PretendGh("Warning: something happened\n");
 

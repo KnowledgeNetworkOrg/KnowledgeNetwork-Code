@@ -1,0 +1,10 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Runs;
+
+namespace KnowledgeNetwork.Orchestration.Tests;
+
+internal sealed class PretendBriefs : ITaskBriefBuilder
+{
+    public Task<TaskBrief> BuildAsync(Run run, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new TaskBrief { Repository = run.Repository, Title = run.CardTitle });
+}

@@ -41,7 +41,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Add_and_find_round_trip_every_field()
+    public void Find_AddedRun_ReturnsEveryField()
     {
         var store = NewStore();
         var run = NewRun();
@@ -55,7 +55,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_matches_the_id_in_a_different_letter_case()
+    public void Find_IdInOtherCase_FindsRun()
     {
         var store = NewStore();
         var run = NewRun("A3F21B9C");
@@ -69,7 +69,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void All_returns_every_run_newest_first()
+    public void All_TwoRuns_ReturnsNewestFirst()
     {
         var store = NewStore();
         var older = NewRun("11111111") with { StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5) };
@@ -84,7 +84,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Update_applies_the_change_and_returns_the_stored_run()
+    public void Update_RunExists_AppliesAndReturnsStoredRun()
     {
         var store = NewStore();
         var run = NewRun();
@@ -99,7 +99,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Update_returns_null_when_there_is_no_such_run()
+    public void Update_NoSuchRun_ReturnsNull()
     {
         var store = NewStore();
 
@@ -107,7 +107,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Remove_deletes_the_row_and_reports_whether_one_was_there()
+    public void Remove_Always_DeletesAndReportsWhetherFound()
     {
         var store = NewStore();
         var run = NewRun();
@@ -120,7 +120,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_run_written_by_one_store_instance_reads_back_identically_from_a_new_one()
+    public void Find_NewStoreInstance_ReadsBackIdentically()
     {
         var run = NewRun();
 
@@ -135,7 +135,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void The_steps_column_holds_the_vocabulary_words_not_numbers()
+    public void Add_Always_StoresStepWordsNotNumbers()
     {
         var store = NewStore();
         var run = NewRun().Succeeded(0, "Copied the repository and cut a branch.");
@@ -155,7 +155,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void All_skips_a_row_whose_steps_are_not_valid_json_and_still_returns_the_rest()
+    public void All_CorruptSteps_SkipsRowAndReturnsRest()
     {
         var store = NewStore();
         var good = NewRun("11111111");
@@ -171,7 +171,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_skips_a_row_whose_steps_are_not_valid_json()
+    public void Find_CorruptSteps_ReturnsNull()
     {
         var store = NewStore();
         var damaged = NewRun();
@@ -183,7 +183,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_run_stored_with_no_stage_on_its_steps_reads_back_with_each_steps_default_stage()
+    public void Find_StepsWithoutStage_FillsDefaultStages()
     {
         var store = NewStore();
         var run = NewRun();
@@ -200,7 +200,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void All_also_fills_in_default_stages_for_a_run_stored_with_none()
+    public void All_StepsWithoutStage_FillsDefaultStages()
     {
         var store = NewStore();
         var run = NewRun();
@@ -217,7 +217,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_runs_stages_survive_being_written_and_read_back()
+    public void Find_StepsWithStages_KeepsStages()
     {
         var store = NewStore();
 
@@ -245,7 +245,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_file_whose_user_version_is_higher_than_two_is_refused()
+    public void Constructor_UserVersionAboveTwo_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
@@ -259,7 +259,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_run_keeps_the_agent_it_chose_through_a_restart()
+    public void Find_AfterRestart_KeepsChosenAgent()
     {
         var run = NewRun() with { Agent = "opencode" };
 
@@ -269,7 +269,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_version_one_file_gains_the_agent_column_and_its_runs_read_back_as_claude()
+    public void Constructor_VersionOneFile_AddsAgentColumnAsClaude()
     {
         // The layout exactly as version 1 wrote it, before a run named its agent.
         using (var connection = new SqliteConnection($"Data Source={_path}"))

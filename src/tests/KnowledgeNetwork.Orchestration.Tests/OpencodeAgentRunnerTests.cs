@@ -18,10 +18,10 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// cent on the default model on 2026-09-18.
 /// </para>
 /// </remarks>
-public sealed class RealOpencodeTests
+public sealed class OpencodeAgentRunnerTests
 {
     [NeedsOpencodeCliFact]
-    public async Task A_real_opencode_run_refuses_git_runs_a_command_and_finishes()
+    public async Task RunAsync_RealOpencode_RefusesGitRunsCommandAndFinishes()
     {
         var workspace = Directory.CreateTempSubdirectory("kn-opencode-");
 

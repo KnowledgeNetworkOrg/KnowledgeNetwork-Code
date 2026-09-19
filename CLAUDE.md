@@ -241,7 +241,8 @@ nodes is what made every downstream edge junk in `codebase-memory-mcp`.
 | GitHub issues + the project board | current work | highest |
 | this file | the premise, the pivot, and the MVP boundary | highest |
 | `docs/VISION.md` | the three parts, and what is undecided | highest — but it is *intent*, never status |
-| `CONTRIBUTING.md` | how code is written: names follow the domain, and tests are named `Member_Context_ExpectedResult` | highest — follow it in every change |
+| `CONTRIBUTING.md` | how code is written: names follow the domain, tests are named `Member_Context_ExpectedResult`, and a test class and its file are named after the class it tests | highest — follow it in every change |
+| `AGENTS.md` | points agents other than Claude Code, such as opencode, to `CONTRIBUTING.md` and to this file | high — a pointer; it holds no rules of its own |
 | the code and its comments | what the analyzers actually do | high |
 | `docs/MVP.md` | what "finished" means, and which parts are done | highest |
 | `docs/MVP_HANDOFF.md` | where the build actually stopped, the remaining cards in order, and the traps | highest — but it is dated, so check its claims still hold |

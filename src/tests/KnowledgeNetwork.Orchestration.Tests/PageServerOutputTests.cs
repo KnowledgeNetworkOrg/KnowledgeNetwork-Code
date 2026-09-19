@@ -21,7 +21,7 @@ public sealed class PageServerOutputTests
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     [Fact]
-    public async Task A_watcher_sees_what_was_said_before_it_arrived_then_what_comes_next()
+    public async Task WatchAsync_LinesSaidBefore_ReplaysThenFollows()
     {
         var output = new PageServerOutput();
 
@@ -46,7 +46,7 @@ public sealed class PageServerOutputTests
     }
 
     [Fact]
-    public async Task Every_watcher_sees_the_same_line()
+    public async Task WatchAsync_TwoWatchers_BothSeeEachLine()
     {
         var output = new PageServerOutput();
 
@@ -78,7 +78,7 @@ public sealed class PageServerOutputTests
     /// that has just opened is the failure this replaced, in a different costume.
     /// </remarks>
     [Fact]
-    public async Task A_late_watcher_is_caught_up_on_the_recent_past_and_not_the_whole_session()
+    public async Task WatchAsync_LateWatcher_ReplaysOnlyRecentPast()
     {
         var output = new PageServerOutput();
 
@@ -121,7 +121,7 @@ public sealed class PageServerOutputTests
     /// and a pane does not come back.
     /// </remarks>
     [Fact]
-    public async Task A_watcher_that_stops_reading_loses_its_oldest_lines_rather_than_its_place()
+    public async Task WatchAsync_WatcherStopsReading_DropsOldestLinesNotWatcher()
     {
         var output = new PageServerOutput();
 
@@ -160,7 +160,7 @@ public sealed class PageServerOutputTests
     }
 
     [Fact]
-    public void Nothing_said_yet_reads_as_nothing_rather_than_as_a_blank()
+    public void Recent_NothingSaid_ReturnsNull()
     {
         // Quoted into a failure message when the page server will not start. An empty string there
         // would print a heading followed by silence, which reads as output that was lost.
@@ -168,7 +168,7 @@ public sealed class PageServerOutputTests
     }
 
     [Fact]
-    public void The_recent_lines_are_the_last_few_in_the_order_they_were_said()
+    public void Recent_ThreeLinesSaid_ReturnsLastInOrder()
     {
         var output = new PageServerOutput();
 

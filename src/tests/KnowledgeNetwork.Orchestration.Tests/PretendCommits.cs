@@ -1,0 +1,29 @@
+using KnowledgeNetwork.Orchestration.Runs;
+
+namespace KnowledgeNetwork.Orchestration.Tests;
+
+/// <summary>Answers the commit questions without touching git, for tests where sequencing is the point.</summary>
+internal sealed class PretendCommits : IStepCommits
+{
+    public const string Head = "9f3b0cbdeadbeef0000000000000000000000000";
+
+    public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Head);
+
+    public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    public Task<DiffSize> MeasureAsync(
+        string directory, string from, string to, CancellationToken cancellationToken = default) =>
+        Task.FromResult(DiffSize.Nothing);
+
+    public Task<IReadOnlyList<string>> MessagesAsync(
+        string directory, string from, string to, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+
+    public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(Head);
+
+    public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
+        Task.FromResult(true);
+}

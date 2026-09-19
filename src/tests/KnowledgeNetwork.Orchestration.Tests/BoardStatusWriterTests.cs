@@ -1,52 +1,8 @@
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
-
-/// <summary>An options value a test can change, standing in for the settings file being edited.</summary>
-internal sealed class FixedOptions<T>(T value) : IOptionsMonitor<T>
-{
-    public T CurrentValue { get; set; } = value;
-
-    public T Get(string? name) => CurrentValue;
-
-    public IDisposable? OnChange(Action<T, string?> listener) => null;
-}
-
-/// <summary>A board that answers with whatever the test set, and counts how often it was asked.</summary>
-internal sealed class PretendBoards(ProjectBoard board) : IGitHubBoardClient
-{
-    public ProjectBoard Board { get; set; } = board;
-
-    public int Reads { get; private set; }
-
-    public Task<ProjectBoard> GetBoardAsync(
-        string owner,
-        int projectNumber,
-        CancellationToken cancellationToken = default)
-    {
-        Reads++;
-
-        return Task.FromResult(Board);
-    }
-}
-
-/// <summary>A GitHub CLI that records what it was told to do and does nothing.</summary>
-internal sealed class RecordingGh : IGhCliRunner
-{
-    public List<IReadOnlyList<string>> Calls { get; } = [];
-
-    public Task<string> RunAsync(
-        IReadOnlyList<string> args,
-        CancellationToken cancellationToken = default)
-    {
-        Calls.Add(args);
-
-        return Task.FromResult("""{"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":{"id":"PVTI_x"}}}}""");
-    }
-}
 
 /// <summary>
 /// Moving a card on somebody's project board.
@@ -62,7 +18,7 @@ public sealed class BoardStatusWriterTests
     private const string Item = "PVTI_lAHOAn99mM4BdoR7zg5tSSE";
 
     [Fact]
-    public async Task Turns_the_column_a_person_chose_into_the_identifier_GitHub_needs()
+    public async Task MoveAsync_ColumnName_SendsOptionId()
     {
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
@@ -83,7 +39,7 @@ public sealed class BoardStatusWriterTests
     }
 
     [Fact]
-    public async Task Matches_a_column_however_it_was_typed()
+    public async Task MoveAsync_ColumnNameOddlyTyped_StillMatches()
     {
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
@@ -93,7 +49,7 @@ public sealed class BoardStatusWriterTests
     }
 
     [Fact]
-    public async Task Leaves_the_card_alone_when_the_board_has_no_such_column()
+    public async Task MoveAsync_UnknownColumn_SendsNothing()
     {
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
@@ -105,7 +61,7 @@ public sealed class BoardStatusWriterTests
     }
 
     [Fact]
-    public async Task Reads_the_board_once_however_many_cards_it_moves()
+    public async Task MoveAsync_TwoMoves_ReadsBoardOnce()
     {
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
@@ -120,7 +76,7 @@ public sealed class BoardStatusWriterTests
     }
 
     [Fact]
-    public async Task Looks_again_before_giving_up_on_a_name_it_has_not_seen()
+    public async Task MoveAsync_ColumnNotSeenBefore_ReadsBoardAgain()
     {
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
@@ -141,8 +97,10 @@ public sealed class BoardStatusWriterTests
     }
 
     [Fact]
-    public async Task Says_no_rather_than_throwing_when_the_project_has_no_status_field_at_all()
+    public async Task MoveAsync_NoStatusField_ReturnsFalse()
     {
+        // Returns false rather than throwing: a project with no status field is a settings
+        // problem, not a reason to stop a run.
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 

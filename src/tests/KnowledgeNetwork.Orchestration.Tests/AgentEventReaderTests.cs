@@ -21,7 +21,7 @@ public sealed class AgentEventReaderTests
     private static readonly IReadOnlyList<AgentEvent> RealRun = Replay("one-real-run.jsonl");
 
     [Fact]
-    public void Says_the_run_started_with_the_model_actually_used()
+    public void Translate_RealRun_StartsWithModelUsed()
     {
         var started = Assert.Single(RealRun.OfType<AgentRunStarted>());
 
@@ -34,7 +34,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Reports_a_denied_command_as_a_refusal_and_not_as_a_fault()
+    public void Translate_DeniedCommand_ReportsRefusalNotTrouble()
     {
         // The central rule of this project, arriving as its own kind of event. Anything that
         // reported this as an error would show a person a broken run when nothing is broken.
@@ -47,7 +47,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Carries_the_command_a_tool_was_used_with_and_not_only_its_name()
+    public void Translate_ToolUse_CarriesCommandNotOnlyName()
     {
         // "Used Bash" says nothing. Which command it tried is the whole content of the event, and
         // it has to read well whether the model works through the shell or through the file tools.
@@ -58,7 +58,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Marks_the_tool_result_of_a_refused_call_as_failed()
+    public void Translate_RefusedCallResult_MarksFailed()
     {
         var returned = RealRun.OfType<AgentToolReturned>().ToList();
 
@@ -67,7 +67,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Reads_how_much_allowance_is_left_while_the_run_is_still_going()
+    public void Translate_AllowanceMidRun_ReadsUsage()
     {
         // It arrives during the run, not at the end, which is what lets a run out of allowance be
         // seen coming rather than met as a crash.
@@ -78,7 +78,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Ends_with_one_finished_event_carrying_the_agents_closing_words()
+    public void Translate_RealRun_EndsWithOneFinishedEvent()
     {
         var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
 
@@ -92,7 +92,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Says_nothing_about_housekeeping()
+    public void Translate_ThinkingHousekeeping_ProducesNothing()
     {
         // The real run contains two "thinking_tokens" lines and an empty thinking block. None of
         // them is something a person watching a run wants to be shown.
@@ -105,14 +105,14 @@ public sealed class AgentEventReaderTests
     [InlineData("""{"type":"something_invented_next_year","payload":{}}""")]
     [InlineData("""{"type":"rate_limit_event","rate_limit_info":{}}""")]
     [InlineData("""[1,2,3]""")]
-    public void Produces_nothing_for_a_line_it_has_no_word_for(string line)
+    public void Translate_UnknownLine_ProducesNothing(string line)
     {
         // A vendor adding a field, or a kind, must never stop a run.
         Assert.Empty(AgentEventReader.Translate(JsonNode.Parse(line)));
     }
 
     [Fact]
-    public void Calls_running_out_of_allowance_something_other_than_a_failure()
+    public void Translate_UsageLimitResult_ReportsOutOfAllowance()
     {
         // Reporting this as the card failing would send someone looking for a bug in work that was
         // going fine. This shape has never been observed, so the recognition is deliberately
@@ -129,7 +129,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Calls_an_ordinary_failure_a_failure()
+    public void Translate_ErrorResult_ReportsFailed()
     {
         var line = """
             {"type":"result","subtype":"error_max_turns","is_error":true,
@@ -142,7 +142,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Turns_one_busy_assistant_turn_into_several_events()
+    public void Translate_TextAndTwoToolUses_ProducesThreeEvents()
     {
         // An agent that speaks and then calls two tools did three things, and a view that showed
         // one would be lying about what happened.
@@ -163,7 +163,7 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
-    public void Keeps_a_tool_call_legible_when_it_recognises_none_of_its_arguments()
+    public void Translate_UnknownToolArguments_SummarisesRawInput()
     {
         var line = """
             {"type":"assistant","message":{"content":[

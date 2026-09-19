@@ -11,7 +11,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// wrong under any wording — the card's own words reach the agent, each step asks for the one
 /// thing it needs back, and the rules the run depends on are stated rather than discovered.
 /// </remarks>
-public sealed class TaskBriefTests
+public sealed class AgentPromptsTests
 {
     private static readonly TaskBrief Brief = new()
     {
@@ -26,29 +26,49 @@ public sealed class TaskBriefTests
     };
 
     [Fact]
-    public void Every_step_is_told_the_card_in_the_cards_own_words()
+    public void Understand_Always_IncludesCardInItsOwnWords()
     {
-        foreach (var prompt in AllThree())
-        {
-            Assert.Contains("someone/some-repo", prompt);
-            Assert.Contains("Make understand, change and check real.", prompt);
-            Assert.Contains("Start the brief thin.", prompt);
-        }
+        AssertCarriesCard(AgentPrompts.Understand(Brief));
     }
 
     [Fact]
-    public void Every_step_is_told_what_it_may_not_do_rather_than_discovering_it()
+    public void Change_Always_IncludesCardInItsOwnWords()
+    {
+        AssertCarriesCard(AgentPrompts.Change(Brief, "1. Do the thing."));
+    }
+
+    [Fact]
+    public void Check_Always_IncludesCardInItsOwnWords()
+    {
+        AssertCarriesCard(AgentPrompts.Check(Brief, "Did the thing."));
+    }
+
+    [Fact]
+    public void Understand_Always_ForbidsGit()
     {
         // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
         // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
-        foreach (var prompt in AllThree())
-        {
-            Assert.Contains("Do not run git", prompt);
-        }
+        Assert.Contains("Do not run git", AgentPrompts.Understand(Brief));
     }
 
     [Fact]
-    public void Understanding_is_asked_for_a_plan_and_forbidden_from_editing()
+    public void Change_Always_ForbidsGit()
+    {
+        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
+        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
+        Assert.Contains("Do not run git", AgentPrompts.Change(Brief, "1. Do the thing."));
+    }
+
+    [Fact]
+    public void Check_Always_ForbidsGit()
+    {
+        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
+        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
+        Assert.Contains("Do not run git", AgentPrompts.Check(Brief, "Did the thing."));
+    }
+
+    [Fact]
+    public void Understand_Always_AsksForPlanAndForbidsEdits()
     {
         var prompt = AgentPrompts.Understand(Brief);
 
@@ -57,23 +77,30 @@ public sealed class TaskBriefTests
     }
 
     [Fact]
-    public void The_first_two_steps_are_asked_to_write_down_what_they_assumed()
+    public void Understand_Always_AsksForAssumptions()
     {
         // The cheapest answer this project has to its own worst failure mode. The agent cannot ask
         // a question — the tool for it is switched off so an unattended run cannot hang — so it
         // guesses, and a guess nobody wrote down is only found by reading the diff.
         Assert.Contains("Assumptions:", AgentPrompts.Understand(Brief));
+    }
+
+    [Fact]
+    public void Change_Always_AsksForAssumptions()
+    {
+        // The same reason as for the plan: an agent that cannot ask guesses, and a guess nobody
+        // wrote down is only found by reading the diff.
         Assert.Contains("Assumptions:", AgentPrompts.Change(Brief, "1. Do the thing."));
     }
 
     [Fact]
-    public void Changing_is_handed_the_plan_that_was_produced()
+    public void Change_Always_IncludesPlanText()
     {
         Assert.Contains("1. Do the thing.", AgentPrompts.Change(Brief, "1. Do the thing."));
     }
 
     [Fact]
-    public void Checking_asks_for_one_word_back_and_says_where_to_look_for_the_build()
+    public void Check_Always_AsksForPassOrFailAndWhereToLook()
     {
         // This is the project's answer to an open question in ADR-001: what "check" runs in a
         // repository that does not say. The repository is asked, rather than a build command
@@ -86,8 +113,9 @@ public sealed class TaskBriefTests
     }
 
     [Fact]
-    public void A_card_with_no_description_says_so_rather_than_handing_over_a_blank()
+    public void Understand_CardHasNoBody_SaysNoDescription()
     {
+        // A blank card would otherwise reach the agent as an empty tag, and it would guess.
         var thin = new TaskBrief { Repository = "someone/some-repo", Title = "Something with no body" };
         var prompt = AgentPrompts.Understand(thin);
 
@@ -96,18 +124,20 @@ public sealed class TaskBriefTests
     }
 
     [Fact]
-    public void A_gigantic_card_is_cut_down_rather_than_sent_whole()
+    public void Understand_BodyOver20k_TruncatesUnder30k()
     {
+        // Cut down rather than sent whole, so one huge card cannot crowd out the prompt.
         var huge = Brief with { Body = new string('x', 60_000) };
 
         Assert.Contains("truncated", AgentPrompts.Understand(huge));
         Assert.True(AgentPrompts.Understand(huge).Length < 30_000);
     }
 
-    private static IEnumerable<string> AllThree() =>
-    [
-        AgentPrompts.Understand(Brief),
-        AgentPrompts.Change(Brief, "1. Do the thing."),
-        AgentPrompts.Check(Brief, "Did the thing."),
-    ];
+    /// <summary>The card reaches the agent in the card's own words, comments included.</summary>
+    private static void AssertCarriesCard(string prompt)
+    {
+        Assert.Contains("someone/some-repo", prompt);
+        Assert.Contains("Make understand, change and check real.", prompt);
+        Assert.Contains("Start the brief thin.", prompt);
+    }
 }

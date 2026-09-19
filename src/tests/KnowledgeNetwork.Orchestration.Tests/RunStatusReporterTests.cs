@@ -5,27 +5,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
-/// <summary>A board writer that records the moves it was asked for, or refuses them all.</summary>
-internal sealed class PretendBoardWriter(string? refuse = null) : IBoardStatusWriter
-{
-    public List<(string Item, string Status)> Moves { get; } = [];
-
-    public Task<bool> MoveAsync(
-        string itemId,
-        string statusName,
-        CancellationToken cancellationToken = default)
-    {
-        Moves.Add((itemId, statusName));
-
-        if (refuse is { } why)
-        {
-            throw new GitHubCliException(why);
-        }
-
-        return Task.FromResult(true);
-    }
-}
-
 /// <summary>
 /// Deciding whether a moment in a run should move somebody's card, and to where.
 /// </summary>
@@ -38,7 +17,7 @@ internal sealed class PretendBoardWriter(string? refuse = null) : IBoardStatusWr
 public sealed class RunStatusReporterTests
 {
     [Fact]
-    public async Task Writes_nothing_at_all_until_somebody_asks_it_to()
+    public async Task ReportAsync_NothingMapped_MovesNothing()
     {
         var writer = new PretendBoardWriter();
 
@@ -52,7 +31,7 @@ public sealed class RunStatusReporterTests
     }
 
     [Fact]
-    public async Task Moves_the_card_to_whichever_column_the_settings_name()
+    public async Task ReportAsync_MomentMapped_MovesToNamedColumn()
     {
         var writer = new PretendBoardWriter();
 
@@ -71,7 +50,7 @@ public sealed class RunStatusReporterTests
     }
 
     [Fact]
-    public async Task Leaves_a_failed_run_where_it_was_unless_that_was_asked_for_too()
+    public async Task ReportAsync_FailedNotMapped_MovesNothing()
     {
         var writer = new PretendBoardWriter();
         var mapping = new StatusMappingOptions { RunStarted = "In progress" };
@@ -84,7 +63,7 @@ public sealed class RunStatusReporterTests
     }
 
     [Fact]
-    public async Task Says_nothing_about_a_run_that_has_no_card()
+    public async Task ReportAsync_NoCardItem_MovesNothing()
     {
         var writer = new PretendBoardWriter();
 
@@ -98,7 +77,7 @@ public sealed class RunStatusReporterTests
     }
 
     [Fact]
-    public async Task Never_lets_a_board_that_refuses_reach_the_run()
+    public async Task ReportAsync_BoardRefuses_DoesNotThrow()
     {
         var writer = new PretendBoardWriter(refuse: "GitHub said no.");
 

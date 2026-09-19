@@ -12,6 +12,8 @@ Check. It does not use older or private synonyms.
 When the domain word changes, rename the code in the same change. A name that drifted from the
 word everyone else uses is a bug, even though nothing fails.
 
+Checked in review.
+
 ## Test names
 
 Every test is named in three parts:
@@ -20,8 +22,10 @@ Every test is named in three parts:
 Member_Context_ExpectedResult
 ```
 
-- **Member**: the method or property under test. The class is already named by the test class
-  (`AgentStepRunnerTests` tests `AgentStepRunner`), so do not repeat it.
+- **Member**: the method or property under test, spelled exactly as it is in the code. The class
+  is already named by the test class (`AgentStepRunnerTests` tests `AgentStepRunner`), so do not
+  repeat it. Write `Constructor` for a constructor. A test checks one member: when several
+  members share a behaviour, write one test for each.
 - **Context**: the input or state that makes this case different. Use `Always` when the
   expectation holds whatever the input.
 - **ExpectedResult**: what the member should do or return in that context.
@@ -47,5 +51,23 @@ public void Plan_CardHasNoBody_SaysNoDescription()
 The examples use the prompt names from #98, which renames `Understand` to `Plan` and `Change` to
 `Edit` so that they match the step kinds.
 
-Tests written before this guide use a sentence style. Name new tests this way. The existing
-tests are renamed in one sweep on their own card (#120), not piecemeal inside unrelated changes.
+## Test classes and files
+
+- **A test class is named after the class it tests, plus `Tests`**: `RunEditsTests` tests
+  `RunEdits`. Tests of another class go in that class's own test class, even when they need a
+  real agent or a real program to run. The attribute on the test (`NeedsClaudeCliFact`,
+  `NeedsGitFact`) says what it needs; the class name does not.
+- **Each file in the test project holds one type, named after the file.** That includes
+  stand-ins, fixtures and attributes: `ScriptedAgent` lives in `ScriptedAgent.cs`, not in the test
+  file that used it first. A type used by one test class alone may be nested inside it instead.
+
+## How the test rules are checked
+
+`TestNamingTests` fails the suite and lists every offender, for each of these:
+
+- a test not named `Member_Context_ExpectedResult`;
+- a test class not named after a class in the tool, plus `Tests`;
+- a test whose first part is not a member of the class it tests;
+- a file that does not hold exactly one type named after the file.
+
+`TestNamingTests` itself is the one exception, because it tests the suite rather than a class.

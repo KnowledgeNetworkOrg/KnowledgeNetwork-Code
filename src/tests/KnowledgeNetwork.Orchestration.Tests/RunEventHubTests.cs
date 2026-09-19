@@ -15,7 +15,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 public sealed class RunEventHubTests
 {
     [Fact]
-    public async Task A_late_watcher_gets_everything_already_published_in_order_before_anything_new()
+    public async Task WatchAsync_LateWatcher_ReplaysBacklogInOrder()
     {
         var hub = new RunEventHub();
         const string runId = "aaaaaaaa";
@@ -40,7 +40,7 @@ public sealed class RunEventHubTests
     }
 
     [Fact]
-    public async Task A_watcher_receives_events_published_while_it_is_watching()
+    public async Task WatchAsync_PublishedWhileWatching_ReceivesEvents()
     {
         // The point of the whole card: a tab watching a run sees it happen rather than only
         // catching up once it is over.
@@ -76,7 +76,7 @@ public sealed class RunEventHubTests
     }
 
     [Fact]
-    public async Task Closing_a_run_ends_a_watcher_that_is_waiting_on_the_next_event()
+    public async Task Close_WatcherWaiting_EndsWatch()
     {
         var hub = new RunEventHub();
         const string runId = "cccccccc";
@@ -104,7 +104,7 @@ public sealed class RunEventHubTests
     }
 
     [Fact]
-    public async Task A_watcher_that_stops_reading_is_dropped_rather_than_stalling_the_publisher()
+    public async Task WatchAsync_WatcherStopsReading_DropsWatcher()
     {
         // The policy the card asks to be stated rather than defaulted into. Proven two ways at
         // once: the publisher below must return promptly regardless of how far behind the watcher
@@ -163,7 +163,7 @@ public sealed class RunEventHubTests
     }
 
     [Fact]
-    public async Task A_run_that_never_published_anything_still_ends_a_watcher_once_closed()
+    public async Task Close_NothingPublished_EndsWatch()
     {
         // Covers a run that fails before an agent step ever runs — prepare, say. Nothing was ever
         // published, but a browser asking to watch it must still be told there is nothing coming

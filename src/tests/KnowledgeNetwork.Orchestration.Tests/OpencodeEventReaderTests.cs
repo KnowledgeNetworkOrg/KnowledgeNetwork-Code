@@ -21,7 +21,7 @@ public sealed class OpencodeEventReaderTests
     private static readonly IReadOnlyList<AgentEvent> RealRun = Replay("opencode-one-real-run.jsonl");
 
     [Fact]
-    public void Says_the_run_started_once_with_the_model_and_session()
+    public void Translate_RealRun_StartsOnceWithModelAndSession()
     {
         // opencode opens several steps over one run, so only the first may count as the run starting.
         var started = Assert.Single(RealRun.OfType<AgentRunStarted>());
@@ -34,7 +34,7 @@ public sealed class OpencodeEventReaderTests
     }
 
     [Fact]
-    public void Reports_a_denied_command_as_a_refusal_and_not_as_a_fault()
+    public void Translate_DeniedCommand_ReportsRefusalNotTrouble()
     {
         // The central rule, arriving in opencode's own words. Anything that reported this as an
         // error would show a person a broken run when nothing is broken.
@@ -46,7 +46,7 @@ public sealed class OpencodeEventReaderTests
     }
 
     [Fact]
-    public void Carries_the_command_a_tool_was_used_with_and_not_only_its_name()
+    public void Translate_ToolUse_CarriesCommandNotOnlyName()
     {
         var used = RealRun.OfType<AgentUsedTool>().ToList();
 
@@ -55,7 +55,7 @@ public sealed class OpencodeEventReaderTests
     }
 
     [Fact]
-    public void Marks_a_successful_tool_result_as_not_failed()
+    public void Translate_CommandRan_ReturnsNotFailed()
     {
         // A denied call is reported as a refusal only, never also as a tool result — the refusal is
         // the whole account of it. So the only tool result here is the echo that ran.
@@ -66,7 +66,7 @@ public sealed class OpencodeEventReaderTests
     }
 
     [Fact]
-    public void Ends_with_one_finished_event_carrying_the_agents_closing_words()
+    public void Translate_RealRun_EndsWithOneFinishedEvent()
     {
         var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
 
@@ -88,7 +88,7 @@ public sealed class OpencodeEventReaderTests
     // definition, and kept verbatim apart from the ids, which were shortened.
 
     [Fact]
-    public void A_command_that_ran_and_failed_is_a_failed_tool_result()
+    public void Translate_CommandExitedNonZero_ReturnsFailed()
     {
         // opencode calls this "completed": the command ran. Only the exit code beside the output
         // says the build failed, and a check that read this as a pass would pass a broken build.
@@ -105,7 +105,7 @@ public sealed class OpencodeEventReaderTests
     }
 
     [Fact]
-    public void A_git_command_hidden_behind_another_command_is_still_refused()
+    public void Translate_GitBehindAnotherCommand_ReportsRefusal()
     {
         var line = """
             {"type":"tool_use","timestamp":1789749131353,"sessionID":"ses_f4aa","part":{"type":"tool","tool":"bash","callID":"call_9f75","state":{"status":"error","input":{"command":"cd . && git status ."},"error":"The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules [{\"permission\":\"bash\",\"pattern\":\"git *\",\"action\":\"deny\"}]"}}}
@@ -118,7 +118,7 @@ public sealed class OpencodeEventReaderTests
     }
 
     [Fact]
-    public void An_error_that_only_mentions_a_rule_is_not_a_refusal()
+    public void Translate_ErrorMentionsRule_ReportsFailureNotRefusal()
     {
         // Words like "rule" and "denied" belong to ordinary failures too. Only opencode's own
         // sentence means the central rule stepped in.
@@ -134,7 +134,7 @@ public sealed class OpencodeEventReaderTests
     }
 
     [Fact]
-    public void An_ordinary_tool_error_is_a_failure_and_never_a_refusal()
+    public void Translate_ToolError_ReportsFailureNotRefusal()
     {
         var line = """
             {"type":"tool_use","part":{"type":"tool","tool":"bash",
@@ -153,7 +153,7 @@ public sealed class OpencodeEventReaderTests
     [InlineData("""{"type":"something_invented_next_year","part":{}}""")]
     [InlineData("""{"type":"text","part":{"type":"text","text":"\n\n"}}""")]
     [InlineData("""[1,2,3]""")]
-    public void Produces_nothing_for_a_line_it_has_no_word_for(string line)
+    public void Translate_UnknownLine_ProducesNothing(string line)
     {
         // opencode adding a field, or a kind, must never stop a run.
         Assert.Empty(new OpencodeEventReader(Model).Translate(JsonNode.Parse(line)));

@@ -32,7 +32,7 @@ public sealed class ToolchainCheckTests
         """;
 
     [Fact]
-    public async Task A_machine_with_everything_can_start()
+    public async Task RunAsync_EverythingInstalled_CanStart()
     {
         var report = await HealthyMachine().RunAsync();
 
@@ -42,7 +42,7 @@ public sealed class ToolchainCheckTests
     }
 
     [Fact]
-    public async Task Signed_in_to_GitHub_without_board_permission_is_told_apart_from_signed_out()
+    public async Task RunAsync_SignedInWithoutProjectScope_AsksForScopeNotSignIn()
     {
         var machine = HealthyMachine()
             .Answers("gh", new ProcessResult(0, SignedInWithoutBoardAccess, string.Empty));
@@ -59,7 +59,7 @@ public sealed class ToolchainCheckTests
     }
 
     [Fact]
-    public async Task Signed_out_of_GitHub_is_asked_to_sign_in()
+    public async Task RunAsync_SignedOut_AsksToSignIn()
     {
         var machine = HealthyMachine()
             .Answers("gh", new ProcessResult(1, string.Empty, "You are not logged into any GitHub hosts."));
@@ -71,7 +71,7 @@ public sealed class ToolchainCheckTests
     }
 
     [Fact]
-    public async Task A_missing_agent_does_not_stop_the_board_from_opening()
+    public async Task RunAsync_AgentMissing_CanStillStart()
     {
         // Deliberate: reading the board is a real thing to want, and it needs no agent. Refusing
         // to start would be refusing a capability that was not being asked for.
@@ -86,8 +86,9 @@ public sealed class ToolchainCheckTests
     }
 
     [Fact]
-    public async Task A_missing_Node_does_stop_it_because_there_would_be_no_page()
+    public async Task RunAsync_NodeMissing_CannotStart()
     {
+        // Without Node there would be no page to open.
         var report = await HealthyMachine().Missing("node").Build().RunAsync();
 
         Assert.False(report.CanStart);
@@ -95,8 +96,9 @@ public sealed class ToolchainCheckTests
     }
 
     [Fact]
-    public async Task A_Node_too_old_for_the_dev_server_says_so_rather_than_failing_later()
+    public async Task RunAsync_NodeTooOld_BlocksStart()
     {
+        // Said before anything starts, rather than as a dev server that fails later.
         var machine = HealthyMachine()
             .Answers("node", new ProcessResult(0, "v18.20.4", string.Empty));
 
@@ -109,7 +111,7 @@ public sealed class ToolchainCheckTests
     }
 
     [Fact]
-    public async Task Everything_wrong_is_reported_at_once()
+    public async Task RunAsync_SeveralProblems_ReportsAllAtOnce()
     {
         // The failure this avoids is being sent away to fix one thing, coming back, and being told
         // about the next one. Three round trips for three problems is the worst version of this.

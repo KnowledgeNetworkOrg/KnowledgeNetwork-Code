@@ -1,65 +1,11 @@
-using System.Runtime.CompilerServices;
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
-
-/// <summary>
-/// An agent that does whatever the test tells it to, including editing the working copy.
-/// </summary>
-/// <remarks>
-/// Standing in for the real agent is the only way to test the rules a step applies to it. What a
-/// real agent produces is covered by the recording in <c>AgentEventReaderTests</c>; what the step
-/// does with it is covered here.
-/// </remarks>
-internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<AgentEvent>>> script)
-    : IAgentRunner
-{
-    /// <summary>Every prompt the step runner sent, so a test can check what was actually asked.</summary>
-    public List<string> Prompts { get; } = [];
-
-    public async IAsyncEnumerable<AgentEvent> RunAsync(
-        AgentRunRequest request,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        Prompts.Add(request.Prompt);
-
-        foreach (var next in await script(request))
-        {
-            yield return next;
-        }
-    }
-
-    public Task<string> DescribeAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult("claude-code test");
-
-    /// <summary>An agent that says something and stops, having touched nothing.</summary>
-    public static ScriptedAgent Saying(
-        string text,
-        AgentOutcome outcome = AgentOutcome.Succeeded,
-        string? sessionId = "session") =>
-        new(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
-            [new AgentRunFinished(outcome, text, TimeSpan.FromSeconds(2), 3, 0.1m, sessionId)]));
-
-    /// <summary>An agent that never starts, the way a missing or broken CLI would not.</summary>
-    public static ScriptedAgent ThatCannotStart(string reason) =>
-        new(_ => throw new KnowledgeNetwork.Orchestration.Processes.ProcessRunException(reason));
-
-    /// <summary>An agent that edits the working copy, the way a real one would.</summary>
-    public static ScriptedAgent Editing(string relativePath, string contents, string text) =>
-        new(async request =>
-        {
-            var full = Path.Combine(request.WorkingDirectory, relativePath);
-
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-
-            await File.WriteAllTextAsync(full, contents);
-
-            return [new AgentRunFinished(AgentOutcome.Succeeded, text, TimeSpan.FromSeconds(4), 6, 0.2m, "session")];
-        });
-}
 
 /// <summary>
 /// What each agent step does with what the agent produced.
@@ -86,7 +32,7 @@ public sealed class AgentStepRunnerTests
     private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
     [NeedsGitFact]
-    public async Task A_finished_step_carries_the_runs_own_record_in_its_commit()
+    public async Task RunAsync_PlanStepFinishes_CommitsRunRecord()
     {
         // The plan step is the hard case: it is told to commit no files at all, and still has to
         // carry the run's record forward, because otherwise the branch on GitHub would be readable
@@ -111,7 +57,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task An_agent_that_only_damaged_the_record_is_still_an_agent_that_changed_nothing()
+    public async Task RunAsync_EditOnlyTouchesRecord_FailsAsNoChange()
     {
         // The agent works in the same folder as the record and can edit or delete it. Nothing under
         // the tool's own bookkeeping folder may ever count as work the run did — otherwise this run
@@ -136,7 +82,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Understand_records_the_plan_as_a_commit_that_changes_nothing()
+    public async Task RunAsync_PlanStep_CommitsPlanWithNoFiles()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -160,7 +106,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Understand_does_not_quietly_commit_files_it_was_told_not_to_write()
+    public async Task RunAsync_PlanStepWritesFiles_LeavesThemUncommitted()
     {
         // It was told to read and not to edit. Sweeping up what it wrote anyway would hide the
         // fact that it disobeyed, and attribute the files to a step that never claimed them.
@@ -174,7 +120,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Change_that_edited_nothing_is_a_failure_however_confident_the_agent_sounded()
+    public async Task RunAsync_EditChangesNoFiles_Fails()
     {
         // The one guard that cannot be taken from the agent's own account of itself. An agent
         // reporting success having touched nothing is the most likely quiet failure there is.
@@ -192,7 +138,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Change_that_edited_files_says_how_big_it_was()
+    public async Task RunAsync_EditChangesFiles_ReportsSize()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -209,7 +155,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Change_is_handed_the_plan_the_previous_step_produced()
+    public async Task RunAsync_EditStep_SendsPreviousStepPlan()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -224,7 +170,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Check_passes_only_when_the_agent_says_so()
+    public async Task RunAsync_CheckSaysPass_Succeeds()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -236,7 +182,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Check_reports_a_named_failure_in_the_words_the_agent_used()
+    public async Task RunAsync_CheckSaysFail_FailsInAgentsWords()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -248,7 +194,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Check_that_never_said_whether_it_passed_is_not_a_pass()
+    public async Task RunAsync_CheckSaysNeither_Fails()
     {
         // An agent that ignored the one instruction about its reply has not demonstrated a
         // passing build, and reading silence as success is how a broken change reaches review.
@@ -262,7 +208,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Running_out_of_allowance_is_not_reported_as_the_card_failing()
+    public async Task RunAsync_OutOfAllowance_ReportsAllowanceNotFailure()
     {
         // A run that stopped because the window was full failed for a reason having nothing to do
         // with its card. Saying otherwise sends someone hunting a bug that is not there.
@@ -277,7 +223,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Pushes_the_runs_branch_to_the_remote_after_a_successful_step()
+    public async Task RunAsync_StepSucceeds_PushesBranch()
     {
         using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
 
@@ -294,7 +240,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task A_run_that_chose_opencode_is_worked_by_opencode_and_not_by_claude_code()
+    public async Task RunAsync_RunChoseOpencode_UsesOnlyOpencode()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -311,7 +257,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Pushes_the_runs_branch_to_the_remote_after_a_failed_step_too()
+    public async Task RunAsync_StepFails_PushesBranch()
     {
         using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
 
@@ -329,7 +275,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task A_push_that_fails_does_not_fail_the_step_and_is_only_logged()
+    public async Task RunAsync_PushFails_SucceedsAndLogsWarning()
     {
         // The working copy here has no remote at all, the way it would if the network were the
         // one thing not to cooperate. Either way the step's own result must not change.
@@ -348,7 +294,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task The_result_carries_the_session_id_the_agent_announced()
+    public async Task RunAsync_AgentAnnouncesSession_ReturnsSessionId()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -359,7 +305,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Writes_the_session_trailer_when_there_is_a_session_id()
+    public async Task RunAsync_HasSessionId_WritesSessionTrailer()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -372,7 +318,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Leaves_out_the_session_trailer_when_there_is_no_session_id()
+    public async Task RunAsync_NoSessionId_OmitsSessionTrailer()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -385,8 +331,10 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task A_run_with_no_working_copy_stops_instead_of_guessing_where_to_work()
+    public async Task RunAsync_NoWorkingCopy_CouldNotRun()
     {
+        // Stops rather than guessing a folder, which could have an agent working somewhere nobody
+        // chose.
         var runner = new AgentStepRunner(
             new TestAgentRegistry(ScriptedAgent.Saying("anything")),
             new StepCommits(
@@ -405,7 +353,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Running_a_step_publishes_the_agents_events_into_the_run_event_hub()
+    public async Task RunAsync_AgentEvents_PublishedToHub()
     {
         // Until this wiring existed, everything an agent said while a step ran was translated into
         // this project's own events and then read by nobody but this step's own success/failure
@@ -434,7 +382,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task An_agent_that_cannot_be_started_says_so_in_the_transcript()
+    public async Task RunAsync_AgentCannotStart_PublishesTrouble()
     {
         // Without this, a step whose agent never launched opens onto an empty pane: the run board
         // says the step failed, and the one place that could say why shows nothing at all.
@@ -484,7 +432,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task A_plan_step_is_given_the_plan_prompt_whatever_it_is_named()
+    public async Task RunAsync_PlanStepRenamed_SendsPlanPrompt()
     {
         // The kind decides; the name is only a label a person may have changed.
         using var repository = await TempRepository.NewAsync();
@@ -510,7 +458,7 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task Two_check_steps_each_commit_with_their_own_position()
+    public async Task RunAsync_TwoCheckSteps_CommitsEachPosition()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -530,6 +478,133 @@ public sealed class AgentStepRunnerTests
         Assert.Equal("2", first["Step-Position"]);
         Assert.Equal("check", second["Step"]);
         Assert.Equal("3", second["Step-Position"]);
+    }
+
+    /// <summary>
+    /// A real agent doing a real card, in a throwaway repository, all the way to commits.
+    /// </summary>
+    /// <remarks>
+    /// Every other test here stands in for the agent. This is the only one that says the pieces
+    /// fit: a card becomes a prompt, a real agent reads it and edits files, and the tool — never
+    /// the agent — writes what happened into git.
+    /// <para>
+    /// Off unless asked for: set <c>KN_RUN_AGENT_TESTS=1</c>. It spends real allowance and takes a
+    /// minute or two rather than milliseconds.
+    /// </para>
+    /// </remarks>
+    [NeedsClaudeCliFact]
+    public async Task RunAsync_RealClaudeCode_PlansEditsAndCommits()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(
+            "greeting.js",
+            "// Prints a greeting.\nconsole.log('hello');\n");
+
+        await repository.WriteAsync(
+            "README.md",
+            "# Greeting\n\nA one-file example.\n\n"
+            + "To check this repository, run: node --check greeting.js\n");
+
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Add the greeting"]);
+
+        var brief = new TaskBrief
+        {
+            Repository = "example/greeting",
+            CardNumber = 1,
+            Title = "Say goodbye as well as hello",
+            Body = "greeting.js prints a greeting and nothing else. Add a second line to it that "
+                 + "prints a farewell. Keep it to that one file.",
+        };
+
+        var runner = NewRealRunner();
+        var run = NewRealRun(repository.Path);
+
+        // 1. Plan — a plan, and nothing else.
+        var understood = await runner.RunAsync(run, 1, brief, "");
+
+        Assert.True(understood.Succeeded, understood.Detail);
+        Assert.NotNull(understood.Commit);
+        Assert.NotEmpty(understood.Message);
+
+        var afterPlanning = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("plan", afterPlanning["Step"]);
+        Assert.Equal("succeeded", afterPlanning["Outcome"]);
+        Assert.StartsWith("claude-code ", afterPlanning["Agent"]);
+
+        // 2. Change — the edits the card asked for, handed the plan the last step produced.
+        var changed = await runner.RunAsync(run, 2, brief, understood.Message);
+
+        Assert.True(changed.Succeeded, changed.Detail);
+        Assert.NotNull(changed.Commit);
+
+        // The claim that matters: the working copy really moved, and it is now clean because the
+        // tool committed it. Neither of those can be read off the agent's own account of itself.
+        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+        Assert.Contains("greeting.js", await FilesInHeadAsync(repository));
+
+        Assert.Equal("edit", (await repository.TrailersOfHeadAsync())["Step"]);
+
+        // 3. Check — asserted loosely on purpose. Whether a build passes is the agent's finding,
+        // not this test's; what is being proven here is that the step reaches a clear verdict and
+        // records it either way.
+        var checkd = await runner.RunAsync(run, 3, brief, changed.Message);
+
+        Assert.NotNull(checkd.Commit);
+        Assert.NotEmpty(checkd.Detail);
+        Assert.Equal("check", (await repository.TrailersOfHeadAsync())["Step"]);
+
+        // Four commits: the two the test made, plus one per agent step.
+        Assert.Equal(5, await repository.CommitCountAsync());
+    }
+
+    /// <summary>A step runner driving the real Claude Code CLI and real git.</summary>
+    private static AgentStepRunner NewRealRunner()
+    {
+        var agent = new AgentRunner(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new AgentOptions { StepTimeoutMinutes = 10 }),
+            NullLogger<AgentRunner>.Instance);
+
+        var commits = new StepCommits(
+            new KnowledgeNetwork.Orchestration.Git.GitRunner(
+                new ProcessRunner(),
+                NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
+            NullLogger<StepCommits>.Instance);
+
+        return new AgentStepRunner(
+            new TestAgentRegistry(agent),
+            commits,
+            Record,
+            new RunEventHub(),
+            NullLogger<AgentStepRunner>.Instance);
+    }
+
+    /// <summary>
+    /// A run with no branch, unlike <see cref="NewRun"/>, because the throwaway repository has no
+    /// remote to push one to.
+    /// </summary>
+    private static Run NewRealRun(string directory) => new()
+    {
+        Id = "e2e00001",
+        Repository = "example/greeting",
+        CardNumber = 1,
+        CardTitle = "Say goodbye as well as hello",
+        StartedAt = DateTimeOffset.UtcNow,
+        Steps = Workflow.Default.NewSteps(),
+        Directory = directory,
+    };
+
+    private static async Task<string> FilesInHeadAsync(TempRepository repository)
+    {
+        var result = await repository.Git.RunAsync(
+            repository.Path,
+            ["show", "--name-only", "--format=", "HEAD"]);
+
+        return result.StandardOutput;
     }
 
     /// <summary>A list of steps each named for its kind.</summary>
@@ -558,22 +633,3 @@ public sealed class AgentStepRunnerTests
     };
 }
 
-/// <summary>A logger that keeps what it was told, so a test can check a warning was actually logged.</summary>
-internal sealed class RecordingLogger<T> : ILogger<T>
-{
-    public List<(LogLevel Level, string Message)> Entries { get; } = [];
-
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-    public bool IsEnabled(LogLevel logLevel) => true;
-
-    public void Log<TState>(
-        LogLevel logLevel,
-        EventId eventId,
-        TState state,
-        Exception? exception,
-        Func<TState, Exception?, string> formatter)
-    {
-        Entries.Add((logLevel, formatter(state, exception)));
-    }
-}

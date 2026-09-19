@@ -12,10 +12,10 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// convention this project invented; git parses them, and a stray blank line breaks the block
 /// silently, which is exactly the failure this suite exists to catch.
 /// </remarks>
-public sealed class StepCommitTests
+public sealed class StepCommitsTests
 {
     [NeedsGitFact]
-    public async Task Writes_trailers_that_git_itself_can_read_back()
+    public async Task WriteAsync_Always_WritesTrailersGitCanRead()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -44,7 +44,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Keeps_a_body_written_in_markdown_intact()
+    public async Task WriteAsync_MarkdownBody_KeepsItIntact()
     {
         // Git's default message cleanup deletes every line beginning with "#". An agent writing
         // its summary in markdown produces those constantly, and losing them silently would mean
@@ -66,7 +66,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Commits_a_step_that_changed_nothing()
+    public async Task WriteAsync_NothingChanged_StillCommits()
     {
         // The step that only thinks still has to leave something behind: its plan lives in the
         // commit message, and without a commit it would survive only in output nobody keeps.
@@ -84,7 +84,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Leaves_the_working_copy_alone_when_it_is_told_not_to_stage()
+    public async Task WriteAsync_StageEverythingOff_LeavesWorkingCopyAlone()
     {
         // Understand is told not to edit. If it swept up files anyway, the fact that it disobeyed
         // would vanish into the next step's commit.
@@ -104,7 +104,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Includes_the_working_copy_when_it_is_told_to_stage()
+    public async Task WriteAsync_StageEverythingOn_CommitsWorkingCopy()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -130,7 +130,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Measures_a_change_the_way_a_person_would_describe_it()
+    public async Task MeasureAsync_TwoFilesChanged_DescribesInWords()
     {
         using var repository = await TempRepository.NewAsync();
 
@@ -153,7 +153,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Pushing_with_no_remote_reports_failure_rather_than_throwing()
+    public async Task PushAsync_NoRemote_ReportsFailure()
     {
         // A run's working copy always has a remote in production, but the push method must never
         // assume that: a step that otherwise succeeded must not crash because the network is the
@@ -166,7 +166,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task A_change_only_under_the_bookkeeping_folder_is_not_a_change_the_run_made()
+    public async Task AnythingChangedAsync_OnlyBookkeepingChanged_ReturnsFalse()
     {
         // The run writes its own record into the working copy and commits it on purpose. Without
         // the path filter, a run whose agent changed nothing would look as though it had changed
@@ -179,7 +179,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task A_commit_that_only_touched_the_bookkeeping_folder_measures_as_nothing()
+    public async Task MeasureAsync_OnlyBookkeepingCommitted_MeasuresNothing()
     {
         // The same rule asked the other way round, because the landing step decides whether to
         // open a pull request from this answer rather than from the one above.
@@ -203,7 +203,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Commits_a_named_path_even_when_it_was_told_not_to_stage_anything()
+    public async Task WriteAsync_AlsoStageWithEverythingOff_CommitsOnlyThatPath()
     {
         // The step that is only supposed to have thought still has to carry the run's record
         // forward, and that record cannot ride on the flag which exists to stop such a step
@@ -230,7 +230,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task A_named_path_that_is_not_there_is_a_warning_rather_than_a_lost_commit()
+    public async Task WriteAsync_AlsoStagePathMissing_CommitsAndLogsWarning()
     {
         // A path named here is something carried alongside the step rather than the step's own
         // work. Whatever was going to write it may have failed quietly, and git refuses a pathspec
@@ -252,7 +252,7 @@ public sealed class StepCommitTests
     }
 
     [NeedsGitFact]
-    public async Task Knows_when_nothing_in_the_working_copy_has_moved()
+    public async Task AnythingChangedAsync_CleanThenUntrackedFile_FalseThenTrue()
     {
         // Only the working copy can answer "did this run change anything": whether a model edits
         // through the shell or through the file tools is the model's own habit, so the agent's

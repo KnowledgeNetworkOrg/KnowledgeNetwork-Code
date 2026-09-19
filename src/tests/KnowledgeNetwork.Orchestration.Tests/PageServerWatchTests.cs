@@ -14,7 +14,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 public sealed class PageServerWatchTests
 {
     [Fact]
-    public void In_a_terminal_with_panes_the_pane_says_how_to_resize_itself()
+    public void WriteResizeHint_TerminalWithPanes_WritesHintThenBlankLine()
     {
         var said = new StringWriter();
 
@@ -30,7 +30,7 @@ public sealed class PageServerWatchTests
     }
 
     [Fact]
-    public void Somewhere_without_panes_it_says_nothing_at_all()
+    public void WriteResizeHint_NoTerminalSession_WritesNothing()
     {
         foreach (var noTerminal in new[] { null, string.Empty, "   " })
         {
@@ -43,7 +43,7 @@ public sealed class PageServerWatchTests
     }
 
     [Fact]
-    public void The_hint_names_the_keys_rather_than_describing_them_vaguely()
+    public void ResizeHint_Always_NamesTheKeys()
     {
         // The wording is free to change; what it must never lose is the keystroke itself, which is
         // the only part a reader cannot work out for themselves.
@@ -53,7 +53,7 @@ public sealed class PageServerWatchTests
     }
 
     [Fact]
-    public void The_hint_fits_the_pane_it_is_printed_in()
+    public void ResizeHint_Always_FitsItsPane()
     {
         // The launcher gives this pane two fifths of the window, which on Windows Terminal's own
         // default of a hundred and twenty columns is forty-eight. A note about keeping the window

@@ -19,7 +19,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 public sealed class WorkspaceProviderTests
 {
     [Fact]
-    public void A_rebuilt_handle_finds_the_shared_clone_where_creating_one_put_it()
+    public void Rebuild_Always_FindsSharedCloneWhereCreateAsyncPutIt()
     {
         var root = Path.Combine(Path.GetTempPath(), "kn-workspaces-not-created");
         var directory = Path.Combine(root, "runs", "31-a3f21b9c");
@@ -51,7 +51,7 @@ public sealed class WorkspaceProviderTests
     [InlineData("someone/../escape")]
     [InlineData("../someone/some-repo")]
     [InlineData("someone/some-repo/extra")]
-    public void A_rebuilt_handle_refuses_a_repository_name_creating_one_would_refuse(string repository)
+    public void Rebuild_InvalidRepositoryName_Throws(string repository)
     {
         var provider = NewProvider(Path.Combine(Path.GetTempPath(), "kn-workspaces-not-created"));
 

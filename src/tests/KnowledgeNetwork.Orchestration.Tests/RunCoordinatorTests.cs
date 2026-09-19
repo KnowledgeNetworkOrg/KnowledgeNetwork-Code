@@ -7,191 +7,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
-/// <summary>A working copy that is only a folder, so a run can be sequenced without a network.</summary>
-internal sealed class PretendWorkspaces : IWorkspaceProvider
-{
-    public List<Workspace> Released { get; } = [];
-
-    public Task<Workspace> CreateAsync(
-        WorkspaceRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        var directory = Directory.CreateTempSubdirectory("kn-pretend-").FullName;
-
-        return Task.FromResult(new Workspace
-        {
-            Id = "0badcafe",
-            Repository = request.Repository,
-            Directory = directory,
-            Branch = "run/31-the-agent-steps-0badcafe",
-            BaseBranch = "main",
-            BaseCommit = "9f3b0cbdeadbeef0000000000000000000000000",
-            CreatedAt = DateTimeOffset.UtcNow,
-            CachePath = directory,
-        });
-    }
-
-    public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
-    {
-        Released.Add(workspace);
-
-        try
-        {
-            Directory.Delete(workspace.Directory, recursive: true);
-        }
-        catch (IOException)
-        {
-        }
-
-        return Task.CompletedTask;
-    }
-
-    public Workspace Rebuild(
-        string repository,
-        string directory,
-        string branch,
-        string baseBranch,
-        string baseCommit,
-        DateTimeOffset createdAt) => new()
-    {
-        Id = "rebuilt0",
-        Repository = repository,
-        Directory = directory,
-        Branch = branch,
-        BaseBranch = baseBranch,
-        BaseCommit = baseCommit,
-        CreatedAt = createdAt,
-        CachePath = directory,
-    };
-}
-
-/// <summary>Steps that report whatever the test told them to, without launching anything.</summary>
-internal sealed class PretendSteps(Func<string, AgentStepResult> answer) : IAgentStepRunner
-{
-    public ConcurrentQueue<string> Ran { get; } = new();
-
-    public ConcurrentQueue<int> RanAt { get; } = new();
-
-    public Task<AgentStepResult> RunAsync(
-        Run run,
-        int position,
-        TaskBrief brief,
-        string previous,
-        CancellationToken cancellationToken = default)
-    {
-        var step = run.Steps[position].Name;
-
-        Ran.Enqueue(step);
-        RanAt.Enqueue(position);
-
-        return Task.FromResult(answer(step));
-    }
-
-    public static AgentStepResult Fine(string step) => new()
-    {
-        Succeeded = true,
-        Detail = $"The {step} step went fine.",
-        Message = $"what {step} produced",
-        Commit = "abcdef1234567890",
-        SessionId = $"sess-{step}",
-    };
-}
-
-/// <summary>Answers the commit questions without touching git, for tests where sequencing is the point.</summary>
-internal sealed class PretendCommits : IStepCommits
-{
-    public const string Head = "9f3b0cbdeadbeef0000000000000000000000000";
-
-    public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
-        Task.FromResult(Head);
-
-    public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
-        Task.FromResult(false);
-
-    public Task<DiffSize> MeasureAsync(
-        string directory, string from, string to, CancellationToken cancellationToken = default) =>
-        Task.FromResult(DiffSize.Nothing);
-
-    public Task<IReadOnlyList<string>> MessagesAsync(
-        string directory, string from, string to, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<string>>([]);
-
-    public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
-        Task.FromResult(Head);
-
-    public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
-        Task.FromResult(true);
-}
-
-/// <summary>Landing that opens nothing, and remembers whether it was ever asked to.</summary>
-internal sealed class PretendLanding(LandingResult? answer = null) : ILandingStep
-{
-    public bool WasAsked { get; private set; }
-
-    public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
-    {
-        WasAsked = true;
-
-        return Task.FromResult(answer ?? new LandingResult
-        {
-            Succeeded = true,
-            Detail = "Pushed the branch and opened pull request #50, carrying 1 file.",
-            PullRequestNumber = 50,
-            PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
-        });
-    }
-}
-
-/// <summary>A board that records what it was told about a run, and moves nothing.</summary>
-internal sealed class PretendReporter : IRunStatusReporter
-{
-    public List<RunMoment> Told { get; } = [];
-
-    public Task ReportAsync(Run run, RunMoment moment, CancellationToken cancellationToken = default)
-    {
-        Told.Add(moment);
-
-        return Task.CompletedTask;
-    }
-}
-
-/// <summary>An events hub that records what it was told and holds nothing, for tests that only
-/// care whether the coordinator closes a run's transcript out at the right moments.</summary>
-/// <remarks>
-/// What actually flows through a real hub while a step runs is <c>RunEventHubTests</c> and
-/// <c>AgentStepRunnerTests</c>'s business. This file's own subject is sequencing, so PretendSteps
-/// stands in for the agent entirely and never calls <see cref="Publish"/> for real — only whether
-/// the coordinator remembers to close and forget is worth asserting here.
-/// </remarks>
-internal sealed class PretendEventHub : IRunEventHub
-{
-    public List<string> Closed { get; } = [];
-
-    public List<string> Forgotten { get; } = [];
-
-    public void Publish(string runId, int position, string step, AgentEvent @event)
-    {
-    }
-
-    public async IAsyncEnumerable<RunPublishedEvent> WatchAsync(
-        string runId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        await Task.CompletedTask;
-
-        yield break;
-    }
-
-    public void Close(string runId) => Closed.Add(runId);
-
-    public void Forget(string runId) => Forgotten.Add(runId);
-}
-
-internal sealed class PretendBriefs : ITaskBriefBuilder
-{
-    public Task<TaskBrief> BuildAsync(Run run, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new TaskBrief { Repository = run.Repository, Title = run.CardTitle });
-}
-
 /// <summary>
 /// How a run walks its five steps.
 /// </summary>
@@ -204,7 +19,7 @@ internal sealed class PretendBriefs : ITaskBriefBuilder
 public sealed class RunCoordinatorTests
 {
     [Fact]
-    public async Task Walks_a_card_through_all_five_steps_and_ends_holding_a_pull_request()
+    public async Task StartAsync_EveryStepSucceeds_FinishesWithPullRequest()
     {
         var steps = new PretendSteps(PretendSteps.Fine);
         var landing = new PretendLanding();
@@ -243,8 +58,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Ends_at_a_landing_that_could_not_publish_rather_than_claiming_it_finished()
+    public async Task StartAsync_LandingFails_FailsRun()
     {
+        // Failed rather than finished: calling the run finished would hide that nothing was
+        // published.
         var landing = new PretendLanding(new LandingResult
         {
             Succeeded = false,
@@ -260,7 +77,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Hands_each_step_what_the_step_before_it_produced()
+    public async Task StartAsync_Always_HandsEachStepPreviousOutput()
     {
         var handed = new ConcurrentQueue<string>();
 
@@ -273,7 +90,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Stops_at_a_failed_step_and_marks_what_will_never_happen_as_skipped()
+    public async Task StartAsync_StepFails_SkipsRemainingSteps()
     {
         var steps = new PretendSteps(step => step == "Edit"
             ? new AgentStepResult
@@ -301,7 +118,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Never_asks_landing_to_publish_a_run_that_failed()
+    public async Task StartAsync_CheckFails_NeverAsksLanding()
     {
         var landing = new PretendLanding();
 
@@ -318,7 +135,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Records_the_commit_and_session_id_a_successful_step_reported()
+    public async Task StartAsync_StepSucceeds_RecordsCommitAndSession()
     {
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine));
 
@@ -329,7 +146,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Records_the_commit_and_session_id_a_failed_step_reported_too()
+    public async Task StartAsync_StepFails_RecordsCommitAndSession()
     {
         var steps = new PretendSteps(step => step == "Edit"
             ? new AgentStepResult
@@ -350,8 +167,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Reports_a_step_that_threw_as_a_failed_step_rather_than_losing_the_run()
+    public async Task StartAsync_StepThrows_MarksStepFailed()
     {
+        // Recorded as a failed step rather than letting the exception lose the run.
         var steps = new PretendSteps(step => step == "Plan"
             ? throw new InvalidOperationException("something unexpected")
             : PretendSteps.Fine(step));
@@ -363,7 +181,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Tells_the_board_a_card_is_taken_and_then_that_it_is_ready_to_look_at()
+    public async Task StartAsync_RunLands_ReportsStartedThenPullRequestOpened()
     {
         var reporter = new PretendReporter();
 
@@ -375,7 +193,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Tells_the_board_a_run_failed_rather_than_that_it_is_ready_to_look_at()
+    public async Task StartAsync_StepFails_ReportsStartedThenFailed()
     {
         var reporter = new PretendReporter();
 
@@ -389,7 +207,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Does_not_offer_a_card_for_review_when_no_pull_request_was_opened()
+    public async Task StartAsync_NoPullRequestOpened_ReportsOnlyStarted()
     {
         var reporter = new PretendReporter();
 
@@ -407,7 +225,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Closes_the_events_hub_once_a_run_finishes()
+    public async Task StartAsync_RunFinishes_ClosesEventHub()
     {
         // So a browser tab watching this run's transcript is told the story is over, rather than
         // left waiting on a live tail that will now never arrive.
@@ -419,7 +237,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Closes_the_events_hub_when_a_run_fails()
+    public async Task StartAsync_RunFails_ClosesEventHub()
     {
         var hub = new PretendEventHub();
 
@@ -433,7 +251,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Forgets_the_events_hub_once_a_run_is_discarded()
+    public async Task DiscardAsync_FinishedRun_ForgetsEventHub()
     {
         // RunToCompletion always discards the run on its way out, which is what this exercises.
         var hub = new PretendEventHub();
@@ -444,7 +262,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task A_fresh_run_carries_exactly_the_default_list()
+    public async Task StartAsync_DefaultWorkflow_CarriesDefaultList()
     {
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine));
 
@@ -454,24 +272,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public void The_default_list_is_named_for_its_kinds_and_each_performer_follows_its_kind()
-    {
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Check", "Land"],
-            Workflow.Default.Steps.Select(step => step.Name));
-
-        Assert.All(Workflow.Default.Steps, step =>
-        {
-            Assert.Equal(step.Kind.ToString(), step.Name);
-            Assert.Equal(Workflow.PerformerOf(step.Kind), step.Performer);
-        });
-
-        Assert.Equal(RunPerformer.Agent, Workflow.PerformerOf(RunStepKind.Review));
-        Assert.Null(Workflow.PerformerOf(RunStepKind.Approve));
-    }
-
-    [Fact]
-    public async Task A_list_without_a_plan_runs_two_agent_steps_and_hands_edit_nothing()
+    public async Task StartAsync_ListWithoutPlan_HandsEditNothing()
     {
         var handed = new ConcurrentQueue<string>();
 
@@ -486,7 +287,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task A_list_with_two_checks_runs_the_check_step_twice_at_its_own_positions()
+    public async Task StartAsync_ListWithTwoChecks_RunsCheckAtEachPosition()
     {
         var steps = new PretendSteps(PretendSteps.Fine);
 
@@ -501,7 +302,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task A_step_of_a_kind_the_engine_cannot_run_fails_there_and_nothing_after_it_happens()
+    public async Task StartAsync_StepKindNotRunnable_FailsThereAndSkipsRest()
     {
         var steps = new PretendSteps(PretendSteps.Fine);
         var landing = new PretendLanding();
@@ -530,7 +331,7 @@ public sealed class RunCoordinatorTests
 
     [Theory]
     [MemberData(nameof(Unrunnable))]
-    public async Task A_list_the_engine_cannot_run_is_refused_before_any_run_exists(RunStepKind[] kinds)
+    public async Task StartAsync_ListNotRunnable_ThrowsBeforeStoring(RunStepKind[] kinds)
     {
         await WithFreshStore(async store =>
         {
@@ -548,7 +349,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task An_agent_this_tool_does_not_know_is_refused_before_any_run_exists()
+    public async Task StartAsync_UnknownAgent_ThrowsBeforeStoring()
     {
         await WithFreshStore(async store =>
         {
@@ -566,62 +367,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public void The_default_lists_steps_get_the_stages_plan_plan_implementation_implementation_land()
-    {
-        Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Implementation, RunStage.Land],
-            Workflow.Default.NewSteps().Select(step => step.Stage));
-    }
-
-    [Fact]
-    public void A_fix_up_review_round_keeps_its_edit_and_check_in_the_review_stage()
-    {
-        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
-            RunStepKind.Prepare,
-            RunStepKind.Plan,
-            RunStepKind.Review,
-            RunStepKind.Edit,
-            RunStepKind.Check,
-            RunStepKind.Review,
-            RunStepKind.Edit,
-            RunStepKind.Check,
-            RunStepKind.Land));
-
-        Assert.Equal(
-            [
-                RunStage.Plan,
-                RunStage.Plan,
-                RunStage.PlanReview,
-                RunStage.Implementation,
-                RunStage.Implementation,
-                RunStage.Review,
-                RunStage.Review,
-                RunStage.Review,
-                RunStage.Land,
-            ],
-            steps.Select(step => step.Stage));
-    }
-
-    [Fact]
-    public void A_given_stage_is_kept_when_it_is_not_earlier_than_the_step_before()
-    {
-        var kinds = AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
-
-        var withGivenStage = kinds
-            .Select((step, index) => index == 2 ? step with { Stage = RunStage.Review } : step)
-            .ToList();
-
-        var steps = Workflow.NewSteps(withGivenStage);
-
-        Assert.Equal(RunStage.Review, steps[2].Stage);
-
-        // The step after an explicitly given stage still takes it as "the step before", so Check
-        // is carried along to Review rather than dropping back to Implementation.
-        Assert.Equal(RunStage.Review, steps[3].Stage);
-    }
-
-    [Fact]
-    public async Task A_list_whose_given_stages_go_backwards_is_refused_before_any_run_exists()
+    public async Task StartAsync_StagesGoBackwards_ThrowsBeforeStoring()
     {
         await WithFreshStore(async store =>
         {
@@ -648,7 +394,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task A_list_whose_last_step_is_not_in_the_land_stage_is_refused_before_any_run_exists()
+    public async Task StartAsync_LastStepNotInLandStage_ThrowsBeforeStoring()
     {
         await WithFreshStore(async store =>
         {
@@ -670,70 +416,11 @@ public sealed class RunCoordinatorTests
     }
 
     /// <summary>
-    /// Steps are addressed by position, because two steps in one run can share a name.
-    /// </summary>
-    [Fact]
-    public void An_edit_by_position_changes_only_that_step_when_two_share_a_name()
-    {
-        var run = NewStoredRun() with
-        {
-            Steps =
-            [
-                new() { Name = "Prepare", Kind = RunStepKind.Prepare, Performer = RunPerformer.Tool },
-                new() { Name = "Edit", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
-                new() { Name = "Edit", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
-                new() { Name = "Land", Kind = RunStepKind.Land, Performer = RunPerformer.Tool },
-            ],
-        };
-
-        var edited = run.Succeeded(2, "The second one.");
-
-        Assert.Equal(RunStepState.Waiting, edited.Steps[1].State);
-        Assert.Null(edited.Steps[1].Detail);
-        Assert.Equal(RunStepState.Succeeded, edited.Steps[2].State);
-        Assert.Equal("The second one.", edited.Steps[2].Detail);
-    }
-
-    [Fact]
-    public void Skipping_after_a_position_leaves_that_step_and_those_before_it_alone()
-    {
-        var run = NewStoredRun().SkipAfter(1);
-
-        Assert.Equal(RunStepState.Waiting, run.Steps[0].State);
-        Assert.Equal(RunStepState.Waiting, run.Steps[1].State);
-        Assert.All(run.Steps.Skip(2), step => Assert.Equal(RunStepState.Skipped, step.State));
-    }
-
-    [Fact]
-    public void The_current_position_is_the_first_step_that_has_not_succeeded()
-    {
-        var fresh = NewStoredRun();
-
-        Assert.Equal(0, fresh.CurrentPosition);
-
-        var fourDone = fresh.Succeeded(0, "a").Succeeded(1, "b").Succeeded(2, "c").Succeeded(3, "d");
-
-        Assert.Equal(4, fourDone.CurrentPosition);
-        Assert.Null(fourDone.Succeeded(4, "e").CurrentPosition);
-    }
-
-    [Theory]
-    [InlineData(-1)]
-    [InlineData(5)]
-    public void An_edit_at_a_position_outside_the_list_throws(int position)
-    {
-        var run = NewStoredRun();
-
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.Succeeded(position, "nowhere"));
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.SkipAfter(position));
-    }
-
-    /// <summary>
     /// A restart loses every working-copy handle held in memory, while the folders stay on disk.
     /// Discard has to give those folders back all the same.
     /// </summary>
     [Fact]
-    public async Task Discarding_after_a_restart_releases_the_working_copy_the_run_stored()
+    public async Task DiscardAsync_AfterRestart_ReleasesStoredWorkingCopy()
     {
         var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
         var database = Path.Combine(folder, "runs.db");
@@ -788,7 +475,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Discarding_a_run_that_never_got_a_working_copy_releases_nothing()
+    public async Task DiscardAsync_NoWorkingCopy_ReleasesNothing()
     {
         await WithFreshStore(async store =>
         {
@@ -812,7 +499,7 @@ public sealed class RunCoordinatorTests
     /// restart, so a run left "running" would otherwise sit that way forever.
     /// </summary>
     [Fact]
-    public async Task Ending_interrupted_runs_fails_a_running_step_and_skips_what_comes_after_it()
+    public async Task EndInterruptedRunsAsync_StepRunning_FailsItAndSkipsRest()
     {
         await WithFreshStore(async store =>
         {
@@ -849,7 +536,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Ending_interrupted_runs_leaves_a_finished_run_exactly_as_it_was()
+    public async Task EndInterruptedRunsAsync_FinishedRun_LeavesItUnchanged()
     {
         await WithFreshStore(async store =>
         {
@@ -888,7 +575,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Ending_interrupted_runs_closes_the_transcript_of_every_stored_run()
+    public async Task EndInterruptedRunsAsync_Always_ClosesEveryTranscript()
     {
         await WithFreshStore(async store =>
         {
@@ -915,7 +602,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Ending_interrupted_runs_is_safe_on_an_empty_store()
+    public async Task EndInterruptedRunsAsync_EmptyStore_DoesNothing()
     {
         await WithFreshStore(async store =>
         {

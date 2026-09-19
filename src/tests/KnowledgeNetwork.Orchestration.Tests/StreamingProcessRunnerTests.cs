@@ -5,51 +5,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace KnowledgeNetwork.Orchestration.Tests;
 
 /// <summary>
-/// Runs the stand-in agent once and remembers everything it produced, along with when each piece
-/// arrived.
-/// </summary>
-/// <remarks>
-/// Shared rather than repeated per test: the stand-in deliberately takes about a second, because
-/// half of what is being checked is that output arrives during that second rather than at the end
-/// of it, and paying for that once is enough.
-/// </remarks>
-public sealed class FakeAgentRun : IAsyncLifetime
-{
-    public List<ProcessEvent> Events { get; } = [];
-
-    /// <summary>How far into the run each event arrived.</summary>
-    public List<TimeSpan> Arrivals { get; } = [];
-
-    public ProcessEnded Ended => Events.OfType<ProcessEnded>().Single();
-
-    public IReadOnlyList<ProcessOutputLine> OutputLines =>
-        Events.OfType<ProcessOutputLine>().ToList();
-
-    public async Task InitializeAsync()
-    {
-        var runner = new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance);
-        var script = Path.Combine(AppContext.BaseDirectory, "StandIns", "fake-agent.js");
-
-        var clock = Stopwatch.StartNew();
-
-        await foreach (var next in runner
-            .StreamAsync(new StreamingProcessRequest
-            {
-                FileName = "node",
-                Arguments = [script],
-                Timeout = TimeSpan.FromMinutes(1),
-            })
-            .AsJsonLines())
-        {
-            Events.Add(next);
-            Arrivals.Add(clock.Elapsed);
-        }
-    }
-
-    public Task DisposeAsync() => Task.CompletedTask;
-}
-
-/// <summary>
 /// What the streaming runner promises, checked against a program that is awkward on purpose.
 /// </summary>
 public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixture<FakeAgentRun>
@@ -58,21 +13,21 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         new(NullLogger<StreamingProcessRunner>.Instance);
 
     [NeedsNodeFact]
-    public void Says_the_program_started_before_anything_it_wrote()
+    public void StreamAsync_Always_StartsWithStartedEvent()
     {
         var started = Assert.IsType<ProcessStarted>(run.Events[0]);
         Assert.True(started.ProcessId > 0);
     }
 
     [NeedsNodeFact]
-    public void Reports_how_the_program_ended_last_and_only_once()
+    public void StreamAsync_Always_EndsWithOneEndedEvent()
     {
         Assert.IsType<ProcessEnded>(run.Events[^1]);
         Assert.Single(run.Events.OfType<ProcessEnded>());
     }
 
     [NeedsNodeFact]
-    public void Reports_a_non_zero_exit_as_a_result_rather_than_an_exception()
+    public void StreamAsync_NonZeroExit_ReportsExitCode()
     {
         // The stand-in exits 3. Whether that counts as a failure is the caller's business, so it
         // arrives as a value in the same sequence as everything else.
@@ -82,7 +37,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void Reassembles_a_record_far_larger_than_one_read()
+    public void StreamAsync_RecordLargerThanOneRead_Reassembles()
     {
         // 40,000 characters against an 8,192-character read buffer: this record cannot arrive in
         // one read, and a reader that assumed it could would hand on a truncated event.
@@ -94,7 +49,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void Reassembles_a_record_written_in_two_pieces_with_a_gap_between_them()
+    public void StreamAsync_RecordWrittenInHalves_Reassembles()
     {
         // The stand-in writes the first half, waits 200ms, then writes the rest. Holding the half
         // line rather than emitting it is the whole behaviour under test.
@@ -108,7 +63,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void Emits_a_final_line_that_never_got_a_newline()
+    public void StreamAsync_FinalLineWithoutNewline_EmitsIt()
     {
         // The stand-in writes its closing record and exits without a line ending. A reader that
         // only emitted on seeing a newline would lose the most interesting event of the run.
@@ -120,8 +75,10 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void Reports_a_line_that_is_not_json_rather_than_dropping_it()
+    public void StreamAsync_NotJson_ReportsMalformed()
     {
+        // Reported rather than dropped: a line nobody can parse is often the one that explains a
+        // failure.
         var malformed = Assert.Single(run.Events.OfType<MalformedOutputLine>());
 
         Assert.Equal("this line is not json", malformed.Text);
@@ -132,7 +89,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void Does_not_emit_lines_that_carry_nothing()
+    public void StreamAsync_BlankLines_EmitsNothing()
     {
         Assert.DoesNotContain(run.OutputLines, line => string.IsNullOrWhiteSpace(line.Text));
         Assert.DoesNotContain(
@@ -141,7 +98,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void Keeps_standard_error_apart_from_output()
+    public void StreamAsync_StandardError_KeptApartFromOutput()
     {
         // For an agent these mean different things: output is the agent talking, standard error is
         // the program failing. Merging them would lose that exactly when it matters.
@@ -152,13 +109,13 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public void Carries_what_was_written_to_standard_error_on_the_closing_event()
+    public void StreamAsync_StandardError_CarriedOnEndedEvent()
     {
         Assert.Contains("complaint", run.Ended.StandardError);
     }
 
     [NeedsNodeFact]
-    public void Hands_over_output_while_the_program_is_still_running()
+    public void StreamAsync_ProgramStillRunning_HandsOverOutput()
     {
         // The point of the whole card. If events only arrived at exit, this would be a waiting
         // tool rather than a watching one.
@@ -171,7 +128,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public async Task Ends_with_a_timed_out_event_rather_than_throwing()
+    public async Task StreamAsync_TimeLimitReached_EndsWithTimedOut()
     {
         // By the time a limit is reached the caller is holding everything the run produced, and
         // unwinding a stack is a poor way to say "and then it stopped".
@@ -196,7 +153,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [Fact]
-    public async Task Throws_when_the_program_cannot_be_started()
+    public async Task StreamAsync_ProgramCannotStart_Throws()
     {
         // There is no subscription to report into, so this is the one ending that is an exception.
         var runner = NewRunner();
@@ -214,7 +171,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [Fact]
-    public async Task Throws_when_the_working_directory_does_not_exist()
+    public async Task StreamAsync_NoWorkingDirectory_Throws()
     {
         var runner = NewRunner();
 
@@ -234,7 +191,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public async Task Writes_standard_input_and_then_closes_it()
+    public async Task StreamAsync_StandardInputGiven_WritesThenCloses()
     {
         // Closing it is what stops a program waiting forever for something nobody will type.
         var lines = new List<string>();
@@ -262,7 +219,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public async Task Kills_the_program_when_the_caller_walks_away()
+    public async Task StreamAsync_CallerWalksAway_KillsProgram()
     {
         // A caller that stops caring must not leave a program running. Abandoning the sequence is
         // how that happens in practice: a browser tab closing, a run being discarded.
@@ -283,7 +240,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     }
 
     [NeedsNodeFact]
-    public async Task Passes_the_callers_own_cancellation_on_as_an_exception()
+    public async Task StreamAsync_CallerCancels_Throws()
     {
         // Unlike a time limit, this one the caller asked for, and .NET callers expect a throw.
         using var cancelling = new CancellationTokenSource();
@@ -305,6 +262,109 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// The streaming runner against the real Claude Code CLI.
+    /// </summary>
+    /// <remarks>
+    /// The stand-in agent proves the mechanics. This proves them against the thing the whole tool
+    /// actually depends on — that a real agent's output arrives while it is working, in a shape
+    /// this reader survives.
+    /// <para>
+    /// Off unless asked for: set <c>KN_RUN_AGENT_TESTS=1</c>. It spends allowance and takes seconds
+    /// rather than milliseconds, so every build should not pay for it.
+    /// </para>
+    /// <para>
+    /// The launch line here is the one recorded in issue #31 and is not this project's copy of it.
+    /// Owning that line is the agent runner's job, not the pipe's; this only needs a real agent to
+    /// point at.
+    /// </para>
+    /// </remarks>
+    [NeedsClaudeCliFact]
+    public async Task StreamAsync_RealClaudeCode_ArrivesLiveAndParses()
+    {
+        var workspace = Directory.CreateTempSubdirectory("kn-agent-stream-");
+
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(workspace.FullName, "NOTES.md"),
+                "alpha\nbravo\ncharlie\ndelta\n");
+
+            // Nothing inherited from whoever's machine this is: a run that accepts the local
+            // settings is not a run anybody can reproduce.
+            var settings = Path.Combine(workspace.FullName, "isolated-settings.json");
+            await File.WriteAllTextAsync(settings, "{}");
+
+            var events = new List<ProcessEvent>();
+            var arrivals = new List<TimeSpan>();
+            var clock = Stopwatch.StartNew();
+
+            await foreach (var next in NewRunner()
+                .StreamAsync(new StreamingProcessRequest
+                {
+                    FileName = "claude",
+                    Arguments =
+                    [
+                        "-p",
+                        "--output-format", "stream-json",
+                        "--verbose",
+                        "--include-partial-messages",
+                        "--permission-mode", "bypassPermissions",
+                        "--permission-prompts", "none",
+                        "--model", "sonnet",
+                        "--disallowedTools",
+                        "Bash(git *)", "Bash(gh *)", "Bash(docker *)", "AskUserQuestion",
+                        "--disable-slash-commands",
+                        "--strict-mcp-config",
+                        "--settings", settings,
+                    ],
+                    WorkingDirectory = workspace.FullName,
+                    StandardInput = "Read NOTES.md in this directory and reply with only the "
+                                  + "number of lines it contains. Do not write any files.",
+                    Timeout = TimeSpan.FromMinutes(5),
+                })
+                .AsJsonLines())
+            {
+                events.Add(next);
+                arrivals.Add(clock.Elapsed);
+            }
+
+            var ended = Assert.Single(events.OfType<ProcessEnded>());
+
+            Assert.Equal(ProcessOutcome.Exited, ended.Outcome);
+            Assert.Equal(0, ended.ExitCode);
+
+            // Every line the agent wrote was a complete, parseable record. One malformed line
+            // would mean the reader cut something in the wrong place.
+            Assert.Empty(events.OfType<MalformedOutputLine>());
+
+            var parsed = events.OfType<JsonOutputLine>().ToList();
+            Assert.True(parsed.Count > 5, $"only {parsed.Count} events arrived");
+
+            // The run announced itself and reported a result: the two ends of a real run.
+            Assert.Contains(parsed, line => (string?)line.Json["type"] == "system");
+            Assert.Contains(parsed, line => (string?)line.Json["type"] == "result");
+
+            // And the whole point: output during the run, not a heap at the end.
+            var earlier = arrivals.Count(at => at < ended.Duration - TimeSpan.FromSeconds(1));
+            Assert.True(
+                earlier >= 3,
+                $"expected events well before the run ended, saw {earlier} of {arrivals.Count} "
+                + $"across {ended.Duration.TotalSeconds:0.0}s");
+        }
+        finally
+        {
+            try
+            {
+                workspace.Delete(recursive: true);
+            }
+            catch (IOException)
+            {
+                // A temporary directory left behind is not worth failing a passing test over.
+            }
+        }
     }
 
     private static async Task<bool> HasStopped(int processId)
