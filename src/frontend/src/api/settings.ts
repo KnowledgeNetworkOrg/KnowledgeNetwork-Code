@@ -13,7 +13,7 @@ import { request, putJson } from './http'
 export { ApiError as SettingsError } from './http'
 
 /** The moments in a run that can move a card. Fixed in code; which column each means is not. */
-export const MOMENTS = ['runStarted', 'pullRequestOpened', 'runFailed'] as const
+export const MOMENTS = ['runStarted', 'pullRequestOpened', 'pullRequestMerged', 'runFailed'] as const
 
 export type Moment = (typeof MOMENTS)[number]
 
@@ -31,6 +31,11 @@ export const MOMENT_TEXT: Record<Moment, { label: string; detail: string }> = {
   pullRequestOpened: {
     label: 'A pull request opens',
     detail: 'The run finished and produced something for a person to look at.',
+  },
+  pullRequestMerged: {
+    label: 'The pull request is merged',
+    detail:
+      'You pressed Merge on a run and its work is now on the base branch. Usually best left unset: merging closes the linked issue, and the project’s own automation moves the card to Done. Set it only for a board with no such automation.',
   },
   runFailed: {
     label: 'A run fails',

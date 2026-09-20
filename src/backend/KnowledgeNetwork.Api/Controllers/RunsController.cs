@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
@@ -18,7 +19,10 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]
-public class RunsController(IRunCoordinator runs, IRunEventHub events) : ControllerBase
+public class RunsController(
+    IRunCoordinator runs,
+    IRunEventHub events,
+    ILogger<RunsController> logger) : ControllerBase
 {
     /// <summary>
     /// The same casing and enum style as the rest of this API's JSON, chosen here rather than
@@ -147,4 +151,48 @@ public class RunsController(IRunCoordinator runs, IRunEventHub events) : Control
         await runs.DiscardAsync(id, cancellationToken)
             ? NoContent()
             : NotFound(new { error = $"There is no run called '{id}'." });
+
+    /// <summary>
+    /// Merges the run's pull request, then forgets the run.
+    /// </summary>
+    /// <remarks>
+    /// The one action here a person triggers by hand to end a run rather than observe it. On
+    /// success the run is gone, so the answer is no content rather than a run to draw: there is
+    /// nothing left on the run board. GitHub refusing the merge is upstream and reported as such;
+    /// a run with no pull request is a request that does not apply. It takes no cancellation token
+    /// for the same reason the coordinator's merge does not: a caller hanging up mid-merge must not
+    /// cancel a merge GitHub may already have done.
+    /// </remarks>
+    [HttpPost("{id}/merge")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> Merge(string id)
+    {
+        MergeResult? result;
+
+        try
+        {
+            result = await runs.MergeAsync(id);
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "GitHub would not merge the pull request for run {RunId}.", id);
+
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+
+        if (result is null)
+        {
+            return NotFound(new { error = $"There is no run called '{id}'." });
+        }
+
+        if (!result.Succeeded)
+        {
+            return Conflict(new { error = result.Detail });
+        }
+
+        return NoContent();
+    }
 }

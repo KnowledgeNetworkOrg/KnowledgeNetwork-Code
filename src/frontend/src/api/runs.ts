@@ -124,3 +124,13 @@ export const startRun = (body: StartRunRequest, signal?: AbortSignal) =>
 
 export const discardRun = (id: string, signal?: AbortSignal) =>
   request<void>(`/api/runs/${id}`, { method: 'DELETE', signal })
+
+/**
+ * Merges the run's pull request.
+ *
+ * The one action a person takes to end a run rather than watch it. On success the run is gone, so
+ * there is nothing to return: the server answers with no content because there is no run left to
+ * draw. A refusal comes back as an ordinary {@link ApiError} carrying the server's sentence.
+ */
+export const mergeRun = (id: string, signal?: AbortSignal) =>
+  request<void>(`/api/runs/${id}/merge`, { method: 'POST', signal })

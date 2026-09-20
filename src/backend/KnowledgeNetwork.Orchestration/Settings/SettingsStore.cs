@@ -54,12 +54,7 @@ public sealed class SettingsStore(
             Owner = board.CurrentValue.Owner,
             ProjectNumber = board.CurrentValue.ProjectNumber,
         },
-        StatusMapping = new StatusMappingOptions
-        {
-            RunStarted = Clean(statusMapping.CurrentValue.RunStarted),
-            PullRequestOpened = Clean(statusMapping.CurrentValue.PullRequestOpened),
-            RunFailed = Clean(statusMapping.CurrentValue.RunFailed),
-        },
+        StatusMapping = statusMapping.CurrentValue.Clean(),
     };
 
     public async Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default)
@@ -92,13 +87,6 @@ public sealed class SettingsStore(
         return stored;
     }
 
-    /// <summary>
-    /// Blank and whitespace both mean "write nothing", so they are stored as absent rather than as
-    /// an empty string that later code would have to remember to test for.
-    /// </summary>
-    private static string? Clean(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
     private static ToolSettings Normalise(ToolSettings settings) => new()
     {
         Board = new BoardOptions
@@ -106,12 +94,7 @@ public sealed class SettingsStore(
             Owner = settings.Board.Owner.Trim(),
             ProjectNumber = settings.Board.ProjectNumber,
         },
-        StatusMapping = new StatusMappingOptions
-        {
-            RunStarted = Clean(settings.StatusMapping.RunStarted),
-            PullRequestOpened = Clean(settings.StatusMapping.PullRequestOpened),
-            RunFailed = Clean(settings.StatusMapping.RunFailed),
-        },
+        StatusMapping = settings.StatusMapping.Clean(),
     };
 }
 

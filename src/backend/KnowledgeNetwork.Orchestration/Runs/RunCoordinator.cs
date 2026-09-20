@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 
@@ -46,6 +47,24 @@ public interface IRunCoordinator
     Task<bool> DiscardAsync(string id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Merges the run's pull request, moves its card if that moment is mapped, and forgets the run.
+    /// </summary>
+    /// <remarks>
+    /// The last thing a person does with a run, and the only moment the tool merges anything:
+    /// whether to merge is their decision, expressed by pressing the button, and never a step the
+    /// run reaches on its own.
+    /// <para>
+    /// Takes no caller token, on purpose. The merge is the one irreversible act here, and
+    /// <c>gh</c> may already have merged by the time a caller could hang up, so this whole sequence
+    /// is tied to the tool stopping rather than to the request that asked. Cancelling it partway
+    /// would strand a merged pull request behind an unmoved card and an uncleared run.
+    /// </para>
+    /// </remarks>
+    /// <returns>Null if there is no such run.</returns>
+    /// <exception cref="GitHubCliException">GitHub refused the merge.</exception>
+    Task<MergeResult?> MergeAsync(string id);
+
+    /// <summary>
     /// Visits every stored run once, meant to be called right after the tool starts.
     /// </summary>
     /// <remarks>
@@ -63,6 +82,7 @@ public sealed class RunCoordinator(
     IAgentStepRunner steps,
     IAgentHarnessRegistry agents,
     ILandingStep landing,
+    IPullRequestClient pullRequests,
     IStepCommits commits,
     IRunStatusReporter reporter,
     IRunEventHub events,
@@ -230,6 +250,50 @@ public sealed class RunCoordinator(
         runs.Remove(id);
 
         return true;
+    }
+
+    public async Task<MergeResult?> MergeAsync(string id)
+    {
+        if (runs.Find(id) is not { } run)
+        {
+            return null;
+        }
+
+        // A run whose pull request was never opened — it produced nothing, or its landing failed —
+        // has nothing to merge. This is a request that does not apply rather than a failure, so it
+        // comes back as a sentence instead of an exception.
+        if (run.PullRequestNumber is not { } number)
+        {
+            return new MergeResult
+            {
+                Succeeded = false,
+                Detail = "This run has no pull request, so there is nothing to merge.",
+            };
+        }
+
+        // The one irreversible act, and the only thing here allowed to fail loudly: if GitHub
+        // refuses, the run is left exactly as it was, pull request open and all. Tied to the tool
+        // stopping rather than to the caller, because a browser that hangs up mid-merge must not
+        // cancel a merge GitHub may already have done — that would leave the card unmoved and the
+        // run uncleared, with the pull request closed as merged.
+        await pullRequests.MergeAsync(run.Repository, number, _stopping.Token);
+
+        // Told while the run still exists, because the reporter reads the run to find its card.
+        // Unmapped by default like every other moment, so a tool nobody configured moves nothing.
+        await reporter.ReportAsync(run, RunMoment.PullRequestMerged, _stopping.Token);
+
+        // The work is on the base branch now, and the run has nothing left to look at, so it and
+        // its working copy go. This is the same act as pressing Discard, done because the pull
+        // request it was waiting on has been merged.
+        await DiscardAsync(id, _stopping.Token);
+
+        logger.LogInformation("Run {RunId} merged pull request #{Number} and was discarded.", id, number);
+
+        return new MergeResult
+        {
+            Succeeded = true,
+            Detail = $"Merged pull request #{number} and cleared the run away.",
+        };
     }
 
     /// <summary>

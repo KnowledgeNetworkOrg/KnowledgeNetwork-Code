@@ -25,7 +25,34 @@ public sealed class RunStatusReporterTests
         // board must be able to run without rearranging it.
         await Report(writer, new StatusMappingOptions(), RunMoment.Started);
         await Report(writer, new StatusMappingOptions(), RunMoment.PullRequestOpened);
+        await Report(writer, new StatusMappingOptions(), RunMoment.PullRequestMerged);
         await Report(writer, new StatusMappingOptions(), RunMoment.Failed);
+
+        Assert.Empty(writer.Moves);
+    }
+
+    [Fact]
+    public async Task ReportAsync_PullRequestMergedMapped_MovesToNamedColumn()
+    {
+        var writer = new PretendBoardWriter();
+
+        // The column a board calls someone's finished work is the board owner's word, never this
+        // code's — "Done" here and something else anywhere else.
+        var mapping = new StatusMappingOptions { PullRequestMerged = "Done" };
+
+        await Report(writer, mapping, RunMoment.PullRequestMerged);
+
+        Assert.Equal([("PVTI_card", "Done")], writer.Moves);
+    }
+
+    [Fact]
+    public async Task ReportAsync_PullRequestMergedNotMapped_MovesNothing()
+    {
+        // The shipped default. Merging closes the linked issue, so a project whose own automation
+        // moves the card needs nothing set here, and a tool nobody configured moves nothing.
+        var writer = new PretendBoardWriter();
+
+        await Report(writer, new StatusMappingOptions(), RunMoment.PullRequestMerged);
 
         Assert.Empty(writer.Moves);
     }

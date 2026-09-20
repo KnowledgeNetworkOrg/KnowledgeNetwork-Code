@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
@@ -643,6 +644,96 @@ public sealed class RunCoordinatorTests
         });
     }
 
+    /// <summary>
+    /// Merging is the last thing a person does with a run, and the only act here they trigger
+    /// rather than watch. The pull request is merged, the card may move, and the run goes.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_FinishedRun_MergesReportsAndDiscards()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var reporter = new PretendReporter();
+
+            using var coordinator = NewCoordinator(store, reporter, pullRequests: pullRequests);
+
+            var run = FinishedRun();
+            store.Add(run);
+
+            var result = await coordinator.MergeAsync(run.Id);
+
+            Assert.NotNull(result);
+            Assert.True(result.Succeeded);
+
+            // The merge names the repository and the pull request, and nothing else.
+            Assert.Equal(("someone/some-repo", 50), pullRequests.Merged);
+
+            // The one moment the tool writes because a person chose it: the card is done.
+            Assert.Equal([RunMoment.PullRequestMerged], reporter.Told);
+
+            // Nothing is left on the run board. The pull request it was waiting on is merged.
+            Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    [Fact]
+    public async Task MergeAsync_RunWithoutPullRequest_RefusesAndKeepsRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = NewCoordinator(store, pullRequests: pullRequests);
+
+            var run = NewStoredRun();
+            store.Add(run);
+
+            var result = await coordinator.MergeAsync(run.Id);
+
+            Assert.NotNull(result);
+            Assert.False(result.Succeeded);
+            Assert.Contains("no pull request", result.Detail);
+
+            // GitHub was never asked, and the run is still there.
+            Assert.Null(pullRequests.Merged);
+            Assert.NotNull(store.Find(run.Id));
+        });
+    }
+
+    [Fact]
+    public async Task MergeAsync_GitHubRefuses_LeavesRunAlone()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { RefuseMerge = "Pull request is not mergeable." };
+            var reporter = new PretendReporter();
+
+            using var coordinator = NewCoordinator(store, reporter, pullRequests: pullRequests);
+
+            var run = FinishedRun();
+            store.Add(run);
+
+            await Assert.ThrowsAsync<GitHubCliException>(() => coordinator.MergeAsync(run.Id));
+
+            // A refused merge changes nothing: the card is not moved and the run is not forgotten,
+            // so the person can see why and try again.
+            Assert.Empty(reporter.Told);
+            Assert.NotNull(store.Find(run.Id));
+        });
+    }
+
+    [Fact]
+    public async Task MergeAsync_NoSuchRun_ReturnsNull()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            Assert.Null(await coordinator.MergeAsync("nope"));
+        });
+    }
+
     private sealed class RecordingSteps(ConcurrentQueue<string> handed) : IAgentStepRunner
     {
         public Task<AgentStepResult> RunAsync(
@@ -677,6 +768,7 @@ public sealed class RunCoordinatorTests
                 steps,
                 new TestAgentRegistry(ScriptedAgent.Saying("")),
                 landing ?? new PretendLanding(),
+                new PretendPullRequests(),
                 commits ?? new PretendCommits(),
                 reporter ?? new PretendReporter(),
                 events ?? new PretendEventHub(),
@@ -763,6 +855,18 @@ public sealed class RunCoordinatorTests
         Steps = Workflow.Default.NewSteps(),
     };
 
+    /// <summary>A run that walked every step and opened a pull request — what Merge acts on.</summary>
+    private static Run FinishedRun() => NewStoredRun()
+        .Succeeded(0, "Copied the repository and cut a branch.")
+        .Succeeded(1, "Wrote a plan.")
+        .Succeeded(2, "Made the change.")
+        .Succeeded(3, "The checks passed.")
+        .Succeeded(4, "Pushed the branch and opened pull request #50.") with
+    {
+        PullRequestNumber = 50,
+        PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+    };
+
     /// <summary>A coordinator whose only interesting dependency is the store it is given — for
     /// tests of <see cref="RunCoordinator.EndInterruptedRunsAsync"/>, which never launches a step.</summary>
     private static RunCoordinator NewCoordinator(
@@ -770,7 +874,8 @@ public sealed class RunCoordinatorTests
         IRunStatusReporter? reporter = null,
         IRunEventHub? events = null,
         IWorkspaceProvider? workspaces = null,
-        IWorkflowSource? workflows = null) =>
+        IWorkflowSource? workflows = null,
+        IPullRequestClient? pullRequests = null) =>
         new(
             store,
             workspaces ?? new PretendWorkspaces(),
@@ -778,6 +883,7 @@ public sealed class RunCoordinatorTests
             new PretendSteps(PretendSteps.Fine),
             new TestAgentRegistry(ScriptedAgent.Saying("")),
             new PretendLanding(),
+            pullRequests ?? new PretendPullRequests(),
             new PretendCommits(),
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),

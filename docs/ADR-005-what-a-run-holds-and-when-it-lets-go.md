@@ -110,3 +110,32 @@ on GitHub keeps what the attempt produced.
 - **Whether releasing should also happen when a pull request merges while the run board is already
   open.** #90 checks when the board opens, not while it sits open. Revisit only if merged copies
   are seen lingering in practice.
+
+## Addendum — merging from the run board, 2026-09-19
+
+**What changed.** A run whose pull request is open can now be merged from its row on the run board.
+The button asks once, merges with squash (this repository allows only that), reports a new moment —
+*the pull request is merged* — whose column the owner sets on the settings page, and then disposes
+of the run the same way Discard does, **row included**.
+
+**What it reverses.** The rule above, *the row stays*, was written for a merge the tool merely
+observed. This button makes the tool the thing that ends the run, and it ends it through Discard,
+which this same record already says deletes the row. So a run merged from the run board does not
+keep its row.
+
+**What it does not change.** A run whose pull request merges elsewhere — on GitHub, by another
+person, or before the tool looks — is still handled by the #90 path: its holdings are released at
+startup or when the board opens, and its row stays, exactly as decided above. The reversal is
+scoped to the button.
+
+**Why.** The problem this record opened with is that nobody presses Discard on a run that went
+well. Leaving the row behind after a merge the tool itself performed would rebuild that problem for
+the deliberate case: a row the person must clear by hand, sitting among the ones that count. The
+merge is the end of the run; the button is how a person says so.
+
+**What still holds.** Nothing an attempt did is thrown away (ADR-003): every step is pushed, and
+the pull request page remains the permanent record of the work. The GitHub branch is deleted, but
+by the merge itself here, since this repository deletes a branch when its pull request merges.
+
+**The tension is deliberate.** This is a reversal the tool's owner asked for, not a drift. The
+alternative — merge and leave the row — was considered and set aside.

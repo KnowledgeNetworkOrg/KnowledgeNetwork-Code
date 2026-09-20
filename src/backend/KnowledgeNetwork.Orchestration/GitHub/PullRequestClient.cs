@@ -43,6 +43,23 @@ public interface IPullRequestClient
 {
     /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
     Task<PullRequest> OpenAsync(NewPullRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Merges the pull request a run opened.
+    /// </summary>
+    /// <remarks>
+    /// The second half of publishing a run, and the one act here a person triggers by hand rather
+    /// than a step the engine reaches. The merge strategy is not a choice this tool makes on the
+    /// repository's behalf — it is <c>squash</c>, the only one this repository allows.
+    /// <para>
+    /// Merging something already merged is not a refusal. GitHub will not merge a pull request
+    /// twice, and the CLI reports "already merged" and exits zero — checked against a merged pull
+    /// request on 2026-09-19. So a second click, or a merge somebody did on GitHub first, comes
+    /// back as success, and the caller moves the card and clears the run away as it would have.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task MergeAsync(string repository, int number, CancellationToken cancellationToken = default);
 }
 
 public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient> logger)
@@ -103,6 +120,27 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
                 // A scratch file left behind is not worth failing a landed run over.
             }
         }
+    }
+
+    public async Task MergeAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        // --squash is stated rather than left to the repository's default. This repository allows
+        // only squash, and says so, but which strategies a repository permits is a setting somebody
+        // can change without this code noticing — so the strategy is asked for by name.
+        var output = await gh.RunAsync(
+            [
+                "pr", "merge", number.ToString(CultureInfo.InvariantCulture),
+                "--repo", repository,
+                "--squash",
+            ],
+            cancellationToken);
+
+        logger.LogInformation(
+            "Merged pull request #{Number} on {Repository}. {Output}",
+            number, repository, output.Trim());
     }
 
     /// <summary>

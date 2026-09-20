@@ -27,6 +27,13 @@ public sealed class StatusMappingOptions
     public string? PullRequestOpened { get; set; }
 
     /// <summary>
+    /// Where a card should go when the run's pull request is merged. Unset by default: merging
+    /// closes the linked issue, and a project whose own automation moves the card to Done needs
+    /// nothing here. Set it only for a board that has no such automation.
+    /// </summary>
+    public string? PullRequestMerged { get; set; }
+
+    /// <summary>
     /// Where a card should go when a run fails. Unset by default, deliberately: moving somebody's
     /// card backwards because a machine had a bad minute is worse than leaving it where it was.
     /// </summary>
@@ -37,8 +44,32 @@ public sealed class StatusMappingOptions
     {
         yield return (nameof(RunStarted), RunStarted);
         yield return (nameof(PullRequestOpened), PullRequestOpened);
+        yield return (nameof(PullRequestMerged), PullRequestMerged);
         yield return (nameof(RunFailed), RunFailed);
     }
+
+    /// <summary>
+    /// The same mapping with every column tidied: blank and whitespace become absent, the rest is
+    /// trimmed.
+    /// </summary>
+    /// <remarks>
+    /// On the type rather than in the store that reads and writes it, because that store copies the
+    /// mapping twice — once reading it back, once saving it — and a moment listed in one copy and
+    /// not the other is a column somebody can choose and never have kept. One method both call
+    /// means the list of moments for <em>writing</em> exists once. <see cref="All"/> names the same
+    /// moments for <em>reading</em>, and a test holds the two lists together so a new moment cannot
+    /// be added to one without the other.
+    /// </remarks>
+    public StatusMappingOptions Clean() => new()
+    {
+        RunStarted = Clean(RunStarted),
+        PullRequestOpened = Clean(PullRequestOpened),
+        PullRequestMerged = Clean(PullRequestMerged),
+        RunFailed = Clean(RunFailed),
+    };
+
+    private static string? Clean(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
 /// <summary>

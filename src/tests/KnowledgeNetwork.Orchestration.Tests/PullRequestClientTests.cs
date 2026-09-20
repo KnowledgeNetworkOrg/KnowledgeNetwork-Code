@@ -67,4 +67,30 @@ public sealed class PullRequestClientTests
                 Title = "Land a finished run as a pull request",
                 Body = "Closes #35\n",
             });
+
+    [Fact]
+    public async Task MergeAsync_Always_NamesRepositoryAndNumber()
+    {
+        var gh = new PretendGh("");
+        var client = new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance);
+
+        await client.MergeAsync("someone/some-repo", 50);
+
+        // The repository and the pull request are both said out loud, so no working copy on this
+        // machine is consulted to work out what is being merged.
+        Assert.Equal(["pr", "merge", "50", "--repo", "someone/some-repo", "--squash"], gh.Args);
+    }
+
+    [Fact]
+    public async Task MergeAsync_Always_Squashes()
+    {
+        // The repository allows only squash merges, and the strategy is asked for by name rather
+        // than left to a default somebody can change without this code noticing.
+        var gh = new PretendGh("");
+
+        await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .MergeAsync("someone/some-repo", 50);
+
+        Assert.Contains("--squash", gh.Args);
+    }
 }

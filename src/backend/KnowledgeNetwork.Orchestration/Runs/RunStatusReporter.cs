@@ -9,20 +9,24 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// The moments in a run that a project board might want to hear about.
 /// </summary>
 /// <remarks>
-/// Three, and deliberately not five. These are not the run's steps — a run's steps are facts about
-/// a machine and belong on the run board. These are the moments that change what a <em>person</em>
-/// would say about the card: somebody is working on this, this is ready to look at, this went
-/// wrong. A teammate reading the project board cares about those and about nothing else here.
+/// Four, and deliberately not one per step. These are not the run's steps — a run's steps are facts
+/// about a machine and belong on the run board. These are the moments that change what a
+/// <em>person</em> would say about the card: somebody is working on this, this is ready to look at,
+/// this is done, this went wrong. A teammate reading the project board cares about those and about
+/// nothing else here.
 /// <para>
-/// <b>There is no moment for finishing.</b> Merging the pull request closes the issue, and the
-/// project's own automation moves the card to Done. The tool never writes that column, because
-/// GitHub already does.
+/// <see cref="PullRequestMerged"/> is the one moment the tool writes as a consequence of a person's
+/// choice rather than of its own progress: they pressed Merge, so the card is done. It stays a
+/// mapping with no default like the rest, because the column a board calls that is the board
+/// owner's word, never this code's. Merging also closes the linked issue, so a project whose own
+/// automation moves the card needs nothing set here and leaves it unset.
 /// </para>
 /// </remarks>
 public enum RunMoment
 {
     Started,
     PullRequestOpened,
+    PullRequestMerged,
     Failed,
 }
 
@@ -93,6 +97,7 @@ public sealed class RunStatusReporter(
     {
         RunMoment.Started => mapping.CurrentValue.RunStarted,
         RunMoment.PullRequestOpened => mapping.CurrentValue.PullRequestOpened,
+        RunMoment.PullRequestMerged => mapping.CurrentValue.PullRequestMerged,
         RunMoment.Failed => mapping.CurrentValue.RunFailed,
         _ => null,
     };

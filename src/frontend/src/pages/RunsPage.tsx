@@ -8,6 +8,7 @@ import {
   Circle,
   ExternalLink,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   Loader2,
   MinusCircle,
@@ -21,6 +22,7 @@ import {
   STAGE_LABEL,
   STAGE_PURPOSE,
   discardRun,
+  mergeRun,
   type Run,
   type RunColumn,
   type RunState,
@@ -194,6 +196,8 @@ function RunCard({
   onDiscarded: () => void
 }) {
   const [isDiscarding, setIsDiscarding] = useState(false)
+  const [isMerging, setIsMerging] = useState(false)
+  const [mergeError, setMergeError] = useState<string | null>(null)
   const acting = run.steps.find((step) => step.state === 'Running')
   const lastSaid = acting ?? [...run.steps].reverse().find((step) => step.detail !== null)
 
@@ -211,6 +215,28 @@ function RunCard({
     } finally {
       setIsDiscarding(false)
       onDiscarded()
+    }
+  }
+
+  const merge = async () => {
+    // The one act on this board that cannot be undone, and it also clears the run away, so it asks
+    // first. A mistaken Discard can be redone by running the card again; a mistaken merge cannot.
+    if (!window.confirm(`Merge pull request #${run.pullRequestNumber}? This cannot be undone.`)) {
+      return
+    }
+
+    setIsMerging(true)
+    setMergeError(null)
+
+    try {
+      await mergeRun(run.id)
+      onDiscarded()
+    } catch (caught) {
+      // Kept on the card rather than thrown away: GitHub's own sentence is what a person needs to
+      // see, and it is the difference between a conflict and a failed check.
+      setMergeError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setIsMerging(false)
     }
   }
 
@@ -273,6 +299,25 @@ function RunCard({
             <GitPullRequest size={12} className="shrink-0" />
             Pull request #{run.pullRequestNumber}
           </a>
+        )}
+
+        {/* The last thing anyone does with a run: merge the pull request it opened, which also
+            clears the run away. Only while there is a pull request to merge. */}
+        {run.pullRequestNumber !== null && run.state === 'Finished' && (
+          <button
+            type="button"
+            onClick={() => void merge()}
+            disabled={isMerging}
+            title="Merge this run's pull request and clear the run away"
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-gray-700 disabled:text-gray-400"
+          >
+            {isMerging ? <Loader2 size={13} className="animate-spin" /> : <GitMerge size={13} />}
+            {isMerging ? 'Merging…' : 'Merge pull request'}
+          </button>
+        )}
+
+        {mergeError && (
+          <p className="mt-2 text-xs leading-relaxed break-words text-red-300">{mergeError}</p>
         )}
       </div>
 
