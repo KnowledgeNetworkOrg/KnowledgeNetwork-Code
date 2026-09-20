@@ -21,6 +21,16 @@ public sealed class OpencodeHarness(
     IOptions<OpencodeOptions> options,
     ILogger<OpencodeHarness> logger) : IAgentHarness
 {
+    /// <summary>
+    /// The environment variable a shell keeps its current directory in, which opencode reads.
+    /// </summary>
+    /// <remarks>
+    /// Not a Windows variable — a POSIX one, carried by the Node runtime opencode is written for,
+    /// and inherited by every child of a process that has one. See <see cref="Arguments"/> for why
+    /// this harness overwrites it.
+    /// </remarks>
+    private const string WorkingDirectoryVariable = "PWD";
+
     private readonly OpencodeOptions _options = options.Value;
 
     /// <summary>Worked out once. The version does not change while the application is running.</summary>
@@ -37,13 +47,16 @@ public sealed class OpencodeHarness(
         var launch = new StreamingProcessRequest
         {
             FileName = OpencodeExecutable.Resolve(_options.Executable),
-            Arguments = Arguments(),
+            Arguments = Arguments(request.WorkingDirectory),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
             Environment = new Dictionary<string, string>
             {
                 [OpencodeConfig.Variable] = OpencodeConfig.Content(_options.AgentName, model),
+
+                // Both halves of saying the same thing twice — see Arguments.
+                [WorkingDirectoryVariable] = request.WorkingDirectory,
             },
         };
 
@@ -125,7 +138,23 @@ public sealed class OpencodeHarness(
     /// <summary>The configured variant, opencode's word for effort, or null when none is set.</summary>
     public string? Effort => string.IsNullOrWhiteSpace(_options.Variant) ? null : _options.Variant.Trim();
 
-    private IReadOnlyList<string> Arguments()
+    /// <summary>
+    /// The command line, including the working copy said out loud as <c>--dir</c>.
+    /// </summary>
+    /// <remarks>
+    /// <b>Starting the process in the folder is not enough.</b> opencode re-reads the inherited
+    /// <c>PWD</c> variable and moves its work there, so a server started somewhere else hands every
+    /// agent a stale folder and the run edits the wrong repository. Observed 2026-09-19: a run
+    /// launched correctly in its own working copy created a second instance in the folder the
+    /// server had been started from, a fraction of a second later, and committed nothing.
+    /// <para>
+    /// Both halves are deliberate. <c>--dir</c> is what opencode documents and what was measured to
+    /// win over the inherited variable; overwriting the variable as well means anything opencode
+    /// starts in turn, which does not get the flag, still sees the run's own folder. Claude Code
+    /// needs neither and is unaffected.
+    /// </para>
+    /// </remarks>
+    private IReadOnlyList<string> Arguments(string workingDirectory)
     {
         // The deny rules and the model live in the config opencode reads; --agent loads the agent
         // that carries them. --auto approves anything not denied, so an ask can never hang a run
@@ -136,6 +165,7 @@ public sealed class OpencodeHarness(
             "--format", "json",
             "--agent", _options.AgentName,
             "--auto",
+            "--dir", workingDirectory,
         ];
 
         // Only when one is set: with none, the provider's own default applies.

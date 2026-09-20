@@ -87,6 +87,32 @@ public sealed class OpencodeHarnessTests
         Assert.Null(((IAgentHarness)harness).Effort);
     }
 
+    [Fact]
+    public async Task RunAsync_Always_NamesTheWorkingCopyAsTheDirectoryAndInTheEnvironment()
+    {
+        // Starting the process in the folder is not enough: opencode follows an inherited PWD and
+        // would edit whichever repository the server was started from. Both are asserted because
+        // --dir covers opencode itself and the variable covers anything it starts in turn.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions()),
+            NullLogger<OpencodeHarness>.Instance);
+
+        var copy = Path.Combine(Path.GetTempPath(), "runs", "121-worktree");
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = copy, Prompt = "hello" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--dir");
+
+        Assert.True(at >= 0, "--dir was not passed");
+        Assert.Equal(copy, arguments[at + 1]);
+        Assert.Equal(copy, process.Launched.WorkingDirectory);
+        Assert.Equal(copy, process.Launched.Environment!["PWD"]);
+    }
+
     [NeedsOpencodeCliFact]
     public async Task RunAsync_RealOpencode_RefusesGitRunsCommandAndFinishes()
     {
