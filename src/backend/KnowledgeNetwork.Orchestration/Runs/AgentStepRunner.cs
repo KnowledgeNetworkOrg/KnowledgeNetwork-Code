@@ -31,7 +31,7 @@ public sealed record AgentStepResult
     public AgentOutcome Outcome { get; init; }
 }
 
-/// <summary>Performs one agent step of kind plan, edit or check.</summary>
+/// <summary>Performs one agent step of kind plan, edit, check or review.</summary>
 public interface IAgentStepRunner
 {
     /// <param name="position">
@@ -87,7 +87,8 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, Prompt(step.Kind, brief, previous), step.Model, cancellationToken);
+        var prompt = await PromptAsync(run, position, brief, previous, directory, cancellationToken);
+        var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
 
         // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
         // it ran with say the same words.
@@ -162,13 +163,53 @@ public sealed class AgentStepRunner(
             RanWith = ranWith,
         });
 
-    private static string Prompt(RunStepKind kind, TaskBrief brief, string previous) => kind switch
+    /// <summary>
+    /// The prompt this step sends, gathering the material a Review step needs out of git.
+    /// </summary>
+    /// <remarks>
+    /// Everything a review judges is read back rather than remembered: the plan is the body of the
+    /// most recent Plan step's commit, and the change is a diff from the commit the run started on.
+    /// A plan step is handed none of it, and an edit or check step only the previous step's words,
+    /// which the coordinator already carries.
+    /// </remarks>
+    private async Task<string> PromptAsync(
+        Run run,
+        int position,
+        TaskBrief brief,
+        string previous,
+        string directory,
+        CancellationToken cancellationToken)
     {
-        RunStepKind.Plan => AgentPrompts.Understand(brief),
-        RunStepKind.Edit => AgentPrompts.Change(brief, previous),
-        RunStepKind.Check => AgentPrompts.Check(brief, previous),
-        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Only plan, edit and check steps run here."),
-    };
+        var step = run.Steps[position];
+
+        if (step.Kind != RunStepKind.Review)
+        {
+            return AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(previous));
+        }
+
+        var planned = run.Steps
+            .Take(position)
+            .LastOrDefault(earlier => earlier.Kind == RunStepKind.Plan && earlier.Commit is { Length: > 0 });
+
+        var plan = planned?.Commit is { } commit
+            ? await commits.BodyAsync(directory, commit, cancellationToken)
+            : "";
+
+        var change = run.BaseCommit is { } started
+            ? await commits.DiffAsync(directory, started, cancellationToken)
+            : null;
+
+        return AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
+            previous.Length > 0 ? previous : "(No agent step ran before this one.)",
+            plan.Length > 0 ? plan : "(This run had no plan step.)",
+            change switch
+            {
+                null => "(The commit this run started from is unknown, so the change could not be"
+                    + " listed — read the working copy directly.)",
+                "" => "(Nothing has changed since this run started.)",
+                _ => change,
+            }));
+    }
 
     /// <summary>Everything worth keeping from one agent run.</summary>
     private sealed record Watched
@@ -284,17 +325,18 @@ public sealed class AgentStepRunner(
     /// </summary>
     /// <remarks>
     /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
-    /// change only if the working copy actually differs. And a check is a pass only if the agent
-    /// said so in the one word it was asked for.
+    /// change only if the working copy actually differs. A check is a pass only if the agent said
+    /// so in the one word it was asked for. A review is a review if the reviewer gave one of its
+    /// three verdicts — and whichever it gave, the review succeeded.
     /// </remarks>
     private static Verdict Judge(RunStepKind kind, Watched watched, bool touchedFiles)
     {
         if (watched.Outcome != AgentOutcome.Succeeded)
         {
             // A failed run still commits, so the failure can be examined rather than guessed at.
-            // A plan stages nothing even then: it was told not to edit, and sweeping up files
-            // it was not supposed to create would hide the fact that it did.
-            return new Verdict(false, kind != RunStepKind.Plan, null);
+            // A plan or a review stages nothing even then: both were told not to edit, and sweeping
+            // up files they were not supposed to create would hide the fact that they did.
+            return new Verdict(false, kind is not (RunStepKind.Plan or RunStepKind.Review), null);
         }
 
         return kind switch
@@ -316,8 +358,43 @@ public sealed class AgentStepRunner(
                 null => new Verdict(false, true, "the agent did not say whether the check passed"),
             },
 
+            RunStepKind.Review => VerdictOf(watched.Message) is not null
+                ? new Verdict(true, false, null)
+                : new Verdict(false, false, "the reviewer did not give a verdict"),
+
             _ => new Verdict(false, false, "this step is not the agent's to run"),
         };
+    }
+
+    /// <summary>
+    /// Which of the three answers the reviewer gave, in capitals, or null when it gave none.
+    /// </summary>
+    /// <remarks>
+    /// Only the first thing the reviewer says counts, which is why this cannot reuse
+    /// <see cref="Passed"/>: a verdict buried below the findings is not a verdict the step was
+    /// promised, and searching for one would read a discussion of PASS as a pass.
+    /// </remarks>
+    private static string? VerdictOf(string message)
+    {
+        var first = message
+            .Split('\n')
+            .Select(line => line.Trim())
+            .FirstOrDefault(line => line.Length > 0);
+
+        if (first is null)
+        {
+            return null;
+        }
+
+        foreach (var verdict in (string[])["PASS", "MINOR", "REVISE"])
+        {
+            if (first.StartsWith(verdict, StringComparison.OrdinalIgnoreCase))
+            {
+                return verdict;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -390,6 +467,7 @@ public sealed class AgentStepRunner(
         {
             RunStepKind.Plan => succeeded ? "Plan" : "Failed to plan",
             RunStepKind.Edit => succeeded ? "Change" : "Failed to change",
+            RunStepKind.Review => succeeded ? "Review" : "Failed review",
             _ => succeeded ? "Check" : "Failed check",
         };
 
@@ -486,6 +564,9 @@ public sealed class AgentStepRunner(
 
             RunStepKind.Edit =>
                 $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
+
+            RunStepKind.Review =>
+                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {VerdictOf(watched.Message)}.{recorded}",
 
             _ => size.IsNothing
                 ? $"The build and tests passed.{recorded}"

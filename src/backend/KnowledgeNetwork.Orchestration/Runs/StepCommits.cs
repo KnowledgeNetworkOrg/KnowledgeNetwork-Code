@@ -106,6 +106,29 @@ public interface IStepCommits
         string to,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Everything that changed between a commit and the working copy's head, as diff text.</summary>
+    /// <remarks>
+    /// The change a Review step judges, read from git rather than remembered, so a run restarted
+    /// between the change and the review still has it. The same bookkeeping rule applies as to the
+    /// other questions: the run's own record is not work the run did, so it is not handed to a
+    /// reviewer as though the agent had written it. An empty string means nothing changed.
+    /// </remarks>
+    Task<string> DiffAsync(
+        string directory,
+        string from,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>A commit's body, with the git trailers a step writes still on the end.</summary>
+    /// <remarks>
+    /// A plan lives in the body of the Plan step's commit — that is the handoff decided in
+    /// ADR-001 — so reading it back is how the Review step gets the plan without anything holding
+    /// it in memory, including across a restart.
+    /// </remarks>
+    Task<string> BodyAsync(
+        string directory,
+        string commit,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Writes the commit and returns what it is called.</summary>
     Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default);
 
@@ -221,6 +244,32 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
                 .Select(message => message.Trim())
                 .Where(message => message.Length > 0),
         ];
+    }
+
+    public async Task<string> DiffAsync(
+        string directory,
+        string from,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await git.RunAsync(
+            directory,
+            ["diff", from, "HEAD", "--", .. ExceptBookkeeping],
+            cancellationToken: cancellationToken);
+
+        return result.StandardOutput.Trim();
+    }
+
+    public async Task<string> BodyAsync(
+        string directory,
+        string commit,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await git.RunAsync(
+            directory,
+            ["log", "-1", "--format=%b", commit],
+            cancellationToken: cancellationToken);
+
+        return result.StandardOutput.Trim();
     }
 
     public async Task<string> WriteAsync(

@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Runs;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
@@ -9,7 +10,9 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// The brief is the piece that most decides whether results are any good, and the hardest to get
 /// right before watching real runs. These tests therefore check the few things that would be
 /// wrong under any wording — the card's own words reach the agent, each step asks for the one
-/// thing it needs back, and the rules the run depends on are stated rather than discovered.
+/// thing it needs back, and the rules the run depends on are stated rather than discovered. The
+/// mapping from a step's kind to its prompt is checked too, because the engine and its tests read
+/// it from the same place.
 /// </remarks>
 public sealed class AgentPromptsTests
 {
@@ -18,7 +21,7 @@ public sealed class AgentPromptsTests
         Repository = "someone/some-repo",
         CardNumber = 31,
         Title = "The agent steps",
-        Body = "Make understand, change and check real.",
+        Body = "Make plan, edit, check and review real.",
         Comments =
         [
             new IssueComment("someone", DateTimeOffset.Parse("2026-09-07T10:00:00Z"), "Start the brief thin."),
@@ -26,15 +29,61 @@ public sealed class AgentPromptsTests
     };
 
     [Fact]
-    public void Understand_Always_IncludesCardInItsOwnWords()
+    public void For_Plan_ReturnsPlanPrompt()
     {
-        AssertCarriesCard(AgentPrompts.Understand(Brief));
+        // One entry point, so the mapping from a step's kind to its prompt lives in one place and
+        // the engine cannot send a prompt its own tests do not know about.
+        Assert.Equal(
+            AgentPrompts.Plan(Brief),
+            AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("")));
     }
 
     [Fact]
-    public void Change_Always_IncludesCardInItsOwnWords()
+    public void For_Edit_ReturnsEditPrompt()
     {
-        AssertCarriesCard(AgentPrompts.Change(Brief, "1. Do the thing."));
+        Assert.Equal(
+            AgentPrompts.Edit(Brief, "the plan"),
+            AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan")));
+    }
+
+    [Fact]
+    public void For_Check_ReturnsCheckPrompt()
+    {
+        Assert.Equal(
+            AgentPrompts.Check(Brief, "the summary"),
+            AgentPrompts.For(RunStepKind.Check, Brief, new AgentPrompts.PromptInput("the summary")));
+    }
+
+    [Fact]
+    public void For_Review_ReturnsReviewPrompt()
+    {
+        Assert.Equal(
+            AgentPrompts.Review(Brief, "the plan", "the previous", "the change"),
+            AgentPrompts.For(
+                RunStepKind.Review,
+                Brief,
+                new AgentPrompts.PromptInput("the previous", "the plan", "the change")));
+    }
+
+    [Fact]
+    public void For_Prepare_Throws()
+    {
+        // Prepare is the tool's step, not the agent's. Asking for a prompt for it is a programming
+        // error, not something to send anywhere.
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => AgentPrompts.For(RunStepKind.Prepare, Brief, new AgentPrompts.PromptInput("")));
+    }
+
+    [Fact]
+    public void Plan_Always_IncludesCardInItsOwnWords()
+    {
+        AssertCarriesCard(AgentPrompts.Plan(Brief));
+    }
+
+    [Fact]
+    public void Edit_Always_IncludesCardInItsOwnWords()
+    {
+        AssertCarriesCard(AgentPrompts.Edit(Brief, "1. Do the thing."));
     }
 
     [Fact]
@@ -44,19 +93,25 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Understand_Always_ForbidsGit()
+    public void Review_Always_IncludesCardInItsOwnWords()
     {
-        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
-        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
-        Assert.Contains("Do not run git", AgentPrompts.Understand(Brief));
+        AssertCarriesCard(AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
     }
 
     [Fact]
-    public void Change_Always_ForbidsGit()
+    public void Plan_Always_ForbidsGit()
     {
         // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
         // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
-        Assert.Contains("Do not run git", AgentPrompts.Change(Brief, "1. Do the thing."));
+        Assert.Contains("Do not run git", AgentPrompts.Plan(Brief));
+    }
+
+    [Fact]
+    public void Edit_Always_ForbidsGit()
+    {
+        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
+        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
+        Assert.Contains("Do not run git", AgentPrompts.Edit(Brief, "1. Do the thing."));
     }
 
     [Fact]
@@ -68,37 +123,95 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Understand_Always_AsksForPlanAndForbidsEdits()
+    public void Review_Always_ForbidsGit()
     {
-        var prompt = AgentPrompts.Understand(Brief);
+        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
+        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
+        Assert.Contains("Do not run git", AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
+    }
+
+    [Fact]
+    public void Plan_Always_AsksForPlanAndForbidsEdits()
+    {
+        var prompt = AgentPrompts.Plan(Brief);
 
         Assert.Contains("produce a plan", prompt);
         Assert.Contains("Do NOT create, edit or delete any file", prompt);
     }
 
     [Fact]
-    public void Understand_Always_AsksForAssumptions()
+    public void Review_Always_AsksForVerdictAndForbidsEdits()
+    {
+        // The three-pile reply is the whole review: one verdict and two lists. The reviewer reports
+        // and never changes code, so it is told that before it starts rather than by being denied.
+        var prompt = AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.");
+
+        Assert.Contains("PASS, MINOR or REVISE on the first line", prompt);
+        Assert.Contains("Must fix:", prompt);
+        Assert.Contains("Optional:", prompt);
+        Assert.Contains("Do NOT create, edit or delete any file", prompt);
+    }
+
+    [Fact]
+    public void Review_Always_CarriesPlanPreviousAndChangeInOrder()
+    {
+        // The reviewer judges the change against the spec, so it is handed both, in a fixed order:
+        // the card, the plan that restated it, what the step before said, and then the change.
+        var prompt = AgentPrompts.Review(Brief, "the plan it made", "the previous words", "the change itself");
+
+        var card = prompt.IndexOf("<card", StringComparison.Ordinal);
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var previous = prompt.IndexOf("<previous-step>", StringComparison.Ordinal);
+        var change = prompt.IndexOf("<change>", StringComparison.Ordinal);
+
+        Assert.True(card >= 0 && plan >= 0 && previous >= 0 && change >= 0, "a block is missing");
+
+        Assert.True(card < plan && plan < previous && previous < change, "the blocks are out of order");
+
+        Assert.Contains("the plan it made", prompt);
+        Assert.Contains("the previous words", prompt);
+        Assert.Contains("the change itself", prompt);
+    }
+
+    [Fact]
+    public void Review_ChangeOver60000_TruncatesWithTheReadTheFilesNote()
+    {
+        // The change is what is being judged, so it gets a far bigger allowance than anything else.
+        // When it still does not fit, the reviewer is told where the rest is rather than left to
+        // believe it has seen everything.
+        var prompt = AgentPrompts.Review(Brief, "A plan.", "A summary.", new string('x', 70_000));
+
+        Assert.Contains("(...truncated — read the changed files directly)", prompt);
+
+        // The first 60,000 characters are kept whole; the sixty-thousand-and-first is not. Pinning
+        // both sides is what says the cut is at 60,000 rather than at any other number.
+        Assert.Contains(new string('x', 60_000), prompt);
+        Assert.DoesNotContain(new string('x', 60_001), prompt);
+    }
+
+    [Fact]
+    public void Plan_Always_AsksForAssumptions()
     {
         // The cheapest answer this project has to its own worst failure mode. The agent cannot ask
         // a question — the tool for it is switched off so an unattended run cannot hang — so it
         // guesses, and a guess nobody wrote down is only found by reading the diff.
-        Assert.Contains("Assumptions:", AgentPrompts.Understand(Brief));
+        Assert.Contains("Assumptions:", AgentPrompts.Plan(Brief));
     }
 
     [Fact]
-    public void Change_Always_AsksForAssumptions()
+    public void Edit_Always_AsksForAssumptions()
     {
         // The same reason as for the plan: an agent that cannot ask guesses, and a guess nobody
         // wrote down is only found by reading the diff.
-        Assert.Contains("Assumptions:", AgentPrompts.Change(Brief, "1. Do the thing."));
+        Assert.Contains("Assumptions:", AgentPrompts.Edit(Brief, "1. Do the thing."));
     }
 
     [Fact]
-    public void Understand_Always_AsksForOutOfScopeAndVerifyBeforeAssumptions()
+    public void Plan_Always_AsksForOutOfScopeAndVerifyBeforeAssumptions()
     {
         // The Edit step needs to know where to stop, and the Review step needs something concrete
         // to check against. Assumptions stays last because landing collects it from every step.
-        var prompt = AgentPrompts.Understand(Brief);
+        var prompt = AgentPrompts.Plan(Brief);
 
         var outOfScope = prompt.IndexOf("\"Out of scope:\"", StringComparison.Ordinal);
         var verify = prompt.IndexOf("\"Verify:\"", StringComparison.Ordinal);
@@ -111,9 +224,9 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Change_Always_IncludesPlanText()
+    public void Edit_Always_IncludesPlanText()
     {
-        Assert.Contains("1. Do the thing.", AgentPrompts.Change(Brief, "1. Do the thing."));
+        Assert.Contains("1. Do the thing.", AgentPrompts.Edit(Brief, "1. Do the thing."));
     }
 
     [Fact]
@@ -130,31 +243,31 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Understand_CardHasNoBody_SaysNoDescription()
+    public void Plan_CardHasNoBody_SaysNoDescription()
     {
         // A blank card would otherwise reach the agent as an empty tag, and it would guess.
         var thin = new TaskBrief { Repository = "someone/some-repo", Title = "Something with no body" };
-        var prompt = AgentPrompts.Understand(thin);
+        var prompt = AgentPrompts.Plan(thin);
 
         Assert.Contains("Something with no body", prompt);
         Assert.Contains("no description", prompt);
     }
 
     [Fact]
-    public void Understand_BodyOver20k_TruncatesUnder30k()
+    public void Plan_BodyOver20k_TruncatesUnder30k()
     {
         // Cut down rather than sent whole, so one huge card cannot crowd out the prompt.
         var huge = Brief with { Body = new string('x', 60_000) };
 
-        Assert.Contains("truncated", AgentPrompts.Understand(huge));
-        Assert.True(AgentPrompts.Understand(huge).Length < 30_000);
+        Assert.Contains("truncated", AgentPrompts.Plan(huge));
+        Assert.True(AgentPrompts.Plan(huge).Length < 30_000);
     }
 
     /// <summary>The card reaches the agent in the card's own words, comments included.</summary>
     private static void AssertCarriesCard(string prompt)
     {
         Assert.Contains("someone/some-repo", prompt);
-        Assert.Contains("Make understand, change and check real.", prompt);
+        Assert.Contains("Make plan, edit, check and review real.", prompt);
         Assert.Contains("Start the brief thin.", prompt);
     }
 }

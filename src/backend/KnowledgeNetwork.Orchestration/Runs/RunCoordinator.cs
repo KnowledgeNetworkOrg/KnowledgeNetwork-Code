@@ -12,7 +12,7 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// </summary>
 /// <remarks>
 /// <b>The engine decides by a step's kind, never its name.</b> Prepare, always first, cuts a
-/// working copy; plan, edit and check are performed by an agent inside it, each ending in a
+/// working copy; plan, edit, check and review are performed by an agent inside it, each ending in a
 /// commit; land, always last, pushes the branch and opens the pull request. The first and last
 /// are deterministic git and GitHub calls and the ones between are the agent, which is the trust boundary this project is built on — and because the
 /// split falls exactly on step edges, a run's picture can show who did each part.
@@ -423,7 +423,7 @@ public sealed class RunCoordinator(
 
             var step = current.Steps[position];
 
-            if (step.Kind is not (RunStepKind.Plan or RunStepKind.Edit or RunStepKind.Check))
+            if (step.Kind is not (RunStepKind.Plan or RunStepKind.Edit or RunStepKind.Check or RunStepKind.Review))
             {
                 // Refused here, once the run is under way, rather than at start: the list was
                 // runnable in shape, and failing the step says exactly where it stopped.

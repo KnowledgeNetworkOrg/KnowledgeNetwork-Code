@@ -22,7 +22,7 @@ public sealed class AgentStepRunnerTests
         Repository = "someone/some-repo",
         CardNumber = 31,
         Title = "The agent steps",
-        Body = "Make understand, change and check real.",
+        Body = "Make plan, edit, check and review real.",
     };
 
     /// <summary>
@@ -564,6 +564,32 @@ public sealed class AgentStepRunnerTests
         return await runner.RunAsync(NewRun(repository.Path), position, Brief, previous);
     }
 
+    /// <summary>A step runner over a test repository's own git.</summary>
+    private static AgentStepRunner Runner(TempRepository repository, IAgentHarness agent) =>
+        new(
+            new TestAgentRegistry(agent),
+            repository.Commits,
+            Record,
+            new RunEventHub(),
+            NullLogger<AgentStepRunner>.Instance);
+
+    /// <summary>
+    /// A run carrying a review at position 3 — the position the default list does not have — with
+    /// the commit the run started from known, so the reviewer can be handed the change.
+    /// </summary>
+    private static Run RunWithAReview(string? directory, string? baseCommit = null) =>
+        NewRun(directory) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
     [NeedsGitFact]
     public async Task RunAsync_PlanStepRenamed_SendsPlanPrompt()
     {
@@ -586,7 +612,7 @@ public sealed class AgentStepRunnerTests
         var result = await runner.RunAsync(run, 1, Brief, "");
 
         Assert.True(result.Succeeded);
-        Assert.Equal(AgentPrompts.Understand(Brief), Assert.Single(agent.Prompts));
+        Assert.Equal(AgentPrompts.Plan(Brief), Assert.Single(agent.Prompts));
         Assert.Equal("think it over", (await repository.TrailersOfHeadAsync())["Step"]);
     }
 
@@ -611,6 +637,188 @@ public sealed class AgentStepRunnerTests
         Assert.Equal("2", first["Step-Position"]);
         Assert.Equal("check", second["Step"]);
         Assert.Equal("3", second["Step-Position"]);
+    }
+
+    /// <summary>The three answers a reviewer may give, and one in a different case.</summary>
+    private static readonly (string Reply, string Recorded)[] ReviewVerdicts =
+    [
+        ("PASS", "PASS"),
+        ("MINOR", "MINOR"),
+        ("REVISE", "REVISE"),
+        ("revise", "REVISE"),
+    ];
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewGivesAVerdict_SucceedsWithItInTheDetail()
+    {
+        // A review that reached a verdict is a successful review whichever of the three it is: a
+        // run is never stopped by a reviewer's opinion. Only a reply with no verdict fails the step.
+        using var repository = await TempRepository.NewAsync();
+
+        foreach (var (reply, recorded) in ReviewVerdicts)
+        {
+            var agent = ScriptedAgent.Saying($"{reply}\n\nMust fix: none.");
+            var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief, "");
+
+            Assert.True(result.Succeeded, reply);
+            Assert.Contains($"{recorded}.", result.Detail);
+        }
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewGivesNoVerdict_Fails()
+    {
+        // An agent that ignored the one instruction about its reply has not reviewed anything, and
+        // reading its thoughts as a pass is how a gap reaches a pull request.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("I had a look around the repository and it seems fine.");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief, "");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("the reviewer did not give a verdict", result.Detail);
+
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.StartsWith("Failed review #31", subject);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewSucceeds_CommitsSubjectReview()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief, "");
+
+        Assert.True(result.Succeeded);
+
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.StartsWith("Review #31", subject);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewWritesFiles_SucceedsButLeavesThemUncommitted()
+    {
+        // The reviewer was told to report and never to edit. Sweeping up what it wrote anyway would
+        // put a file in the review's commit that the review never claimed and the next step's
+        // commit would then absorb without anyone seeing where it came from.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Editing(
+            "notes.md", "the reviewer should not have written this", "PASS\n\nMust fix: none.");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief, "");
+
+        Assert.True(result.Succeeded);
+
+        var committed = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.DoesNotContain("notes.md", committed.StandardOutput);
+        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewDoesNotFinish_LeavesItsFilesUncommittedToo()
+    {
+        // The same rule on the failure path: a review that never gave a verdict stages nothing, so
+        // the file it wrote anyway stays visible rather than vanishing into its own commit.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Editing(
+            "notes.md", "the reviewer should not have written this", "PASS", AgentOutcome.Failed);
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief, "");
+
+        Assert.False(result.Succeeded);
+
+        var committed = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.DoesNotContain("notes.md", committed.StandardOutput);
+        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewWithAPlan_SendsThePlansText()
+    {
+        // The plan is the card restated at the front of the run, and the reviewer judges the change
+        // against it. It is read back out of the plan step's commit rather than held in memory, so
+        // a run restarted between the plan and the review still has it.
+        using var repository = await TempRepository.NewAsync();
+
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithAReview(repository.Path, baseCommit);
+
+        var planner = ScriptedAgent.Saying("1. Only the reader.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief, "");
+
+        Assert.True(planned.Succeeded);
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(
+            run.Succeeded(1, planned.Detail).Recording(1, planned.Commit, planned.SessionId),
+            3,
+            Brief,
+            "what the edit step said");
+
+        Assert.True(reviewed.Succeeded);
+
+        var prompt = Assert.Single(reviewer.Prompts);
+
+        Assert.Contains("1. Only the reader.", prompt);
+        Assert.Contains("<plan>", prompt);
+        Assert.Contains("what the edit step said", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewWithoutAPlan_SaysThereWasNone()
+    {
+        // A Review placed before any Plan step still runs. It is told there was no plan, and that
+        // no step ran before it, rather than handed empty tags to interpret.
+        using var repository = await TempRepository.NewAsync();
+
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var agent = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var result = await Runner(repository, agent).RunAsync(
+            RunWithAReview(repository.Path, baseCommit), 3, Brief, "");
+
+        Assert.True(result.Succeeded);
+
+        var prompt = Assert.Single(agent.Prompts);
+
+        Assert.Contains("(This run had no plan step.)", prompt);
+        Assert.Contains("(No agent step ran before this one.)", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewWithAChange_SendsTheDiffFromTheRunsStart()
+    {
+        // The change is what the reviewer judges, so it is handed the diff from the commit the run
+        // started on. The run's own record is left out, because that is the tool's bookkeeping and
+        // not work the run did.
+        using var repository = await TempRepository.NewAsync();
+
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync("src/Reader.cs", "one\ntwo\n");
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #31",
+            StageEverything = true,
+        });
+
+        var agent = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var result = await Runner(repository, agent).RunAsync(
+            RunWithAReview(repository.Path, baseCommit), 3, Brief, "");
+
+        Assert.True(result.Succeeded);
+
+        var prompt = Assert.Single(agent.Prompts);
+
+        Assert.Contains("src/Reader.cs", prompt);
+        Assert.Contains("+two", prompt);
     }
 
     /// <summary>

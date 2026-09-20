@@ -230,6 +230,81 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
+    public async Task DiffAsync_CommittedChange_NamesTheFileAndWhatChanged()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync("src/Reader.cs", "one\ntwo\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #31",
+            StageEverything = true,
+        });
+
+        var diff = await repository.Commits.DiffAsync(repository.Path, before);
+
+        Assert.Contains("src/Reader.cs", diff);
+        Assert.Contains("+two", diff);
+    }
+
+    [NeedsGitFact]
+    public async Task DiffAsync_NothingChanged_ReturnsEmpty()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var head = await repository.Commits.HeadAsync(repository.Path);
+
+        Assert.Equal("", await repository.Commits.DiffAsync(repository.Path, head));
+    }
+
+    [NeedsGitFact]
+    public async Task DiffAsync_OnlyBookkeepingCommitted_ReturnsEmpty()
+    {
+        // The same rule the size and the changed-at-all question use: the run's own record is the
+        // tool's bookkeeping, never work the run did, so a reviewer is not handed its churn as
+        // though the agent had written it.
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Review #31",
+            StageEverything = true,
+        });
+
+        Assert.Equal("", await repository.Commits.DiffAsync(repository.Path, before));
+    }
+
+    [NeedsGitFact]
+    public async Task BodyAsync_CommitWithABody_ReturnsIt()
+    {
+        // The plan is the body of the Plan step's commit, so this is where the Review step reads
+        // it back from.
+        using var repository = await TempRepository.NewAsync();
+
+        var commit = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Plan #31",
+            Body = "1. Read the card.\n2. Change the reader.",
+            Trailers = [new("Outcome", "succeeded")],
+        });
+
+        var body = await repository.Commits.BodyAsync(repository.Path, commit);
+
+        Assert.Contains("1. Read the card.", body);
+        Assert.Contains("2. Change the reader.", body);
+    }
+
+    [NeedsGitFact]
     public async Task WriteAsync_AlsoStagePathMissing_CommitsAndLogsWarning()
     {
         // A path named here is something carried alongside the step rather than the step's own

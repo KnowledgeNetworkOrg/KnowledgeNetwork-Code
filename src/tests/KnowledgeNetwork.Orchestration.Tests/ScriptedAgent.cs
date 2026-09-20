@@ -52,7 +52,11 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
         new(_ => throw new KnowledgeNetwork.Orchestration.Processes.ProcessRunException(reason));
 
     /// <summary>An agent that edits the working copy, the way a real one would.</summary>
-    public static ScriptedAgent Editing(string relativePath, string contents, string text) =>
+    public static ScriptedAgent Editing(
+        string relativePath,
+        string contents,
+        string text,
+        AgentOutcome outcome = AgentOutcome.Succeeded) =>
         new(async request =>
         {
             var full = Path.Combine(request.WorkingDirectory, relativePath);
@@ -61,6 +65,6 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
 
             await File.WriteAllTextAsync(full, contents);
 
-            return [new AgentRunFinished(AgentOutcome.Succeeded, text, TimeSpan.FromSeconds(4), 6, 0.2m, "session")];
+            return [new AgentRunFinished(outcome, text, TimeSpan.FromSeconds(4), 6, 0.2m, "session")];
         });
 }

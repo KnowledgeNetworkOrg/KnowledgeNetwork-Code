@@ -303,23 +303,33 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_StepKindNotRunnable_FailsThereAndSkipsRest()
+    public async Task StartAsync_RunWithAReview_RunsItAndLands()
     {
-        var steps = new PretendSteps(PretendSteps.Fine);
+        // The writer/reviewer loop the review rounds build on: a Review step in the list is handed
+        // to the agent step runner like any other, and its verdict never stops the run — REVISE
+        // included, because fixing what it found is a later step's job, not the run's end.
+        var steps = new PretendSteps(step => step == "Review"
+            ? PretendSteps.Fine(step) with { Message = "REVISE\nMust fix: 1. The reader does not buffer." }
+            : PretendSteps.Fine(step));
+
         var landing = new PretendLanding();
 
         var run = await RunToCompletion(
             steps,
             landing,
             workflows: new ListSource(AgentStepRunnerTests.Kinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)));
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)));
 
-        Assert.Equal(["Plan"], steps.Ran.ToArray());
-        Assert.Equal(RunStepState.Failed, run.Steps[2].State);
-        Assert.Equal("This tool cannot run a step of kind Review yet.", run.Steps[2].Detail);
-        Assert.Equal(RunStepState.Skipped, run.Steps[3].State);
-        Assert.Equal(RunStepState.Skipped, run.Steps[4].State);
-        Assert.False(landing.WasAsked);
+        Assert.Equal(["Plan", "Edit", "Review", "Check"], steps.Ran.ToArray());
+        Assert.Equal([1, 2, 3, 4], steps.RanAt.ToArray());
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.True(landing.WasAsked);
+        Assert.All(run.Steps, step => Assert.Equal(RunStepState.Succeeded, step.State));
     }
 
     public static TheoryData<RunStepKind[]> Unrunnable() => new()
