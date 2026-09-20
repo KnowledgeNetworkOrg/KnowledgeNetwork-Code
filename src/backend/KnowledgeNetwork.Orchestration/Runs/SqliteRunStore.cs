@@ -263,6 +263,7 @@ public sealed class SqliteRunStore : IRunStore
                     SessionId = step.SessionId,
                     Agent = step.Agent,
                     Model = step.Model,
+                    RanWith = step.RanWith,
                 })
                 .ToList();
 
@@ -321,6 +322,12 @@ public sealed class SqliteRunStore : IRunStore
         public string? Commit { get; init; }
 
         public string? SessionId { get; init; }
+
+        /// <summary>
+        /// What the agent ran with, or null in every row written before it was recorded — the same
+        /// no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public StepRanWith? RanWith { get; init; }
     }
 
     /// <summary>

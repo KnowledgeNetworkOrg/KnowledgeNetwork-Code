@@ -59,4 +59,10 @@ public interface IAgentHarness
     /// commit leaves behind.
     /// </summary>
     Task<string> DescribeAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// How hard the model is told to work, as <c>xhigh</c>, or null for an agent launched without
+    /// such a setting.
+    /// </summary>
+    string? Effort => null;
 }

@@ -138,3 +138,30 @@ that step rather than a redesign.
 - **Whether a different agent changes how a step is judged.** It should not: `AgentStepRunner`
   decides by kind, and a review that wants a different test of the reviewer is a different kind
   of step, not a different agent. Recorded so nobody keys a verdict off the agent's name.
+
+## Addendum, 2026-09-19 — what a step ran with
+
+Added while building the surfaces above (`#121`, pull request `#130`), at the owner's request:
+each agent step now also shows **what it actually ran with** — the program and its version, the
+model, and the effort.
+
+- **A step records it when it ends**, as `RanWith` on the stored step: the program and version
+  (the same words as the `Agent` trailer, `claude-code 2.1.269`), the model that ran, and the
+  effort it was launched with. Kept apart from the step's `Agent` and `Model`, which say what it
+  *asked* for. Like them it is one more field in the step list's JSON, so no database upgrade.
+- **"What it got" only genuinely differs from "what it asked for" on Claude Code.** Claude Code
+  announces its model when it starts and that announcement is what is stored, so the two can
+  really disagree. opencode announces nothing, so what is stored for it is the model it was
+  *launched* with — the step's own choice, or the configured default when the step named none.
+  Still worth storing, because that default is something the step itself did not know; it is just
+  not an independent report. Where nothing is announced and nothing was asked for, the field is
+  left empty: no placeholder is invented, because a guess printed beside real values reads like
+  one of them.
+- **So "two words for two things" now has a third place.** The stored step still dispatches on
+  the registry name; it additionally carries the human description, because a run judged by
+  comparing it with others needs the version and model it got, not only the one it named.
+- **Effort is Claude Code's `--effort` and opencode's `--variant`**, opencode's own word for the
+  same idea. The tool passed no variant to opencode before this; there is now an optional
+  `Opencode:Variant` setting, empty by default. Left empty, the provider's default applies and no
+  effort is recorded, rather than a guess.
+- **Steps stored before this** have no `RanWith` and show what they asked for, as before.

@@ -121,6 +121,52 @@ const columnOf = (run: Run): RunColumn => {
   return step.stage
 }
 
+/**
+ * The agent that performed a step: the step's own name, or the run's default. A blank name counts
+ * as no name, because that is how the backend reads it (`RunAgents.Of`).
+ */
+const agentOf = (run: Run, step: RunStep): string =>
+  step.agent && step.agent.trim() ? step.agent : run.agent
+
+/**
+ * A step's agent as a reader sees it, spelled the way the backend's `RunAgents.Label` spells it.
+ * Once the step has run, what it ran with — `claude-code 2.1.269 · claude-sonnet-5 · effort xhigh`;
+ * before that, the agent it asked for and its model if it named one. Unknown parts are left out.
+ */
+const labelOf = (run: Run, step: RunStep): string => {
+  const ran = step.ranWith
+
+  const parts = ran
+    ? [ran.program, ran.model, ran.effort?.trim() ? `effort ${ran.effort}` : null]
+    : [agentOf(run, step), step.model]
+
+  return parts.filter((part): part is string => !!part && !!part.trim()).join(' · ')
+}
+
+/**
+ * Every distinct agent the run's agent steps used, in the order they appear. Mirrors the backend's
+ * `RunAgents.Performed`: tool steps are skipped, and two names that differ only in case are one
+ * agent, so the board's "mixed" always agrees with the run's record.
+ */
+const agentsOf = (run: Run): string[] => {
+  const seen = new Map<string, string>()
+
+  for (const step of run.steps) {
+    if (step.performer !== 'Agent') {
+      continue
+    }
+
+    const agent = agentOf(run, step)
+    const key = agent.toLowerCase()
+
+    if (!seen.has(key)) {
+      seen.set(key, agent)
+    }
+  }
+
+  return [...seen.values()]
+}
+
 function Legend() {
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-gray-500">
@@ -137,6 +183,31 @@ function Legend() {
         not reached yet
       </span>
     </div>
+  )
+}
+
+/**
+ * The run's agent, summarised: one name when every agent step used the same agent, and "mixed"
+ * when they did not. Tool steps carry no agent, so they are not counted. Each step below shows the
+ * agent and model that did it, which is where the detail lives.
+ */
+function RunAgent({ run }: { run: Run }) {
+  const agents = agentsOf(run)
+
+  if (agents.length === 0) {
+    return null
+  }
+
+  const mixed = agents.length > 1
+
+  return (
+    <span
+      className="flex items-center gap-1 font-mono text-xs text-gray-500"
+      title={mixed ? `steps used ${agents.join(', ')}` : undefined}
+    >
+      <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
+      {mixed ? 'mixed' : agents[0]}
+    </span>
   )
 }
 
@@ -246,6 +317,7 @@ function RunCard({
         <div className="mb-2 flex items-center gap-2 text-xs text-gray-500">
           {run.cardNumber !== null && <span className="font-mono">#{run.cardNumber}</span>}
           <RunStatePill state={run.state} />
+          <RunAgent run={run} />
           {run.cardUrl && (
             <a
               href={run.cardUrl}
@@ -357,6 +429,7 @@ function RunCard({
                 )}
                 <StepRow
                   step={step}
+                  agent={labelOf(run, step)}
                   isOpen={openPosition === index}
                   onToggleOpen={() =>
                     setOpenPosition((current) => (current === index ? null : index))
@@ -374,11 +447,17 @@ function RunCard({
 
 function StepRow({
   step,
+  agent,
   isOpen,
   onToggleOpen,
   events,
 }: {
   step: RunStep
+  /**
+   * Who performed this step, already resolved against the run's default: what it ran with once it
+   * has run, or the agent and model it asked for before that.
+   */
+  agent: string
   isOpen: boolean
   onToggleOpen: () => void
   events: RunEvent[]
@@ -401,7 +480,13 @@ function StepRow({
             {step.performer === 'Tool' ? (
               <Wrench size={11} className="shrink-0 text-cyan-500/70" aria-label="the tool" />
             ) : (
-              <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
+              <>
+                <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
+                {/* Cut short rather than wrapped on a narrow card; the whole label is on hover. */}
+                <span className="min-w-0 truncate font-mono text-[11px] text-gray-500" title={agent}>
+                  {agent}
+                </span>
+              </>
             )}
             {step.durationSeconds !== null && (
               <span className={clsx('font-mono text-xs text-gray-600', !canOpen && 'ml-auto')}>

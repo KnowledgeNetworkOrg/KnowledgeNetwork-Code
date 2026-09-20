@@ -25,6 +25,17 @@ public sealed class OpencodeOptions
     public string Model { get; set; } = "opencode/deepseek-v4-flash-vision-exp";
 
     /// <summary>
+    /// The model variant — opencode's word for how hard the model works, as <c>high</c>, <c>max</c>
+    /// or <c>minimal</c>, and which ones exist depends on the provider. Empty, the default, passes
+    /// none, so the provider's own default applies and no effort is recorded for the step.
+    /// </summary>
+    /// <remarks>
+    /// Left empty by default rather than set to something like Claude Code's <c>xhigh</c>: the names
+    /// are provider-specific, and a name the provider does not know would fail every opencode step.
+    /// </remarks>
+    public string Variant { get; set; } = "";
+
+    /// <summary>
     /// How long one agent step may take before its process tree is killed. 0, the default, means
     /// no limit — the same rule as <see cref="AgentOptions"/>, which a limit cannot tell a wedged
     /// agent from one doing a long piece of honest work.

@@ -125,13 +125,18 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     /// </summary>
     private static string Render(Run run)
     {
+        // Resolved once: it names the agent in the opening line, and decides whether a step also
+        // names its own below.
+        var agents = RunAgents.Performed(run);
+        var mixed = agents.Count > 1;
+
         var lines = new List<string>
         {
             $"# Run {run.Id}",
             "",
-            "A coding agent is working this card inside an isolated copy of the repository. This file is",
-            "written by the tool, never by the agent, and is rebuilt in full before every step's commit.",
-            "It is removed when the pull request is opened, so it never reaches `main`.",
+            $"{Working(agents)} inside an isolated copy of the repository.",
+            "This file is written by the tool, never by the agent, and is rebuilt in full before every",
+            "step's commit. It is removed when the pull request is opened, so it never reaches `main`.",
             "",
             "| | |",
             "| --- | --- |",
@@ -162,7 +167,8 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
             var step = run.Steps[position];
 
             lines.Add("");
-            lines.Add($"### {position + 1}. {step.Name.ToLowerInvariant()} — {Word(step.Performer)} — {Word(step.State)}");
+            lines.Add(
+                $"### {position + 1}. {step.Name.ToLowerInvariant()} — {Performer(mixed, run, step)} — {Word(step.State)}");
 
             var facts = Facts(step);
 
@@ -177,7 +183,8 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     }
 
     /// <summary>
-    /// What is known about one step: when it ran and what it ended on, then its one sentence.
+    /// What is known about one step: when it ran and what it ended on, what its agent ran with, then
+    /// its one sentence.
     /// </summary>
     /// <remarks>
     /// Everything here is omitted rather than written empty. A step that has not started has no
@@ -208,6 +215,13 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
         if (first.Length > 0)
         {
             found.Add(first.ToString());
+        }
+
+        // Only once the step has run: before that there is nothing it ran with, only what it asked
+        // for, and the heading already names that.
+        if (step.RanWith is { } ran)
+        {
+            found.Add($"Ran with {RunAgents.Describe(ran)}.");
         }
 
         if (step.Detail is { Length: > 0 } detail)
@@ -262,6 +276,40 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
         var named = run.CardNumber is { } number ? $"{run.Repository}#{number}" : run.Repository;
 
         return run.CardTitle is { Length: > 0 } title ? $"{named} — {title}" : named;
+    }
+
+    /// <summary>
+    /// Who is working the card, for the record's opening line: "The agent claude is working this
+    /// card", or every name when the steps disagree.
+    /// </summary>
+    /// <remarks>
+    /// Named once here rather than on every step, because a step's own heading only names its agent
+    /// when the steps disagree — see <see cref="Performer"/>. With no agent step to name, it still
+    /// says an agent rather than the tool, because the rest of the sentence says the tool never edits.
+    /// </remarks>
+    private static string Working(IReadOnlyList<string> agents) => agents.Count switch
+    {
+        0 => "An agent is working this card",
+        1 => $"The agent {agents[0]} is working this card",
+        _ => $"The agents {RunAgents.Join(agents)} are working this card",
+    };
+
+    /// <summary>
+    /// One step's performer as the heading spells it: "agent", or "agent (opencode)" when the run's
+    /// steps disagree about which agent performed them.
+    /// </summary>
+    /// <remarks>
+    /// The agent is named per step only when the run's steps disagree — when they agree it is named
+    /// once in the opening line — and a tool step has no agent to name at all. The version, model
+    /// and effort are not here but on the step's own "Ran with" line, see <see cref="Facts"/>.
+    /// </remarks>
+    private static string Performer(bool mixed, Run run, RunStep step)
+    {
+        var word = Word(step.Performer);
+
+        return mixed && step.Performer == RunPerformer.Agent
+            ? $"{word} ({RunAgents.Of(run, step)})"
+            : word;
     }
 
     /// <summary>

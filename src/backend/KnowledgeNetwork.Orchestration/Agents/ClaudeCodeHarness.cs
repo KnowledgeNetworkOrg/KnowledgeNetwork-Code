@@ -98,6 +98,9 @@ public sealed class ClaudeCodeHarness(
         }
     }
 
+    /// <summary>The effort every launch passes as <c>--effort</c>.</summary>
+    public string? Effort => _options.Effort;
+
     public async Task<string> DescribeAsync(CancellationToken cancellationToken = default)
     {
         if (_description is not null)

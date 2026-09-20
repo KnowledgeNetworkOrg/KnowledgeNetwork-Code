@@ -122,18 +122,29 @@ public sealed class OpencodeHarness(
         }
     }
 
+    /// <summary>The configured variant, opencode's word for effort, or null when none is set.</summary>
+    public string? Effort => string.IsNullOrWhiteSpace(_options.Variant) ? null : _options.Variant.Trim();
+
     private IReadOnlyList<string> Arguments()
     {
         // The deny rules and the model live in the config opencode reads; --agent loads the agent
         // that carries them. --auto approves anything not denied, so an ask can never hang a run
         // nobody is watching — the explicit denies below the rules still hold.
-        return
+        List<string> args =
         [
             "run",
             "--format", "json",
             "--agent", _options.AgentName,
             "--auto",
         ];
+
+        // Only when one is set: with none, the provider's own default applies.
+        if (Effort is { } variant)
+        {
+            args.AddRange(["--variant", variant]);
+        }
+
+        return args;
     }
 
     private static AgentRunFinished Stopped(AgentOutcome outcome, ProcessEnded ended, string text) =>

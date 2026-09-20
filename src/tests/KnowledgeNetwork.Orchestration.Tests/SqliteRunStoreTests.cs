@@ -304,6 +304,25 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_StepRanWith_RoundTripsIt()
+    {
+        var store = NewStore();
+
+        var ran = new StepRanWith { Program = "claude-code 2.1.269", Model = "claude-sonnet-5", Effort = "xhigh" };
+        var run = NewRun();
+        var agentStep = run.Steps.ToList().FindIndex(step => step.Performer == RunPerformer.Agent);
+
+        store.Add(run.WithStep(agentStep, step => step with { RanWith = ran }));
+
+        var found = store.Find(run.Id)!;
+
+        Assert.Equal(ran, found.Steps[agentStep].RanWith);
+
+        // A step that never ran has nothing to say about what it ran with.
+        Assert.Null(found.Steps[0].RanWith);
+    }
+
+    [Fact]
     public void Find_StepsStoredWithoutAgent_ReadBackAsNull()
     {
         // The shape every row written before a step could name an agent has. No database upgrade is

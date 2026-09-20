@@ -81,6 +81,92 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_EveryStepSameAgent_NamesItOnEveryLine()
+    {
+        // The opening line names who did the work rather than calling it "a coding agent", and every
+        // agent step names the agent on its own line — the list is where a reader sees who did what.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(repository, github);
+
+        var body = github.Asked!.Body;
+
+        Assert.Contains("The agent claude did this card", body);
+        Assert.DoesNotContain("a coding agent", body);
+        Assert.Contains("- **plan** (claude) —", body);
+        Assert.Contains("- **check** (claude) —", body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepsNameDifferentAgents_NamesEachOnItsLine()
+    {
+        // A review may run as a different agent from the one that wrote the code, so the body has to
+        // say which step used which rather than picking one name for the whole run.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(repository, github, run => run.WithStep(2, step => step with { Agent = "opencode" }));
+
+        var body = github.Asked!.Body;
+
+        Assert.Contains("The agents claude and opencode did this card", body);
+
+        // Each agent step names its own agent, so the list still reads right when a review runs as a
+        // different agent from the one that wrote the code.
+        Assert.Contains("- **plan** (claude) —", body);
+        Assert.Contains("- **edit** (opencode) —", body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepNamesModel_NamesAgentAndModelOnItsLine()
+    {
+        // A step that named its own model says so beside the agent, so the pull request shows the
+        // model wherever one was stored rather than only on the board.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(repository, github, run => run.WithStep(2, step => step with { Model = "sonnet" }));
+
+        var body = github.Asked!.Body;
+
+        Assert.Contains("The agent claude did this card", body);
+        Assert.Contains("- **plan** (claude) —", body);
+        Assert.Contains("- **edit** (claude · sonnet) —", body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepRanWith_NamesProgramModelAndEffortOnItsLine()
+    {
+        // Once a step has run, its line says what it actually ran with rather than what it asked for.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(repository, github, run => run.WithStep(2, step => step with
+        {
+            Model = "sonnet",
+            RanWith = new StepRanWith { Program = "opencode 1.18.31", Model = "opencode/deepseek-v4" },
+        }));
+
+        var body = github.Asked!.Body;
+
+        Assert.Contains("- **edit** (opencode 1.18.31 · opencode/deepseek-v4) —", body);
+        Assert.DoesNotContain("effort", body);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_NothingChanged_OpensNothingAndSaysWhy()
     {
         using var repository = await TempOriginRepository.NewAsync(Branch);

@@ -61,7 +61,7 @@ public static class AgentEventReader
         "init" =>
         [
             new AgentRunStarted(
-                Text(o, "model") ?? "unknown",
+                Text(o, "model"),
                 Text(o, "session_id"),
                 (o["tools"] as JsonArray)?.Count ?? 0),
         ],

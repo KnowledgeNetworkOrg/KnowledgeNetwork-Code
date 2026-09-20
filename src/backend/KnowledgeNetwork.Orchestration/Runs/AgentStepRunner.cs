@@ -25,6 +25,9 @@ public sealed record AgentStepResult
     /// <summary>The agent's own id for this conversation, when it announced one.</summary>
     public string? SessionId { get; init; }
 
+    /// <summary>What the agent actually ran with: its program and version, model and effort.</summary>
+    public StepRanWith? RanWith { get; init; }
+
     public AgentOutcome Outcome { get; init; }
 }
 
@@ -86,6 +89,17 @@ public sealed class AgentStepRunner(
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
         var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, Prompt(step.Kind, brief, previous), step.Model, cancellationToken);
 
+        // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
+        // it ran with say the same words.
+        var description = await agent.DescribeAsync(cancellationToken);
+
+        var ranWith = new StepRanWith
+        {
+            Program = description,
+            Model = watched.Model ?? step.Model,
+            Effort = agent.Effort,
+        };
+
         // Only the working copy knows whether anything was really edited: whether a model works
         // through the shell or through the file tools is the model's own habit, so the events
         // cannot be trusted to say.
@@ -102,9 +116,9 @@ public sealed class AgentStepRunner(
         // committed as succeeded or failed rather than still running. It shows no commit and no
         // sentence for it, because both are produced by the very commit that carries the file; the
         // next step's rebuild fills them in. That is accepted rather than worked around.
-        await record.WriteAsync(Marked(run, position, verdict), directory, cancellationToken);
+        await record.WriteAsync(Marked(run, position, verdict, ranWith), directory, cancellationToken);
 
-        var commit = await RecordAsync(agent, run, position, step, stepBase, watched, verdict, directory, cancellationToken);
+        var commit = await RecordAsync(description, run, position, step, stepBase, watched, verdict, directory, cancellationToken);
 
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
         // more than one step behind the working copy. A step whose commit could not be written has
@@ -126,6 +140,7 @@ public sealed class AgentStepRunner(
             Message = watched.Message,
             Commit = commit,
             SessionId = watched.SessionId,
+            RanWith = ranWith,
             Outcome = watched.Outcome,
         };
     }
@@ -139,11 +154,12 @@ public sealed class AgentStepRunner(
     /// needs the size of the commit that has not been written, and the commit is the one about to
     /// carry this very file — and writing either would mean printing something that is not known.
     /// </remarks>
-    private static Run Marked(Run run, int position, Verdict verdict) =>
+    private static Run Marked(Run run, int position, Verdict verdict, StepRanWith ranWith) =>
         run.WithStep(position, step => step with
         {
             State = verdict.Succeeded ? RunStepState.Succeeded : RunStepState.Failed,
             FinishedAt = DateTimeOffset.UtcNow,
+            RanWith = ranWith,
         });
 
     private static string Prompt(RunStepKind kind, TaskBrief brief, string previous) => kind switch
@@ -173,6 +189,9 @@ public sealed class AgentStepRunner(
         /// events carried one.
         /// </summary>
         public string? SessionId { get; init; }
+
+        /// <summary>The model the agent said it was running, read off its first event.</summary>
+        public string? Model { get; init; }
     }
 
     private async Task<Watched> WatchAsync(
@@ -191,6 +210,7 @@ public sealed class AgentStepRunner(
         var refusals = 0;
         double? allowance = null;
         string? sessionId = null;
+        string? ranModel = null;
 
         try
         {
@@ -207,6 +227,7 @@ public sealed class AgentStepRunner(
                 {
                     case AgentRunStarted started:
                         sessionId ??= started.SessionId;
+                        ranModel ??= started.Model is { Length: > 0 } said ? said : null;
                         break;
 
                     case AgentRefused:
@@ -251,6 +272,7 @@ public sealed class AgentStepRunner(
             Refusals = refusals,
             AllowanceUsed = allowance,
             SessionId = sessionId,
+            Model = ranModel,
         };
     }
 
@@ -318,7 +340,7 @@ public sealed class AgentStepRunner(
     }
 
     private async Task<string?> RecordAsync(
-        IAgentHarness agent,
+        string description,
         Run run,
         int position,
         RunStep step,
@@ -345,7 +367,7 @@ public sealed class AgentStepRunner(
                     // has to carry the run's record forward.
                     AlsoStage = [record.PathOf(run)],
                     Trailers = Trailers(
-                        run, name, position, stepBase, verdict.Succeeded, await agent.DescribeAsync(cancellationToken), watched.SessionId),
+                        run, name, position, stepBase, verdict.Succeeded, description, watched.SessionId),
                 },
                 cancellationToken);
         }

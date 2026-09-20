@@ -251,12 +251,15 @@ public sealed class LandingStep(
     {
         var body = new StringBuilder();
 
-        body.AppendLine(
-            "A coding agent did this card inside an isolated copy of the repository. Every commit "
-            + "on the branch was written by the tool rather than by the agent: the agent edits "
-            + "files and nothing else, and is denied git, the GitHub CLI and docker while it works. "
-            + "Every step was pushed to GitHub as soon as it finished, so the branch was readable "
-            + "there while the run was still working.");
+        // The steps this body names: everything but the landing step, and only those that said what
+        // they did. Worked out once here, so the opening line and the list below cannot disagree
+        // about which agents did the work.
+        var listed = run.Steps
+            .SkipLast(1)
+            .Where(step => step.Detail is { Length: > 0 })
+            .ToList();
+
+        body.AppendLine(Opening(run, listed));
         body.AppendLine();
 
         if (run.CardNumber is { } number)
@@ -270,9 +273,9 @@ public sealed class LandingStep(
         body.AppendLine("## What the run did");
         body.AppendLine();
 
-        foreach (var step in run.Steps.SkipLast(1).Where(step => step.Detail is { Length: > 0 }))
+        foreach (var step in listed)
         {
-            body.AppendLine($"- **{Name(step.Name)}** — {step.Detail}");
+            body.AppendLine(Line(run, step));
         }
 
         body.AppendLine();
@@ -314,6 +317,46 @@ public sealed class LandingStep(
 
         return body.ToString();
     }
+
+    /// <summary>
+    /// The pull request's opening line, which names who did the work rather than calling it "a
+    /// coding agent".
+    /// </summary>
+    /// <remarks>
+    /// It counts only the steps <paramref name="listed"/>, so it never names an agent that appears
+    /// on no line below. A run's steps can name different agents, so it names the one agent when
+    /// they agree and names them all when they do not.
+    /// </remarks>
+    private static string Opening(Run run, IReadOnlyList<RunStep> listed)
+    {
+        var performed = RunAgents.Performed(run, listed);
+
+        var who = performed.Count switch
+        {
+            // No listed step names an agent. An agent still did the editing, so the line says so
+            // rather than crediting the tool with work the rest of the sentence says it never does.
+            0 => "An agent did this card",
+            1 => $"The agent {performed[0]} did this card",
+            _ => $"The agents {RunAgents.Join(performed)} did this card",
+        };
+
+        return who
+            + " inside an isolated copy of the repository. Every commit on the branch was written "
+            + "by the tool rather than by the agent: the agent edits files and nothing else, and is "
+            + "denied git, the GitHub CLI and docker while it works. Every step was pushed to GitHub "
+            + "as soon as it finished, so the branch was readable there while the run was still "
+            + "working.";
+    }
+
+    /// <summary>
+    /// One "what the run did" line. An agent step names the agent that performed it, always: this
+    /// list is where a reader sees who did what — once the step has run, the program's version, the
+    /// model and the effort it ran with. A tool step has no agent to name.
+    /// </summary>
+    private static string Line(Run run, RunStep step) =>
+        step.Performer == RunPerformer.Agent
+            ? $"- **{Name(step.Name)}** ({RunAgents.Label(run, step)}) — {step.Detail}"
+            : $"- **{Name(step.Name)}** — {step.Detail}";
 
     /// <summary>
     /// The guesses the agent wrote down, gathered out of the run's own commit messages.

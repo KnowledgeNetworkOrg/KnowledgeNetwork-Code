@@ -47,6 +47,46 @@ public sealed class OpencodeHarnessTests
         Assert.Contains("\"model\":\"opencode/deepseek-v4-flash-vision-exp\"", config);
     }
 
+    [Fact]
+    public async Task RunAsync_VariantConfigured_PassesItAndReportsItAsEffort()
+    {
+        // opencode's variant is its word for effort, so a configured one is both passed on the
+        // command line and reported, to be recorded on the step.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { Variant = "high" }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--variant");
+
+        Assert.True(at >= 0, "--variant was not passed");
+        Assert.Equal("high", arguments[at + 1]);
+        Assert.Equal("high", ((IAgentHarness)harness).Effort);
+    }
+
+    [Fact]
+    public async Task RunAsync_NoVariantConfigured_PassesNoneAndReportsNoEffort()
+    {
+        // With none set the provider's own default applies, and the tool does not know it, so it
+        // records nothing rather than a guess.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions()),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        Assert.DoesNotContain("--variant", process.Launched!.Arguments);
+        Assert.Null(((IAgentHarness)harness).Effort);
+    }
+
     [NeedsOpencodeCliFact]
     public async Task RunAsync_RealOpencode_RefusesGitRunsCommandAndFinishes()
     {

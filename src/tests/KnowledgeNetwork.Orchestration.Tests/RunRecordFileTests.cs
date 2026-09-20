@@ -26,9 +26,9 @@ public sealed class RunRecordFileTests
     private const string Expected = """
         # Run 7a3f2b91
 
-        A coding agent is working this card inside an isolated copy of the repository. This file is
-        written by the tool, never by the agent, and is rebuilt in full before every step's commit.
-        It is removed when the pull request is opened, so it never reaches `main`.
+        The agent claude is working this card inside an isolated copy of the repository.
+        This file is written by the tool, never by the agent, and is rebuilt in full before every
+        step's commit. It is removed when the pull request is opened, so it never reaches `main`.
 
         | | |
         | --- | --- |
@@ -104,6 +104,66 @@ public sealed class RunRecordFileTests
 
         Assert.Contains("### 2. check — agent — succeeded", page);
         Assert.Contains("### 3. check — agent — running", page);
+    }
+
+    [Fact]
+    public async Task WriteAsync_OneStepNamesAnotherAgent_NamesEachStep()
+    {
+        // The run's steps disagree about which agent performed them, so the opening line names every
+        // agent, and each agent step carries its own. This is the detail behind the board's "mixed".
+        using var folder = new TempFolder();
+
+        var run = FiveSteps() with
+        {
+            Steps = [.. FiveSteps().Steps.Select((step, index) =>
+                index == 2 ? step with { Agent = "opencode" } : step)],
+        };
+
+        await New().WriteAsync(run, folder.Path);
+
+        var page = await ReadAsync(folder, "7a3f2b91");
+
+        Assert.Contains("The agents claude and opencode are working this card", page);
+        Assert.Contains("### 2. understand — agent (claude) — succeeded", page);
+        Assert.Contains("### 3. change — agent (opencode) — running", page);
+        Assert.Contains("### 4. check — agent (claude) — waiting", page);
+    }
+
+    [Fact]
+    public async Task WriteAsync_PerStepAgentAbsent_UsesRunDefaultAgent()
+    {
+        // Every step stored before #113 has no agent of its own, which means the run's default
+        // rather than "unknown". Naming the default is what keeps an old run as readable as a new.
+        using var folder = new TempFolder();
+
+        var run = FiveSteps() with { Agent = "opencode" };
+
+        await New().WriteAsync(run, folder.Path);
+
+        Assert.Contains("The agent opencode is working this card", await ReadAsync(folder, "7a3f2b91"));
+    }
+
+    [Fact]
+    public async Task WriteAsync_StepRanWith_WritesProgramModelAndEffort()
+    {
+        // What the step actually ran with gets a line of its own, so the heading stays short and a
+        // step not yet run says nothing it does not know.
+        using var folder = new TempFolder();
+
+        var ran = new StepRanWith { Program = "claude-code 2.1.269", Model = "claude-sonnet-5", Effort = "xhigh" };
+
+        var run = FiveSteps() with
+        {
+            Steps = [.. FiveSteps().Steps.Select((step, index) => index == 1 ? step with { RanWith = ran } : step)],
+        };
+
+        await New().WriteAsync(run, folder.Path);
+
+        var page = await ReadAsync(folder, "7a3f2b91");
+
+        Assert.Contains("### 2. understand — agent — succeeded", page);
+        Assert.Contains("Ran with claude-code 2.1.269 · claude-sonnet-5 · effort xhigh.", page);
+        Assert.Single(page.Split("Ran with").Skip(1));
     }
 
     [Fact]

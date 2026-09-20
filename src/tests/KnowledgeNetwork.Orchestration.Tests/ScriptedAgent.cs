@@ -36,6 +36,9 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
     public Task<string> DescribeAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult("claude-code test");
 
+    /// <summary>The effort this agent reports, null unless a test sets one.</summary>
+    public string? Effort { get; init; }
+
     /// <summary>An agent that says something and stops, having touched nothing.</summary>
     public static ScriptedAgent Saying(
         string text,

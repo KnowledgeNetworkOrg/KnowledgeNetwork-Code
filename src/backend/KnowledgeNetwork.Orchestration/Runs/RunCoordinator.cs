@@ -457,14 +457,14 @@ public sealed class RunCoordinator(
             {
                 logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step.Name, result.Detail);
 
-                await StopAsync(runId, position, result.Detail, result.Commit, result.SessionId);
+                await StopAsync(runId, position, result.Detail, result.Commit, result.SessionId, result.RanWith);
 
                 return;
             }
 
             runs.Update(runId, run => run
                 .Succeeded(position, result.Detail)
-                .Recording(position, result.Commit, result.SessionId));
+                .Recording(position, result.Commit, result.SessionId, result.RanWith));
 
             handover = result.Message;
         }
@@ -644,10 +644,11 @@ public sealed class RunCoordinator(
         int position,
         string detail,
         string? commit = null,
-        string? sessionId = null)
+        string? sessionId = null,
+        StepRanWith? ranWith = null)
     {
         var stopped = runs.Update(
-            runId, run => run.Failed(position, detail).Recording(position, commit, sessionId).SkipAfter(position));
+            runId, run => run.Failed(position, detail).Recording(position, commit, sessionId, ranWith).SkipAfter(position));
 
         if (stopped is not null)
         {

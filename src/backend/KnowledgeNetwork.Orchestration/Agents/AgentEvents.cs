@@ -16,7 +16,11 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 public abstract record AgentEvent;
 
 /// <summary>The agent is running. First event of every run.</summary>
-/// <param name="Model">Which model it is actually using, as the agent reports it.</param>
+/// <param name="Model">
+/// Which model it is actually using, as the agent reports it. Null when it reported none: nothing
+/// is invented here, so a caller that needs a name falls back to the one the step asked for rather
+/// than recording a placeholder as though the agent had said it.
+/// </param>
 /// <param name="SessionId">
 /// The agent's own id for this conversation. Kept because resuming a run is the obvious next
 /// thing anyone will ask for, and it cannot be recovered afterwards if it was never read.
@@ -25,7 +29,7 @@ public abstract record AgentEvent;
 /// How many tools the agent loaded. Worth carrying because it is the number that showed the
 /// launch configuration was being inherited from the machine rather than stated by the harness.
 /// </param>
-public sealed record AgentRunStarted(string Model, string? SessionId, int ToolCount) : AgentEvent;
+public sealed record AgentRunStarted(string? Model, string? SessionId, int ToolCount) : AgentEvent;
 
 /// <summary>The agent said something a person would read.</summary>
 public sealed record AgentSaid(string Text) : AgentEvent;

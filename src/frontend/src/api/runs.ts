@@ -62,6 +62,19 @@ export interface RunStep {
   kind: RunStepKind
   performer: RunPerformer
   stage: RunStage
+  /**
+   * The registry name of the agent that performed this step — `claude` or `opencode` — when the
+   * step named its own. Null means the run's default, `Run.agent`; the board resolves it before
+   * showing. Added by ADR-006, alongside `model`.
+   */
+  agent: string | null
+  /** The model this step asked for, when it named its own. Null means the configured one. */
+  model: string | null
+  /**
+   * What the agent actually ran with, once it has performed this step. Null for a tool step, a
+   * step not yet run, and every step stored before this was recorded.
+   */
+  ranWith: StepRanWith | null
   state: RunStepState
   startedAt: string | null
   finishedAt: string | null
@@ -74,9 +87,24 @@ export interface RunStep {
   durationSeconds: number | null
 }
 
+/** What an agent step actually ran with, recorded when the step ends. */
+export interface StepRanWith {
+  /** The agent program and its version, as `claude-code 2.1.269`. */
+  program: string
+  /** The model the agent said it was running, when it started far enough to say. */
+  model: string | null
+  /** How hard the model was told to work — Claude Code's effort, opencode's variant — when set. */
+  effort: string | null
+}
+
 export interface Run {
   id: string
   repository: string
+  /**
+   * The run's default agent, `claude` or `opencode`. A step that names its own overrides it; see
+   * ADR-006. It is what a step with no agent of its own was performed by.
+   */
+  agent: string
   cardNumber: number | null
   cardTitle: string
   cardUrl: string | null

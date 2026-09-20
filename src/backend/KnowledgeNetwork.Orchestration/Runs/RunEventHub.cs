@@ -297,7 +297,7 @@ public sealed class RunEventHub : IRunEventHub
         /// </remarks>
         private static long EstimateBytes(AgentEvent @event) => 64 + @event switch
         {
-            AgentRunStarted e => e.Model.Length,
+            AgentRunStarted e => e.Model?.Length ?? 0,
             AgentSaid e => e.Text.Length,
             AgentThought e => e.Text.Length,
             AgentUsedTool e => e.Tool.Length + e.Summary.Length,

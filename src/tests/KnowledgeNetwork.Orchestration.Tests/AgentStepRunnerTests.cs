@@ -370,6 +370,74 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_AgentAnnouncesModel_RecordsWhatItRanWith()
+    {
+        // The model is the one the agent said it was running, not the one asked for, and the program
+        // is the same words as the commit's Agent trailer.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = new ScriptedAgent(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
+        [
+            new AgentRunStarted("claude-sonnet-5", "session", 3),
+            new AgentRunFinished(AgentOutcome.Succeeded, "1. Read the card.\nAssumptions: none", TimeSpan.FromSeconds(2), 3, 0.1m, "session"),
+        ]))
+        {
+            Effort = "xhigh",
+        };
+
+        var result = await Run(repository, agent, RunStepKind.Plan);
+
+        Assert.Equal(
+            new StepRanWith { Program = "claude-code test", Model = "claude-sonnet-5", Effort = "xhigh" },
+            result.RanWith);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AgentAnnouncesNoModel_RecordsTheOneItAskedFor()
+    {
+        // Nothing is invented for a model that was never announced. The step's own choice stands in,
+        // rather than a placeholder that the record, the pull request and the board would all print
+        // as though the agent had said it.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = new ScriptedAgent(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
+        [
+            new AgentRunStarted(null, "session", 3),
+            new AgentRunFinished(AgentOutcome.Succeeded, "1. Read the card.\nAssumptions: none", TimeSpan.FromSeconds(2), 3, 0.1m, "session"),
+        ]));
+
+        var runner = new AgentStepRunner(
+            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Model = "opus" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]),
+        };
+
+        var result = await runner.RunAsync(run, 1, Brief, "");
+
+        Assert.Equal("opus", result.RanWith?.Model);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AgentCannotStart_StillRecordsProgram()
+    {
+        // A step that failed to start is exactly the one someone wants to explain, so what it was
+        // launched as is kept even though the agent never said which model it had.
+        using var repository = await TempRepository.NewAsync();
+
+        var result = await Run(repository, ScriptedAgent.ThatCannotStart("not installed"), RunStepKind.Plan);
+
+        Assert.Equal("claude-code test", result.RanWith?.Program);
+        Assert.Null(result.RanWith?.Model);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_HasSessionId_WritesSessionTrailer()
     {
         using var repository = await TempRepository.NewAsync();

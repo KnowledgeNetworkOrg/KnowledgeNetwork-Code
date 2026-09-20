@@ -136,11 +136,48 @@ public sealed record RunStep
     /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
     public string? SessionId { get; init; }
 
+    /// <summary>
+    /// What the agent actually ran with — its program and version, its model and its effort — once
+    /// an agent has performed this step. Null for a tool step, a step not yet run, and every step
+    /// stored before this was recorded.
+    /// </summary>
+    /// <remarks>
+    /// Kept apart from <see cref="Agent"/> and <see cref="Model"/>, which say what the step
+    /// <em>asked</em> for and may be null to mean a default. This says what it <em>got</em>, which
+    /// is what a person comparing two runs needs to see.
+    /// </remarks>
+    public StepRanWith? RanWith { get; init; }
+
     /// <summary>Whole seconds this step took, once it has finished.</summary>
     public double? DurationSeconds =>
         StartedAt is { } started && FinishedAt is { } finished
             ? Math.Round((finished - started).TotalSeconds, 1)
             : null;
+}
+
+/// <summary>What an agent step actually ran with, recorded when the step ends.</summary>
+public sealed record StepRanWith
+{
+    /// <summary>
+    /// The agent program and its version, as <c>claude-code 2.1.269</c> — the same words the step
+    /// commit's <c>Agent</c> trailer carries.
+    /// </summary>
+    public required string Program { get; init; }
+
+    /// <summary>
+    /// The model that ran. Claude Code announces its own and that announcement is what is kept;
+    /// opencode announces nothing, so for it this is the model it was launched with — the step's
+    /// own choice, or the configured default when the step named none. Null when there was neither
+    /// an announcement nor a named model.
+    /// </summary>
+    public string? Model { get; init; }
+
+    /// <summary>
+    /// How hard the model was told to work, as <c>xhigh</c>. Null when neither agent was given one:
+    /// Claude Code takes <c>--effort</c>, opencode takes <c>--variant</c>, and the latter is empty
+    /// unless <c>Opencode:Variant</c> is set.
+    /// </summary>
+    public string? Effort { get; init; }
 }
 
 /// <summary>One step of a workflow, before any run has copied it.</summary>

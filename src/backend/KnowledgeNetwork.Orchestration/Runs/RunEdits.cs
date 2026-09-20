@@ -70,19 +70,21 @@ public static class RunEdits
         run.WithStep(position, step => step with { Detail = detail });
 
     /// <summary>
-    /// Records the commit a step ended on and the agent's session id, without disturbing anything
-    /// else about the step.
+    /// Records the commit a step ended on, the agent's session id and what the agent ran with,
+    /// without disturbing anything else about the step.
     /// </summary>
     /// <remarks>
-    /// Null means "nothing new to say" rather than "clear this": both fields start null and are
+    /// Null means "nothing new to say" rather than "clear this": all three fields start null and are
     /// only ever set once a step actually has a value to report, so a missing value here never
     /// blanks out one already stored.
     /// </remarks>
-    public static Run Recording(this Run run, int position, string? commit, string? sessionId) =>
+    public static Run Recording(
+        this Run run, int position, string? commit, string? sessionId, StepRanWith? ranWith = null) =>
         run.WithStep(position, step => step with
         {
             Commit = commit ?? step.Commit,
             SessionId = sessionId ?? step.SessionId,
+            RanWith = ranWith ?? step.RanWith,
         });
 
     private static void Within(Run run, int position)
