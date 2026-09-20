@@ -14,10 +14,9 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// name that is true here and nowhere in particular else.
 /// <para>
 /// Nothing on this page writes to GitHub; it decides what a run is <em>allowed</em> to say about
-/// somebody's board when one happens. It was deliberately settled before that write existed, and
-/// since 2026-09-10 the write does exist — so every column named here is one a run will really
-/// move a card to. Leaving one unset means the tool says nothing at that moment, which is the
-/// shipped default for all of them.
+/// somebody's board when one happens. Every column named here is one a run will really move a
+/// card to. Leaving one unset means the tool says nothing at that moment, which is the shipped
+/// default for all of them.
 /// </para>
 /// </remarks>
 [ApiController]

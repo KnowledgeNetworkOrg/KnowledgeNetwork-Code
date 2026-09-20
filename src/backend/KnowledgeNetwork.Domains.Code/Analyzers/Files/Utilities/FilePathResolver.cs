@@ -3,14 +3,8 @@ using KnowledgeNetwork.Domains.Code.Models.Files;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.Utilities;
 
-/// <summary>
-/// Handles file path operations and type determination
-/// </summary>
 public class FilePathResolver : IFilePathResolver
 {
-    /// <summary>
-    /// Gets relative path for a file from the current directory
-    /// </summary>
     public string GetRelativePath(string filePath)
     {
         var currentDirectory = Directory.GetCurrentDirectory();
@@ -22,9 +16,6 @@ public class FilePathResolver : IFilePathResolver
             : filePath;
     }
 
-    /// <summary>
-    /// Determines the type of file based on name and path patterns
-    /// </summary>
     public FileType DetermineFileType(string fileName, string filePath)
     {
         var lowerFileName = fileName.ToLowerInvariant();

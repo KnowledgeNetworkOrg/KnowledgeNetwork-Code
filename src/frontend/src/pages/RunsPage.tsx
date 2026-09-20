@@ -34,11 +34,8 @@ import { useRunEvents } from '../hooks/useRunEvents'
 import { StepTranscript } from '../components/StepTranscript'
 
 /**
- * The run board: the second of two boards, and deliberately not the same board.
- *
- * Its columns are the five stages every run's steps are grouped into, which are facts about a
- * process. The GitHub board's columns are decisions a person made. Neither is derived from the
- * other, so neither can drift.
+ * The run board. Its columns are the five stages every run's steps are grouped into, which are
+ * facts about a process.
  *
  * The point of drawing it this way rather than as a log is that every step is on screen before it
  * runs. A view of only what has already happened leaves the shape of the run in the reader's head,
@@ -272,8 +269,6 @@ function RunCard({
   const acting = run.steps.find((step) => step.state === 'Running')
   const lastSaid = acting ?? [...run.steps].reverse().find((step) => step.detail !== null)
 
-  // One connection for the whole run, opened only while a step's transcript is actually showing,
-  // and reused across switching which step is open — never one connection per card on the board.
   // Tracked by position, not name, because two steps in one run can share a name.
   const [openPosition, setOpenPosition] = useState<number | null>(null)
   const events = useRunEvents(openPosition !== null ? run.id : null)

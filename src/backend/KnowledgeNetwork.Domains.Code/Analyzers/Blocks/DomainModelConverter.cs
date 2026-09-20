@@ -12,18 +12,10 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Blocks;
 
-/// <summary>
-/// Implementation of IDomainModelConverter that handles conversion from Roslyn's
-/// ControlFlowGraph to our domain-specific MethodBlockGraph model. This service
-/// encapsulates all the complexity of domain model mapping and metadata calculation.
-/// </summary>
 public class DomainModelConverter(ILogger<DomainModelConverter> logger) : IDomainModelConverter
 {
     private readonly ILogger<DomainModelConverter> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-    /// <summary>
-    /// Convert a Roslyn ControlFlowGraph to our domain model MethodBlockGraph
-    /// </summary>
     public async Task<MethodBlockGraph> ConvertToDomainModelAsync(
         ControlFlowGraph cfg, 
         SyntaxNode syntaxNode, 
@@ -95,9 +87,6 @@ public class DomainModelConverter(ILogger<DomainModelConverter> logger) : IDomai
         }
     }
 
-    /// <summary>
-    /// Convert a Roslyn ControlFlowGraph for a constructor with special naming
-    /// </summary>
     public async Task<MethodBlockGraph> ConvertConstructorToDomainModelAsync(
         ControlFlowGraph cfg,
         ConstructorDeclarationSyntax constructorDeclaration,

@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Files;
 /// </summary>
 public class FileDependencyGraph
 {
-    /// <summary>
-    /// Unique identifier for this graph
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -17,24 +14,12 @@ public class FileDependencyGraph
     /// </summary>
     public string ScopeName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of scope this graph represents
-    /// </summary>
     public FileDependencyScope ScopeType { get; set; } = FileDependencyScope.Project;
 
-    /// <summary>
-    /// All files found in the analyzed scope
-    /// </summary>
     public List<FileNode> Files { get; set; } = new();
 
-    /// <summary>
-    /// Using directive dependencies between files
-    /// </summary>
     public List<UsingDependencyEdge> UsingDependencies { get; set; } = new();
 
-    /// <summary>
-    /// Namespace dependencies between files
-    /// </summary>
     public List<NamespaceDependencyEdge> NamespaceDependencies { get; set; } = new();
 
     /// <summary>
@@ -42,9 +27,6 @@ public class FileDependencyGraph
     /// </summary>
     public List<AssemblyDependencyEdge> AssemblyDependencies { get; set; } = new();
 
-    /// <summary>
-    /// Type reference dependencies between files
-    /// </summary>
     public List<TypeReferenceDependencyEdge> TypeReferenceDependencies { get; set; } = new();
 
     /// <summary>
@@ -52,19 +34,10 @@ public class FileDependencyGraph
     /// </summary>
     public List<ProjectReferenceDependencyEdge> ProjectReferenceDependencies { get; set; } = new();
 
-    /// <summary>
-    /// Source location information for the analyzed scope
-    /// </summary>
     public CSharpLocationInfo? Location { get; set; }
 
-    /// <summary>
-    /// Analysis timestamp
-    /// </summary>
     public DateTime AnalyzedAt { get; set; } = DateTime.UtcNow;
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 
     /// <summary>
@@ -74,19 +47,16 @@ public class FileDependencyGraph
     {
         var dependencyIds = new HashSet<string>();
 
-        // From using dependencies
         var usingDeps = UsingDependencies
             .Where(u => u.SourceFileId == fileId)
             .Select(u => u.TargetFileId)
             .Where(id => !string.IsNullOrEmpty(id));
 
-        // From namespace dependencies
         var namespaceDeps = NamespaceDependencies
             .Where(n => n.SourceFileId == fileId)
             .Select(n => n.TargetFileId)
             .Where(id => !string.IsNullOrEmpty(id));
 
-        // From type reference dependencies
         var typeRefDeps = TypeReferenceDependencies
             .Where(t => t.SourceFileId == fileId)
             .Select(t => t.TargetFileId)
@@ -107,17 +77,14 @@ public class FileDependencyGraph
     {
         var dependentIds = new HashSet<string>();
 
-        // From using dependencies
         var usingDeps = UsingDependencies
             .Where(u => u.TargetFileId == fileId)
             .Select(u => u.SourceFileId);
 
-        // From namespace dependencies
         var namespaceDeps = NamespaceDependencies
             .Where(n => n.TargetFileId == fileId)
             .Select(n => n.SourceFileId);
 
-        // From type reference dependencies
         var typeRefDeps = TypeReferenceDependencies
             .Where(t => t.TargetFileId == fileId)
             .Select(t => t.SourceFileId);
@@ -149,7 +116,6 @@ public class FileDependencyGraph
     {
         var namespaces = new HashSet<string>();
 
-        // From file namespaces
         foreach (var file in Files)
         {
             foreach (var ns in file.DeclaredNamespaces)
@@ -158,7 +124,6 @@ public class FileDependencyGraph
             }
         }
 
-        // From namespace dependencies
         foreach (var nsDep in NamespaceDependencies)
         {
             namespaces.Add(nsDep.NamespaceName);
@@ -303,68 +268,29 @@ public enum FileDependencyScope
 /// </summary>
 public class FileDependencyStatistics
 {
-    /// <summary>
-    /// Total number of files analyzed
-    /// </summary>
     public int TotalFiles { get; set; }
 
-    /// <summary>
-    /// Total number of using dependencies
-    /// </summary>
     public int TotalUsingDependencies { get; set; }
 
-    /// <summary>
-    /// Total number of namespace dependencies
-    /// </summary>
     public int TotalNamespaceDependencies { get; set; }
 
-    /// <summary>
-    /// Total number of assembly dependencies
-    /// </summary>
     public int TotalAssemblyDependencies { get; set; }
 
-    /// <summary>
-    /// Total number of type reference dependencies
-    /// </summary>
     public int TotalTypeReferenceDependencies { get; set; }
 
-    /// <summary>
-    /// Number of unique external assemblies referenced
-    /// </summary>
     public int UniqueExternalAssemblies { get; set; }
 
-    /// <summary>
-    /// Number of unique namespaces used
-    /// </summary>
     public int UniqueNamespaces { get; set; }
 
-    /// <summary>
-    /// Number of circular dependency cycles found
-    /// </summary>
     public int CircularDependencyCount { get; set; }
 
-    /// <summary>
-    /// Average number of dependencies per file
-    /// </summary>
     public double AverageDependenciesPerFile { get; set; }
 
-    /// <summary>
-    /// Maximum number of dependencies for any single file
-    /// </summary>
     public int MaxDependenciesPerFile { get; set; }
 
-    /// <summary>
-    /// Maximum number of references to any single file
-    /// </summary>
     public int MaxReferencesPerFile { get; set; }
 
-    /// <summary>
-    /// ID of the file with the most dependencies
-    /// </summary>
     public string MostDependentFileId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// ID of the most referenced file
-    /// </summary>
     public string MostReferencedFileId { get; set; } = string.Empty;
 }

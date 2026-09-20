@@ -2,9 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeNetwork.Core.Models.Requests.Analysis;
 
-/// <summary>
-/// Request for CFG analysis
-/// </summary>
 public class CfgAnalysisRequest
 {
     [JsonPropertyName("code")]

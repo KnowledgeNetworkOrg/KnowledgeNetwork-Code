@@ -2,8 +2,7 @@
  * Runs, as the API serves them.
  *
  * A run is one attempt at one card on this machine. It is execution history and emphatically not
- * task state: GitHub owns what needs doing and whether it is done, and nothing here is allowed to
- * become a second copy of that. The two boards are separate for exactly this reason.
+ * task state.
  *
  * These types mirror the C# records in KnowledgeNetwork.Orchestration.Runs.
  */
@@ -12,9 +11,8 @@ import { request, postJson, ApiError } from './http'
 /**
  * The run board's five fixed columns, in order — and the order a run moves through them.
  *
- * Decided 2026-09-16, replacing one column per step kind: a run with several review rounds was
- * otherwise bouncing between columns as each one ran. A stage says only where a run is drawn; it
- * never decides what runs next, which the engine still decides by a step's kind alone.
+ * A stage says only where a run is drawn; it never decides what runs next, which the engine still
+ * decides by a step's kind alone.
  */
 export const STAGES = ['Plan', 'PlanReview', 'Implementation', 'Review', 'Land'] as const
 

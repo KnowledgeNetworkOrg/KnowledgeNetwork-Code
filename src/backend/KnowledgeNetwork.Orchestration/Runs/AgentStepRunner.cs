@@ -101,9 +101,6 @@ public sealed class AgentStepRunner(
             Effort = agent.Effort,
         };
 
-        // Only the working copy knows whether anything was really edited: whether a model works
-        // through the shell or through the file tools is the model's own habit, so the events
-        // cannot be trusted to say.
         var touchedFiles = await commits.AnythingChangedAsync(directory, cancellationToken);
 
         var verdict = Judge(step.Kind, watched, touchedFiles);
@@ -439,9 +436,6 @@ public sealed class AgentStepRunner(
                     Body = watched.Message.Length > 0 ? watched.Message : "The agent said nothing.",
                     StageEverything = verdict.StageEverything,
 
-                    // Named on its own rather than swept up by the flag above, because the step
-                    // that is only supposed to have thought has that flag switched off and still
-                    // has to carry the run's record forward.
                     AlsoStage = [record.PathOf(run)],
                     Trailers = Trailers(
                         run, name, position, stepBase, verdict.Succeeded, description, watched.SessionId),

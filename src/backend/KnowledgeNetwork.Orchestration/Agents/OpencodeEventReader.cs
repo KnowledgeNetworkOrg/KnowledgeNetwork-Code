@@ -22,13 +22,8 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// </remarks>
 public sealed class OpencodeEventReader(string model)
 {
-    /// <summary>Long enough to identify a command or a path, short enough to sit on one line.</summary>
     private const int MaxSummaryLength = 200;
 
-    /// <summary>
-    /// Fields of a tool call worth showing, best first. A shell command says more than the path it
-    /// was run against, and a path says more than the rest of the arguments.
-    /// </summary>
     private static readonly string[] InterestingInputs =
         ["command", "filePath", "path", "pattern", "query", "url", "prompt", "skill"];
 
@@ -115,8 +110,6 @@ public sealed class OpencodeEventReader(string model)
         }
         else if (status == "error")
         {
-            // A failing tool is ordinary — a build that does not compile is exactly what check is
-            // for — so this is a fact about the tool, never about the run.
             events.Add(new AgentToolReturned(Shorten(Text(state, "error") ?? Flatten(output)), true));
         }
         else
@@ -209,10 +202,6 @@ public sealed class OpencodeEventReader(string model)
     private static bool Refusal(string? error) =>
         error?.Contains("specified a rule which prevents you", StringComparison.OrdinalIgnoreCase) == true;
 
-    /// <summary>
-    /// The interesting part of a tool call, on one line. Falling back to the whole input keeps an
-    /// unfamiliar tool legible instead of blank.
-    /// </summary>
     private static string DescribeInput(JsonNode? input)
     {
         if (input is not JsonObject fields)

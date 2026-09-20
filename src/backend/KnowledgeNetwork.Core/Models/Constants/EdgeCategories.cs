@@ -1,8 +1,5 @@
 namespace KnowledgeNetwork.Core.Models.Constants;
 
-/// <summary>
-/// Categories for edge types
-/// </summary>
 public static class EdgeCategories
 {
     public const string Structure = "structure";

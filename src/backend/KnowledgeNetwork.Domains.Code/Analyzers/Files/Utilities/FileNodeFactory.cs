@@ -5,16 +5,10 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.Utilities;
 
-/// <summary>
-/// Factory for creating FileNode instances with complete metadata and content analysis
-/// </summary>
 public class FileNodeFactory(ILogger<FileNodeFactory> logger, IFilePathResolver filePathResolver, IFileSyntaxUtilities syntaxUtilities,
     IUsingDirectiveExtractor usingDirectiveExtractor, INamespaceExtractor namespaceExtractor, ITypeExtractor typeExtractor,
     IFileMetricsCalculator metricsCalculator) : IFileNodeFactory
 {
-    /// <summary>
-    /// Creates a complete file node from a syntax tree with all metadata and content extracted
-    /// </summary>
     public async Task<FileNode?> CreateFileNodeAsync(Compilation compilation, SyntaxTree syntaxTree, string projectName)
     {
         try

@@ -7,18 +7,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Blocks;
 
-/// <summary>
-/// Extracts ControlFlowGraph directly from C# method declarations using Roslyn APIs.
-/// Combines operation extraction and CFG creation in one cohesive service.
-/// </summary>
 public class RoslynCfgExtractor(ILogger<RoslynCfgExtractor> logger) : IRoslynCfgExtractor
 {
-    /// <summary>
-    /// Extract ControlFlowGraph from a method declaration
-    /// </summary>
-    /// <param name="compilation">Compilation context</param>
-    /// <param name="methodDeclaration">Method syntax node</param>
-    /// <returns>ControlFlowGraph or null if extraction fails</returns>
     public async Task<ControlFlowGraph?> ExtractControlFlowGraphAsync(Compilation compilation, MethodDeclarationSyntax methodDeclaration)
     {
         ArgumentNullException.ThrowIfNull(compilation);
@@ -94,12 +84,6 @@ public class RoslynCfgExtractor(ILogger<RoslynCfgExtractor> logger) : IRoslynCfg
         }
     }
 
-    /// <summary>
-    /// Extract ControlFlowGraph from a constructor declaration
-    /// </summary>
-    /// <param name="compilation">Compilation context</param>
-    /// <param name="constructorDeclaration">Constructor syntax node</param>
-    /// <returns>ControlFlowGraph or null if extraction fails</returns>
     public async Task<ControlFlowGraph?> ExtractControlFlowGraphAsync(Compilation compilation, ConstructorDeclarationSyntax constructorDeclaration)
     {
         ArgumentNullException.ThrowIfNull(compilation);

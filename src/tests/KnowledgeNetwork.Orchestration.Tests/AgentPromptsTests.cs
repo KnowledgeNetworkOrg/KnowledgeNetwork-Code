@@ -13,6 +13,10 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// thing it needs back, and the rules the run depends on are stated rather than discovered. The
 /// mapping from a step's kind to its prompt is checked too, because the engine and its tests read
 /// it from the same place.
+/// <para>
+/// The tools are denied at launch whatever the prompt says, and saying so anyway produces a
+/// cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
+/// </para>
 /// </remarks>
 public sealed class AgentPromptsTests
 {
@@ -101,32 +105,24 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Plan_Always_ForbidsGit()
     {
-        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
-        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
         Assert.Contains("Do not run git", AgentPrompts.Plan(Brief));
     }
 
     [Fact]
     public void Edit_Always_ForbidsGit()
     {
-        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
-        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
         Assert.Contains("Do not run git", AgentPrompts.Edit(Brief, "1. Do the thing."));
     }
 
     [Fact]
     public void Check_Always_ForbidsGit()
     {
-        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
-        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
         Assert.Contains("Do not run git", AgentPrompts.Check(Brief, "Did the thing."));
     }
 
     [Fact]
     public void Review_Always_ForbidsGit()
     {
-        // The tools are denied at launch whatever the prompt says. Saying so anyway produces a
-        // cleaner refusal than an agent finding out halfway through a plan it cannot carry out.
         Assert.Contains("Do not run git", AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
     }
 

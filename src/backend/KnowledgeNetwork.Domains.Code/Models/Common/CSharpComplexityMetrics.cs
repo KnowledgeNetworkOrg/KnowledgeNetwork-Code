@@ -10,14 +10,8 @@ public class CSharpComplexityMetrics
     /// </summary>
     public int CyclomaticComplexity { get; set; }
 
-    /// <summary>
-    /// Number of basic blocks
-    /// </summary>
     public int BlockCount { get; set; }
 
-    /// <summary>
-    /// Number of edges
-    /// </summary>
     public int EdgeCount { get; set; }
 
     /// <summary>
@@ -25,9 +19,6 @@ public class CSharpComplexityMetrics
     /// </summary>
     public int DecisionPoints { get; set; }
 
-    /// <summary>
-    /// Number of loops detected
-    /// </summary>
     public int LoopCount { get; set; }
 
     /// <summary>
@@ -35,8 +26,5 @@ public class CSharpComplexityMetrics
     /// </summary>
     public int MaxNestingDepth { get; set; }
 
-    /// <summary>
-    /// Whether the method contains exception handling
-    /// </summary>
     public bool HasExceptionHandling { get; set; }
 }

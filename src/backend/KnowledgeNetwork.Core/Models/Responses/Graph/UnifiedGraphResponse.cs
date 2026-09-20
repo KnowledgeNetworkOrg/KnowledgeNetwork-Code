@@ -4,9 +4,6 @@ using KnowledgeNetwork.Core.Models.Responses.Metadata;
 
 namespace KnowledgeNetwork.Core.Models.Responses.Graph;
 
-/// <summary>
-/// Response containing unified graph data
-/// </summary>
 public class UnifiedGraphResponse
 {
     [JsonPropertyName("nodes")]

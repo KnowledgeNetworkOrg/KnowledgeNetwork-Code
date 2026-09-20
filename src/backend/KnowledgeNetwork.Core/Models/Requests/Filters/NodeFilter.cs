@@ -2,9 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeNetwork.Core.Models.Requests.Filters;
 
-/// <summary>
-/// Filter for nodes in graph queries
-/// </summary>
 public class NodeFilter
 {
     [JsonPropertyName("field")]

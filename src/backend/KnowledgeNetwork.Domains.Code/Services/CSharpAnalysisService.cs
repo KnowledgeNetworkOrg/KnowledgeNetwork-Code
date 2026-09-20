@@ -50,7 +50,6 @@ public class CSharpAnalysisService
     {
         try
         {
-            // Parse the source code into a syntax tree
             var syntaxTree = CSharpSyntaxTree.ParseText(code);
 
             // Check for syntax errors
@@ -122,7 +121,6 @@ public class CSharpAnalysisService
     {
         try
         {
-            // Parse the source code into a syntax tree
             var syntaxTree = CSharpSyntaxTree.ParseText(code);
 
             // Create compilation for semantic analysis
@@ -152,7 +150,7 @@ public class CSharpAnalysisService
 
         try
         {
-            // Extract CFGs using the real analyzer (now fixed!)
+            // Extract CFGs using the real analyzer
             var cfgs = await ExtractControlFlowAsync(code);
 
             if (cfgs.Count == 0)

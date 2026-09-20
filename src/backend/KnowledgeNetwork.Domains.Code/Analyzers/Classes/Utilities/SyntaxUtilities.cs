@@ -5,14 +5,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.Utilities;
 
-/// <summary>
-/// Common syntax helper utilities
-/// </summary>
 public class SyntaxUtilities : ISyntaxUtilities
 {
-    /// <summary>
-    /// Gets location information from a syntax node
-    /// </summary>
     public CSharpLocationInfo GetLocationInfo(SyntaxNode? node, string? fallbackFilePath = null)
     {
         if (node == null) return new CSharpLocationInfo { FilePath = fallbackFilePath ?? "" };
@@ -20,7 +14,6 @@ public class SyntaxUtilities : ISyntaxUtilities
         var location = node.GetLocation();
         var span = location.GetLineSpan();
 
-        // Use fallback file path if syntax tree doesn't have one
         var effectiveFilePath = !string.IsNullOrWhiteSpace(span.Path) 
             ? span.Path 
             : fallbackFilePath ?? "";
@@ -35,9 +28,6 @@ public class SyntaxUtilities : ISyntaxUtilities
         };
     }
 
-    /// <summary>
-    /// Gets all methods from a type declaration
-    /// </summary>
     public IEnumerable<MethodDeclarationSyntax> GetMethods(BaseTypeDeclarationSyntax typeDeclaration)
     {
         return typeDeclaration switch
@@ -50,9 +40,6 @@ public class SyntaxUtilities : ISyntaxUtilities
         };
     }
 
-    /// <summary>
-    /// Gets all members from a type declaration
-    /// </summary>
     public IEnumerable<MemberDeclarationSyntax> GetAllMembers(BaseTypeDeclarationSyntax typeDeclaration)
     {
         return typeDeclaration switch

@@ -9,9 +9,7 @@ namespace KnowledgeNetwork.Orchestration.Startup;
 /// <remarks>
 /// <b>Why a connection rather than a file.</b> Owning a process and displaying it cannot both
 /// belong to the terminal — the engine has to be the page server's parent for Windows to guarantee
-/// they stop together, and only the parent can hear it. Routing the lines through a file solved
-/// that at the price of a file in the middle of a live display: it outlived the session, so the
-/// pane opened showing every previous one. A connection has no such past.
+/// they stop together, and only the parent can hear it.
 ///
 /// <b>Why this is the tool's own program rather than a shell command.</b> A one-line command with a
 /// general-purpose fetch tool would do the fetching, but everything around it — the code page the

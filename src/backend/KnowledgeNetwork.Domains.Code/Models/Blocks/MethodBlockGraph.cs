@@ -9,14 +9,8 @@ namespace KnowledgeNetwork.Domains.Code.Models.Blocks;
 /// </summary>
 public class MethodBlockGraph
 {
-    /// <summary>
-    /// Unique identifier for this CFG
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
-    /// <summary>
-    /// Name of the method this CFG represents
-    /// </summary>
     public string MethodName { get; set; } = string.Empty;
 
     /// <summary>
@@ -24,9 +18,6 @@ public class MethodBlockGraph
     /// </summary>
     public string TypeName { get; init; } = string.Empty;
 
-    /// <summary>
-    /// All basic blocks in this control flow graph
-    /// </summary>
     public List<CSharpBasicBlock> BasicBlocks { get; set; } = [];
 
     /// <summary>
@@ -39,14 +30,8 @@ public class MethodBlockGraph
     /// </summary>
     public CSharpBasicBlock? ExitBlock { get; set; }
 
-    /// <summary>
-    /// Control flow edges between basic blocks
-    /// </summary>
     public List<CSharpControlFlowEdge> Edges { get; set; } = [];
 
-    /// <summary>
-    /// Complexity metrics for this CFG
-    /// </summary>
     public CSharpComplexityMetrics Metrics { get; set; } = new();
 
     /// <summary>

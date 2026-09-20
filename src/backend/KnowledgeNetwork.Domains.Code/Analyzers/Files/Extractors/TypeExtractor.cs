@@ -6,14 +6,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.Extractors;
 
-/// <summary>
-/// Extracts declared and referenced types from C# syntax trees
-/// </summary>
 public class TypeExtractor(IFileSyntaxUtilities syntaxUtilities) : ITypeExtractor
 {
-    /// <summary>
-    /// Extracts declared types from a syntax tree and populates the file node
-    /// </summary>
     public async Task ExtractDeclaredTypesAsync(FileNode fileNode, SyntaxNode root, SemanticModel semanticModel)
     {
         var typeDeclarations = root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>();
@@ -38,9 +32,6 @@ public class TypeExtractor(IFileSyntaxUtilities syntaxUtilities) : ITypeExtracto
         }
     }
 
-    /// <summary>
-    /// Extracts referenced types from a syntax tree and populates the file node
-    /// </summary>
     public async Task ExtractReferencedTypesAsync(FileNode fileNode, SyntaxNode root, SemanticModel semanticModel)
     {
         var referencedTypes = new Dictionary<string, ReferencedType>();

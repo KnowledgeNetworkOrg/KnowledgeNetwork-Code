@@ -3,9 +3,6 @@ using KnowledgeNetwork.Core.Models.Requests.Filters;
 
 namespace KnowledgeNetwork.Core.Models.Requests.Graph;
 
-/// <summary>
-/// Request to create a view node
-/// </summary>
 public class ViewCreationRequest
 {
     [JsonPropertyName("name")]

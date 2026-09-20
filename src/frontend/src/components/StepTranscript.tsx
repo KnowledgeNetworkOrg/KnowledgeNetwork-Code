@@ -14,7 +14,7 @@ import type { RunStepState } from '../api/runs'
 /**
  * What actually happened inside one agent step, rather than a shell transcript.
  *
- * This is the second half of module 13's test: a step on the run board draws before it runs, and
+ * This is the second half of the test: a step on the run board draws before it runs, and
  * opening it shows the agent's own narration — what it said, which tool it used, whether a tool
  * answered or refused — translated into words rather than replayed as raw process output.
  */

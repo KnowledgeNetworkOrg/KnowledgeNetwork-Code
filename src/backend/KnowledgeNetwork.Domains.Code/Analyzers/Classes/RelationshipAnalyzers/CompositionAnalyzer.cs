@@ -7,17 +7,11 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.RelationshipAnalyzers;
 
-/// <summary>
-/// Analyzes composition relationships (has-a relationships through fields/properties)
-/// </summary>
 public class CompositionAnalyzer(ILogger<CompositionAnalyzer> logger, ISyntaxUtilities syntaxUtilities) : ICompositionAnalyzer
 {
     private readonly ILogger<CompositionAnalyzer> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly ISyntaxUtilities _syntaxUtilities = syntaxUtilities ?? throw new ArgumentNullException(nameof(syntaxUtilities));
 
-    /// <summary>
-    /// Analyzes composition relationships within the provided type declarations
-    /// </summary>
     public async Task AnalyzeAsync(SemanticModel semanticModel, ClassRelationshipGraph graph, List<BaseTypeDeclarationSyntax> typeDeclarations)
     {
         _logger.LogDebug("Starting composition relationship analysis for {TypeCount} types", typeDeclarations.Count);

@@ -5,16 +5,10 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files;
 
-/// <summary>
-/// Analyzes file-level dependencies within C# projects including using statements, namespace dependencies, and assembly references
-/// </summary>
 public class CSharpFileDependencyAnalyzer(ILogger<CSharpFileDependencyAnalyzer> logger, IFileNodeFactory fileNodeFactory,
     IUsingDependencyAnalyzer usingDependencyAnalyzer, INamespaceDependencyAnalyzer namespaceDependencyAnalyzer,
     ITypeReferenceDependencyAnalyzer typeReferenceDependencyAnalyzer, IAssemblyDependencyAnalyzer assemblyDependencyAnalyzer) : ICSharpFileDependencyAnalyzer
 {
-    /// <summary>
-    /// Analyzes file dependencies within a compilation (project-level analysis)
-    /// </summary>
     public async Task<FileDependencyGraph?> AnalyzeProjectAsync(Compilation compilation, string projectName = "", string projectPath = "")
     {
         try

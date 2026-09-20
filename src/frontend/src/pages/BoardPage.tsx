@@ -8,13 +8,7 @@ import { startRun, type Run } from '../api/runs'
 /** Refresh interval. Polling is the phase-one sync; webhooks later change the trigger, not the page. */
 const REFRESH_MS = 30_000
 
-/**
- * The project board: what needs doing, read straight from GitHub.
- *
- * The first of two boards. This one is a projection of something GitHub already owns, so it can
- * never drift. The second — the run board — holds what this machine is doing, and the two are
- * never merged.
- */
+/** The project board: what needs doing, read straight from GitHub. */
 export function BoardPage({
   active = true,
   runs,

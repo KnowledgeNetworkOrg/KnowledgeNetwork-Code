@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Files;
 /// </summary>
 public class UsingDependencyEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -32,24 +29,12 @@ public class UsingDependencyEdge
     /// </summary>
     public string UsingDirective { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of using directive
-    /// </summary>
     public UsingDirectiveType DirectiveType { get; set; } = UsingDirectiveType.Namespace;
 
-    /// <summary>
-    /// Whether this is a global using directive
-    /// </summary>
     public bool IsGlobal { get; set; }
 
-    /// <summary>
-    /// Whether this is a static using directive
-    /// </summary>
     public bool IsStatic { get; set; }
 
-    /// <summary>
-    /// Whether this is an alias using directive
-    /// </summary>
     public bool IsAlias { get; set; }
 
     /// <summary>
@@ -57,9 +42,6 @@ public class UsingDependencyEdge
     /// </summary>
     public string? AliasName { get; set; }
 
-    /// <summary>
-    /// Whether the target is in an external assembly
-    /// </summary>
     public bool IsExternalAssembly { get; set; }
 
     /// <summary>
@@ -82,14 +64,8 @@ public class UsingDependencyEdge
     /// </summary>
     public List<string> UtilizedTypes { get; set; } = new();
 
-    /// <summary>
-    /// Source location where the using directive is declared
-    /// </summary>
     public CSharpLocationInfo? UsingLocation { get; set; }
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 

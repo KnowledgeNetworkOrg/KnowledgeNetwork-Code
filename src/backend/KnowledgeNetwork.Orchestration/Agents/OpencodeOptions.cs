@@ -37,8 +37,7 @@ public sealed class OpencodeOptions
 
     /// <summary>
     /// How long one agent step may take before its process tree is killed. 0, the default, means
-    /// no limit — the same rule as <see cref="AgentOptions"/>, which a limit cannot tell a wedged
-    /// agent from one doing a long piece of honest work.
+    /// no limit — the same rule as <see cref="AgentOptions"/>.
     /// </summary>
     public int StepTimeoutMinutes { get; set; }
 

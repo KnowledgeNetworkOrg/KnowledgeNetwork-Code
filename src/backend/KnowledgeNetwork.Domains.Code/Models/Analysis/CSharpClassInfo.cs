@@ -5,14 +5,8 @@ namespace KnowledgeNetwork.Domains.Code.Models.Analysis;
 /// </summary>
 public class CSharpClassInfo
 {
-    /// <summary>
-    /// Name of the class
-    /// </summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Namespace containing the class
-    /// </summary>
     public string Namespace { get; set; } = string.Empty;
 
     /// <summary>
@@ -20,8 +14,5 @@ public class CSharpClassInfo
     /// </summary>
     public string Modifiers { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Line number where the class is declared
-    /// </summary>
     public int LineNumber { get; set; }
 }

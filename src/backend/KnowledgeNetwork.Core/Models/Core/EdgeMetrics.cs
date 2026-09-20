@@ -2,9 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeNetwork.Core.Models.Core;
 
-/// <summary>
-/// Quantitative measurements for edges
-/// </summary>
 public class EdgeMetrics
 {
     /// <summary>
@@ -31,9 +28,6 @@ public class EdgeMetrics
     [JsonPropertyName("quality")]
     public double? Quality { get; set; }
 
-    /// <summary>
-    /// Additional custom metrics
-    /// </summary>
     [JsonPropertyName("customMetrics")]
     public Dictionary<string, object?>? CustomMetrics { get; set; }
 }

@@ -148,10 +148,6 @@ public interface IStepCommits
 
 public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : IStepCommits
 {
-    /// <summary>
-    /// Longer than an ordinary git command, because this one talks to GitHub. The same generous
-    /// allowance the landing step's own push uses.
-    /// </summary>
     private static readonly TimeSpan PushTimeout = TimeSpan.FromMinutes(5);
 
     /// <summary>
@@ -370,8 +366,6 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
     {
         try
         {
-            // --set-upstream so that anyone opening the working copy by hand afterwards finds a
-            // branch that knows where it belongs, the same as the landing step's own push.
             await git.RunAsync(
                 directory,
                 ["push", "--set-upstream", "origin", branch],

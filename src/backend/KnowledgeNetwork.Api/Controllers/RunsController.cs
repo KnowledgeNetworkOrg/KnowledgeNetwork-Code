@@ -11,11 +11,8 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// Serves the run board: what this machine has been asked to do, and how far each attempt got.
 /// </summary>
 /// <remarks>
-/// The second of two boards, and deliberately not the same board. The GitHub project board holds
-/// <em>decisions a person made</em> — what needs doing, and whether it is done. This holds
-/// <em>facts about a process</em>, which mean nothing anywhere but here, kept in a database file
-/// that survives the application stopping. They are never merged, so neither can drift from the
-/// other.
+/// Facts about a process, which mean nothing anywhere but here, kept in a database file that
+/// survives the application stopping.
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]

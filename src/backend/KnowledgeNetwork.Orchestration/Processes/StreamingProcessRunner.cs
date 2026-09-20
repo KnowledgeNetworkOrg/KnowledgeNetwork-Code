@@ -14,22 +14,12 @@ namespace KnowledgeNetwork.Orchestration.Processes;
 /// </remarks>
 public sealed record StreamingProcessRequest
 {
-    /// <summary>The program to start. Resolved against PATH.</summary>
     public required string FileName { get; init; }
 
-    /// <summary>
-    /// Arguments passed individually rather than as one string, so quoting is the runtime's
-    /// problem rather than ours.
-    /// </summary>
     public required IReadOnlyList<string> Arguments { get; init; }
 
-    /// <summary>Where to run. Null means the current directory of this process.</summary>
     public string? WorkingDirectory { get; init; }
 
-    /// <summary>
-    /// Environment variables to set on top of the inherited environment. Used to force
-    /// non-interactive behaviour out of tools that would otherwise block on a prompt.
-    /// </summary>
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
     /// <summary>

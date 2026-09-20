@@ -7,19 +7,10 @@ namespace KnowledgeNetwork.Domains.Code.Models.Analysis;
 /// </summary>
 public class CSharpCfgAnalysisResult
 {
-    /// <summary>
-    /// Whether the analysis was successful
-    /// </summary>
     public bool Success { get; set; }
 
-    /// <summary>
-    /// Language identifier for the analysis
-    /// </summary>
     public string LanguageId { get; set; } = "csharp";
 
-    /// <summary>
-    /// List of errors encountered during analysis
-    /// </summary>
     public List<string> Errors { get; set; } = new();
 
     /// <summary>
@@ -32,9 +23,6 @@ public class CSharpCfgAnalysisResult
     /// </summary>
     public List<KnowledgeEdge> Edges { get; set; } = new();
 
-    /// <summary>
-    /// Duration of the analysis
-    /// </summary>
     public TimeSpan? Duration { get; set; }
 
     /// <summary>

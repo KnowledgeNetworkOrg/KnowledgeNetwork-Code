@@ -2,9 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeNetwork.Core.Models.Responses.Metadata;
 
-/// <summary>
-/// Metadata about the graph response
-/// </summary>
 public class GraphMetadata
 {
     [JsonPropertyName("totalNodes")]

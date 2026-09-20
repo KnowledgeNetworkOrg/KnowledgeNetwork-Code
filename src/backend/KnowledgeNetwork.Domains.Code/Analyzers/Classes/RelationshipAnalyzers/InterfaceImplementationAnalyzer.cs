@@ -7,17 +7,11 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.RelationshipAnalyzers;
 
-/// <summary>
-/// Analyzes interface implementation relationships
-/// </summary>
 public class InterfaceImplementationAnalyzer(ILogger<InterfaceImplementationAnalyzer> logger, ISyntaxUtilities syntaxUtilities) : IInterfaceImplementationAnalyzer
 {
     private readonly ILogger<InterfaceImplementationAnalyzer> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly ISyntaxUtilities _syntaxUtilities = syntaxUtilities ?? throw new ArgumentNullException(nameof(syntaxUtilities));
 
-    /// <summary>
-    /// Analyzes interface implementations within the provided type declarations
-    /// </summary>
     public async Task AnalyzeAsync(SemanticModel semanticModel, ClassRelationshipGraph graph, List<BaseTypeDeclarationSyntax> typeDeclarations)
     {
         _logger.LogDebug("Starting interface implementation analysis for {TypeCount} types", typeDeclarations.Count);

@@ -5,14 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.DependencyAnalyzers;
 
-/// <summary>
-/// Analyzes external assembly dependencies for files
-/// </summary>
 public class AssemblyDependencyAnalyzer(ILogger<AssemblyDependencyAnalyzer> logger) : IAssemblyDependencyAnalyzer
 {
-    /// <summary>
-    /// Analyzes external assembly dependencies for all files in the graph
-    /// </summary>
     public async Task AnalyzeAsync(Compilation compilation, FileDependencyGraph graph)
     {
         logger.LogDebug("Starting assembly dependency analysis for {FileCount} files", graph.Files.Count);
@@ -294,7 +288,6 @@ public class AssemblyDependencyAnalyzer(ILogger<AssemblyDependencyAnalyzer> logg
     /// </summary>
     private bool DetermineIfTypeCritical(TypeReferenceKind referenceKind, int usageCount)
     {
-        // Inheritance and interface implementation are always critical
         if (referenceKind == TypeReferenceKind.Inheritance || referenceKind == TypeReferenceKind.Interface)
             return true;
 

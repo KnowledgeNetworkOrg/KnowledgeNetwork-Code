@@ -8,9 +8,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Classes;
 /// </summary>
 public class ClassRelationshipGraph
 {
-    /// <summary>
-    /// Unique identifier for this graph
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -18,24 +15,12 @@ public class ClassRelationshipGraph
     /// </summary>
     public string ScopeName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of scope this graph represents
-    /// </summary>
     public ClassAnalysisScope ScopeType { get; set; } = ClassAnalysisScope.File;
 
-    /// <summary>
-    /// All classes found in the analyzed scope
-    /// </summary>
     public List<ClassNode> Classes { get; set; } = [];
 
-    /// <summary>
-    /// Inheritance relationships between classes
-    /// </summary>
     public List<InheritanceEdge> InheritanceRelationships { get; set; } = [];
 
-    /// <summary>
-    /// Interface implementation relationships
-    /// </summary>
     public List<InterfaceImplementationEdge> InterfaceImplementations { get; set; } = [];
 
     /// <summary>
@@ -48,24 +33,12 @@ public class ClassRelationshipGraph
     /// </summary>
     public List<ClassDependencyEdge> DependencyRelationships { get; set; } = [];
 
-    /// <summary>
-    /// Nested class relationships
-    /// </summary>
     public List<NestedClassEdge> NestedClassRelationships { get; set; } = [];
 
-    /// <summary>
-    /// Source location information
-    /// </summary>
     public CSharpLocationInfo? Location { get; set; }
 
-    /// <summary>
-    /// Analysis timestamp
-    /// </summary>
     public DateTime AnalyzedAt { get; set; } = DateTime.UtcNow;
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 
     /// <summary>

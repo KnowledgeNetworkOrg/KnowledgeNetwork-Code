@@ -10,9 +10,8 @@ namespace KnowledgeNetwork.Orchestration.Startup;
 ///
 /// <b>Neither of these is what anything watches.</b> The page server's half is shown live over a
 /// connection to the engine — see <see cref="PageServerOutput"/> — and the engine's half is the
-/// window itself. That matters because it used to be otherwise: a terminal pane followed the page
-/// server's file, which meant it opened showing every session the file had ever held. Files are
-/// now only ever read after the fact, which is the one job they are good at.
+/// window itself. Files are now only ever read after the fact, which is the one job they are
+/// good at.
 ///
 /// <b>Trimming still happens before the session starts, never during it</b>, and this code still
 /// only appends. The hazard that forced that — a file rotated underneath a live reader stops being
@@ -71,8 +70,8 @@ public sealed class ConsoleTee : IDisposable
         {
             LogFiles.EnsureFolderExists();
 
-            // Appended, never truncated: something may already be following this file, and the
-            // previous session's tail is often the reason you are reading it at all.
+            // Appended, never truncated: the previous session's tail is often the reason you are
+            // reading it at all.
             var file = new StreamWriter(path, append: true) { AutoFlush = true };
 
             var previous = Console.Out;

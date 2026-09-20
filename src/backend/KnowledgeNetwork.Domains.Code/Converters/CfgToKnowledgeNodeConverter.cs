@@ -21,7 +21,6 @@ public class CfgToKnowledgeNodeConverter
     {
         var methodId = $"method-{cfg.TypeName}-{cfg.MethodName}";
 
-        // Create all basic block nodes first
         var blockNodes = new List<KnowledgeNode>();
         foreach (var block in cfg.BasicBlocks)
         {
@@ -29,7 +28,6 @@ public class CfgToKnowledgeNodeConverter
             blockNodes.Add(blockNode);
         }
 
-        // Add relationships for control flow edges
         foreach (var edge in cfg.Edges)
         {
             var sourceNode = blockNodes.FirstOrDefault(n => n.Id.EndsWith($"-{edge.Source}"));
@@ -39,7 +37,6 @@ public class CfgToKnowledgeNodeConverter
             {
                 var knowledgeEdge = ConvertEdgeToKnowledgeEdge(edge, sourceNode.Id, targetNode.Id);
 
-                // Add edge IDs to nodes
                 sourceNode.OutgoingEdgeIds.Add(knowledgeEdge.Id);
                 targetNode.IncomingEdgeIds.Add(knowledgeEdge.Id);
 
@@ -47,7 +44,6 @@ public class CfgToKnowledgeNodeConverter
             }
         }
 
-        // Create the method node that contains all blocks
         var methodNode = new KnowledgeNode
         {
             Id = methodId,
@@ -112,14 +108,12 @@ public class CfgToKnowledgeNodeConverter
         var result = new CfgConversionResult();
         var methodId = $"method-{cfg.TypeName}-{cfg.MethodName}";
 
-        // Create all basic block nodes
         var blockNodes = new List<KnowledgeNode>();
         foreach (var block in cfg.BasicBlocks)
         {
             var blockNode = ConvertBasicBlockToNode(block, methodId, includeOperations);
             blockNodes.Add(blockNode);
 
-            // Add operation nodes if requested
             if (includeOperations)
             {
                 for (int i = 0; i < block.Operations.Count; i++)
@@ -132,7 +126,6 @@ public class CfgToKnowledgeNodeConverter
 
         result.Nodes.AddRange(blockNodes);
 
-        // Add control flow edges and collect them
         foreach (var edge in cfg.Edges)
         {
             var sourceNode = blockNodes.FirstOrDefault(n => n.Id.EndsWith($"-{edge.Source}"));
@@ -142,16 +135,13 @@ public class CfgToKnowledgeNodeConverter
             {
                 var knowledgeEdge = ConvertEdgeToKnowledgeEdge(edge, sourceNode.Id, targetNode.Id);
 
-                // Add edge IDs to nodes
                 sourceNode.OutgoingEdgeIds.Add(knowledgeEdge.Id);
                 targetNode.IncomingEdgeIds.Add(knowledgeEdge.Id);
 
-                // Collect the edge (this was the missing piece!)
                 result.Edges.Add(knowledgeEdge);
             }
         }
 
-        // Create the method node
         var methodNode = new KnowledgeNode
         {
             Id = methodId,
@@ -217,14 +207,12 @@ public class CfgToKnowledgeNodeConverter
         var nodes = new List<KnowledgeNode>();
         var methodId = $"method-{cfg.TypeName}-{cfg.MethodName}";
 
-        // Create all basic block nodes
         var blockNodes = new List<KnowledgeNode>();
         foreach (var block in cfg.BasicBlocks)
         {
             var blockNode = ConvertBasicBlockToNode(block, methodId, includeOperations);
             blockNodes.Add(blockNode);
 
-            // Add operation nodes if requested
             if (includeOperations)
             {
                 for (int i = 0; i < block.Operations.Count; i++)
@@ -237,7 +225,6 @@ public class CfgToKnowledgeNodeConverter
 
         nodes.AddRange(blockNodes);
 
-        // Add control flow relationships between blocks
         foreach (var edge in cfg.Edges)
         {
             var sourceNode = blockNodes.FirstOrDefault(n => n.Id.EndsWith($"-{edge.Source}"));
@@ -247,11 +234,9 @@ public class CfgToKnowledgeNodeConverter
             {
                 var knowledgeEdge = ConvertEdgeToKnowledgeEdge(edge, sourceNode.Id, targetNode.Id);
 
-                // Add edge IDs to nodes
                 sourceNode.OutgoingEdgeIds.Add(knowledgeEdge.Id);
                 targetNode.IncomingEdgeIds.Add(knowledgeEdge.Id);
 
-                // TODO: Store the edge in the edges collection (would need to be returned from this method)
             }
         }
 
@@ -267,7 +252,6 @@ public class CfgToKnowledgeNodeConverter
             },
             Label = cfg.MethodName,
             SourceLanguage = "csharp",
-            // Contains relationships converted to edges (will be handled separately)
             Properties = new Dictionary<string, object?>
             {
                 ["typeName"] = cfg.TypeName,
@@ -327,7 +311,6 @@ public class CfgToKnowledgeNodeConverter
             },
             Label = $"Block {block.Ordinal}",
             SourceLanguage = "csharp",
-            // Contains relationships converted to edges (will be handled separately)
             Properties = new Dictionary<string, object?>
             {
                 ["ordinal"] = block.Ordinal,

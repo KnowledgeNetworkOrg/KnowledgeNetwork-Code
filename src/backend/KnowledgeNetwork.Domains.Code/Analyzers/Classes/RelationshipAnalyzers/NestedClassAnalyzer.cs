@@ -7,9 +7,6 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.RelationshipAnalyzers;
 
-/// <summary>
-/// Analyzes nested class relationships
-/// </summary>
 public class NestedClassAnalyzer(
     ILogger<NestedClassAnalyzer> logger,
     ISyntaxUtilities syntaxUtilities) : INestedClassAnalyzer
@@ -17,9 +14,6 @@ public class NestedClassAnalyzer(
     private readonly ILogger<NestedClassAnalyzer> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly ISyntaxUtilities _syntaxUtilities = syntaxUtilities ?? throw new ArgumentNullException(nameof(syntaxUtilities));
 
-    /// <summary>
-    /// Analyzes nested class relationships within the provided type declarations
-    /// </summary>
     public async Task AnalyzeAsync(SemanticModel semanticModel, ClassRelationshipGraph graph, List<BaseTypeDeclarationSyntax> typeDeclarations)
     {
         _logger.LogDebug("Starting nested class relationship analysis for {TypeCount} types", typeDeclarations.Count);

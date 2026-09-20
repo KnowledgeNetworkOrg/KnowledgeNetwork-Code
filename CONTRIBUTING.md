@@ -14,6 +14,18 @@ word everyone else uses is a bug, even though nothing fails.
 
 Checked in review.
 
+## Comments say why
+
+A comment carries what the code cannot: the reason it is shaped this way, the constraint it must
+respect, the thing that was observed when it was written. It never restates what the code below
+it does. A restatement goes stale the first time the code changes, and is wrong from then on.
+
+A fact gets one home. Decisions live in the ADRs, history in `PROJECT_HISTORY.md`, and a comment
+that needs one points at it instead of telling the story again. When two comments in different
+files would say the same thing, keep the one where the fact belongs and delete the other.
+
+Checked in review.
+
 ## Test names
 
 Every test is named in three parts:

@@ -6,9 +6,6 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.Utilities;
 
-/// <summary>
-/// Calculates complexity metrics for classes and methods
-/// </summary>
 public class ComplexityCalculator(
     ILogger<ComplexityCalculator> logger,
     ISyntaxUtilities syntaxUtilities) : IComplexityCalculator
@@ -16,9 +13,6 @@ public class ComplexityCalculator(
     private readonly ILogger<ComplexityCalculator> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly ISyntaxUtilities _syntaxUtilities = syntaxUtilities ?? throw new ArgumentNullException(nameof(syntaxUtilities));
 
-    /// <summary>
-    /// Calculates complexity metrics for a class
-    /// </summary>
     public async Task<ClassComplexityMetrics> CalculateClassComplexityAsync(
         BaseTypeDeclarationSyntax typeDeclaration, 
         SemanticModel semanticModel)

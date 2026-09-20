@@ -5,14 +5,8 @@
 /// </summary>
 public class ClassComplexityMetrics
 {
-    /// <summary>
-    /// Total lines of code in the class
-    /// </summary>
     public int TotalLineCount { get; set; }
 
-    /// <summary>
-    /// Number of public members
-    /// </summary>
     public int PublicMemberCount { get; set; }
 
     /// <summary>
@@ -30,9 +24,6 @@ public class ClassComplexityMetrics
     /// </summary>
     public int InheritanceDepth { get; set; }
 
-    /// <summary>
-    /// Number of interfaces implemented
-    /// </summary>
     public int InterfaceCount { get; set; }
 
     /// <summary>

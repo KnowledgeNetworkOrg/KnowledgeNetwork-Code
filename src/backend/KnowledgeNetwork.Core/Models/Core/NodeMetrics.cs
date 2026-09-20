@@ -2,9 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeNetwork.Core.Models.Core;
 
-/// <summary>
-/// Quantitative measurements for nodes
-/// </summary>
 public class NodeMetrics
 {
     [JsonPropertyName("linesOfCode")]

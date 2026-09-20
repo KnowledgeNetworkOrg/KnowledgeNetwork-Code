@@ -7,17 +7,11 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.RelationshipAnalyzers;
 
-/// <summary>
-/// Analyzes dependency relationships (usage without ownership)
-/// </summary>
 public class DependencyAnalyzer(ILogger<DependencyAnalyzer> logger, ISyntaxUtilities syntaxUtilities) : IDependencyAnalyzer
 {
     private readonly ILogger<DependencyAnalyzer> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly ISyntaxUtilities _syntaxUtilities = syntaxUtilities ?? throw new ArgumentNullException(nameof(syntaxUtilities));
 
-    /// <summary>
-    /// Analyzes dependency relationships within the provided type declarations
-    /// </summary>
     public async Task AnalyzeAsync(SemanticModel semanticModel, ClassRelationshipGraph graph, List<BaseTypeDeclarationSyntax> typeDeclarations)
     {
         _logger.LogDebug("Starting dependency relationship analysis for {TypeCount} types", typeDeclarations.Count);

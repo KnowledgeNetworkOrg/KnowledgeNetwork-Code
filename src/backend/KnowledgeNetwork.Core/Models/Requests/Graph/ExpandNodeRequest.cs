@@ -2,9 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeNetwork.Core.Models.Requests.Graph;
 
-/// <summary>
-/// Request to expand a specific node
-/// </summary>
 public class ExpandNodeRequest
 {
     [JsonPropertyName("nodeId")]

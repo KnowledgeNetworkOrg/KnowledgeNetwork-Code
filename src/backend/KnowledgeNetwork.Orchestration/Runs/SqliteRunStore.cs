@@ -22,9 +22,6 @@ public static class RunsDatabaseFile
     /// <summary>Configuration key that overrides the location, mainly so tests need not touch a real one.</summary>
     public const string PathKey = "RunsDatabase";
 
-    /// <summary>
-    /// The configured path, or the platform's local application data folder.
-    /// </summary>
     public static string Resolve(string? configured)
     {
         if (!string.IsNullOrWhiteSpace(configured))
@@ -43,10 +40,9 @@ public static class RunsDatabaseFile
 /// The durable half of <see cref="IRunStore"/>: a SQLite file instead of a dictionary.
 /// </summary>
 /// <remarks>
-/// Built and tested by this card, but not switched on — see <c>docs/RUN_STORE_DESIGN.md</c>
-/// sections 4, 5, 6 and 10, which this class is those sections turned into code. No in-memory
-/// mirror: every read opens its own connection and goes to the file, because a cache in front of
-/// a database is a second copy of the same field.
+/// See <c>docs/RUN_STORE_DESIGN.md</c> sections 4, 5, 6 and 10, which this class is those
+/// sections turned into code. No in-memory mirror: every read opens its own connection and goes
+/// to the file, because a cache in front of a database is a second copy of the same field.
 /// </remarks>
 public sealed class SqliteRunStore : IRunStore
 {

@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Methods;
 /// </summary>
 public class FieldAccessEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -32,14 +29,8 @@ public class FieldAccessEdge
     /// </summary>
     public FieldAccessType AccessType { get; set; } = FieldAccessType.Read;
 
-    /// <summary>
-    /// Whether this is a field or property
-    /// </summary>
     public FieldKind FieldKind { get; set; } = FieldKind.Field;
 
-    /// <summary>
-    /// Whether the field/property is static
-    /// </summary>
     public bool IsStatic { get; set; }
 
     /// <summary>
@@ -47,14 +38,8 @@ public class FieldAccessEdge
     /// </summary>
     public int AccessCount { get; set; } = 1;
 
-    /// <summary>
-    /// Source location where the access occurs
-    /// </summary>
     public CSharpLocationInfo? AccessLocation { get; set; }
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 

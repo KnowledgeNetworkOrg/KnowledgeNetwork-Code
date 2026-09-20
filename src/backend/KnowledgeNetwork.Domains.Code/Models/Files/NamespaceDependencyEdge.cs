@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Files;
 /// </summary>
 public class NamespaceDependencyEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -32,24 +29,12 @@ public class NamespaceDependencyEdge
     /// </summary>
     public string NamespaceName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of namespace dependency
-    /// </summary>
     public NamespaceDependencyType DependencyType { get; set; } = NamespaceDependencyType.TypeReference;
 
-    /// <summary>
-    /// Strength of the dependency
-    /// </summary>
     public NamespaceDependencyStrength Strength { get; set; } = NamespaceDependencyStrength.Weak;
 
-    /// <summary>
-    /// Whether this is a cross-project dependency
-    /// </summary>
     public bool IsCrossProject { get; set; }
 
-    /// <summary>
-    /// Whether this is an external assembly dependency
-    /// </summary>
     public bool IsExternalAssembly { get; set; }
 
     /// <summary>
@@ -77,14 +62,8 @@ public class NamespaceDependencyEdge
     /// </summary>
     public bool IsCircular { get; set; }
 
-    /// <summary>
-    /// Source location where the dependency occurs
-    /// </summary>
     public CSharpLocationInfo? DependencyLocation { get; set; }
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 
@@ -160,29 +139,14 @@ public enum NamespaceDependencyStrength
 /// </summary>
 public class NamespaceTypeUsage
 {
-    /// <summary>
-    /// Name of the type being used
-    /// </summary>
     public string TypeName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Full qualified name of the type
-    /// </summary>
     public string FullTypeName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// How the type is being used
-    /// </summary>
     public List<TypeUsageKind> UsageKinds { get; set; } = new();
 
-    /// <summary>
-    /// Number of times this type is used
-    /// </summary>
     public int UsageCount { get; set; } = 1;
 
-    /// <summary>
-    /// Source locations where this type is used
-    /// </summary>
     public List<CSharpLocationInfo> UsageLocations { get; set; } = new();
 }
 

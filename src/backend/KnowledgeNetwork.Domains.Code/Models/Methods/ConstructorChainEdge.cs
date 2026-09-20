@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Methods;
 /// </summary>
 public class ConstructorChainEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -22,9 +19,6 @@ public class ConstructorChainEdge
     /// </summary>
     public string TargetConstructorId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of constructor chain
-    /// </summary>
     public ConstructorChainType ChainType { get; set; } = ConstructorChainType.This;
 
     /// <summary>
@@ -32,14 +26,8 @@ public class ConstructorChainEdge
     /// </summary>
     public List<string> Arguments { get; set; } = new();
 
-    /// <summary>
-    /// Source location where the chain occurs
-    /// </summary>
     public CSharpLocationInfo? ChainLocation { get; set; }
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 

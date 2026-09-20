@@ -12,9 +12,6 @@ public class CSharpOperationInfo
     /// </summary>
     public string OperationKind { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Syntax representation of the operation
-    /// </summary>
     public string Syntax { get; set; } = string.Empty;
 
     /// <summary>
@@ -22,13 +19,7 @@ public class CSharpOperationInfo
     /// </summary>
     public string Summary { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Source location of this operation
-    /// </summary>
     public CSharpLocationInfo? Location { get; set; }
 
-    /// <summary>
-    /// Whether this operation might throw an exception
-    /// </summary>
     public bool MayThrow { get; set; }
 }

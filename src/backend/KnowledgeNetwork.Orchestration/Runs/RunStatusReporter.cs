@@ -45,12 +45,6 @@ public interface IRunStatusReporter
 /// <summary>
 /// Turns a moment in a run into a move on somebody's board — or into nothing, which is the default.
 /// </summary>
-/// <remarks>
-/// The join between two vocabularies that must not be merged. The moments belong to this tool and
-/// are fixed. The column names belong to whoever owns the board and are theirs to choose; "In
-/// review" is a column here and on nobody else's project necessarily. <b>Unmapped means write
-/// nothing</b>, so a freshly installed tool changes nobody's board until asked.
-/// </remarks>
 public sealed class RunStatusReporter(
     IBoardStatusWriter board,
     // A monitor, because the mapping is edited on the settings page while the tool is running.

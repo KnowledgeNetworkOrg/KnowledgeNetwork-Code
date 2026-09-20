@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Classes;
 /// </summary>
 public class ClassDependencyEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -22,24 +19,12 @@ public class ClassDependencyEdge
     /// </summary>
     public string TargetClassId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Name of the target class/type
-    /// </summary>
     public string TargetClassName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of dependency relationship
-    /// </summary>
     public ClassDependencyType DependencyType { get; set; } = ClassDependencyType.Usage;
 
-    /// <summary>
-    /// How the dependency is used
-    /// </summary>
     public List<DependencyUsage> UsageTypes { get; set; } = new();
 
-    /// <summary>
-    /// Strength of the dependency
-    /// </summary>
     public DependencyStrength Strength { get; set; } = DependencyStrength.Weak;
 
     /// <summary>
@@ -47,19 +32,10 @@ public class ClassDependencyEdge
     /// </summary>
     public int ReferenceCount { get; set; } = 1;
 
-    /// <summary>
-    /// Whether the dependency crosses assembly boundaries
-    /// </summary>
     public bool IsCrossAssembly { get; set; }
 
-    /// <summary>
-    /// Whether the dependency crosses namespace boundaries
-    /// </summary>
     public bool IsCrossNamespace { get; set; }
 
-    /// <summary>
-    /// Whether the target is a generic type
-    /// </summary>
     public bool IsGenericTarget { get; set; }
 
     /// <summary>
@@ -67,14 +43,8 @@ public class ClassDependencyEdge
     /// </summary>
     public List<string> GenericTypeArguments { get; set; } = new();
 
-    /// <summary>
-    /// Source locations where the dependency is used
-    /// </summary>
     public List<CSharpLocationInfo> UsageLocations { get; set; } = new();
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 

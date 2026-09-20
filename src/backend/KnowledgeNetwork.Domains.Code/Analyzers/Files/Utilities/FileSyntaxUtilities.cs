@@ -4,14 +4,8 @@ using Microsoft.CodeAnalysis;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.Utilities;
 
-/// <summary>
-/// Provides common syntax operations and utilities for file analysis
-/// </summary>
 public class FileSyntaxUtilities : IFileSyntaxUtilities
 {
-    /// <summary>
-    /// Gets location information from a syntax node
-    /// </summary>
     public CSharpLocationInfo GetLocationInfo(SyntaxNode? node)
     {
         if (node == null) return new CSharpLocationInfo();

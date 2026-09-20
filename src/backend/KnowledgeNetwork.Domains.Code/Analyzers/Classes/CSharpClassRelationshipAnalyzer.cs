@@ -26,9 +26,6 @@ public class CSharpClassRelationshipAnalyzer(ILogger<CSharpClassRelationshipAnal
     private readonly INestedClassAnalyzer _nestedClassAnalyzer = nestedClassAnalyzer ?? throw new ArgumentNullException(nameof(nestedClassAnalyzer));
 
 
-    /// <summary>
-    /// Analyzes class relationships within a compilation unit (file)
-    /// </summary>
     public async Task<ClassRelationshipGraph?> AnalyzeFileAsync(Compilation compilation, CompilationUnitSyntax compilationUnit,
         string fileName = "")
     {

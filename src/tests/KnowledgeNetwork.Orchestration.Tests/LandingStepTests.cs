@@ -8,10 +8,10 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// The last step of a run: publishing what the other steps built.
 /// </summary>
 /// <remarks>
-/// Two of these tests are about what landing <em>refuses</em> to do, and those are the ones worth
-/// having. Opening a pull request for a run that changed nothing, or for a run that failed, is a
-/// mistake nobody would notice from the board — it looks exactly like success until someone opens
-/// it — so each refusal is checked against the real remote rather than against an intention.
+/// The tests about what landing <em>refuses</em> to do are the ones worth having. Opening a pull
+/// request for a run that changed nothing, or for a run that failed, is a mistake nobody would
+/// notice from the board — it looks exactly like success until someone opens it — so each refusal
+/// is checked against the real remote rather than against an intention.
 /// </remarks>
 public sealed class LandingStepTests
 {

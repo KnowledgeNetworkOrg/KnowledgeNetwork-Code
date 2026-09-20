@@ -488,9 +488,8 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_AgentEvents_PublishedToHub()
     {
-        // Until this wiring existed, everything an agent said while a step ran was translated into
-        // this project's own events and then read by nobody but this step's own success/failure
-        // check. This is the check that it now also reaches the hub a browser tab watches.
+        // Agent events must reach the hub a browser tab watches, not only this step's own
+        // success/failure check.
         using var repository = await TempRepository.NewAsync();
         var hub = new RunEventHub();
         var runId = NewRun(repository.Path).Id;
@@ -897,7 +896,6 @@ public sealed class AgentStepRunnerTests
         Assert.NotEmpty(checkd.Detail);
         Assert.Equal("check", (await repository.TrailersOfHeadAsync())["Step"]);
 
-        // Four commits: the two the test made, plus one per agent step.
         Assert.Equal(5, await repository.CommitCountAsync());
     }
 

@@ -5,14 +5,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.Extractors;
 
-/// <summary>
-/// Extracts declared namespaces from C# syntax trees
-/// </summary>
 public class NamespaceExtractor : INamespaceExtractor
 {
-    /// <summary>
-    /// Extracts declared namespaces from a syntax tree root and populates the file node
-    /// </summary>
     public void ExtractDeclaredNamespaces(FileNode fileNode, SyntaxNode root)
     {
         // File-scoped namespaces (C# 10+)

@@ -2,9 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeNetwork.Core.Models.Core;
 
-/// <summary>
-/// Hints for rendering the node in visualizations
-/// </summary>
 public class VisualizationHints
 {
     [JsonPropertyName("preferredLayout")]
@@ -26,9 +23,6 @@ public class VisualizationHints
     public Size? Size { get; set; }
 }
 
-/// <summary>
-/// Position coordinates for visualization
-/// </summary>
 public class Position
 {
     [JsonPropertyName("x")]
@@ -41,9 +35,6 @@ public class Position
     public double? Z { get; set; }
 }
 
-/// <summary>
-/// Size dimensions for visualization
-/// </summary>
 public class Size
 {
     [JsonPropertyName("width")]

@@ -8,11 +8,9 @@ namespace KnowledgeNetwork.Orchestration.Startup;
 /// </summary>
 /// <remarks>
 /// <b>Why this exists at all.</b> The engine is the page server's parent, so the engine is the only
-/// thing that can hear it. Showing that output somewhere else used to mean writing it to a file and
-/// having a terminal pane follow the file — which worked, but put a file in the middle of a live
-/// display and made the pane show every previous session at once, because the file outlives them.
-/// Handing the lines out directly removes both problems: a watcher sees this session and nothing
-/// else, because there is nothing here that outlives the process.
+/// thing that can hear it. Handing the lines out directly means a watcher sees this session and
+/// nothing else, because there is nothing here that outlives the process — unlike a file, which
+/// outlives the session and shows every previous one.
 /// <para>
 /// The same shape as <c>IRunEventHub</c>, deliberately — backlog first, then the live tail — with
 /// one difference that matters. A watcher that falls behind there is dropped, because a browser tab

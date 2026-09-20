@@ -18,9 +18,6 @@ public class CSharpControlFlowEdge
     /// </summary>
     public int Target { get; set; }
 
-    /// <summary>
-    /// Type of control flow edge
-    /// </summary>
     public CSharpEdgeKind Kind { get; set; }
 
     /// <summary>

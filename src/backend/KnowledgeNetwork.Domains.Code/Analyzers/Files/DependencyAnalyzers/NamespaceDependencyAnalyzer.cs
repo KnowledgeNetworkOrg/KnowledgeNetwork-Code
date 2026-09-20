@@ -5,14 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.DependencyAnalyzers;
 
-/// <summary>
-/// Analyzes namespace dependencies between files
-/// </summary>
 public class NamespaceDependencyAnalyzer(ILogger<NamespaceDependencyAnalyzer> logger) : INamespaceDependencyAnalyzer
 {
-    /// <summary>
-    /// Analyzes namespace dependencies between files in the graph
-    /// </summary>
     public async Task AnalyzeAsync(Compilation compilation, FileDependencyGraph graph)
     {
         logger.LogDebug("Starting namespace dependency analysis for {FileCount} files", graph.Files.Count);

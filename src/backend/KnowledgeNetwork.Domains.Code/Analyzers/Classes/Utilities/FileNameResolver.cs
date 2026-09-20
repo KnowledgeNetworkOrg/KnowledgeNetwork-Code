@@ -4,16 +4,10 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.Utilities;
 
-/// <summary>
-/// Resolves effective file names using multiple fallback strategies
-/// </summary>
 public class FileNameResolver(ILogger<FileNameResolver> logger) : IFileNameResolver
 {
     private readonly ILogger<FileNameResolver> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-    /// <summary>
-    /// Resolves the effective file name using multiple fallback strategies
-    /// </summary>
     public string ResolveEffectiveFileName(CompilationUnitSyntax compilationUnit, string providedFileName)
     {
         // 1. Use provided filename if not empty

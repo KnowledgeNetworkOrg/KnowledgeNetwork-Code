@@ -9,9 +9,6 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.Utilities;
 
-/// <summary>
-/// Factory for creating ClassNode instances from syntax declarations
-/// </summary>
 public class ClassNodeFactory(
     ILogger<ClassNodeFactory> logger,
     IComplexityCalculator complexityCalculator,
@@ -21,9 +18,6 @@ public class ClassNodeFactory(
     private readonly IComplexityCalculator _complexityCalculator = complexityCalculator ?? throw new ArgumentNullException(nameof(complexityCalculator));
     private readonly ISyntaxUtilities _syntaxUtilities = syntaxUtilities ?? throw new ArgumentNullException(nameof(syntaxUtilities));
 
-    /// <summary>
-    /// Creates a class node from a type declaration
-    /// </summary>
     public async Task<ClassNode?> CreateClassNodeAsync(
         SemanticModel semanticModel, 
         BaseTypeDeclarationSyntax typeDeclaration, 

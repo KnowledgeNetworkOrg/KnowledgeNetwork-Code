@@ -33,7 +33,6 @@ public sealed class OpencodeHarness(
 
     private readonly OpencodeOptions _options = options.Value;
 
-    /// <summary>Worked out once. The version does not change while the application is running.</summary>
     private string? _description;
 
     public async IAsyncEnumerable<AgentEvent> RunAsync(

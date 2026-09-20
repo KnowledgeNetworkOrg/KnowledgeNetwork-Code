@@ -29,8 +29,6 @@ import {
  * number ship inside the repository, and it plans to write column names — "In progress", "In
  * review" — that are true of that project and of nobody else's. Both of those are somebody's
  * answer rather than something code can know.
- *
- * Nothing here writes to GitHub. It configures a write that has not been built.
  */
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null>(null)

@@ -147,6 +147,14 @@ exist, and a machine shutdown with runs in flight lost which pull request came f
 each step said, and where each working copy was. Runs are now kept locally. GitHub still owns task
 state and this tool still owns run state; they never write the same field.
 
+## The step time limit, removed 2026-09-16
+
+An agent step had a 30-minute limit until 2026-09-16, when it was removed. A clock cannot tell a
+wedged agent from one doing a long piece of honest work, and killing the second is worse than
+waiting. What replaces it — something that looks at a long-running step and judges whether it is
+stuck — is still only a goal. `Agent:StepTimeoutMinutes` set to a positive number brings a hard
+limit back.
+
 ## Issue #22
 
 Issue **#22** ("Spike 0 — what should the backend API be") is the positioning spike for the *old*

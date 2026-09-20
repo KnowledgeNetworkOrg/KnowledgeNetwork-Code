@@ -6,14 +6,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.Extractors;
 
-/// <summary>
-/// Extracts using directives from C# syntax trees
-/// </summary>
 public class UsingDirectiveExtractor : IUsingDirectiveExtractor
 {
-    /// <summary>
-    /// Extracts using directives from a syntax tree root and populates the file node
-    /// </summary>
     public void ExtractUsingDirectives(FileNode fileNode, SyntaxNode root)
     {
         var usingDirectives = root.DescendantNodes().OfType<UsingDirectiveSyntax>().ToList();

@@ -8,14 +8,8 @@ namespace KnowledgeNetwork.Domains.Code.Models.Methods;
 /// </summary>
 public class MethodRelationshipGraph
 {
-    /// <summary>
-    /// Unique identifier for this method relationship graph
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
-    /// <summary>
-    /// Name of the class this graph represents
-    /// </summary>
     public string ClassName { get; set; } = string.Empty;
 
     /// <summary>
@@ -23,14 +17,8 @@ public class MethodRelationshipGraph
     /// </summary>
     public string FullyQualifiedTypeName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Namespace containing this class
-    /// </summary>
     public string Namespace { get; set; } = string.Empty;
 
-    /// <summary>
-    /// All methods in this class
-    /// </summary>
     public List<MethodNode> Methods { get; set; } = new();
 
     /// <summary>
@@ -43,9 +31,6 @@ public class MethodRelationshipGraph
     /// </summary>
     public List<FieldAccessEdge> FieldAccesses { get; set; } = new();
 
-    /// <summary>
-    /// Constructor chain relationships
-    /// </summary>
     public List<ConstructorChainEdge> ConstructorChains { get; set; } = new();
 
     /// <summary>

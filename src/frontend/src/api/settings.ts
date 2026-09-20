@@ -1,11 +1,6 @@
 /**
  * Settings, as the API serves them.
  *
- * Two things are configurable, and the second is the reason this exists. Which board to read —
- * currently shipped inside the repository, which means anybody but its author is pointed at
- * somebody else's project. And what a run's moments mean on that board, because "In review" is a
- * column name that is true here and nowhere in particular else.
- *
  * These types mirror the C# in KnowledgeNetwork.Orchestration.Settings.
  */
 import { request, putJson } from './http'

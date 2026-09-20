@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Methods;
 /// </summary>
 public class MethodCallEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -22,9 +19,6 @@ public class MethodCallEdge
     /// </summary>
     public string TargetMethodId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of method call
-    /// </summary>
     public MethodCallType CallType { get; set; } = MethodCallType.Direct;
 
     /// <summary>
@@ -37,9 +31,6 @@ public class MethodCallEdge
     /// </summary>
     public bool IsConditional { get; set; }
 
-    /// <summary>
-    /// Source location where the call is made
-    /// </summary>
     public CSharpLocationInfo? CallLocation { get; set; }
 
     /// <summary>
@@ -47,9 +38,6 @@ public class MethodCallEdge
     /// </summary>
     public List<string> Arguments { get; set; } = new();
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 

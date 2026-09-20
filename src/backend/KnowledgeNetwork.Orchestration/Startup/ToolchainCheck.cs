@@ -44,10 +44,10 @@ public interface IToolchainCheck
 /// Looks for the outside programs this tool drives, before anything tries to use one.
 /// </summary>
 /// <remarks>
-/// <b>Why this exists as code rather than as a line in the README.</b> Every one of these was
-/// previously something you had to already know. The failures they prevent are all of the same
-/// unhelpful kind: the board comes up empty, or a run dies several steps in, and the reason is
-/// somewhere else entirely. Checking at the start turns each of those into a sentence.
+/// <b>Why this exists as code rather than as a line in the README.</b> The failures they prevent
+/// are all of the same unhelpful kind: the board comes up empty, or a run dies several steps in,
+/// and the reason is somewhere else entirely. Checking at the start turns each of those into a
+/// sentence.
 ///
 /// <b>The GitHub check is two checks.</b> Being signed in is not enough — reading a project board
 /// needs a token carrying project permission, which is granted separately and is absent by
@@ -142,9 +142,9 @@ public sealed class ToolchainCheck(IProcessRunner processes) : IToolchainCheck
         const string name = "Claude Code";
         var result = await TryRunAsync("claude", ["--version"], cancellationToken);
 
-        // Deliberately not blocking. Without it no run can start, but the board still opens and
-        // reads, and refusing the whole tool over a capability you were not about to use would be
-        // the wrong trade.
+        // Deliberately not blocking. Without it, a run that does not name another agent cannot
+        // start, but the board still opens and reads, and refusing the whole tool over a
+        // capability you were not about to use would be the wrong trade.
         return result is null
             ? new ToolchainFinding(name, false, false,
                 "Not installed, or not on PATH. The board will still open, but no run can be " +

@@ -121,7 +121,6 @@ builder.Services.AddControllers().AddJsonOptions(options =>
     // renders them directly, and "Succeeded" survives a change to the enum's order where 2 does not.
     options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-// Agent orchestration: reads the GitHub project board, and later runs agents against its cards.
 builder.Services.AddOrchestration(builder.Configuration);
 
 if (launching)

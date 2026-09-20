@@ -3,9 +3,6 @@ using KnowledgeNetwork.Core.Models.Core;
 
 namespace KnowledgeNetwork.Core.Models.Responses.Graph;
 
-/// <summary>
-/// Response for expanded node requests
-/// </summary>
 public class ExpandedNode
 {
     [JsonPropertyName("node")]

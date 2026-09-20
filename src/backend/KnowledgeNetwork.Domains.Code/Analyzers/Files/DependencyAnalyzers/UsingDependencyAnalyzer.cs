@@ -7,14 +7,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.DependencyAnalyzers;
 
-/// <summary>
-/// Analyzes using directive dependencies between files
-/// </summary>
 public class UsingDependencyAnalyzer(ILogger<UsingDependencyAnalyzer> logger, IFileSyntaxUtilities syntaxUtilities) : IUsingDependencyAnalyzer
 {
-    /// <summary>
-    /// Analyzes using directive dependencies between files in the graph
-    /// </summary>
     public async Task AnalyzeAsync(Compilation compilation, FileDependencyGraph graph)
     {
         foreach (var sourceFile in graph.Files)

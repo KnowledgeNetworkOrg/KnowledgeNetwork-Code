@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Files;
 /// </summary>
 public class ProjectReferenceDependencyEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -17,9 +14,6 @@ public class ProjectReferenceDependencyEdge
     /// </summary>
     public string SourceFileId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Name of the source project
-    /// </summary>
     public string SourceProjectName { get; set; } = string.Empty;
 
     /// <summary>
@@ -27,19 +21,10 @@ public class ProjectReferenceDependencyEdge
     /// </summary>
     public string TargetFileId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Name of the target project being referenced
-    /// </summary>
     public string TargetProjectName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Path to the target project file
-    /// </summary>
     public string TargetProjectPath { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of project reference
-    /// </summary>
     public ProjectReferenceType ReferenceType { get; set; } = ProjectReferenceType.Standard;
 
     /// <summary>
@@ -62,9 +47,6 @@ public class ProjectReferenceDependencyEdge
     /// </summary>
     public bool IsDirectDependency { get; set; } = true;
 
-    /// <summary>
-    /// Target framework of the referenced project
-    /// </summary>
     public string TargetFramework { get; set; } = string.Empty;
 
     /// <summary>
@@ -72,19 +54,10 @@ public class ProjectReferenceDependencyEdge
     /// </summary>
     public bool IsConditional { get; set; }
 
-    /// <summary>
-    /// Build conditions for this reference
-    /// </summary>
     public List<string> BuildConditions { get; set; } = new();
 
-    /// <summary>
-    /// Whether this creates a circular project dependency
-    /// </summary>
     public bool IsCircularDependency { get; set; }
 
-    /// <summary>
-    /// Architectural layer relationship
-    /// </summary>
     public LayerRelationship LayerRelationship { get; set; } = LayerRelationship.SameLayer;
 
     /// <summary>
@@ -92,9 +65,6 @@ public class ProjectReferenceDependencyEdge
     /// </summary>
     public CSharpLocationInfo? DependencyLocation { get; set; }
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 

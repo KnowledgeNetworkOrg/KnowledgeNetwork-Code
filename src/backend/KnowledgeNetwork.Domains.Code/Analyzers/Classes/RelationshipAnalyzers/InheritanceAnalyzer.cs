@@ -7,17 +7,11 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Classes.RelationshipAnalyzers;
 
-/// <summary>
-/// Analyzes inheritance relationships between classes
-/// </summary>
 public class InheritanceAnalyzer(ILogger<InheritanceAnalyzer> logger, ISyntaxUtilities syntaxUtilities) : IInheritanceAnalyzer
 {
     private readonly ILogger<InheritanceAnalyzer> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly ISyntaxUtilities _syntaxUtilities = syntaxUtilities ?? throw new ArgumentNullException(nameof(syntaxUtilities));
 
-    /// <summary>
-    /// Analyzes inheritance relationships within the provided type declarations
-    /// </summary>
     public async Task AnalyzeAsync(SemanticModel semanticModel, ClassRelationshipGraph graph, List<BaseTypeDeclarationSyntax> typeDeclarations)
     {
         _logger.LogDebug("Starting inheritance relationship analysis for {TypeCount} types", typeDeclarations.Count);

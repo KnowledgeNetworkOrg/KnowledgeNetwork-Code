@@ -5,14 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.DependencyAnalyzers;
 
-/// <summary>
-/// Analyzes type reference dependencies between files
-/// </summary>
 public class TypeReferenceDependencyAnalyzer(ILogger<TypeReferenceDependencyAnalyzer> logger) : ITypeReferenceDependencyAnalyzer
 {
-    /// <summary>
-    /// Analyzes type reference dependencies between files in the graph
-    /// </summary>
     public async Task AnalyzeAsync(Compilation compilation, FileDependencyGraph graph)
     {
         logger.LogDebug("Starting type reference dependency analysis for {FileCount} files", graph.Files.Count);
@@ -189,7 +183,7 @@ public class TypeReferenceDependencyAnalyzer(ILogger<TypeReferenceDependencyAnal
     /// </summary>
     private TypeReferenceDependencyStrength DetermineTypeReferenceDependencyStrength(TypeReferenceKind referenceKind, int referenceCount)
     {
-        // Inheritance and interface implementation are always strong
+        // Inheritance and interface implementation are always critical
         if (referenceKind == TypeReferenceKind.Inheritance || referenceKind == TypeReferenceKind.Interface)
             return TypeReferenceDependencyStrength.Critical;
 

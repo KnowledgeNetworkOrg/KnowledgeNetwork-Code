@@ -8,9 +8,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Classes;
 /// </summary>
 public class InheritanceEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -23,24 +20,12 @@ public class InheritanceEdge
     /// </summary>
     public string ParentClassId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Name of the parent class
-    /// </summary>
     public string ParentClassName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Type of inheritance relationship
-    /// </summary>
     public InheritanceType InheritanceType { get; set; } = InheritanceType.Class;
 
-    /// <summary>
-    /// Whether the inheritance crosses assembly boundaries
-    /// </summary>
     public bool IsCrossAssembly { get; set; }
 
-    /// <summary>
-    /// Whether the inheritance crosses namespace boundaries
-    /// </summary>
     public bool IsCrossNamespace { get; set; }
 
     /// <summary>
@@ -48,13 +33,7 @@ public class InheritanceEdge
     /// </summary>
     public int HierarchyLevel { get; set; }
 
-    /// <summary>
-    /// Source location where the inheritance is declared
-    /// </summary>
     public CSharpLocationInfo? InheritanceLocation { get; set; }
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }

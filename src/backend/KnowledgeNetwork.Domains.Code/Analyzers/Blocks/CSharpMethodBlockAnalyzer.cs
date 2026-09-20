@@ -34,12 +34,6 @@ public class CSharpMethodBlockAnalyzer : ICSharpMethodBlockAnalyzer
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>
-    /// Extract control flow graph from a method body using the refined 2-step pipeline
-    /// </summary>
-    /// <param name="compilation">Compilation context</param>
-    /// <param name="methodDeclaration">Method syntax node</param>
-    /// <returns>Control flow graph or null if extraction fails</returns>
     public async Task<MethodBlockGraph?> ExtractControlFlowAsync(
         Compilation compilation,
         MethodDeclarationSyntax methodDeclaration)
@@ -80,12 +74,6 @@ public class CSharpMethodBlockAnalyzer : ICSharpMethodBlockAnalyzer
         }
     }
 
-    /// <summary>
-    /// Extract control flow graphs for all methods in a syntax tree using composed services
-    /// </summary>
-    /// <param name="compilation">Compilation context</param>
-    /// <param name="syntaxTree">Syntax tree to analyze</param>
-    /// <returns>List of control flow graphs</returns>
     public async Task<List<MethodBlockGraph>> ExtractAllControlFlowsAsync(
         Compilation compilation,
         SyntaxTree syntaxTree)

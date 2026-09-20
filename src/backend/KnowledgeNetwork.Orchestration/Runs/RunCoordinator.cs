@@ -325,8 +325,7 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// Ends every run a restart left mid-step, so none of them sits showing "running" forever
-    /// with no process left to finish it.
+    /// Ends every run a restart left mid-step.
     /// </summary>
     /// <remarks>
     /// Only a step performed by the tool or the agent is ended this way — a step a person
@@ -631,9 +630,6 @@ public sealed class RunCoordinator(
     /// Ends a run at a failed step, and marks everything after it as never going to happen.
     /// </summary>
     /// <remarks>
-    /// "Skipped" and "waiting" look different on the run board on purpose: a run that failed at
-    /// step two should not leave three steps looking like they are still coming.
-    /// <para>
     /// The project board is told too, but only if somebody asked for that — moving a card backwards
     /// because a machine had a bad minute is worse than leaving it where its owner put it, so that
     /// moment is unmapped by default.

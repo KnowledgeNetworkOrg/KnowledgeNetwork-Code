@@ -3,7 +3,7 @@
  *
  * These types mirror the C# records in KnowledgeNetwork.Orchestration. They are a projection of
  * a GitHub project board: every card is an issue, pull request or draft item that GitHub already
- * owns, so nothing here is local state that could drift.
+ * owns.
  */
 import { request } from './http'
 
@@ -43,7 +43,6 @@ export interface BoardConfig {
   projectNumber: number
 }
 
-/** Thrown with the server's own message, so failures stay readable rather than becoming "failed to fetch". */
 export { ApiError as BoardError } from './http'
 
 export const fetchBoard = (signal?: AbortSignal) =>

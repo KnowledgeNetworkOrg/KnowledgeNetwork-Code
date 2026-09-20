@@ -10,9 +10,6 @@ namespace KnowledgeNetwork.Domains.Code.Models;
 /// </summary>
 public class CSharpBasicBlock
 {
-    /// <summary>
-    /// Unique identifier for this basic block
-    /// </summary>
     public int Id { get; set; }
 
     /// <summary>
@@ -20,14 +17,8 @@ public class CSharpBasicBlock
     /// </summary>
     public int Ordinal { get; set; }
 
-    /// <summary>
-    /// Type of basic block (Entry, Exit, Regular, etc.)
-    /// </summary>
     public CSharpBasicBlockKind Kind { get; set; }
 
-    /// <summary>
-    /// Operations contained in this basic block
-    /// </summary>
     public List<CSharpOperationInfo> Operations { get; set; } = new();
 
     /// <summary>
@@ -50,9 +41,6 @@ public class CSharpBasicBlock
     /// </summary>
     public CSharpBranchInfo? BranchInfo { get; set; }
 
-    /// <summary>
-    /// Source location information for this block
-    /// </summary>
     public CSharpLocationInfo? Location { get; set; }
 
     /// <summary>

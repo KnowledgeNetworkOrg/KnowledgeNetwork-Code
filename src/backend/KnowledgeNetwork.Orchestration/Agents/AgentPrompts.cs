@@ -45,11 +45,6 @@ public static class AgentPrompts
     /// <summary>
     /// Everything a prompt is built from beyond the card itself, gathered by whoever runs the step.
     /// </summary>
-    /// <remarks>
-    /// A plan step is handed none of the three; an edit or check step only <see cref="Previous"/>.
-    /// <see cref="Plan"/> and <see cref="Change"/> are the review step's material, read back out of
-    /// git rather than held in memory.
-    /// </remarks>
     public sealed record PromptInput(string Previous, string Plan = "", string Change = "");
 
     /// <summary>The prompt for a step, chosen by its kind.</summary>

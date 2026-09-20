@@ -7,9 +7,6 @@ namespace KnowledgeNetwork.Domains.Code.Models.Files;
 /// </summary>
 public class TypeReferenceDependencyEdge
 {
-    /// <summary>
-    /// Unique identifier for this edge
-    /// </summary>
     public string Id { get; set; } = Guid.NewGuid().ToString();
 
     /// <summary>
@@ -22,49 +19,22 @@ public class TypeReferenceDependencyEdge
     /// </summary>
     public string TargetFileId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Name of the type being referenced
-    /// </summary>
     public string TypeName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Full qualified name of the type
-    /// </summary>
     public string FullTypeName { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Namespace of the referenced type
-    /// </summary>
     public string TypeNamespace { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Kind of type being referenced
-    /// </summary>
     public string TypeKind { get; set; } = string.Empty;
 
-    /// <summary>
-    /// How the type is being referenced
-    /// </summary>
     public TypeReferenceContext ReferenceContext { get; set; } = TypeReferenceContext.Usage;
 
-    /// <summary>
-    /// Specific usage patterns for this type reference
-    /// </summary>
     public List<TypeUsagePattern> UsagePatterns { get; set; } = new();
 
-    /// <summary>
-    /// Number of times this type is referenced
-    /// </summary>
     public int ReferenceCount { get; set; } = 1;
 
-    /// <summary>
-    /// Strength of the type reference dependency
-    /// </summary>
     public TypeReferenceDependencyStrength Strength { get; set; } = TypeReferenceDependencyStrength.Weak;
 
-    /// <summary>
-    /// Whether this is a bidirectional dependency
-    /// </summary>
     public bool IsBidirectional { get; set; }
 
     /// <summary>
@@ -72,9 +42,6 @@ public class TypeReferenceDependencyEdge
     /// </summary>
     public bool IsPolymorphic { get; set; }
 
-    /// <summary>
-    /// Whether this reference involves generics
-    /// </summary>
     public bool IsGeneric { get; set; }
 
     /// <summary>
@@ -92,14 +59,8 @@ public class TypeReferenceDependencyEdge
     /// </summary>
     public DependencyImpactLevel ImpactLevel { get; set; } = DependencyImpactLevel.Low;
 
-    /// <summary>
-    /// Source locations where the type is referenced
-    /// </summary>
     public List<CSharpLocationInfo> ReferenceLocations { get; set; } = new();
 
-    /// <summary>
-    /// Additional metadata
-    /// </summary>
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 

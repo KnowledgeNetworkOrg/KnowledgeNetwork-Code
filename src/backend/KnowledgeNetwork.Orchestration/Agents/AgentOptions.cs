@@ -28,11 +28,11 @@ public sealed class AgentOptions
     /// no limit.
     /// </summary>
     /// <remarks>
-    /// There was a 30-minute limit until 2026-09-16, and the owner removed it: a limit cannot tell
-    /// a wedged agent from one doing a long piece of honest work, and killing the second is worse
-    /// than waiting. What replaces it is still only a goal — once a step has run longer than some
-    /// time, something looks at it and judges whether it is stuck — and nothing does that yet. A
-    /// person can still cancel a run by hand, and a positive number here brings a hard limit back.
+    /// A limit cannot tell a wedged agent from one doing a long piece of honest work, and killing
+    /// the second is worse than waiting. What replaces it is still only a goal — once a step has
+    /// run longer than some time, something looks at it and judges whether it is stuck — and
+    /// nothing does that yet. A person can still cancel a run by hand, and a positive number here
+    /// brings a hard limit back.
     /// </remarks>
     public int StepTimeoutMinutes { get; set; }
 

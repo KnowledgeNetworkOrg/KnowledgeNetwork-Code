@@ -172,12 +172,9 @@ public sealed class PageServer(
             starting.UnderWay ? BoardState.Starting : BoardState.Absent);
     }
 
-    /// <summary>Installs the browser-side dependencies when they are not there yet.</summary>
-    /// <remarks>
-    /// Only on a fresh checkout, and it takes minutes. Saying so first matters: silence for that
-    /// long is indistinguishable from a hang, and the natural response to an apparent hang is to
-    /// kill it halfway through, which leaves a half-installed folder that fails more confusingly.
-    /// </remarks>
+    // Only on a fresh checkout, and it takes minutes. Saying so first matters: silence for that
+    // long is indistinguishable from a hang, and the natural response to an apparent hang is to
+    // kill it halfway through, which leaves a half-installed folder that fails more confusingly.
     private async Task EnsureDependenciesInstalledAsync(
         string frontend,
         IProgress<string> say,
@@ -302,14 +299,11 @@ public sealed class PageServer(
         return process;
     }
 
-    /// <summary>Sends one line of the dev server's output to each place that wants it.</summary>
-    /// <remarks>
-    /// Three destinations, and they do not all want the same thing. The live stream gets the line
-    /// exactly as the dev server wrote it, colours and all, because a terminal renders those and
-    /// they are most of what makes its output quick to read. The kept file and the shared-window
-    /// fallback get it with the colour instructions taken out: in a file they are unreadable
-    /// clutter around the words, and a plain console prints them rather than obeying them.
-    /// </remarks>
+    // Three destinations, and they do not all want the same thing. The live stream gets the line
+    // exactly as the dev server wrote it, colours and all, because a terminal renders those and
+    // they are most of what makes its output quick to read. The kept file and the shared-window
+    // fallback get it with the colour instructions taken out: in a file they are unreadable
+    // clutter around the words, and a plain console prints them rather than obeying them.
     private void Record(TextWriter log, string? line)
     {
         if (line is null)
@@ -340,11 +334,8 @@ public sealed class PageServer(
     }
 
 
-    /// <summary>Waits for the page to answer, watching for the server dying while we wait.</summary>
-    /// <remarks>
-    /// Both endings matter. Waiting out the full timeout on a process that died in the first second
-    /// is a minute and a half of silence followed by the wrong explanation.
-    /// </remarks>
+    // Both endings matter. Waiting out the full timeout on a process that died in the first second
+    // is a minute and a half of silence followed by the wrong explanation.
     private async Task WaitUntilAnsweringAsync(
         string url,
         Process vite,
@@ -397,12 +388,9 @@ public sealed class PageServer(
     private static string ViteEntryPoint(string frontend) =>
         Path.Combine(frontend, "node_modules", "vite", "bin", "vite.js");
 
-    /// <summary>Looks upward from the running program for the browser-side project.</summary>
-    /// <remarks>
-    /// Walking up rather than trusting the current directory, because the current directory
-    /// depends on how the tool was started — a shortcut, a double-click, a terminal somewhere
-    /// else — and a start that only works from one folder is a start that fails mysteriously.
-    /// </remarks>
+    // Walking up rather than trusting the current directory, because the current directory
+    // depends on how the tool was started — a shortcut, a double-click, a terminal somewhere
+    // else — and a start that only works from one folder is a start that fails mysteriously.
     private static string? FindFrontendFolder()
     {
         var folder = new DirectoryInfo(AppContext.BaseDirectory);
@@ -423,12 +411,8 @@ public sealed class PageServer(
 
     /// <summary>Opens this session's entry in the page server's log.</summary>
     /// <remarks>
-    /// <b>This file is no longer what anybody watches.</b> It was, once: a terminal pane followed
-    /// it, which is why it is appended to rather than emptied — emptying a file underneath a reader
-    /// stops it following, silently. The pane now reads the live stream instead, so that hazard is
-    /// gone, and appending is kept for the reason it should have had all along: this is the copy
-    /// you come back to afterwards, and yesterday's session is often the one you want. A dated
-    /// banner separates them, and `start.cmd` moves the file aside once it gets large.
+    /// Appended to rather than emptied, because this is the copy you come back to afterwards and
+    /// yesterday's session is often the one you want. A dated banner separates them.
     /// </remarks>
     private static string PrepareLogFile()
     {

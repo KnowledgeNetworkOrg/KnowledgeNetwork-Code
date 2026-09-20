@@ -5,14 +5,8 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace KnowledgeNetwork.Domains.Code.Analyzers.Files.Utilities;
 
-/// <summary>
-/// Calculates various metrics for C# files
-/// </summary>
 public class FileMetricsCalculator : IFileMetricsCalculator
 {
-    /// <summary>
-    /// Calculates comprehensive metrics for a file node including complexity, maintainability, and technical debt
-    /// </summary>
     public FileMetrics CalculateFileMetrics(FileNode fileNode, SyntaxNode root)
     {
         var text = root.SyntaxTree.GetText();
