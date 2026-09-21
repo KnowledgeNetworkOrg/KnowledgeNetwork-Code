@@ -1,3 +1,4 @@
+using System.Security;
 using System.Text;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
@@ -30,8 +31,9 @@ public sealed record LandingResult
 /// <para>
 /// <b>It commits nothing of the run's own work.</b> <c>ADR-001-step-commits.md</c> is explicit that
 /// <c>prepare</c> and <c>land</c> bracket the work rather than doing it, and that still holds. The
-/// one commit this step writes carries no work at all: it removes the readable record the run kept
-/// on its branch while it was working, once the pull request carries the same account.
+/// one commit this step writes carries no work at all: it removes the run's bookkeeping — the
+/// readable record and the folder of the steps' own words — once the pull request carries the same
+/// account (<c>ADR-007-step-words-live-in-files.md</c> §7).
 /// </para>
 /// </remarks>
 public interface ILandingStep
@@ -75,7 +77,6 @@ public sealed class LandingStep(
         }
 
         DiffSize size;
-        IReadOnlyList<string> messages;
 
         try
         {
@@ -84,7 +85,6 @@ public sealed class LandingStep(
             // shell or through the file tools is the model's own habit — so the guard that stops
             // an empty pull request has to be a real question put to git.
             size = await commits.MeasureAsync(directory, baseCommit, "HEAD", cancellationToken);
-            messages = await commits.MessagesAsync(directory, baseCommit, "HEAD", cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -130,6 +130,21 @@ public sealed class LandingStep(
                 $"The branch could not be pushed to GitHub, so nothing was published. {ex.Explanation}");
         }
 
+        IReadOnlyList<string> assumptions;
+
+        try
+        {
+            assumptions = await AssumptionsInAsync(run, directory, cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            // The branch is already on GitHub by now. A pull request without its assumptions list
+            // is far better than telling the owner that a published run failed.
+            logger.LogWarning(ex, "Run {RunId} could not gather its assumptions", run.Id);
+
+            assumptions = [];
+        }
+
         PullRequest opened;
 
         try
@@ -141,7 +156,7 @@ public sealed class LandingStep(
                     Head = branch,
                     Base = baseBranch,
                     Title = Title(run),
-                    Body = Body(run, size, baseBranch, AssumptionsIn(messages)),
+                    Body = Body(run, size, baseBranch, assumptions),
                 },
                 cancellationToken);
         }
@@ -170,21 +185,22 @@ public sealed class LandingStep(
     }
 
     /// <summary>
-    /// Takes the run's own record off the branch, now that the pull request carries the same account.
+    /// Takes the run's own bookkeeping off the branch, now that the pull request carries the same
+    /// account: the record page and the folder of step files, together.
     /// </summary>
     /// <remarks>
     /// <b>Last, and only once the pull request is open.</b> If the pull request cannot be opened,
     /// the run's account stays on the branch where somebody can still read it; if the removal
-    /// cannot be pushed, the pull request already holds everything and the file left behind is
+    /// cannot be pushed, the pull request already holds everything and what is left behind is
     /// harmless. Doing it the other way round would trade a readable failure for an unreadable one.
     /// <para>
-    /// Because the file is added partway along the branch and removed before the end, the pull
-    /// request's overall diff shows nothing for it at all — it is in neither the branch's first
+    /// Because both are added partway along the branch and removed before the end, the pull
+    /// request's overall diff shows nothing for either — they are in neither the branch's first
     /// state nor its last. That is the intended result rather than an accident of ordering.
     /// </para>
     /// <para>
-    /// Nothing here can fail the landing. The work is public by the time this runs, and a leftover
-    /// bookkeeping file is not a reason to tell anyone that a published run failed.
+    /// Nothing here can fail the landing. The work is public by the time this runs, and leftover
+    /// bookkeeping is not a reason to tell anyone that a published run failed.
     /// </para>
     /// </remarks>
     private async Task ClearRecordAsync(
@@ -197,6 +213,14 @@ public sealed class LandingStep(
         try
         {
             await record.RemoveAsync(run, directory, cancellationToken);
+            RemoveStepFiles(run, directory);
+
+            // Both paths, so the one commit says the page and the folder are gone and nothing else
+            // moved. A missing path is only logged by the writer, never raised.
+            //
+            // Staged whether or not the folder is still on disk: what needs clearing is what the
+            // branch carries, and the agent may have deleted the folder itself.
+            var cleared = new List<string> { record.PathOf(run), StepFiles.FolderOf(run) };
 
             await commits.WriteAsync(
                 new StepCommitRequest
@@ -205,13 +229,12 @@ public sealed class LandingStep(
                     Subject = $"Remove the run record now that #{number} carries it",
                     Body =
                         "The run kept a readable account of itself on this branch while it was "
-                        + "working. The pull request now carries the same account, so the file is "
-                        + "cleared away here and never reaches the branch this merges into.",
+                        + "working. The pull request now carries the same account, so the file and "
+                        + "the steps' own words are cleared away here and never reach the branch "
+                        + "this merges into.",
 
-                    // The record and nothing else, so the one thing this commit is able to say is
-                    // that the record is gone.
                     StageEverything = false,
-                    AlsoStage = [record.PathOf(run)],
+                    AlsoStage = cleared,
                     Trailers = [new("Run-Id", run.Id), new("Outcome", "succeeded")],
                 },
                 cancellationToken);
@@ -227,6 +250,36 @@ public sealed class LandingStep(
                 number);
         }
     }
+
+    /// <summary>
+    /// Deletes the folder the steps' files were written into, if it is there.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws</b>, for the reason the record's own removal is quiet: the work is public by
+    /// now, and a leftover bookkeeping folder is not a reason to say a published run failed. The
+    /// folder is deliberately not in <c>.gitignore</c> (ADR-007 §7), so what the commit stages
+    /// afterwards is the deletion of files the branch really carried.
+    /// </remarks>
+    private void RemoveStepFiles(Run run, string directory)
+    {
+        try
+        {
+            var folder = FolderPath(run, directory);
+
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or SecurityException)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not clear its step files away", run.Id);
+        }
+    }
+
+    private static string FolderPath(Run run, string directory) =>
+        Path.Combine(directory, StepFiles.FolderOf(run).Replace('/', Path.DirectorySeparatorChar));
 
     private static LandingResult Failed(string detail) => new() { Succeeded = false, Detail = detail };
 
@@ -359,7 +412,7 @@ public sealed class LandingStep(
             : $"- **{Name(step.Name)}** — {step.Detail}";
 
     /// <summary>
-    /// The guesses the agent wrote down, gathered out of the run's own commit messages.
+    /// The guesses the agent wrote down, gathered out of each step's own file.
     /// </summary>
     /// <remarks>
     /// This is the project's answer to its worst failure mode. An agent that cannot ask a question
@@ -367,17 +420,43 @@ public sealed class LandingStep(
     /// by line. Asking for the list at the end of every step turns a question a person would have
     /// been interrupted by into something they read at review, which is where they already are.
     /// <para>
-    /// Read back out of git rather than kept in memory, because the commits are the run's record
-    /// and nothing else has to survive.
+    /// Read out of each step's commit rather than off disk (ADR-007), because the commit is the
+    /// run's record and the copy on disk is a rendering an agent may have mangled. A step without a
+    /// file contributes nothing, which is what an old run — whose words live in commit bodies —
+    /// amounts to.
     /// </para>
     /// </remarks>
-    private static IReadOnlyList<string> AssumptionsIn(IReadOnlyList<string> messages)
+    private async Task<IReadOnlyList<string>> AssumptionsInAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var files = new List<string>();
+
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            if (step.Commit is not { Length: > 0 } commit)
+            {
+                continue;
+            }
+
+            files.Add(await commits.FileAsync(
+                directory, commit, StepFiles.PathOf(run, position, step), cancellationToken));
+        }
+
+        return AssumptionsIn(files);
+    }
+
+    /// <summary>The assumption lines found in the text of a run's step files.</summary>
+    private static IReadOnlyList<string> AssumptionsIn(IReadOnlyList<string> files)
     {
         const string label = "Assumptions:";
 
         var found = new List<string>();
 
-        foreach (var line in messages.SelectMany(message => message.Split('\n')))
+        foreach (var line in files.SelectMany(file => file.Split('\n')))
         {
             // An agent writes prose, so the label arrives decorated as often as not: a bullet in
             // front of it, bold markers around it, or both.

@@ -28,6 +28,7 @@ reason to build it.
 - `CONTRIBUTING.md` — how code is written; follow it in every change.
 - `docs/VISION.md` — the premise and what is undecided.
 - `docs/ADR-*.md` — the decisions, one file each.
+- `docs/IMPLEMENTATION_ORDER.md` — the recommended order to run the open cards, and why.
 - `docs/RUN_STORE_DESIGN.md` — how runs are stored.
 - `docs/PROJECT_HISTORY.md` — the pivot, the deletions, superseded rules.
 - `docs/LESSONS_FROM_OTHERS.md`, `docs/REVIEW_EXPANSION_RESEARCH.md` — dated reference material.

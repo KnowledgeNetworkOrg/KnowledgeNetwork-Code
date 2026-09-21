@@ -97,17 +97,35 @@ internal sealed class TempOriginRepository : IDisposable
         await git.RunAsync(directory, ["config", "user.email", "tests@example.invalid"]);
     }
 
-    /// <summary>Commits a change the way a step would, message and all.</summary>
-    public async Task CommitAsync(string message, string? file = null, string contents = "")
+    /// <summary>Writes a file into the working copy, creating its folder if it is not there yet.</summary>
+    public async Task WriteAsync(string relativePath, string contents)
+    {
+        var full = Path.Combine(Directory, relativePath);
+
+        System.IO.Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+
+        await File.WriteAllTextAsync(full, contents);
+    }
+
+    /// <summary>Commits a change the way a step would, message and all, and says what it is called.</summary>
+    public async Task<string> CommitAsync(string message, string? file = null, string contents = "")
     {
         if (file is not null)
         {
-            await File.WriteAllTextAsync(Path.Combine(Directory, file), contents);
+            var full = Path.Combine(Directory, file);
+
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+
+            await File.WriteAllTextAsync(full, contents);
             await Git.RunAsync(Directory, ["add", "--all"]);
         }
 
         await Git.RunAsync(
             Directory, ["commit", "--allow-empty", "--cleanup=whitespace", "--message", message]);
+
+        var head = await Git.RunAsync(Directory, ["rev-parse", "HEAD"]);
+
+        return head.StandardOutput.Trim();
     }
 
     public async Task<int> CommitCountAsync()

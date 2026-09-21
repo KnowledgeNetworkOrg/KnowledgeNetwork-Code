@@ -68,8 +68,8 @@ public sealed class StepCommitsTests
     [NeedsGitFact]
     public async Task WriteAsync_NothingChanged_StillCommits()
     {
-        // The step that only thinks still has to leave something behind: its plan lives in the
-        // commit message, and without a commit it would survive only in output nobody keeps.
+        // The step that only thinks still has to leave something behind: its words live in a file
+        // sealed by this commit, and a step that leaves nothing behind cannot be examined.
         using var repository = await TempRepository.NewAsync();
 
         await repository.Commits.WriteAsync(new StepCommitRequest
@@ -284,24 +284,56 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
-    public async Task BodyAsync_CommitWithABody_ReturnsIt()
+    public async Task FileAsync_CommittedFile_ReturnsItsText()
     {
-        // The plan is the body of the Plan step's commit, so this is where the Review step reads
-        // it back from.
+        // A step's words live in its own file, sealed by its commit, so this is how a later step
+        // reads them back — and how landing finds the assumptions.
         using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(
+            ".kncode/runs/a3f21b9c/02-plan-claude.md", "1. Read the card.\n2. Change the reader.\n");
 
         var commit = await repository.Commits.WriteAsync(new StepCommitRequest
         {
             Directory = repository.Path,
             Subject = "Plan #31",
-            Body = "1. Read the card.\n2. Change the reader.",
+            StageEverything = true,
             Trailers = [new("Outcome", "succeeded")],
         });
 
-        var body = await repository.Commits.BodyAsync(repository.Path, commit);
+        var file = await repository.Commits.FileAsync(
+            repository.Path, commit, ".kncode/runs/a3f21b9c/02-plan-claude.md");
 
-        Assert.Contains("1. Read the card.", body);
-        Assert.Contains("2. Change the reader.", body);
+        Assert.Contains("1. Read the card.", file);
+        Assert.Contains("2. Change the reader.", file);
+    }
+
+    [NeedsGitFact]
+    public async Task FileAsync_PathNotInCommit_ReturnsEmpty()
+    {
+        // An old run has no files; absence is normal and means the words are wherever they always
+        // were, never an error for the step that went looking.
+        using var repository = await TempRepository.NewAsync();
+
+        var commit = await repository.Commits.HeadAsync(repository.Path);
+
+        Assert.Equal(
+            "",
+            await repository.Commits.FileAsync(
+                repository.Path, commit, ".kncode/runs/a3f21b9c/02-plan-claude.md"));
+    }
+
+    [NeedsGitFact]
+    public async Task FileAsync_CommitNotInRepository_ReturnsEmpty()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        Assert.Equal(
+            "",
+            await repository.Commits.FileAsync(
+                repository.Path,
+                "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+                ".kncode/runs/a3f21b9c/02-plan-claude.md"));
     }
 
     [NeedsGitFact]

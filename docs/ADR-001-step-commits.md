@@ -43,6 +43,11 @@ afterwards costs nothing, because the commit holds the part that mattered.
 
 An ordinary subject and body, written to be read by a person reviewing the branch.
 
+**Amended 2026-09-20 by `ADR-007-step-words-live-in-files.md`:** the human summary moves into
+the step's own file (`.kncode/runs/<runId>/…`, sealed by the commit); the step's commit message
+becomes one subject line and the trailers, with no body. The subject is still written to be read
+by a person, and the prose is one `git show` away.
+
 ### 3. Structured facts go in commit trailers
 
 Trailers are `Key: value` lines at the bottom of a commit message. This is not a

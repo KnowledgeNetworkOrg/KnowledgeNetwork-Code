@@ -17,15 +17,12 @@ internal sealed class PretendCommits : IStepCommits
         string directory, string from, string to, CancellationToken cancellationToken = default) =>
         Task.FromResult(DiffSize.Nothing);
 
-    public Task<IReadOnlyList<string>> MessagesAsync(
-        string directory, string from, string to, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<string>>([]);
-
     public Task<string> DiffAsync(string directory, string from, CancellationToken cancellationToken = default) =>
         Task.FromResult("");
 
-    public Task<string> BodyAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
-        Task.FromResult("A plan.");
+    public Task<string> FileAsync(
+        string directory, string commit, string path, CancellationToken cancellationToken = default) =>
+        Task.FromResult("");
 
     public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(Head);

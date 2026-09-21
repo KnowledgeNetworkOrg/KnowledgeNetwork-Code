@@ -402,11 +402,6 @@ public sealed class RunCoordinator(
             return;
         }
 
-        // What one step hands the next: the plan, then the summary of what changed. Deliberately
-        // just the agent's own closing words — the substance travels in the commit, which the
-        // next step can see simply by standing in the working copy.
-        var handover = "";
-
         // Every step between the first, prepare, and the last, land, is decided by its kind.
         for (var position = PreparePosition + 1; position < prepared.Steps.Count - 1; position++)
         {
@@ -435,7 +430,7 @@ public sealed class RunCoordinator(
 
             try
             {
-                result = await steps.RunAsync(current, position, brief, handover, _stopping.Token);
+                result = await steps.RunAsync(current, position, brief, _stopping.Token);
             }
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
@@ -464,8 +459,6 @@ public sealed class RunCoordinator(
             runs.Update(runId, run => run
                 .Succeeded(position, result.Detail)
                 .Recording(position, result.Commit, result.SessionId, result.RanWith));
-
-            handover = result.Message;
         }
 
         await LandAsync(runId);

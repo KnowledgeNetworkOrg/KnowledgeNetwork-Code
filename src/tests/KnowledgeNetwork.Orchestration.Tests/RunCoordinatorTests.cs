@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
@@ -14,8 +13,9 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// <remarks>
 /// The sequencing is the whole subject here, so everything a step actually does is replaced by
 /// something that reports an answer immediately. What must hold is that the steps happen in order,
-/// that each is handed what the last produced, and that a failure stops the run <em>visibly</em>:
-/// a step nobody will now reach has to look different from one still coming.
+/// and that a failure stops the run <em>visibly</em>: a step nobody will now reach has to look
+/// different from one still coming. What one step hands the next is no longer this class's business
+/// — the words travel in files, read by the step runner itself.
 /// </remarks>
 public sealed class RunCoordinatorTests
 {
@@ -75,19 +75,6 @@ public sealed class RunCoordinatorTests
         Assert.Equal(RunState.Failed, run.State);
         Assert.Null(run.PullRequestUrl);
         Assert.Contains("could not be pushed", Step(run, "Land").Detail);
-    }
-
-    [Fact]
-    public async Task StartAsync_Always_HandsEachStepPreviousOutput()
-    {
-        var handed = new ConcurrentQueue<string>();
-
-        var steps = new RecordingSteps(handed);
-
-        await RunToCompletion(steps);
-
-        // Plan gets nothing, edit gets the plan, check gets the summary of the change.
-        Assert.Equal(["", "what Plan produced", "what Edit produced"], handed.ToArray());
     }
 
     [Fact]
@@ -273,21 +260,6 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ListWithoutPlan_HandsEditNothing()
-    {
-        var handed = new ConcurrentQueue<string>();
-
-        var run = await RunToCompletion(
-            new RecordingSteps(handed),
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
-                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)));
-
-        Assert.Equal(["", "what Edit produced"], handed.ToArray());
-        Assert.Equal(4, run.Steps.Count);
-        Assert.Equal(RunState.Finished, run.State);
-    }
-
-    [Fact]
     public async Task StartAsync_ListWithTwoChecks_RunsCheckAtEachPosition()
     {
         var steps = new PretendSteps(PretendSteps.Fine);
@@ -305,12 +277,10 @@ public sealed class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_RunWithAReview_RunsItAndLands()
     {
-        // The writer/reviewer loop the review rounds build on: a Review step in the list is handed
-        // to the agent step runner like any other, and its verdict never stops the run — REVISE
-        // included, because fixing what it found is a later step's job, not the run's end.
-        var steps = new PretendSteps(step => step == "Review"
-            ? PretendSteps.Fine(step) with { Message = "REVISE\nMust fix: 1. The reader does not buffer." }
-            : PretendSteps.Fine(step));
+        // The writer/reviewer loop the review rounds build on: a Review step in the list runs like
+        // any other agent step and never stops the run by itself — a verdict's effect on the run is
+        // the step runner's business, tested there.
+        var steps = new PretendSteps(PretendSteps.Fine);
 
         var landing = new PretendLanding();
 
@@ -742,21 +712,6 @@ public sealed class RunCoordinatorTests
 
             Assert.Null(await coordinator.MergeAsync("nope"));
         });
-    }
-
-    private sealed class RecordingSteps(ConcurrentQueue<string> handed) : IAgentStepRunner
-    {
-        public Task<AgentStepResult> RunAsync(
-            Run run,
-            int position,
-            TaskBrief brief,
-            string previous,
-            CancellationToken cancellationToken = default)
-        {
-            handed.Enqueue(previous);
-
-            return Task.FromResult(PretendSteps.Fine(run.Steps[position].Name));
-        }
     }
 
     private static async Task<Run> RunToCompletion(

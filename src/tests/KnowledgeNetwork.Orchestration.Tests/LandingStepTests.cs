@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -49,25 +50,32 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_AgentWroteAssumptions_ListsThemInPullRequest()
+    public async Task RunAsync_StepFilesHoldAssumptions_ListsThemInPullRequest()
     {
+        // A step's words live in its own file now, sealed by its commit, so the list a reviewer
+        // reads is collected from those files rather than out of commit bodies.
         using var repository = await TempOriginRepository.NewAsync(Branch);
+        var run = NewRun(repository);
 
-        await repository.CommitAsync(
-            "Plan #35 — Land a finished run as a pull request\n\n"
-            + "1. Write the landing step.\n\n"
-            + "Assumptions: none");
+        var plan = await repository.CommitAsync(
+            "Plan #35 — Land a finished run as a pull request",
+            ".kncode/runs/0badcafe/02-plan-claude.md",
+            "1. Write the landing step.\n\nAssumptions: none");
 
-        await repository.CommitAsync(
-            "Change #35 — Land a finished run as a pull request\n\n"
-            + "Wrote the step.\n\n"
-            + "**Assumptions:** the card meant an ordinary pull request rather than a draft",
-            "Landing.cs",
-            "// the change\n");
+        // The edit step's file, alongside a real change of its own so landing has something to
+        // publish: bookkeeping alone is never work the run did, and never opens a pull request.
+        await repository.WriteAsync(
+            ".kncode/runs/0badcafe/03-edit-claude.md",
+            "Wrote the step.\n\n**Assumptions:** the card meant an ordinary pull request rather than a draft");
+
+        var edit = await repository.CommitAsync(
+            "Change #35 — Land a finished run as a pull request", "Landing.cs", "// the change\n");
 
         var github = new PretendPullRequests();
 
-        await Land(repository, github);
+        await Land(repository, github, _ => run
+            .Recording(1, plan, null)
+            .Recording(2, edit, null));
 
         var body = github.Asked!.Body;
 
@@ -78,6 +86,54 @@ public sealed class LandingStepTests
         // "Assumptions: none" is the agent answering honestly and is worth nothing to a reviewer,
         // so it must not turn into an empty bullet that looks like a finding.
         Assert.DoesNotContain("- none", body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepsHaveNoFiles_RecordsNothingAssumed()
+    {
+        // An old run has no files, and a step without one contributes nothing rather than an error.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(repository, github);
+
+        Assert.Contains("It recorded nothing that it had to guess at.", github.Asked!.Body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AssumptionsCannotBeRead_StillOpensThePullRequest()
+    {
+        // The branch is on GitHub before the assumptions are gathered, so git failing at that
+        // point must not turn a published run into a failure on the board. A real repository
+        // cannot reach this path — deleting the working copy fails the measure and the push first
+        // — so the failure is injected at the one read and nothing else.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        var plan = await repository.CommitAsync(
+            "Plan #35 — Land a finished run as a pull request",
+            ".kncode/runs/0badcafe/02-plan-claude.md",
+            "1. The plan.\n");
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        var result = await Land(
+            repository,
+            github,
+            run => run.Recording(1, plan, null),
+            new CommitsThatCannotShow(repository.Commits));
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(github.Asked);
+        Assert.Equal(50, result.PullRequestNumber);
+
+        // The assumptions list is empty, which is the loss this guard accepts in exchange for not
+        // reporting a run that is already public as a failure.
+        Assert.Contains("It recorded nothing that it had to guess at.", github.Asked!.Body);
     }
 
     [NeedsGitFact]
@@ -269,6 +325,60 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_RunHasStepFiles_ClearsThemWithTheRecord()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+        var run = NewRun(repository);
+
+        await RecordOnBranchAsync(repository, run);
+        await repository.CommitAsync(
+            "Plan #35 — Land a finished run as a pull request",
+            ".kncode/runs/0badcafe/02-plan-claude.md",
+            "1. The plan.\n");
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+        var result = await Land(repository, github);
+
+        Assert.True(result.Succeeded);
+
+        // The folder and the page go together, in one commit, so the pull request's overall diff
+        // shows nothing of either.
+        Assert.False(File.Exists(RecordPath(repository)));
+        Assert.False(Directory.Exists(Path.Combine(repository.Directory, ".kncode", "runs", "0badcafe")));
+
+        var cleared = await repository.FilesInHeadAsync();
+
+        Assert.Contains(".kncode/runs/0badcafe.md", cleared);
+        Assert.Contains(".kncode/runs/0badcafe/02-plan-claude.md", cleared);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepFolderDeletedFromDisk_ClearsItFromTheBranchAnyway()
+    {
+        // The agent may have deleted the folder itself — the tampering the read-from-the-commit
+        // design exists to defend against. What the cleanup commit has to clear is what the branch
+        // carries, not what happens to be on disk at that moment.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+        var run = NewRun(repository);
+
+        await RecordOnBranchAsync(repository, run);
+        await repository.CommitAsync(
+            "Plan #35 — Land a finished run as a pull request",
+            ".kncode/runs/0badcafe/02-plan-claude.md",
+            "1. The plan.\n");
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        Directory.Delete(Path.Combine(repository.Directory, ".kncode", "runs", "0badcafe"), recursive: true);
+
+        var github = new PretendPullRequests();
+        var result = await Land(repository, github);
+
+        Assert.True(result.Succeeded);
+        Assert.Contains(".kncode/runs/0badcafe/02-plan-claude.md", await repository.FilesInHeadAsync());
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_PullRequestRefused_KeepsRecord()
     {
         using var repository = await TempOriginRepository.NewAsync(Branch);
@@ -342,17 +452,51 @@ public sealed class LandingStepTests
     private static async Task<LandingResult> Land(
         TempOriginRepository repository,
         IPullRequestClient github,
-        Func<Run, Run>? adjust = null)
+        Func<Run, Run>? adjust = null,
+        IStepCommits? commits = null)
     {
         var run = NewRun(repository);
 
         var landing = new LandingStep(
             repository.Git,
-            repository.Commits,
+            commits ?? repository.Commits,
             Record,
             github,
             NullLogger<LandingStep>.Instance);
 
         return await landing.RunAsync(adjust is null ? run : adjust(run));
+    }
+
+    /// <summary>Commits that work until the assumptions are read, where git cannot be started.</summary>
+    /// <remarks>
+    /// The only way to reach the landing step's assumptions guard: a real repository cannot get
+    /// there, because the failure that would stop the read stops the measure and the push first.
+    /// </remarks>
+    private sealed class CommitsThatCannotShow(IStepCommits real) : IStepCommits
+    {
+        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.HeadAsync(directory, cancellationToken);
+
+        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.AnythingChangedAsync(directory, cancellationToken);
+
+        public Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            real.MeasureAsync(directory, from, to, cancellationToken);
+
+        public Task<string> DiffAsync(
+            string directory, string from, CancellationToken cancellationToken = default) =>
+            real.DiffAsync(directory, from, cancellationToken);
+
+        public Task<string> FileAsync(
+            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
+            throw new GitCommandException("git could not be started", GitFailure.CouldNotRunGit);
+
+        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+            real.WriteAsync(request, cancellationToken);
+
+        public Task<bool> PushAsync(
+            string directory, string branch, CancellationToken cancellationToken = default) =>
+            real.PushAsync(directory, branch, cancellationToken);
     }
 }

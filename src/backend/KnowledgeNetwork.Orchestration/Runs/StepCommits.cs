@@ -33,7 +33,11 @@ public sealed record StepCommitRequest
     /// <summary>The first line, written to be read by a person scanning the branch.</summary>
     public required string Subject { get; init; }
 
-    /// <summary>The body: what the agent said it did, in its own words.</summary>
+    /// <summary>
+    /// The body, when there is one. Empty for an ordinary step, whose words live in its own file
+    /// (<c>ADR-007-step-words-live-in-files.md</c>); landing's cleanup commit is the one caller
+    /// that still writes tool prose here.
+    /// </summary>
     public string Body { get; init; } = "";
 
     /// <summary>The structured facts, written as git trailers.</summary>
@@ -94,18 +98,6 @@ public interface IStepCommits
         string to,
         CancellationToken cancellationToken = default);
 
-    /// <summary>The whole message of every commit between two points, oldest first.</summary>
-    /// <remarks>
-    /// What the agent actually said lives in the commit bodies, including the assumptions it was
-    /// asked to write down at the end of every step. Reading them back out of git is how a run's
-    /// own words reach a pull request without anything having to hold them in memory.
-    /// </remarks>
-    Task<IReadOnlyList<string>> MessagesAsync(
-        string directory,
-        string from,
-        string to,
-        CancellationToken cancellationToken = default);
-
     /// <summary>Everything that changed between a commit and the working copy's head, as diff text.</summary>
     /// <remarks>
     /// The change a Review step judges, read from git rather than remembered, so a run restarted
@@ -118,15 +110,18 @@ public interface IStepCommits
         string from,
         CancellationToken cancellationToken = default);
 
-    /// <summary>A commit's body, with the git trailers a step writes still on the end.</summary>
+    /// <summary>A file's text out of a commit, as <c>git show &lt;commit&gt;:&lt;path&gt;</c> prints it.</summary>
     /// <remarks>
-    /// A plan lives in the body of the Plan step's commit — that is the handoff decided in
-    /// ADR-001 — so reading it back is how the Review step gets the plan without anything holding
-    /// it in memory, including across a restart.
+    /// A step's words live in its own file, sealed by its commit (<c>ADR-007</c>), so reading an
+    /// earlier step's words is reading its file out of that commit — never off disk, where the
+    /// agent it is judging may have mangled it, and never from memory, so a run restarted between
+    /// two steps reads the same words. Empty when the commit or the path is not there: an old run
+    /// has no files, and absence means empty rather than an error.
     /// </remarks>
-    Task<string> BodyAsync(
+    Task<string> FileAsync(
         string directory,
         string commit,
+        string path,
         CancellationToken cancellationToken = default);
 
     /// <summary>Writes the commit and returns what it is called.</summary>
@@ -220,28 +215,6 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
         return new DiffSize(files, added, removed);
     }
 
-    public async Task<IReadOnlyList<string>> MessagesAsync(
-        string directory,
-        string from,
-        string to,
-        CancellationToken cancellationToken = default)
-    {
-        // Messages are separated by a zero byte rather than by blank lines, because a commit body
-        // is full of blank lines and anything else would be guesswork about where one ends.
-        var result = await git.RunAsync(
-            directory,
-            ["log", "--reverse", "--format=%B%x00", $"{from}..{to}"],
-            cancellationToken: cancellationToken);
-
-        return
-        [
-            .. result.StandardOutput
-                .Split('\0', StringSplitOptions.RemoveEmptyEntries)
-                .Select(message => message.Trim())
-                .Where(message => message.Length > 0),
-        ];
-    }
-
     public async Task<string> DiffAsync(
         string directory,
         string from,
@@ -255,17 +228,20 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
         return result.StandardOutput.Trim();
     }
 
-    public async Task<string> BodyAsync(
+    public async Task<string> FileAsync(
         string directory,
         string commit,
+        string path,
         CancellationToken cancellationToken = default)
     {
-        var result = await git.RunAsync(
+        // Asked without throwing: a commit that is not there and a path that is not in it are both
+        // ordinary answers — an old run has no files — rather than failures of the step reading.
+        var result = await git.TryRunAsync(
             directory,
-            ["log", "-1", "--format=%b", commit],
+            ["show", $"{commit}:{path}"],
             cancellationToken: cancellationToken);
 
-        return result.StandardOutput.Trim();
+        return result.Succeeded ? result.StandardOutput.Trim() : "";
     }
 
     public async Task<string> WriteAsync(
@@ -278,9 +254,13 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
 
         try
         {
+            // No body means no blank paragraph between the subject and the trailers: a step's words
+            // live in its file, and this message is the one-line shape of the run (ADR-007 §4).
+            var body = request.Body.Trim();
+
             await File.WriteAllTextAsync(
                 messageFile,
-                $"{request.Subject.Trim()}\n\n{request.Body.Trim()}\n",
+                body.Length > 0 ? $"{request.Subject.Trim()}\n\n{body}\n" : $"{request.Subject.Trim()}\n",
                 cancellationToken);
 
             if (request.Trailers.Count > 0)

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
@@ -15,9 +16,6 @@ public sealed record AgentStepResult
     /// One sentence a person can read without opening anything. This is what the board shows.
     /// </summary>
     public required string Detail { get; init; }
-
-    /// <summary>The agent's closing words, which are what the next step is handed.</summary>
-    public string Message { get; init; } = "";
 
     /// <summary>The commit this step ended in, when it managed to write one.</summary>
     public string? Commit { get; init; }
@@ -43,7 +41,6 @@ public interface IAgentStepRunner
         Run run,
         int position,
         TaskBrief brief,
-        string previous,
         CancellationToken cancellationToken = default);
 }
 
@@ -67,7 +64,6 @@ public sealed class AgentStepRunner(
         Run run,
         int position,
         TaskBrief brief,
-        string previous,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(position);
@@ -87,7 +83,7 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var prompt = await PromptAsync(run, position, brief, previous, directory, cancellationToken);
+        var prompt = await PromptAsync(run, position, brief, directory, cancellationToken);
         var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
 
         // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
@@ -116,7 +112,16 @@ public sealed class AgentStepRunner(
         // next step's rebuild fills them in. That is accepted rather than worked around.
         await record.WriteAsync(Marked(run, position, verdict, ranWith), directory, cancellationToken);
 
-        var commit = await RecordAsync(description, run, position, step, stepBase, watched, verdict, directory, cancellationToken);
+        // The step's own words, written before the commit that seals them and after the question
+        // above, for the same reason the record is: written any earlier they would look like a
+        // change the agent made, and written any later there would be no commit to carry them. The
+        // file is also staged with the commit, the way the record already is.
+        var wordsFile = StepFiles.PathOf(run, position, step with { RanWith = ranWith });
+
+        var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, cancellationToken);
+
+        var commit = await RecordAsync(
+            description, run, position, step, stepBase, watched, verdict, wordsFile, directory, cancellationToken);
 
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
         // more than one step behind the working copy. A step whose commit could not be written has
@@ -131,11 +136,19 @@ public sealed class AgentStepRunner(
             ? DiffSize.Nothing
             : await commits.MeasureAsync(directory, stepBase, commit, cancellationToken);
 
+        var detail = Explain(step, watched, verdict, size, commit);
+
+        // The words file is the handover now, so losing it is part of what happened rather than
+        // only a log line: the board's sentence is the one place a person looks mid-run.
+        if (!wroteWords)
+        {
+            detail += " Its words could not be written to its file.";
+        }
+
         return new AgentStepResult
         {
             Succeeded = verdict.Succeeded,
-            Detail = Explain(step, watched, verdict, size, commit),
-            Message = watched.Message,
+            Detail = detail,
             Commit = commit,
             SessionId = watched.SessionId,
             RanWith = ranWith,
@@ -164,41 +177,58 @@ public sealed class AgentStepRunner(
     /// The prompt this step sends, gathering the material a Review step needs out of git.
     /// </summary>
     /// <remarks>
-    /// Everything a review judges is read back rather than remembered: the plan is the body of the
-    /// most recent Plan step's commit, and the change is a diff from the commit the run started on.
-    /// A plan step is handed none of it, and an edit or check step only the previous step's words,
-    /// which the coordinator already carries.
+    /// Everything a step is handed came from a file out of a commit, so a run restarted between two
+    /// steps reads the same words as one that never stopped. A Review step is handed the plan — the
+    /// most recent earlier Plan step's file — and the whole change as a diff from the commit the run
+    /// started on. Every other step is handed the nearest earlier agent step's file, and nothing
+    /// when there is none.
     /// </remarks>
     private async Task<string> PromptAsync(
         Run run,
         int position,
         TaskBrief brief,
-        string previous,
         string directory,
         CancellationToken cancellationToken)
     {
         var step = run.Steps[position];
+
+        // The nearest earlier agent step, and never one further back: a step that ran but whose
+        // commit could not be written leaves no words anywhere, and walking past it would present
+        // an older step's words as though the previous step had just said them. A plan step is
+        // handed nothing at all, so it does not even ask.
+        var previous = "";
+
+        if (step.Kind != RunStepKind.Plan
+            && LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent) is { } handed)
+        {
+            previous = handed.Step.Commit is { Length: > 0 }
+                ? await WordsOfAsync(run, handed.Position, handed.Step, directory, cancellationToken)
+                : "";
+        }
 
         if (step.Kind != RunStepKind.Review)
         {
             return AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(previous));
         }
 
-        var planned = run.Steps
-            .Take(position)
-            .LastOrDefault(earlier => earlier.Kind == RunStepKind.Plan && earlier.Commit is { Length: > 0 });
+        // The most recent earlier Plan step, whether or not it left a file: an older plan is not
+        // this run's plan, and its words would be presented as though it were.
+        var plan = "";
 
-        var plan = planned?.Commit is { } commit
-            ? await commits.BodyAsync(directory, commit, cancellationToken)
-            : "";
+        if (LastBefore(run, position, earlier => earlier.Kind == RunStepKind.Plan) is { } planned)
+        {
+            plan = planned.Step.Commit is { Length: > 0 }
+                ? await WordsOfAsync(run, planned.Position, planned.Step, directory, cancellationToken)
+                : "";
+        }
 
         var change = run.BaseCommit is { } started
             ? await commits.DiffAsync(directory, started, cancellationToken)
             : null;
 
         return AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-            previous.Length > 0 ? previous : "(No agent step ran before this one.)",
-            plan.Length > 0 ? plan : "(This run had no plan step.)",
+            previous.Length > 0 ? previous : "(No words from the step before this one.)",
+            plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
             change switch
             {
                 null => "(The commit this run started from is unknown, so the change could not be"
@@ -206,6 +236,78 @@ public sealed class AgentStepRunner(
                 "" => "(Nothing has changed since this run started.)",
                 _ => change,
             }));
+    }
+
+    /// <summary>
+    /// The nearest earlier step that matches, with its position, or null when there is none.
+    /// </summary>
+    /// <remarks>
+    /// The position travels with the step because the position, not the name, is what identifies a
+    /// step — two steps in one run can share a name (ADR-004) — and it is half of the step's file
+    /// name.
+    /// </remarks>
+    private static (int Position, RunStep Step)? LastBefore(
+        Run run,
+        int position,
+        Func<RunStep, bool> matches)
+    {
+        for (var earlier = position - 1; earlier >= 0; earlier--)
+        {
+            if (matches(run.Steps[earlier]))
+            {
+                return (earlier, run.Steps[earlier]);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>An earlier step's words, read out of the commit that sealed its file.</summary>
+    private async Task<string> WordsOfAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string directory,
+        CancellationToken cancellationToken) =>
+        await commits.FileAsync(
+            directory, step.Commit!, StepFiles.PathOf(run, position, step), cancellationToken);
+
+    /// <summary>
+    /// Writes the step's words to its file, so the commit about to be written can seal them.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws.</b> A run must not fail because a bookkeeping file could not be written —
+    /// the same rule <see cref="IStepCommits.PushAsync"/> follows. It says whether the file was
+    /// written, because the caller has to put a lost handover in the step's own sentence: a log
+    /// line is not where anyone looks mid-run.
+    /// </remarks>
+    /// <returns>Whether the file is on disk.</returns>
+    private async Task<bool> WriteWordsAsync(
+        Run run,
+        string relative,
+        string message,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var path = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar));
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+
+            await File.WriteAllTextAsync(
+                path, message.Length > 0 ? message : "The agent said nothing.", cancellationToken);
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or SecurityException)
+        {
+            logger.LogWarning(
+                ex, "Run {RunId} could not write the step's words to {Path}", run.Id, relative);
+
+            return false;
+        }
     }
 
     /// <summary>Everything worth keeping from one agent run.</summary>
@@ -421,6 +523,7 @@ public sealed class AgentStepRunner(
         string stepBase,
         Watched watched,
         Verdict verdict,
+        string wordsFile,
         string directory,
         CancellationToken cancellationToken)
     {
@@ -433,10 +536,11 @@ public sealed class AgentStepRunner(
                 {
                     Directory = directory,
                     Subject = Subject(run, step.Kind, verdict.Succeeded),
-                    Body = watched.Message.Length > 0 ? watched.Message : "The agent said nothing.",
                     StageEverything = verdict.StageEverything,
 
-                    AlsoStage = [record.PathOf(run)],
+                    // The step's words file as well as the record: the commit is the seal on both,
+                    // and the file has to ride in it or it is not read back from anywhere.
+                    AlsoStage = [record.PathOf(run), wordsFile],
                     Trailers = Trailers(
                         run, name, position, stepBase, verdict.Succeeded, description, watched.SessionId),
                 },

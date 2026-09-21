@@ -15,7 +15,6 @@ internal sealed class PretendSteps(Func<string, AgentStepResult> answer) : IAgen
         Run run,
         int position,
         TaskBrief brief,
-        string previous,
         CancellationToken cancellationToken = default)
     {
         var step = run.Steps[position].Name;
@@ -30,7 +29,6 @@ internal sealed class PretendSteps(Func<string, AgentStepResult> answer) : IAgen
     {
         Succeeded = true,
         Detail = $"The {step} step went fine.",
-        Message = $"what {step} produced",
         Commit = "abcdef1234567890",
         SessionId = $"sess-{step}",
     };
