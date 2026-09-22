@@ -46,9 +46,14 @@ export interface BoardSettings {
 
 export type StatusMapping = Record<Moment, string | null>
 
+export interface ReviewSettings {
+  rounds: number
+}
+
 export interface ToolSettings {
   board: BoardSettings
   statusMapping: StatusMapping
+  review: ReviewSettings
 }
 
 /** A mapping pointing at a column the board no longer has. */

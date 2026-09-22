@@ -82,7 +82,8 @@ export function SettingsPage() {
       <header className="mb-6">
         <h2 className="text-xl font-semibold text-gray-100">Settings</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Which board this tool reads, and what its own steps mean on that board.
+          Which board this tool reads, what its own steps mean on that board, and how much
+          reviewing a change gets.
         </p>
       </header>
 
@@ -177,6 +178,24 @@ export function SettingsPage() {
                 </p>
               </div>
             )}
+          </Section>
+
+          <Section
+            title="Review"
+            blurb="A run copies its rounds when it starts, so changing this never changes a run already under way."
+          >
+            <Field
+              label="Review rounds"
+              hint="Each round adds a fresh agent that reviews the change, then a step that fixes what it found, before the build and tests are checked. 0 turns review off."
+              value={String(draft.review.rounds)}
+              inputMode="numeric"
+              onChange={(text) =>
+                setDraft({
+                  ...draft,
+                  review: { ...draft.review, rounds: Number(text.replace(/\D/g, '')) || 0 },
+                })
+              }
+            />
           </Section>
 
           <div className="flex flex-wrap items-center gap-4">

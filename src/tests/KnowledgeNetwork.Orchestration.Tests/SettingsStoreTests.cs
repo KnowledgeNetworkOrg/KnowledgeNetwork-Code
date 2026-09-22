@@ -29,7 +29,7 @@ public sealed class SettingsStoreTests
         using var folder = new TempFolder();
 
         var mapping = new FixedOptions<StatusMappingOptions>(new StatusMappingOptions());
-        var store = NewStore(FileIn(folder), mapping);
+        var store = NewStore(FileIn(folder), mapping, new FixedOptions<ReviewOptions>(new ReviewOptions()));
 
         var wanted = EveryColumnSet();
 
@@ -54,7 +54,10 @@ public sealed class SettingsStoreTests
     {
         using var folder = new TempFolder();
 
-        var store = NewStore(FileIn(folder), new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            new FixedOptions<ReviewOptions>(new ReviewOptions()));
 
         var stored = await store.SaveAsync(new ToolSettings
         {
@@ -68,6 +71,35 @@ public sealed class SettingsStoreTests
         {
             Assert.Null(column.GetValue(stored.StatusMapping));
         }
+    }
+
+    [Fact]
+    public async Task SaveAsync_RoundsSet_KeepsRounds()
+    {
+        // The store copies the settings field by field on the way in and on the way out, so a field
+        // it forgets is dropped in silence: the page would show it, the person would set it, and
+        // every run would still carry no rounds.
+        using var folder = new TempFolder();
+
+        var review = new FixedOptions<ReviewOptions>(new ReviewOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            review);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Review = new ReviewOptions { Rounds = 2 },
+        });
+
+        Assert.Equal(2, stored.Review.Rounds);
+
+        // Reading copies it again, separately: lay the saved value over the options the way the
+        // file watcher would, then read it back.
+        review.CurrentValue = stored.Review;
+
+        Assert.Equal(2, store.Read().Review.Rounds);
     }
 
     /// <summary>
@@ -88,10 +120,12 @@ public sealed class SettingsStoreTests
 
     private static SettingsStore NewStore(
         FixedOptions<SettingsFileOptions> file,
-        FixedOptions<StatusMappingOptions> mapping) =>
+        FixedOptions<StatusMappingOptions> mapping,
+        FixedOptions<ReviewOptions> review) =>
         new(
             new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 7 }),
             mapping,
+            review,
             file,
             NullLogger<SettingsStore>.Instance);
 

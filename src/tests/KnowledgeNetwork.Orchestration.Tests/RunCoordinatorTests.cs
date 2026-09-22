@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -335,6 +336,28 @@ public sealed class RunCoordinatorTests
 
         Assert.Equal(["Plan", "Edit", "Check", "Review", "Edit", "Check"], steps.Ran.ToArray());
         Assert.Equal([1, 2, 3, 4, 5, 6], steps.RanAt.ToArray());
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.True(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_OneReviewRound_RunsThePairAndLands()
+    {
+        // A run's list comes from the Review setting the moment it starts, so one round puts five
+        // agent steps between prepare and land: the review, then the fix, both before the check
+        // that judges the fixed code.
+        var steps = new PretendSteps(PretendSteps.Fine);
+
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(
+            steps,
+            landing,
+            workflows: new DefaultWorkflowSource(
+                new FixedOptions<ReviewOptions>(new ReviewOptions { Rounds = 1 })));
+
+        Assert.Equal(["Plan", "Edit", "Review", "Fix", "Check"], steps.Ran.ToArray());
+        Assert.Equal([1, 2, 3, 4, 5], steps.RanAt.ToArray());
         Assert.Equal(RunState.Finished, run.State);
         Assert.True(landing.WasAsked);
     }
@@ -804,7 +827,7 @@ public sealed class RunCoordinatorTests
                 commits ?? new PretendCommits(),
                 reporter ?? new PretendReporter(),
                 events ?? new PretendEventHub(),
-                workflows ?? new DefaultWorkflowSource(),
+                workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
                 NullLogger<RunCoordinator>.Instance);
 
             var started = await coordinator.StartAsync(new StartRunRequest
@@ -919,7 +942,7 @@ public sealed class RunCoordinatorTests
             new PretendCommits(),
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
-            workflows ?? new DefaultWorkflowSource(),
+            workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
             NullLogger<RunCoordinator>.Instance);
 
     private static RunStep Step(Run run, string name) =>
