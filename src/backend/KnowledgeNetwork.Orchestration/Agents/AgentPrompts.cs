@@ -7,7 +7,7 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// What each agent step is told to do.
 /// </summary>
 /// <remarks>
-/// Four prompts, one per agent step, sharing a header that states the card. The rules repeated
+/// Five prompts, one per agent step, sharing a header that states the card. The rules repeated
 /// in each are not belt-and-braces: an agent told what it may not do produces a cleaner refusal
 /// than one that discovers it by being denied halfway through.
 /// <para>
@@ -45,7 +45,20 @@ public static class AgentPrompts
     /// <summary>
     /// Everything a prompt is built from beyond the card itself, gathered by whoever runs the step.
     /// </summary>
-    public sealed record PromptInput(string Previous, string Plan = "", string Change = "");
+    /// <param name="AfterAgentStep">
+    /// The kind of the nearest agent step before this one, or null when there is none. It is what
+    /// tells an Edit step that it is answering a Review rather than making the first change.
+    /// </param>
+    /// <param name="EarlierReview">
+    /// An earlier Review step's words, handed to a repeat review so it can restate what is still
+    /// open. Empty for the run's first review.
+    /// </param>
+    public sealed record PromptInput(
+        string Previous,
+        string Plan = "",
+        string Change = "",
+        RunStepKind? AfterAgentStep = null,
+        string EarlierReview = "");
 
     /// <summary>The prompt for a step, chosen by its kind.</summary>
     /// <remarks>
@@ -56,9 +69,11 @@ public static class AgentPrompts
     public static string For(RunStepKind kind, TaskBrief brief, PromptInput input) => kind switch
     {
         RunStepKind.Plan => Plan(brief),
-        RunStepKind.Edit => Edit(brief, input.Previous),
+        RunStepKind.Edit => input.AfterAgentStep == RunStepKind.Review
+            ? Fix(brief, input.Plan, input.Previous)
+            : Edit(brief, input.Previous),
         RunStepKind.Check => Check(brief, input.Previous),
-        RunStepKind.Review => Review(brief, input.Plan, input.Previous, input.Change),
+        RunStepKind.Review => Review(brief, input.Plan, input.Previous, input.Change, input.EarlierReview),
         _ => throw new ArgumentOutOfRangeException(
             nameof(kind), kind, "Only plan, edit, check and review steps run here."),
     };
@@ -110,6 +125,43 @@ public static class AgentPrompts
         2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
 
+    /// <summary>
+    /// The prompt for an Edit step directly after a Review: it answers the review's findings.
+    /// </summary>
+    /// <remarks>
+    /// Handed the plan and the review, and deliberately not the diff: the findings name file and
+    /// line, and the working copy is the change. A step that finds no Must fix finding changes
+    /// nothing and says so, and that is a success — the review found nothing to fix rather than
+    /// the step failing.
+    /// </remarks>
+    public static string Fix(TaskBrief brief, string plan, string review) =>
+        $"""
+        {Header(brief)}
+
+        This is the plan you produced for this task:
+
+        <plan>
+        {Trim(plan, MaxBodyLength)}
+        </plan>
+
+        This is what a fresh reviewer said about the change:
+
+        <review>
+        {Trim(review, MaxBodyLength)}
+        </review>
+
+        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "Must fix". You may leave findings under "Optional" alone. If a Must fix finding is wrong, do not change code for it; say why.
+
+        Rules for this step:
+        - Edit files. That is the only thing you do.
+        - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
+        - Change only what the findings need. Anything else belongs on another card.
+
+        Reply with:
+        1. One line per Must fix finding, by its number: "fixed", or "not fixed:" and why. Write "Nothing to fix." if there were none.
+        2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        """;
+
     public static string Check(TaskBrief brief, string summary) =>
         $"""
         {Header(brief)}
@@ -146,8 +198,17 @@ public static class AgentPrompts
     /// card, the plan that restated it, the step before this one and the whole change. It reports
     /// and edits nothing, so its commit never carries files. A review never stops a run whichever
     /// verdict it gives; only a reply with no verdict at all fails the step.
+    /// <para>
+    /// A repeat review is also handed the review before it, so it judges the change as it now
+    /// stands and says what is still open rather than raising everything again.
+    /// </para>
     /// </remarks>
-    public static string Review(TaskBrief brief, string plan, string previous, string change) =>
+    public static string Review(
+        TaskBrief brief,
+        string plan,
+        string previous,
+        string change,
+        string earlierReview = "") =>
         $"""
         {Header(brief)}
 
@@ -157,7 +218,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        This is what the agent step before this one said:
+        {EarlierReview(earlierReview)}This is what the agent step before this one said:
 
         <previous-step>
         {Trim(previous, MaxBodyLength)}
@@ -169,7 +230,7 @@ public static class AgentPrompts
         {Cut(change, MaxChangeLength, TruncatedChange)}
         </change>
 
-        Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps, not style preferences.
+        Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps, not style preferences. If an earlier review is above, treat its findings as already raised: restate each one that is still open, and drop the ones the fixing step resolved or you judge were raised wrongly. If there is no earlier review, this sentence does not apply.
 
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
@@ -181,6 +242,23 @@ public static class AgentPrompts
         3. A heading "Optional:" and a numbered list of everything else. A finding that cannot meet the Must fix rule goes here.
         4. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
+
+    /// <summary>
+    /// The earlier review as a block for the review prompt, blank-line separated from what follows,
+    /// or nothing at all when this is the run's first review.
+    /// </summary>
+    private static string EarlierReview(string review) =>
+        review.Length == 0
+            ? ""
+            : $"""
+              This is what an earlier review of this same run said:
+
+              <previous-review>
+              {Trim(review, MaxBodyLength)}
+              </previous-review>
+
+
+              """;
 
     private static string Header(TaskBrief brief)
     {

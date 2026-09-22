@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
@@ -686,11 +687,14 @@ public sealed class AgentStepRunnerTests
         return await runner.RunAsync(NewRun(repository.Path), position, Brief);
     }
 
-    /// <summary>A step runner over a test repository's own git.</summary>
-    private static AgentStepRunner Runner(TempRepository repository, IAgentHarness agent) =>
+    /// <summary>A step runner over a test repository's own git, or over commits that misbehave.</summary>
+    private static AgentStepRunner Runner(
+        TempRepository repository,
+        IAgentHarness agent,
+        IStepCommits? commits = null) =>
         new(
             new TestAgentRegistry(agent),
-            repository.Commits,
+            commits ?? repository.Commits,
             Record,
             new RunEventHub(),
             NullLogger<AgentStepRunner>.Instance);
@@ -985,6 +989,448 @@ public sealed class AgentStepRunnerTests
         Assert.Contains("+two", prompt);
     }
 
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewCommitCannotBeWritten_SaysSoAndStillSucceeds()
+    {
+        // A Review's entire product is its words, and they travel in the commit it writes. A commit
+        // that could not be written leaves the next step nothing to read, so the Review's own
+        // sentence has to say what happened rather than reporting a plain success.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithAReview(repository.Path, baseCommit);
+
+        var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await Runner(repository, reviewer, new CommitsThatCannotWrite(repository.Commits))
+            .RunAsync(run, 3, Brief);
+
+        Assert.True(reviewed.Succeeded);
+        Assert.Null(reviewed.Commit);
+        Assert.Contains("Its words could not be sealed by a commit", reviewed.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_EditAfterReview_SendsTheFixPrompt()
+    {
+        // The second half of the writer/reviewer loop: an Edit directly after a Review is handed
+        // the review it must answer, and the plan it was made against. It is not handed the diff:
+        // the findings name file and line, and the working copy is the change.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAFix(repository.Path);
+
+        var before = await BeforeTheFixAsync(repository, run);
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "fixed 1");
+        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+
+        var prompt = Assert.Single(fixer.Prompts);
+
+        // The prompt's own lines carry whatever the source file uses, so only the file's text is
+        // pinned here: the plan step's file, inside the plan tags the fix prompt asks for.
+        Assert.Contains(
+            "<plan>\n1. Buffer the reads.\nAssumptions: none\n</plan>",
+            prompt.Replace("\r\n", "\n"));
+
+        Assert.Contains("<review>", prompt);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
+        Assert.Contains("Fix every finding under \"Must fix\"", prompt);
+        Assert.DoesNotContain("<change>", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_EditAfterPlan_SendsTheOrdinaryPrompt()
+    {
+        // An Edit that is not answering a review is handed the plan, exactly as before. The fix
+        // prompt is chosen by what ran before, and nothing else changes for an ordinary change.
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path);
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        Assert.True(planned.Succeeded);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        Assert.True(edited.Succeeded);
+        Assert.Equal(
+            AgentPrompts.Edit(Brief, "1. Buffer the reads.\nAssumptions: none"),
+            Assert.Single(editor.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_EditAfterReviewThenCheck_SendsTheOrdinaryPrompt()
+    {
+        // The fix prompt is for the Edit directly after a Review. A Check in between makes the
+        // Edit an ordinary one, because the nearest agent step before it is the Check.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAReviewCheckThenEdit(repository.Path);
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
+
+        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        var checkedResult = await Runner(repository, checker).RunAsync(
+            After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+
+        Assert.True(checkedResult.Succeeded);
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        var fixedResult = await Runner(repository, fixer).RunAsync(
+            After(run, (1, planned), (2, edited), (3, reviewed), (4, checkedResult)), 5, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+        Assert.Equal(AgentPrompts.Edit(Brief, "PASS\ndotnet test"), Assert.Single(fixer.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixChangesNoFiles_SucceedsWithNothingToFix()
+    {
+        // A fix that found no Must fix finding changes nothing and says so. That is the step's own
+        // behaviour, not a condition on the list: an ordinary Edit that changes nothing still fails.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAFix(repository.Path);
+
+        var before = await BeforeTheFixAsync(repository, run);
+
+        var fixer = ScriptedAgent.Saying("Nothing to fix.\nAssumptions: none");
+        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+        Assert.Contains("Nothing to fix", fixedResult.Detail);
+        Assert.NotNull(fixedResult.Commit);
+        Assert.Equal("succeeded", (await repository.TrailersOfHeadAsync())["Outcome"]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixChangesNoFilesButDeclined_SaysWhatItSaid()
+    {
+        // The fix prompt lets a finding be declined with a reason, and a fix that declines every
+        // finding also changes no files. The board must not call that "nothing to fix": it says
+        // the step changed nothing and repeats the fixer's own first line.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAFix(repository.Path);
+
+        var before = await BeforeTheFixAsync(repository, run);
+
+        var fixer = ScriptedAgent.Saying("1. not fixed: I disagree.\nAssumptions: none");
+        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+        Assert.Contains("Changed nothing in 2s", fixedResult.Detail);
+
+        // The agent's line already ends in a period, so the sentence carries exactly one before
+        // the commit it is recorded as.
+        Assert.Contains("I disagree. Recorded as", fixedResult.Detail);
+        Assert.DoesNotContain("Nothing to fix", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixDeclinesWithTheWords_SaysWhatItSaid()
+    {
+        // A decline reason is free text and may itself mention fixing nothing. The claim is read
+        // from the reply's first line, where the prompt puts it, so the phrase inside a reason does
+        // not turn a declined finding into "Nothing to fix." and drop it from the board.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAFix(repository.Path);
+
+        var before = await BeforeTheFixAsync(repository, run);
+
+        var fixer = ScriptedAgent.Saying(
+            "1. not fixed: the loop already buffers, so there is nothing to fix.\nAssumptions: none");
+        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+        Assert.Contains("Changed nothing in 2s", fixedResult.Detail);
+        Assert.Contains("the loop already buffers", fixedResult.Detail);
+        Assert.DoesNotContain("Nothing to fix.", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckFailsInWords_SaysWhatItSaid()
+    {
+        // A failing check's reason is the agent's own first line, which usually ends in a period.
+        // The board's sentence carries exactly one before the commit it is recorded as, the same
+        // as the sentence a fixer's own line goes into.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying("FAIL: the build broke.");
+        var result = await Run(repository, checker, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("the build broke. Recorded as", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixSaidNothing_Fails()
+    {
+        // A fix that changed no files is a success only when it actually replied: an agent that
+        // exits succeeded with no closing words did not answer the review, and reading that as
+        // "nothing to fix" is how a finding reaches a pull request unaddressed.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAFix(repository.Path);
+
+        var before = await BeforeTheFixAsync(repository, run);
+
+        var fixer = ScriptedAgent.Saying("");
+        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+
+        Assert.False(fixedResult.Succeeded);
+        Assert.Contains("said nothing", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewLeftNoWords_FailsWithoutAskingTheAgent()
+    {
+        // A review can succeed with no commit — RecordAsync swallows the git failure — and then
+        // there are no words to answer. The step must not be sent a placeholder and then excuse an
+        // empty result: it fails without running, and the run stops with a sentence saying why.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAFix(repository.Path);
+
+        var before = await BeforeTheFixAsync(repository, run);
+
+        // What a swallowed GitCommandException leaves behind: a review that succeeded with no
+        // commit, and so no file for the fix to read.
+        before = before.WithStep(3, step => step with { Commit = null });
+
+        var fixer = ScriptedAgent.Saying("Nothing to fix.");
+        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+
+        Assert.False(fixedResult.Succeeded);
+        Assert.Empty(fixer.Prompts);
+        Assert.Contains("left no words", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_PlanStepRanWithAModel_ItsWordsAreStillFound()
+    {
+        // A step's file name carries the model it ran with, so a reader handed a run without that
+        // fact computes a different name and finds nothing. The helper records what the coordinator
+        // records, which is what makes the hand-over real rather than a lucky fallback.
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path).WithStep(1, step => step with { Model = "claude-sonnet-5" });
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        Assert.True(planned.Succeeded);
+        Assert.Equal("claude-sonnet-5", planned.RanWith?.Model);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        Assert.True(edited.Succeeded);
+        Assert.Contains("1. Buffer the reads.", Assert.Single(editor.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_SecondReview_SendsTheEarlierReviewsFile()
+    {
+        // A repeat review is handed the earlier review so it can restate what is still open
+        // instead of raising everything again or silently dropping something.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithTwoRounds(repository.Path, baseCommit);
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var firstReviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var first = await Runner(repository, firstReviewer).RunAsync(
+            After(run, (1, planned), (2, edited)), 3, Brief);
+
+        Assert.True(first.Succeeded);
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "fixed 1");
+        var fixedResult = await Runner(repository, fixer).RunAsync(
+            After(run, (1, planned), (2, edited), (3, first)), 4, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+
+        var secondReviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var second = await Runner(repository, secondReviewer).RunAsync(
+            After(run, (1, planned), (2, edited), (3, first), (4, fixedResult)), 5, Brief);
+
+        Assert.True(second.Succeeded);
+
+        var prompt = Assert.Single(secondReviewer.Prompts);
+
+        Assert.Contains("<previous-review>", prompt);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AdjacentReviews_DoesNotRepeatTheStepBeforeIt()
+    {
+        // Two Reviews in a row resolve to the same earlier step, so the second must not be handed
+        // its predecessor twice under two headings — once as the previous step and once as an
+        // earlier review — which would pay for the same text twice and describe it two ways.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithTwoReviews(repository.Path, baseCommit);
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var firstReviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var first = await Runner(repository, firstReviewer).RunAsync(
+            After(run, (1, planned), (2, edited)), 3, Brief);
+
+        Assert.True(first.Succeeded);
+
+        var secondReviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var second = await Runner(repository, secondReviewer).RunAsync(
+            After(run, (1, planned), (2, edited), (3, first)), 4, Brief);
+
+        Assert.True(second.Succeeded);
+
+        var prompt = Assert.Single(secondReviewer.Prompts);
+
+        Assert.Contains("<previous-step>", prompt);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
+        Assert.DoesNotContain("<previous-review>", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FirstReview_DoesNotSendAnEarlierReview()
+    {
+        // There is nothing earlier to restate on the run's first review, and the prompt does not
+        // pretend otherwise with empty tags.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithAReview(repository.Path, baseCommit);
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(run, 3, Brief);
+
+        Assert.True(reviewed.Succeeded);
+        Assert.DoesNotContain("<previous-review>", Assert.Single(reviewer.Prompts));
+    }
+
+    /// <summary>
+    /// A run whose list puts an Edit directly after a Review, at position 4.
+    /// </summary>
+    private static Run RunWithAFix(string? directory, string? baseCommit = null) =>
+        NewRun(directory) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
+    /// <summary>A run whose Review is followed by a Check and only then by an Edit, at position 5.</summary>
+    private static Run RunWithAReviewCheckThenEdit(string? directory, string? baseCommit = null) =>
+        NewRun(directory) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Edit,
+                RunStepKind.Land)),
+        };
+
+    /// <summary>A run whose second Review directly follows the first, at position 4.</summary>
+    private static Run RunWithTwoReviews(string? directory, string? baseCommit = null) =>
+        NewRun(directory) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
+    /// <summary>A run whose second Review follows the Fix that answered the first, at position 5.</summary>
+    private static Run RunWithTwoRounds(string? directory, string? baseCommit = null) =>
+        NewRun(directory) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
+    /// <summary>
+    /// A run walked through a plan, a change and a review, so the Edit at position 4 has both the
+    /// plan and the review to be handed.
+    /// </summary>
+    private static async Task<Run> BeforeTheFixAsync(TempRepository repository, Run run)
+    {
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        Assert.True(planned.Succeeded);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        Assert.True(edited.Succeeded);
+
+        var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(
+            After(run, (1, planned), (2, edited)), 3, Brief);
+
+        Assert.True(reviewed.Succeeded);
+
+        return After(run, (1, planned), (2, edited), (3, reviewed));
+    }
+
+    /// <summary>
+    /// The run with each result marked at its position and its commit recorded, the way the
+    /// coordinator hands a run to the next step.
+    /// </summary>
+    /// <remarks>
+    /// What the step ran with travels too. A step's file name carries the model it ran with, so a
+    /// run handed on without that fact makes the next step compute a different name and find
+    /// nothing — the tests would pass only while no step names a model.
+    /// </remarks>
+    private static Run After(Run run, params (int Position, AgentStepResult Result)[] ran)
+    {
+        foreach (var (position, result) in ran)
+        {
+            run = run
+                .Succeeded(position, result.Detail)
+                .Recording(position, result.Commit, result.SessionId, result.RanWith);
+        }
+
+        return run;
+    }
+
     /// <summary>
     /// A real agent doing a real card, in a throwaway repository, all the way to commits.
     /// </summary>
@@ -1150,5 +1596,39 @@ public sealed class AgentStepRunnerTests
         Directory = directory,
         Branch = "run/31-the-agent-steps-0badcafe",
     };
+
+    /// <summary>Commits that work until a step tries to write one, where git cannot be started.</summary>
+    /// <remarks>
+    /// The only way to reach the sentence a Review prints when its commit could not be written: a
+    /// real repository cannot be made to fail a commit on demand, and everything else is delegated
+    /// so the step gets all the way to the write.
+    /// </remarks>
+    private sealed class CommitsThatCannotWrite(IStepCommits real) : IStepCommits
+    {
+        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.HeadAsync(directory, cancellationToken);
+
+        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.AnythingChangedAsync(directory, cancellationToken);
+
+        public Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            real.MeasureAsync(directory, from, to, cancellationToken);
+
+        public Task<string> DiffAsync(
+            string directory, string from, CancellationToken cancellationToken = default) =>
+            real.DiffAsync(directory, from, cancellationToken);
+
+        public Task<string> FileAsync(
+            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
+            real.FileAsync(directory, commit, path, cancellationToken);
+
+        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+            throw new GitCommandException("git could not be started", GitFailure.CouldNotRunGit);
+
+        public Task<bool> PushAsync(
+            string directory, string branch, CancellationToken cancellationToken = default) =>
+            real.PushAsync(directory, branch, cancellationToken);
+    }
 }
 

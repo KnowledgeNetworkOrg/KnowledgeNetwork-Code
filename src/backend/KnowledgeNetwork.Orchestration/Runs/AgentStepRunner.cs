@@ -83,7 +83,31 @@ public sealed class AgentStepRunner(
         }
 
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
-        var prompt = await PromptAsync(run, position, brief, directory, cancellationToken);
+
+        // The nearest earlier agent step decides which prompt an Edit step gets: directly after a
+        // Review it answers the review, and anywhere else it is an ordinary change. The same value
+        // decides the judgement below, so the prompt and the rule that judges it cannot disagree.
+        var afterAgentStep = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent)?.Step.Kind;
+        var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
+
+        var (prompt, noReviewToAnswer) = await PromptAsync(
+            run, position, brief, directory, afterAgentStep, cancellationToken);
+
+        // A fix exists to answer a review, so a review that left no words leaves it nothing to do.
+        // Sending the agent anyway would make a step that cannot be judged: it has no findings to
+        // fix, and "changed nothing" would read as success while every finding stands. The run
+        // stops here instead, with a sentence saying why, and a person decides what happens next.
+        if (noReviewToAnswer)
+        {
+            return new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The review this step answers left no words, so there was nothing to fix."
+                    + " This step did not run.",
+                Outcome = AgentOutcome.CouldNotRun,
+            };
+        }
+
         var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
 
         // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
@@ -99,7 +123,7 @@ public sealed class AgentStepRunner(
 
         var touchedFiles = await commits.AnythingChangedAsync(directory, cancellationToken);
 
-        var verdict = Judge(step.Kind, watched, touchedFiles);
+        var verdict = Judge(step.Kind, watched, touchedFiles, usesFix);
 
         // After the question above and before the commit below, and the order is not optional:
         // written any earlier, the file would be a change in the working copy, and the tool would
@@ -136,13 +160,21 @@ public sealed class AgentStepRunner(
             ? DiffSize.Nothing
             : await commits.MeasureAsync(directory, stepBase, commit, cancellationToken);
 
-        var detail = Explain(step, watched, verdict, size, commit);
+        var detail = Explain(step, watched, verdict, size, commit, usesFix && !touchedFiles);
 
         // The words file is the handover now, so losing it is part of what happened rather than
         // only a log line: the board's sentence is the one place a person looks mid-run.
         if (!wroteWords)
         {
             detail += " Its words could not be written to its file.";
+        }
+
+        // A Review's entire product is its words, and a step with no commit leaves them nowhere the
+        // next step can read them. Saying so here names the step that could not record, rather than
+        // leaving the next step to stop with a sentence about words that are missing.
+        if (step.Kind == RunStepKind.Review && commit is null)
+        {
+            detail += " Its words could not be sealed by a commit, so the next step will not be handed them.";
         }
 
         return new AgentStepResult
@@ -174,20 +206,26 @@ public sealed class AgentStepRunner(
         });
 
     /// <summary>
-    /// The prompt this step sends, gathering the material a Review step needs out of git.
+    /// The prompt this step sends, gathering the material it needs out of git.
     /// </summary>
     /// <remarks>
     /// Everything a step is handed came from a file out of a commit, so a run restarted between two
     /// steps reads the same words as one that never stopped. A Review step is handed the plan — the
     /// most recent earlier Plan step's file — and the whole change as a diff from the commit the run
-    /// started on. Every other step is handed the nearest earlier agent step's file, and nothing
-    /// when there is none.
+    /// started on. An Edit step directly after a Review answers it, handed the review as the
+    /// previous step's words and the same plan — or, when that review left no words, nothing at
+    /// all, which the caller turns into a stopped run rather than a prompt. Every other step is
+    /// handed the nearest earlier agent step's file, and nothing when there is none.
     /// </remarks>
-    private async Task<string> PromptAsync(
+    /// <returns>
+    /// The prompt, and whether this step answers a review that left no words for it to answer.
+    /// </returns>
+    private async Task<(string Prompt, bool NoReviewToAnswer)> PromptAsync(
         Run run,
         int position,
         TaskBrief brief,
         string directory,
+        RunStepKind? afterAgentStep,
         CancellationToken cancellationToken)
     {
         var step = run.Steps[position];
@@ -196,19 +234,29 @@ public sealed class AgentStepRunner(
         // commit could not be written leaves no words anywhere, and walking past it would present
         // an older step's words as though the previous step had just said them. A plan step is
         // handed nothing at all, so it does not even ask.
+        var handed = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent);
+
         var previous = "";
 
-        if (step.Kind != RunStepKind.Plan
-            && LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent) is { } handed)
+        if (step.Kind != RunStepKind.Plan && handed is { } previousStep)
         {
-            previous = handed.Step.Commit is { Length: > 0 }
-                ? await WordsOfAsync(run, handed.Position, handed.Step, directory, cancellationToken)
+            previous = previousStep.Step.Commit is { Length: > 0 }
+                ? await WordsOfAsync(run, previousStep.Position, previousStep.Step, directory, cancellationToken)
                 : "";
         }
 
-        if (step.Kind != RunStepKind.Review)
+        // An ordinary step takes the words as they are. A fix never sees the placeholder: when the
+        // review it answers left nothing behind, the caller stops the run rather than sending it.
+        var handedOver = previous.Length > 0 ? previous : "(No words from the step before this one.)";
+
+        var answeringReview = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
+
+        if (step.Kind != RunStepKind.Review && !answeringReview)
         {
-            return AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(previous));
+            return (
+                AgentPrompts.For(
+                    step.Kind, brief, new AgentPrompts.PromptInput(previous, AfterAgentStep: afterAgentStep)),
+                false);
         }
 
         // The most recent earlier Plan step, whether or not it left a file: an older plan is not
@@ -222,20 +270,49 @@ public sealed class AgentStepRunner(
                 : "";
         }
 
+        if (answeringReview)
+        {
+            return (
+                AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
+                    handedOver,
+                    plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
+                    AfterAgentStep: afterAgentStep)),
+                previous.Length == 0);
+        }
+
+        // The most recent earlier Review step's file, which a repeat review is handed so it can
+        // restate what is still open rather than raise everything again. A review directly after
+        // another review is not handed itself: its words already travel as the previous step's,
+        // and carrying the same text twice under two headings would pay for it twice and describe
+        // it two contradictory ways.
+        var earlierReview = "";
+
+        if (LastBefore(run, position, earlier => earlier.Kind == RunStepKind.Review) is { } reviewed
+            && reviewed.Position != handed?.Position)
+        {
+            earlierReview = reviewed.Step.Commit is { Length: > 0 }
+                ? await WordsOfAsync(run, reviewed.Position, reviewed.Step, directory, cancellationToken)
+                : "";
+        }
+
         var change = run.BaseCommit is { } started
             ? await commits.DiffAsync(directory, started, cancellationToken)
             : null;
 
-        return AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-            previous.Length > 0 ? previous : "(No words from the step before this one.)",
-            plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
-            change switch
-            {
-                null => "(The commit this run started from is unknown, so the change could not be"
-                    + " listed — read the working copy directly.)",
-                "" => "(Nothing has changed since this run started.)",
-                _ => change,
-            }));
+        return (
+            AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
+                handedOver,
+                plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
+                change switch
+                {
+                    null => "(The commit this run started from is unknown, so the change could not be"
+                        + " listed — read the working copy directly.)",
+                    "" => "(Nothing has changed since this run started.)",
+                    _ => change,
+                },
+                afterAgentStep,
+                earlierReview)),
+            false);
     }
 
     /// <summary>
@@ -424,11 +501,12 @@ public sealed class AgentStepRunner(
     /// </summary>
     /// <remarks>
     /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
-    /// change only if the working copy actually differs. A check is a pass only if the agent said
-    /// so in the one word it was asked for. A review is a review if the reviewer gave one of its
-    /// three verdicts — and whichever it gave, the review succeeded.
+    /// change only if the working copy actually differs — unless it is a fix answering a review,
+    /// which may correctly find nothing to fix. A check is a pass only if the agent said so in the
+    /// one word it was asked for. A review is a review if the reviewer gave one of its three
+    /// verdicts — and whichever it gave, the review succeeded.
     /// </remarks>
-    private static Verdict Judge(RunStepKind kind, Watched watched, bool touchedFiles)
+    private static Verdict Judge(RunStepKind kind, Watched watched, bool touchedFiles, bool usesFix)
     {
         if (watched.Outcome != AgentOutcome.Succeeded)
         {
@@ -445,10 +523,17 @@ public sealed class AgentStepRunner(
                 false,
                 watched.Message.Length > 0 ? null : "the agent produced no plan"),
 
-            RunStepKind.Edit => new Verdict(
-                touchedFiles,
-                true,
-                touchedFiles ? null : "the agent finished but changed no files"),
+            RunStepKind.Edit when touchedFiles => new Verdict(true, true, null),
+
+            // A fix may correctly find nothing to fix, but only an agent that said something can
+            // claim it: one that exits succeeded with no closing words at all did not answer the
+            // review, and reading that as "nothing to fix" is how a finding reaches a pull request
+            // unaddressed. Plan guards its own empty result the same way.
+            RunStepKind.Edit when usesFix && watched.Message.Length > 0 => new Verdict(true, true, null),
+
+            RunStepKind.Edit when usesFix => new Verdict(false, true, "the agent said nothing"),
+
+            RunStepKind.Edit => new Verdict(false, true, "the agent finished but changed no files"),
 
             RunStepKind.Check => Passed(watched.Message) switch
             {
@@ -628,7 +713,8 @@ public sealed class AgentStepRunner(
         Watched watched,
         Verdict verdict,
         DiffSize size,
-        string? commit)
+        string? commit,
+        bool changedNothing)
     {
         var recorded = commit is null ? "" : $" Recorded as {commit[..7]}.";
 
@@ -652,13 +738,24 @@ public sealed class AgentStepRunner(
         {
             var because = verdict.Because ?? FirstLine(watched.Message);
 
-            return $"The {step.Name.ToLowerInvariant()} step failed: {because}.{recorded}";
+            return $"The {step.Name.ToLowerInvariant()} step failed: {AsSentence(because)}{recorded}";
         }
 
         return step.Kind switch
         {
             RunStepKind.Plan =>
                 $"Read the card and wrote a plan in {watched.Duration.TotalSeconds:0}s.{recorded}",
+
+            // A fix that changed no files of its own leaves a commit carrying only the run's own
+            // bookkeeping, so reporting a size would describe the tool's files rather than the
+            // work. The card's sentence is only printed when the fixer's own reply claimed it,
+            // because a fix may change nothing and still decline a finding.
+            RunStepKind.Edit when changedNothing && SaysNothingToFix(watched.Message) =>
+                $"Nothing to fix.{recorded}",
+
+            RunStepKind.Edit when changedNothing =>
+                $"Changed nothing in {watched.Duration.TotalSeconds:0}s. It said:"
+                + $" {AsSentence(FirstLine(watched.Message))}{recorded}",
 
             RunStepKind.Edit =>
                 $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
@@ -681,4 +778,24 @@ public sealed class AgentStepRunner(
 
         return line.Length <= 200 ? line : line[..200] + "...";
     }
+
+    /// <summary>The line as a sentence, with a period only when it does not already end in one.</summary>
+    /// <remarks>
+    /// The agent's own line usually ends in a period, and a truncated <see cref="FirstLine"/> ends
+    /// in three, so adding one unconditionally would print ".." or "....".
+    /// </remarks>
+    private static string AsSentence(string line) =>
+        line.EndsWith('.') ? line : line + ".";
+
+    /// <summary>
+    /// Whether the fixer's own reply said there was nothing to fix.
+    /// </summary>
+    /// <remarks>
+    /// The prompt asks for exactly those words when there are no Must fix findings, and for one
+    /// line per finding otherwise, so the claim is read from the reply's first line. Searching the
+    /// whole reply would also match a decline reason that happens to mention fixing nothing, and
+    /// the board would then print "Nothing to fix." over a finding the fixer declined.
+    /// </remarks>
+    private static bool SaysNothingToFix(string message) =>
+        FirstLine(message).StartsWith("Nothing to fix", StringComparison.OrdinalIgnoreCase);
 }

@@ -302,6 +302,73 @@ public sealed class RunCoordinatorTests
         Assert.All(run.Steps, step => Assert.Equal(RunStepState.Succeeded, step.State));
     }
 
+    [Fact]
+    public async Task StartAsync_FixStepChangesNothing_Lands()
+    {
+        // The second Edit is the fix: it found nothing to fix and changed no files, which the step
+        // runner judges a success. The run must carry on to its pull request rather than stop.
+        var edits = 0;
+
+        var steps = new PretendSteps(step => step == "Edit" && ++edits == 2
+            ? new AgentStepResult
+            {
+                Succeeded = true,
+                Detail = "Nothing to fix. Recorded as abcdef1.",
+                Commit = "abcdef1234567890",
+            }
+            : PretendSteps.Fine(step));
+
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(
+            steps,
+            landing,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)));
+
+        Assert.Equal(["Plan", "Edit", "Check", "Review", "Edit", "Check"], steps.Ran.ToArray());
+        Assert.Equal([1, 2, 3, 4, 5, 6], steps.RanAt.ToArray());
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.True(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_TwoReviewRounds_RunsEveryStepAndLands()
+    {
+        // Two rounds of Review and Fix in one list. To the engine the rounds are ordinary steps,
+        // each judged by its kind, and the run lands at the end of the second.
+        var steps = new PretendSteps(PretendSteps.Fine);
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(
+            steps,
+            landing,
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Edit, Name = "Fix", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Edit, Name = "Fix", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        Assert.Equal(["Plan", "Edit", "Review", "Fix", "Review", "Fix", "Check"], steps.Ran.ToArray());
+        Assert.Equal([1, 2, 3, 4, 5, 6, 7], steps.RanAt.ToArray());
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.True(landing.WasAsked);
+    }
+
     public static TheoryData<RunStepKind[]> Unrunnable() => new()
     {
         Array.Empty<RunStepKind>(),

@@ -51,6 +51,51 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void For_EditAfterReview_ReturnsFixPrompt()
+    {
+        // An Edit directly after a Review answers it, so it is sent the fix prompt rather than the
+        // ordinary one. What ran before decides; the step's name never does.
+        Assert.Equal(
+            AgentPrompts.Fix(Brief, "the plan", "the review"),
+            AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput("the review", "the plan", AfterAgentStep: RunStepKind.Review)));
+    }
+
+    [Fact]
+    public void For_EditAfterPlan_ReturnsEditPrompt()
+    {
+        Assert.Equal(
+            AgentPrompts.Edit(Brief, "the plan"),
+            AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput("the plan", "the plan", AfterAgentStep: RunStepKind.Plan)));
+    }
+
+    [Fact]
+    public void For_EditAfterCheck_ReturnsEditPrompt()
+    {
+        // The nearest agent step before it is the Check, not the Review before that: an Edit
+        // answers a review only when nothing ran in between.
+        Assert.Equal(
+            AgentPrompts.Edit(Brief, "the check"),
+            AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput("the check", "the plan", AfterAgentStep: RunStepKind.Check)));
+    }
+
+    [Fact]
+    public void For_EditWithNoAgentStepBefore_ReturnsEditPrompt()
+    {
+        Assert.Equal(
+            AgentPrompts.Edit(Brief, ""),
+            AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("")));
+    }
+
+    [Fact]
     public void For_Check_ReturnsCheckPrompt()
     {
         Assert.Equal(
@@ -223,6 +268,65 @@ public sealed class AgentPromptsTests
     public void Edit_Always_IncludesPlanText()
     {
         Assert.Contains("1. Do the thing.", AgentPrompts.Edit(Brief, "1. Do the thing."));
+    }
+
+    [Fact]
+    public void Fix_Always_CarriesPlanAndReviewAndTheAnswerRules()
+    {
+        // The second half of the writer/reviewer loop: the fix is handed the plan and the review,
+        // and answers each Must fix finding by number. It is deliberately not handed the diff — the
+        // findings name file and line, and the working copy is the change.
+        var prompt = AgentPrompts.Fix(
+            Brief,
+            "1. Buffer the reads.",
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        AssertCarriesCard(prompt);
+
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var review = prompt.IndexOf("<review>", StringComparison.Ordinal);
+
+        Assert.True(plan >= 0 && review >= 0, "a block is missing");
+        Assert.True(plan < review, "the review block comes after the plan");
+
+        Assert.Contains("1. Buffer the reads.", prompt);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
+        Assert.Contains("Fix every finding under \"Must fix\"", prompt);
+        Assert.Contains("Nothing to fix.", prompt);
+        Assert.Contains("Assumptions:", prompt);
+        Assert.Contains("Do not run git", prompt);
+    }
+
+    [Fact]
+    public void Review_WithAnEarlierReview_CarriesThePreviousReviewBlock()
+    {
+        // A repeat review judges the change as it now stands, so the review before it is context
+        // for what is still open rather than a verdict to repeat.
+        var prompt = AgentPrompts.Review(
+            Brief, "the plan", "the fixing step's reply", "the change", "REVISE\n\nMust fix:\n1. Not buffered.");
+
+        Assert.Contains("<previous-review>", prompt);
+        Assert.Contains("Not buffered.", prompt);
+        Assert.Contains("treat its findings as already raised", prompt);
+
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var earlier = prompt.IndexOf("<previous-review>", StringComparison.Ordinal);
+        var previous = prompt.IndexOf("<previous-step>", StringComparison.Ordinal);
+
+        Assert.True(
+            plan < earlier && earlier < previous,
+            "the earlier review sits between the plan and the previous step");
+    }
+
+    [Fact]
+    public void Review_WithoutAnEarlierReview_OmitsThePreviousReviewBlock()
+    {
+        // The run's first review has nothing earlier to restate, and is not handed empty tags to
+        // interpret. The rule is still stated, because the prompt is not conditional.
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
+
+        Assert.DoesNotContain("<previous-review>", prompt);
+        Assert.Contains("If there is no earlier review, this sentence does not apply.", prompt);
     }
 
     [Fact]
