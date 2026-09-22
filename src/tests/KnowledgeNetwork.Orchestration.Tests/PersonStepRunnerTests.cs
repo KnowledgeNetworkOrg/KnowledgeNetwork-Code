@@ -1,0 +1,222 @@
+using KnowledgeNetwork.Orchestration.Runs;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace KnowledgeNetwork.Orchestration.Tests;
+
+/// <summary>
+/// What happens to a person's answer: it becomes the step's words, sealed by a commit.
+/// </summary>
+/// <remarks>
+/// The same path an agent's words take (<c>ADR-007-step-words-live-in-files.md</c> §6), checked with
+/// real git because what ends up in the commit is the whole subject. The words of a person's step
+/// are the only handover it has, so a file that could not be written means the answer was not taken.
+/// </remarks>
+public sealed class PersonStepRunnerTests
+{
+    [NeedsGitFact]
+    public async Task AnswerAsync_WaitingPersonStep_SealsTheWordsInTheStepFile()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var runner = New(repository);
+        var run = WaitingRun(repository.Path);
+
+        var result = await runner.AnswerAsync(run, 2, "Looks good.\nGo ahead.", CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(result.Commit);
+
+        var filed = await repository.Commits.FileAsync(
+            repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/03-approve-person.md");
+
+        Assert.Equal("Looks good.\nGo ahead.", filed);
+
+        // The record rides in the same commit, rebuilt before it as it is before every step's.
+        var committed = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.Contains(".kncode/runs/a3f21b9c.md", committed.StandardOutput);
+        Assert.Contains(".kncode/runs/a3f21b9c/03-approve-person.md", committed.StandardOutput);
+
+        // The words are the step's file, not the message: the message stays readable as a shape.
+        Assert.DoesNotContain("Looks good.", await repository.MessageOfHeadAsync());
+        Assert.StartsWith("Approve #42", await repository.MessageOfHeadAsync());
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_Always_WritesEveryTrailerButAgent()
+    {
+        // The step's own facts, and nothing invented: a person's step has no agent and no session,
+        // and an empty trailer would record what never happened.
+        using var repository = await TempRepository.NewAsync();
+
+        var runner = New(repository);
+        var run = WaitingRun(repository.Path);
+        var before = await repository.Commits.HeadAsync(repository.Path);
+
+        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal(run.Id, trailers["Run-Id"]);
+        Assert.Equal("approve", trailers["Step"]);
+        Assert.Equal("2", trailers["Step-Position"]);
+        Assert.Equal(before, trailers["Step-Base"]);
+        Assert.Equal("someone/some-repo#42", trailers["Card"]);
+        Assert.Equal("succeeded", trailers["Outcome"]);
+
+        Assert.False(trailers.ContainsKey("Agent"));
+        Assert.False(trailers.ContainsKey("Session"));
+
+        Assert.NotNull(result.Commit);
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_WorkingCopyAlreadyChanged_LeavesThoseFilesAlone()
+    {
+        // The answer is a person's words, not a change the run made. Sweeping up whatever else the
+        // working copy holds would attribute it to a step that never claimed it.
+        using var repository = await TempRepository.NewAsync();
+
+        var runner = New(repository);
+        var run = WaitingRun(repository.Path);
+
+        await repository.WriteAsync("stray.txt", "nobody claimed this");
+
+        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+
+        var committed = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.DoesNotContain("stray.txt", committed.StandardOutput);
+        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_FileCannotBeWritten_RefusesAndCommitsNothing()
+    {
+        // Unlike an agent's words, a person's answer is the whole step: a file that could not be
+        // written means the answer was not taken at all, and the run stays waiting.
+        using var repository = await TempRepository.NewAsync();
+
+        var runner = New(repository);
+        var run = WaitingRun(repository.Path);
+
+        // A directory standing where the file goes is the portable way to make the write fail.
+        Directory.CreateDirectory(Path.Combine(
+            repository.Path, ".kncode", "runs", "a3f21b9c", "03-approve-person.md"));
+
+        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Commit);
+        Assert.Contains("could not be written", result.Detail);
+
+        // Nothing was committed, so the branch is exactly where it was.
+        Assert.Equal(1, await repository.CommitCountAsync());
+
+        // And the run's record was not rewritten either: a record saying the step succeeded must
+        // never exist on the strength of an answer that was not taken.
+        Assert.False(File.Exists(Path.Combine(
+            repository.Path, ".kncode", "runs", "a3f21b9c.md")));
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_CommitFails_PutsTheWaitingRecordBack()
+    {
+        // The commit is what seals the answer. When it fails, the record must not be left saying the
+        // step succeeded: it was rebuilt for a commit that never happened, and a co-reviewer reading
+        // the branch mid-wait has to find what the board says — still waiting.
+        using var repository = await TempRepository.NewAsync();
+
+        var runner = New(repository);
+        var run = WaitingRun(repository.Path);
+
+        // A held index lock is the portable way to make git refuse to commit.
+        await repository.WriteAsync(".git/index.lock", "");
+
+        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Commit);
+        Assert.Contains("could not be committed", result.Detail);
+
+        // Nothing was committed, so the branch is exactly where it was.
+        Assert.Equal(1, await repository.CommitCountAsync());
+
+        var record = await File.ReadAllTextAsync(
+            Path.Combine(repository.Path, ".kncode", "runs", "a3f21b9c.md"));
+
+        Assert.Contains("approve — person — waiting", record);
+        Assert.DoesNotContain("succeeded", record);
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_WorkingCopyIsGone_Refuses()
+    {
+        // A waiting run's folder can be cleaned up between the stop and the answer. Reading its head
+        // is the first git call, and it has to come back as a refusal the endpoint can hand on
+        // rather than an exception — the run is still waiting either way, and the person can send
+        // again once the folder is back.
+        using var repository = await TempRepository.NewAsync();
+
+        var runner = New(repository);
+        var run = WaitingRun(repository.Path);
+
+        // Its git folder is what makes the copy a working copy. Moved rather than deleted because
+        // git marks its objects read-only, which Windows refuses to remove.
+        Directory.Move(
+            Path.Combine(repository.Path, ".git"),
+            Path.Combine(repository.Path, ".git-removed"));
+
+        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Commit);
+        Assert.Contains("could not be read", result.Detail);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_NoWorkingCopy_Refuses()
+    {
+        // A run waiting at a person's step always has one — prepare made it — so this is a refusal
+        // rather than a failure, and git is never asked anything.
+        var runner = new PersonStepRunner(
+            new PretendCommits(),
+            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            NullLogger<PersonStepRunner>.Instance);
+
+        var result = await runner.AnswerAsync(WaitingRun(null), 2, "Go ahead.", CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("working copy", result.Detail);
+    }
+
+    private static PersonStepRunner New(TempRepository repository) =>
+        new(
+            repository.Commits,
+            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            NullLogger<PersonStepRunner>.Instance);
+
+    /// <summary>
+    /// A run sitting at its approve step: prepare, plan, the gate at position 2, then the rest. No
+    /// branch, because the throwaway repository has no remote to push one to.
+    /// </summary>
+    private static Run WaitingRun(string? directory) => new()
+    {
+        Id = "a3f21b9c",
+        Repository = "someone/some-repo",
+        CardNumber = 42,
+        CardTitle = "The approval gate",
+        StartedAt = DateTimeOffset.UtcNow,
+        Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Approve,
+            RunStepKind.Edit,
+            RunStepKind.Land)),
+        Directory = directory,
+    };
+}

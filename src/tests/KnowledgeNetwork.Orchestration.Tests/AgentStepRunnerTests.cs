@@ -1579,9 +1579,7 @@ public sealed class AgentStepRunnerTests
             {
                 Kind = kind,
                 Name = kind.ToString(),
-
-                // Approve has no performer yet; any value will do, because such a list is refused.
-                Performer = Workflow.PerformerOf(kind) ?? RunPerformer.Tool,
+                Performer = Workflow.PerformerOf(kind),
             })
             .ToList();
 

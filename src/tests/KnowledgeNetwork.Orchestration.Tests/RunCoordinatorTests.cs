@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
@@ -391,13 +392,292 @@ public sealed class RunCoordinatorTests
         Assert.Equal(RunState.Finished, run.State);
         Assert.True(landing.WasAsked);
     }
+    /// <summary>
+    /// A run with an approve step stops where it is: the step waits, the run is idle, and nothing
+    /// after it has happened. Only an answer moves it.
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_ListWithAnApprove_StopsThereWaitingAndIdle()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var person = new PretendPersonSteps();
+            var landing = new PretendLanding();
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = Coordinated(
+                store, steps, person, landing, workspaces, ApproveList());
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            Assert.Equal(RunState.Idle, waiting.State);
+            Assert.Equal(RunStepState.Waiting, State(waiting, "Approve"));
+            Assert.NotNull(Step(waiting, "Approve").StartedAt);
+
+            // Nothing after the gate has run, and the machine never answers it itself.
+            Assert.Equal(["Plan"], steps.Ran.ToArray());
+            Assert.False(landing.WasAsked);
+            Assert.Empty(person.Answered);
+            Assert.Equal(RunStepState.Waiting, State(waiting, "Edit"));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_WaitingPersonStep_SealsTheAnswerAndCarriesOnToLand()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var person = new PretendPersonSteps();
+            var landing = new PretendLanding();
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = Coordinated(
+                store, steps, person, landing, workspaces, ApproveList());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            var answer = await coordinator.AnswerAsync(started.Id, "Looks good.");
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            // The words reach the step that waits for them, at its own position.
+            Assert.Equal((2, "Looks good."), Assert.Single(person.Answered));
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            var approve = Step(finished, "Approve");
+
+            Assert.Equal(RunStepState.Succeeded, approve.State);
+            Assert.Equal(PretendPersonSteps.Commit, approve.Commit);
+            Assert.Equal(PretendPersonSteps.Detail, approve.Detail);
+
+            // The run carries on from the answer, through the steps after it, to landing.
+            Assert.Equal(["Plan", "Edit", "Check"], steps.Ran.ToArray());
+            Assert.True(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_RunNotWaitingAtAPerson_Refused()
+    {
+        await WithFreshStore(async store =>
+        {
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                person,
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())));
+
+            // The default list sits at prepare, and prepare is the tool's own step.
+            var run = NewStoredRun();
+
+            store.Add(run);
+
+            var answer = await coordinator.AnswerAsync(run.Id, "Go ahead.");
+
+            Assert.NotNull(answer);
+            Assert.False(answer.Succeeded);
+            Assert.Contains("not waiting", answer.Detail);
+
+            // Nothing was written and the run is exactly where it was.
+            Assert.Empty(person.Answered);
+            Assert.Equal(RunStepState.Waiting, store.Find(run.Id)!.Steps[0].State);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_NoSuchRun_ReturnsNull()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            Assert.Null(await coordinator.AnswerAsync("nope", "Go ahead."));
+        });
+    }
+
+    /// <summary>
+    /// A restart ends nothing at a person's step, because nothing was lost: the run is idle and
+    /// still waiting, and an answer after the restart moves it exactly as one before would have.
+    /// </summary>
+    [Fact]
+    public async Task AnswerAsync_AfterRestart_StillAnswersTheWaitingRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var person = new PretendPersonSteps();
+            var list = ApproveList();
+            var beforeSteps = new PretendSteps(PretendSteps.Fine);
+
+            using (var before = Coordinated(
+                store, beforeSteps, person, new PretendLanding(),
+                new PretendWorkspaces(), list))
+            {
+                var started = await before.StartAsync(Request());
+
+                await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+                Assert.Equal(["Plan"], beforeSteps.Ran.ToArray());
+
+                // What the tool does as it starts: the waiting step is left alone.
+                await before.EndInterruptedRunsAsync();
+
+                var stillWaiting = store.Find(started.Id)!;
+
+                Assert.Equal(RunState.Idle, stillWaiting.State);
+                Assert.Equal(RunStepState.Waiting, State(stillWaiting, "Approve"));
+            }
+
+            // A second coordinator on the same store is what the tool looks like after a restart.
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var landing = new PretendLanding();
+
+            using var after = Coordinated(
+                store, steps, person, landing, new PretendWorkspaces(), list);
+
+            var waiting = Assert.Single(store.All());
+            var answer = await after.AnswerAsync(waiting.Id, "Go ahead.");
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            var finished = await WaitUntil(
+                store, waiting.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(["Edit", "Check"], steps.Ran.ToArray());
+            Assert.True(landing.WasAsked);
+
+            await after.DiscardAsync(waiting.Id);
+        });
+    }
+
+    /// <summary>
+    /// Two gates in one list: answering the first leaves the second as the current step at once,
+    /// because "not succeeded" is what makes a step current — but the run has not walked to it, and
+    /// an answer arriving in that moment must not seal a gate it never reached.
+    /// </summary>
+    [Fact]
+    public async Task AnswerAsync_NextGateNotReachedYet_Refused()
+    {
+        await WithFreshStore(async store =>
+        {
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                person,
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList());
+
+            var run = NewStoredRun() with
+            {
+                Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Approve,
+                    RunStepKind.Approve,
+                    RunStepKind.Edit,
+                    RunStepKind.Land)),
+            };
+
+            var answeredFirstGate = run
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Succeeded(2, "The person answered the first gate.");
+
+            store.Add(answeredFirstGate);
+
+            var answer = await coordinator.AnswerAsync(answeredFirstGate.Id, "Go ahead.");
+
+            Assert.NotNull(answer);
+            Assert.False(answer.Succeeded);
+            Assert.Contains("not waiting", answer.Detail);
+
+            // Nothing was taken, and the second gate is exactly as the walk left it: never reached.
+            Assert.Empty(person.Answered);
+            Assert.Null(store.Find(answeredFirstGate.Id)!.Steps[3].StartedAt);
+        });
+    }
+
+    /// <summary>
+    /// A runner can still throw at that boundary — a git call that is not a refusal, a record that
+    /// could not be written. The endpoint's promise is a sentence either way: the run keeps waiting
+    /// and the gate is not left locked.
+    /// </summary>
+    [Fact]
+    public async Task AnswerAsync_PersonStepThrows_RefusesAndLeavesTheRunWaiting()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new ExplodingPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            var answer = await coordinator.AnswerAsync(started.Id, "Go ahead.");
+
+            Assert.NotNull(answer);
+            Assert.False(answer.Succeeded);
+            Assert.Contains("still waiting", answer.Detail);
+
+            var waiting = store.Find(started.Id)!;
+
+            Assert.Equal(RunState.Idle, waiting.State);
+            Assert.Equal(RunStepState.Waiting, State(waiting, "Approve"));
+
+            // The one-writer lock was released, so the gate can be tried again rather than staying
+            // shut for good.
+            var again = await coordinator.AnswerAsync(started.Id, "Go ahead.");
+
+            Assert.NotNull(again);
+            Assert.False(again.Succeeded);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    /// <summary>The list the approval tests run: a plan, the gate, then the rest.</summary>
+    private static ListSource ApproveList() => new(AgentStepRunnerTests.Kinds(
+        RunStepKind.Prepare,
+        RunStepKind.Plan,
+        RunStepKind.Approve,
+        RunStepKind.Edit,
+        RunStepKind.Check,
+        RunStepKind.Land));
 
     public static TheoryData<RunStepKind[]> Unrunnable() => new()
     {
         Array.Empty<RunStepKind>(),
         new[] { RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Land },
         new[] { RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check },
-        new[] { RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land },
     };
 
     [Theory]
@@ -816,49 +1096,31 @@ public sealed class RunCoordinatorTests
         {
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = new RunCoordinator(
+            using var coordinator = Coordinated(
                 store,
-                workspaces,
-                new PretendBriefs(),
                 steps,
-                new TestAgentRegistry(ScriptedAgent.Saying("")),
+                new PretendPersonSteps(),
                 landing ?? new PretendLanding(),
-                new PretendPullRequests(),
-                commits ?? new PretendCommits(),
-                reporter ?? new PretendReporter(),
-                events ?? new PretendEventHub(),
+                workspaces,
                 workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
-                NullLogger<RunCoordinator>.Instance);
+                reporter,
+                events,
+                commits);
 
-            var started = await coordinator.StartAsync(new StartRunRequest
-            {
-                Repository = "someone/some-repo",
-                CardNumber = 31,
-                CardTitle = "The agent steps",
-            });
+            var started = await coordinator.StartAsync(Request());
 
             // The run happens on its own task, because a first clone takes minutes and nothing
             // should wait on that to draw a card. So this waits for it rather than assuming it is
             // done.
-            for (var attempt = 0; attempt < 100; attempt++)
-            {
-                var current = store.Find(started.Id)!;
+            var current = await WaitUntil(store, started.Id, run => run.State is RunState.Failed or RunState.Finished);
 
-                if (current.State is RunState.Failed or RunState.Finished)
-                {
-                    // Also the only place the pretend working copy gets cleaned up, which
-                    // exercises discarding a run at the same time.
-                    await coordinator.DiscardAsync(started.Id);
+            // Also the only place the pretend working copy gets cleaned up, which exercises
+            // discarding a run at the same time.
+            await coordinator.DiscardAsync(started.Id);
 
-                    Assert.Single(workspaces.Released);
+            Assert.Single(workspaces.Released);
 
-                    return current;
-                }
-
-                await Task.Delay(50);
-            }
-
-            throw new TimeoutException("The run never settled.");
+            return current;
         });
     }
 
@@ -931,19 +1193,74 @@ public sealed class RunCoordinatorTests
         IWorkspaceProvider? workspaces = null,
         IWorkflowSource? workflows = null,
         IPullRequestClient? pullRequests = null) =>
+        Coordinated(
+            store,
+            new PretendSteps(PretendSteps.Fine),
+            new PretendPersonSteps(),
+            new PretendLanding(),
+            workspaces ?? new PretendWorkspaces(),
+            workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+            reporter,
+            events,
+            pullRequests: pullRequests);
+
+    /// <summary>
+    /// A coordinator with every collaborator supplied, so a test states only the ones it cares
+    /// about and the rest are the quiet stand-ins.
+    /// </summary>
+    private static RunCoordinator Coordinated(
+        IRunStore store,
+        IAgentStepRunner steps,
+        IPersonStepRunner personSteps,
+        ILandingStep landing,
+        IWorkspaceProvider workspaces,
+        IWorkflowSource workflows,
+        IRunStatusReporter? reporter = null,
+        IRunEventHub? events = null,
+        IStepCommits? commits = null,
+        IPullRequestClient? pullRequests = null) =>
         new(
             store,
-            workspaces ?? new PretendWorkspaces(),
+            workspaces,
             new PretendBriefs(),
-            new PretendSteps(PretendSteps.Fine),
+            steps,
+            personSteps,
             new TestAgentRegistry(ScriptedAgent.Saying("")),
-            new PretendLanding(),
+            landing,
             pullRequests ?? new PretendPullRequests(),
-            new PretendCommits(),
+            commits ?? new PretendCommits(),
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
             workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
             NullLogger<RunCoordinator>.Instance);
+
+    private static StartRunRequest Request() => new()
+    {
+        Repository = "someone/some-repo",
+        CardNumber = 31,
+        CardTitle = "The agent steps",
+    };
+
+    /// <summary>
+    /// Waits for a run to reach a state the test is waiting on, rather than assuming a background
+    /// task finished. Throws on timeout, so a run that never settles fails loudly.
+    /// </summary>
+    private static async Task<Run> WaitUntil(SqliteRunStore store, string id, Func<Run, bool> ready)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var current = store.Find(id)!;
+
+            if (ready(current))
+            {
+                return current;
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("The run never settled.");
+    }
 
     private static RunStep Step(Run run, string name) =>
         run.Steps.Single(step => step.Name == name);
@@ -954,5 +1271,42 @@ public sealed class RunCoordinatorTests
     private sealed class ListSource(IReadOnlyList<WorkflowStep> steps) : IWorkflowSource
     {
         public IReadOnlyList<WorkflowStep> Steps() => steps;
+    }
+
+    /// <summary>The person's step, answering with what a real one would, so sequencing is the subject.</summary>
+    private sealed class PretendPersonSteps : IPersonStepRunner
+    {
+        public const string Commit = "fedcba9876543210";
+
+        public const string Detail = "The person answered; the run carries on.";
+
+        public ConcurrentQueue<(int Position, string Words)> Answered { get; } = new();
+
+        public Task<PersonStepResult> AnswerAsync(
+            Run run,
+            int position,
+            string words,
+            CancellationToken cancellationToken = default)
+        {
+            Answered.Enqueue((position, words));
+
+            return Task.FromResult(new PersonStepResult
+            {
+                Succeeded = true,
+                Detail = Detail,
+                Commit = Commit,
+            });
+        }
+    }
+
+    /// <summary>A person's step runner that fails the way an unexpected error does.</summary>
+    private sealed class ExplodingPersonSteps : IPersonStepRunner
+    {
+        public Task<PersonStepResult> AnswerAsync(
+            Run run,
+            int position,
+            string words,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("The person's step runner failed.");
     }
 }

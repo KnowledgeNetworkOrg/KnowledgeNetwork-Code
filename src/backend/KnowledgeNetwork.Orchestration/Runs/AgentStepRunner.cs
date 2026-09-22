@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
@@ -215,7 +214,10 @@ public sealed class AgentStepRunner(
     /// started on. An Edit step directly after a Review answers it, handed the review as the
     /// previous step's words and the same plan — or, when that review left no words, nothing at
     /// all, which the caller turns into a stopped run rather than a prompt. Every other step is
-    /// handed the nearest earlier agent step's file, and nothing when there is none.
+    /// handed the nearest earlier agent step's file, and nothing when there is none. A person's
+    /// step is not searched for on purpose: its answer is sealed and readable, but the slot this
+    /// lookup feeds is labelled as the plan for an Edit, so handing the answer on has to give it a
+    /// slot of its own.
     /// </remarks>
     /// <returns>
     /// The prompt, and whether this step answers a review that left no words for it to answer.
@@ -232,8 +234,9 @@ public sealed class AgentStepRunner(
 
         // The nearest earlier agent step, and never one further back: a step that ran but whose
         // commit could not be written leaves no words anywhere, and walking past it would present
-        // an older step's words as though the previous step had just said them. A plan step is
-        // handed nothing at all, so it does not even ask.
+        // an older step's words as though the previous step had just said them. A person's step is
+        // not searched for here on purpose; see the remark above. A plan step is handed nothing at
+        // all, so it does not even ask.
         var handed = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent);
 
         var previous = "";
@@ -626,7 +629,7 @@ public sealed class AgentStepRunner(
                     // The step's words file as well as the record: the commit is the seal on both,
                     // and the file has to ride in it or it is not read back from anywhere.
                     AlsoStage = [record.PathOf(run), wordsFile],
-                    Trailers = Trailers(
+                    Trailers = StepTrailers.For(
                         run, name, position, stepBase, verdict.Succeeded, description, watched.SessionId),
                 },
                 cancellationToken);
@@ -655,56 +658,6 @@ public sealed class AgentStepRunner(
         };
 
         return $"{verb} {card}{title}";
-    }
-
-    /// <summary>
-    /// The structured facts, as git trailers.
-    /// </summary>
-    /// <remarks>
-    /// Git parses these itself, so a run's history is queryable with git alone — no parser, no
-    /// sidecar file, no database. The field names are the ones proposed in
-    /// <c>ADR-001-step-commits.md</c>.
-    /// </remarks>
-    private static IReadOnlyList<KeyValuePair<string, string>> Trailers(
-        Run run,
-        string step,
-        int position,
-        string stepBase,
-        bool succeeded,
-        string agentDescription,
-        string? sessionId)
-    {
-        var trailers = new List<KeyValuePair<string, string>>
-        {
-            new("Run-Id", run.Id),
-            new("Step", step),
-            new("Step-Position", position.ToString(CultureInfo.InvariantCulture)),
-            new("Step-Base", stepBase),
-        };
-
-        if (run.CardNumber is { } number)
-        {
-            trailers.Add(new KeyValuePair<string, string>("Card", $"{run.Repository}#{number}"));
-        }
-
-        if (run.ItemId is { Length: > 0 } itemId)
-        {
-            trailers.Add(new KeyValuePair<string, string>("Board-Item", itemId));
-        }
-
-        trailers.Add(new KeyValuePair<string, string>("Agent", agentDescription));
-
-        if (sessionId is { Length: > 0 })
-        {
-            trailers.Add(new KeyValuePair<string, string>("Session", sessionId));
-        }
-
-        // "needs-input" is the third value ADR-001 reserves. No step can reach it today, because
-        // the agent launches with its question tool switched off precisely so an unattended run
-        // cannot hang, so it is reserved rather than produced.
-        trailers.Add(new KeyValuePair<string, string>("Outcome", succeeded ? "succeeded" : "failed"));
-
-        return trailers;
     }
 
     /// <summary>The sentence the board shows. No jargon, no stack traces, no raw output.</summary>

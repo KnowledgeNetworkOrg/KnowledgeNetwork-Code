@@ -21,12 +21,14 @@ public enum RunStepKind
 /// <remarks>
 /// The tool's steps are deterministic git and GitHub calls. The agent's steps edit files and
 /// nothing else. That split is why a run nobody watched can still be trusted, so a run states it
-/// rather than leaving it to be inferred.
+/// rather than leaving it to be inferred. A person's step is the gate: the run waits there until
+/// an answer arrives, and the machine never answers its own gate.
 /// </remarks>
 public enum RunPerformer
 {
     Tool,
     Agent,
+    Person,
 }
 
 /// <summary>How far one step has got.</summary>
@@ -237,14 +239,15 @@ public sealed record Workflow
 
     /// <summary>
     /// Who performs a step of this kind: the tool for prepare and land, the agent for plan, edit,
-    /// check and review. Null for approve, which a person performs — a word
-    /// <see cref="RunPerformer"/> does not have until the approval card adds it.
+    /// check and review, a person for approve. Every kind has one, which is what lets a run be
+    /// drawn before it starts.
     /// </summary>
-    public static RunPerformer? PerformerOf(RunStepKind kind) => kind switch
+    public static RunPerformer PerformerOf(RunStepKind kind) => kind switch
     {
         RunStepKind.Prepare or RunStepKind.Land => RunPerformer.Tool,
+        RunStepKind.Approve => RunPerformer.Person,
         RunStepKind.Plan or RunStepKind.Edit or RunStepKind.Check or RunStepKind.Review => RunPerformer.Agent,
-        _ => null,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This step kind has no performer."),
     };
 
     /// <summary>This workflow's steps as a new run holds them, none of them started.</summary>
@@ -325,7 +328,7 @@ public sealed record Workflow
     };
 
     private static WorkflowStep Step(RunStepKind kind) =>
-        new() { Kind = kind, Name = kind.ToString(), Performer = PerformerOf(kind)!.Value };
+        new() { Kind = kind, Name = kind.ToString(), Performer = PerformerOf(kind) };
 }
 
 /// <summary>

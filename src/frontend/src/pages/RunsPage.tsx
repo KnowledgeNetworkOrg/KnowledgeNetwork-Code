@@ -13,6 +13,7 @@ import {
   Loader2,
   MinusCircle,
   Trash2,
+  UserRound,
   Wrench,
   XCircle,
 } from 'lucide-react'
@@ -174,6 +175,10 @@ function Legend() {
       <span className="flex items-center gap-1.5">
         <Bot size={13} className="text-violet-400" />
         the agent does this, and it edits files and nothing else
+      </span>
+      <span className="flex items-center gap-1.5">
+        <UserRound size={13} className="text-amber-400" />
+        a person does this, and the run waits until they answer
       </span>
       <span className="flex items-center gap-1.5">
         <span className="h-2 w-6 rounded-full bg-gray-700" />
@@ -472,9 +477,15 @@ function StepRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <span className="text-xs font-medium text-gray-300">{step.name.toLowerCase()}</span>
-            {step.performer === 'Tool' ? (
+            {step.performer === 'Tool' && (
               <Wrench size={11} className="shrink-0 text-cyan-500/70" aria-label="the tool" />
-            ) : (
+            )}
+            {/* A person's step names no agent: there was none. Drawing it as one would say the
+                machine answered its own gate. */}
+            {step.performer === 'Person' && (
+              <UserRound size={11} className="shrink-0 text-amber-500/70" aria-label="a person" />
+            )}
+            {step.performer === 'Agent' && (
               <>
                 <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
                 {/* Cut short rather than wrapped on a narrow card; the whole label is on hover. */}

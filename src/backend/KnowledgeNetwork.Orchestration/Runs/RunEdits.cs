@@ -35,6 +35,20 @@ public static class RunEdits
             Detail = detail,
         });
 
+    /// <summary>
+    /// Marks a person's step as reached and waiting: the run has arrived, and will not move until
+    /// somebody answers.
+    /// </summary>
+    /// <remarks>
+    /// The state stays <see cref="RunStepState.Waiting"/> rather than becoming
+    /// <see cref="RunStepState.Running"/>, because a run nobody is working on is not working: this
+    /// is what leaves the run <see cref="RunState.Idle"/> while it waits. The moment it began
+    /// waiting is recorded — so a person can see how long the run sat there, and so an answer can
+    /// tell a step the run has reached from one it has only not got to yet.
+    /// </remarks>
+    public static Run Waiting(this Run run, int position) =>
+        run.WithStep(position, step => step with { StartedAt = DateTimeOffset.UtcNow });
+
     public static Run Failed(this Run run, int position, string detail) =>
         run.WithStep(position, step => step with
         {

@@ -13,8 +13,9 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// <remarks>
 /// <b>The engine decides by a step's kind, never its name.</b> Prepare, always first, cuts a
 /// working copy; plan, edit, check and review are performed by an agent inside it, each ending in a
-/// commit; land, always last, pushes the branch and opens the pull request. The first and last
-/// are deterministic git and GitHub calls and the ones between are the agent, which is the trust boundary this project is built on — and because the
+/// commit; approve is performed by a person, and the run waits there until they answer; land,
+/// always last, pushes the branch and opens the pull request. The first and last
+/// are deterministic git and GitHub calls and the ones between are the agent or the person, which is the trust boundary this project is built on — and because the
 /// split falls exactly on step edges, a run's picture can show who did each part.
 /// <para>
 /// It is also the only thing that tells the project board a run is happening — the card taken when
@@ -45,6 +46,18 @@ public interface IRunCoordinator
     /// </summary>
     /// <returns>False if there is no such run.</returns>
     Task<bool> DiscardAsync(string id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Answers a run waiting at a person's step: writes the words into that step's file, commits
+    /// and pushes it, and carries the run on from there.
+    /// </summary>
+    /// <remarks>
+    /// The only way a waiting run moves, and the machine never answers its own gate. The answer is
+    /// sealed before anything else happens, so an answer that could not be sealed leaves the run
+    /// waiting rather than half moved.
+    /// </remarks>
+    /// <returns>Null if there is no such run; otherwise whether the answer was taken.</returns>
+    Task<AnswerResult?> AnswerAsync(string id, string words);
 
     /// <summary>
     /// Merges the run's pull request, moves its card if that moment is mapped, and forgets the run.
@@ -80,6 +93,7 @@ public sealed class RunCoordinator(
     IWorkspaceProvider workspaces,
     ITaskBriefBuilder briefs,
     IAgentStepRunner steps,
+    IPersonStepRunner personSteps,
     IAgentHarnessRegistry agents,
     ILandingStep landing,
     IPullRequestClient pullRequests,
@@ -97,6 +111,17 @@ public sealed class RunCoordinator(
     /// — which shared clone it hangs off — that nobody looking at a run should have to see.
     /// </summary>
     private readonly ConcurrentDictionary<string, Workspace> _workspaces =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Runs whose waiting step an answer is being written into right now.
+    /// </summary>
+    /// <remarks>
+    /// A set rather than a count, because one answer at a time is the whole rule. The entry goes as
+    /// soon as the answer has been sealed, so a retry after a refused one is not blocked by the
+    /// attempt before it.
+    /// </remarks>
+    private readonly ConcurrentDictionary<string, byte> _answering =
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -169,11 +194,11 @@ public sealed class RunCoordinator(
     /// <remarks>
     /// Checked once, at start, before a run exists. Prepare must come first because every other
     /// step works inside the copy it makes, and land last because it is what publishes the work.
-    /// An approve step is performed by a person, and there is no such performer until the approval
-    /// card adds one. The list's stages must never move backwards and must end in Land, so the
-    /// board only ever shows a run moving left to right — since a default stage is never earlier
-    /// than the step before it, only an explicitly given stage can trip either of those. Anything
-    /// else about a list is the business of whoever edits it.
+    /// An approve step is performed by a person and is not refused: the run stops there and waits
+    /// until an answer arrives. The list's stages must never move backwards and must end in Land,
+    /// so the board only ever shows a run moving left to right — since a default stage is never
+    /// earlier than the step before it, only an explicitly given stage can trip either of those.
+    /// Anything else about a list is the business of whoever edits it.
     /// </remarks>
     private static string? Unrunnable(IReadOnlyList<WorkflowStep> list)
     {
@@ -190,11 +215,6 @@ public sealed class RunCoordinator(
         if (list[^1].Kind != RunStepKind.Land)
         {
             return "A run's last step must be a land step, because nothing else publishes the work.";
-        }
-
-        if (list.Any(step => step.Kind == RunStepKind.Approve))
-        {
-            return "This list has an approve step, and this tool has nobody who can perform one yet.";
         }
 
         var stages = Workflow.DefaultStages(list.Select(step => (step.Kind, step.Stage)));
@@ -251,6 +271,101 @@ public sealed class RunCoordinator(
 
         return true;
     }
+
+    public async Task<AnswerResult?> AnswerAsync(string id, string words)
+    {
+        // One writer per run. The window disables its box once an answer is sent, and this makes the
+        // endpoint itself refuse a second answer that races the first, rather than letting two
+        // commits and two continuations run over each other in one working copy.
+        if (!_answering.TryAdd(id, 0))
+        {
+            return Refused("An answer for this run is already being written.");
+        }
+
+        try
+        {
+            // Read only with the lock held. A request that read the run before taking it could be
+            // carrying a snapshot of a gate that another answer has since sealed, and answering from
+            // that snapshot would seal the gate twice and start a second walk over one working copy.
+            if (runs.Find(id) is not { } run)
+            {
+                return null;
+            }
+
+            if (WaitingAt(run) is not { } position)
+            {
+                return Refused("This run is not waiting for a person to answer.");
+            }
+
+            PersonStepResult result;
+
+            try
+            {
+                result = await personSteps.AnswerAsync(run, position, words, _stopping.Token);
+            }
+            catch (Exception ex)
+            {
+                // The same boundary the agent loop keeps: nothing a step runner throws should reach
+                // a caller as a crash. An exception this late sealed nothing, so the run is left
+                // where it was — still waiting, and answerable again once the cause is dealt with.
+                logger.LogError(
+                    ex, "Run {RunId} could not take the answer at {Step}", id, run.Steps[position].Name);
+
+                return Refused("The answer could not be written, so the run is still waiting.");
+            }
+
+            if (!result.Succeeded)
+            {
+                // Nothing was sealed, so the run is left exactly where it was, still waiting.
+                return Refused(result.Detail);
+            }
+
+            runs.Update(id, current => current
+                .Succeeded(position, result.Detail)
+                .Recording(position, result.Commit, sessionId: null));
+
+            // After this request returns: what comes next is an agent's work, and a person who sent
+            // an answer should not hold a browser connection open for it.
+            _ = Task.Run(() => ContinueAsync(id, position + 1), _stopping.Token);
+
+            logger.LogInformation("Run {RunId} was answered at {Step}.", id, run.Steps[position].Name);
+
+            return new AnswerResult { Succeeded = true, Detail = result.Detail };
+        }
+        finally
+        {
+            _answering.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>The step a run is sitting at when a person owes it an answer, or null.</summary>
+    /// <remarks>
+    /// The first step that has not succeeded, and only when a person performs it, it is still
+    /// waiting, and the run has actually reached it. Every step starts waiting, so the moment it
+    /// began waiting is what tells a gate the run has arrived at from one it has not walked to yet
+    /// — without it, answering one gate would open the next one early. A run that failed after its
+    /// gate is not waiting, and answering it then would be answering something already answered —
+    /// resuming a failed run is a different card.
+    /// </remarks>
+    private static int? WaitingAt(Run run)
+    {
+        var position = run.CurrentPosition;
+
+        return position is { } at
+            && run.Steps[at] is
+            {
+                Performer: RunPerformer.Person,
+                State: RunStepState.Waiting,
+                StartedAt: not null,
+            }
+                ? at
+                : null;
+    }
+
+    /// <summary>
+    /// The one sentence a run that cannot take this answer is told, for the caller to hand on.
+    /// </summary>
+    private static AnswerResult Refused(string detail) => new() { Succeeded = false, Detail = detail };
 
     public async Task<MergeResult?> MergeAsync(string id)
     {
@@ -357,7 +472,7 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// The whole run: a working copy, the steps the agent performs inside it, then landing.
+    /// A newly started run: a working copy first, then its steps.
     /// </summary>
     /// <remarks>
     /// One background task rather than one per step, because the steps are strictly sequential — each one
@@ -379,10 +494,24 @@ public sealed class RunCoordinator(
             return;
         }
 
-        var prepared = runs.Find(runId);
+        await ContinueAsync(runId, PreparePosition + 1);
+    }
 
-        if (prepared is null)
+    /// <summary>
+    /// Walks a run's steps from a position, then lands.
+    /// </summary>
+    /// <remarks>
+    /// The one path from a working copy to a pull request: a run started fresh and a run carried on
+    /// after a person's answer both come through here, so the two cannot drift apart. Reading the
+    /// card again rather than keeping a brief in memory is what makes that true across a restart.
+    /// </remarks>
+    private async Task ContinueAsync(string runId, int from)
+    {
+        var run = runs.Find(runId);
+
+        if (run is null)
         {
+            // Discarded before this was reached. There is nothing left to report into.
             return;
         }
 
@@ -390,22 +519,52 @@ public sealed class RunCoordinator(
 
         try
         {
-            brief = await briefs.BuildAsync(prepared, _stopping.Token);
+            brief = await briefs.BuildAsync(run, _stopping.Token);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Run {RunId} could not read its card", runId);
 
-            // Charged to the first agent step, which is the one that reads the card.
-            await StopAsync(runId, PreparePosition + 1, $"The card could not be read: {ex.Message}");
+            // Charged to the step the run was about to take, which is the one that reads the card.
+            await StopAsync(runId, from, $"The card could not be read: {ex.Message}");
 
             return;
         }
 
-        // Every step between the first, prepare, and the last, land, is decided by its kind.
-        for (var position = PreparePosition + 1; position < prepared.Steps.Count - 1; position++)
+        await RunStepsAsync(runId, from, brief);
+    }
+
+    /// <summary>
+    /// The agent's and the person's steps, in order, then landing.
+    /// </summary>
+    /// <remarks>
+    /// A person's step is where the run stops: the step is left waiting and the run idle, and
+    /// nothing here picks it up again — only <see cref="AnswerAsync"/> does that, and a machine
+    /// never answers its own gate.
+    /// </remarks>
+    private async Task RunStepsAsync(string runId, int from, TaskBrief brief)
+    {
+        var run = runs.Find(runId);
+
+        if (run is null)
         {
-            runs.Update(runId, run => run.Starting(position));
+            return;
+        }
+
+        // Every step between the first, prepare, and the last, land, is decided by its kind.
+        for (var position = from; position < run.Steps.Count - 1; position++)
+        {
+            if (run.Steps[position].Performer == RunPerformer.Person)
+            {
+                logger.LogInformation(
+                    "Run {RunId} waits at {Step} for a person.", runId, run.Steps[position].Name);
+
+                runs.Update(runId, current => current.Waiting(position));
+
+                return;
+            }
+
+            runs.Update(runId, current => current.Starting(position));
 
             var current = runs.Find(runId);
 

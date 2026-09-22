@@ -50,6 +50,29 @@ public sealed class RunEditsTests
         Assert.All(run.Steps.Skip(2), step => Assert.Equal(RunStepState.Skipped, step.State));
     }
 
+    [Fact]
+    public void Waiting_Always_StartsTheStepAndLeavesItWaiting()
+    {
+        // A run sitting at a person's step is idle rather than working: nobody is working on it.
+        // Marking the wait began is all this records, so the person can see how long it sat there.
+        var run = NewRun().Waiting(1);
+
+        Assert.Equal(RunStepState.Waiting, run.Steps[1].State);
+        Assert.NotNull(run.Steps[1].StartedAt);
+        Assert.Null(run.Steps[1].FinishedAt);
+        Assert.Equal(RunStepState.Waiting, run.Steps[0].State);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    public void Waiting_PositionOutsideList_Throws(int position)
+    {
+        var run = NewRun();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => run.Waiting(position));
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(5)]

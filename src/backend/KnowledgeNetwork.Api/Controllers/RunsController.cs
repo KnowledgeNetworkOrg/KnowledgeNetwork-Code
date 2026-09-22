@@ -150,6 +150,37 @@ public class RunsController(
             : NotFound(new { error = $"There is no run called '{id}'." });
 
     /// <summary>
+    /// Answers a run waiting at a person's step, and lets it carry on.
+    /// </summary>
+    /// <remarks>
+    /// The person's entrance to a run: the engine has stopped at an approve step and will not move
+    /// without this. Accepted rather than OK, because the run carries on into agent steps that take
+    /// minutes — the same reason starting one answers before the first clone finishes. A run that is
+    /// not waiting is a request that does not apply, and it comes back as a sentence.
+    /// </remarks>
+    [HttpPost("{id}/answer")]
+    [ProducesResponseType(typeof(Run), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Answer(string id, [FromBody] AnswerStepRequest request)
+    {
+        var result = await runs.AnswerAsync(id, request.Words ?? "");
+
+        if (result is null)
+        {
+            return NotFound(new { error = $"There is no run called '{id}'." });
+        }
+
+        if (!result.Succeeded)
+        {
+            return Conflict(new { error = result.Detail });
+        }
+
+        // The run itself, so the page can draw it carrying on without waiting for a poll.
+        return Accepted(runs.Find(id));
+    }
+
+    /// <summary>
     /// Merges the run's pull request, then forgets the run.
     /// </summary>
     /// <remarks>

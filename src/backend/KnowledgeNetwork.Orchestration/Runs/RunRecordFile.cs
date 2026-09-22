@@ -316,8 +316,8 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     /// A state or a performer as the plain word it already carries.
     /// </summary>
     /// <remarks>
-    /// Taken from the name rather than switched on, so a word added to either — <c>person</c> is
-    /// the one waiting on the approval card — appears here without this file being touched.
+    /// Taken from the name rather than switched on, so a word already on the enum — <c>person</c>
+    /// arrived with the approval kind — appears here without this file being touched.
     /// </remarks>
     private static string Word<T>(T value) where T : struct, Enum =>
         value.ToString()!.ToLowerInvariant();

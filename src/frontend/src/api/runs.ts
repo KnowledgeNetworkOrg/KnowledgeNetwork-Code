@@ -30,8 +30,11 @@ export type RunStepName = string
  */
 export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Approve' | 'Land'
 
-/** Who does a step. The tool's steps are deterministic git and GitHub calls; the agent's edit files. */
-export type RunPerformer = 'Tool' | 'Agent'
+/**
+ * Who does a step. The tool's steps are deterministic git and GitHub calls; the agent's edit
+ * files; a person's is the gate the run waits at, which only an answer moves.
+ */
+export type RunPerformer = 'Tool' | 'Agent' | 'Person'
 
 export type RunStepState = 'Waiting' | 'Running' | 'Succeeded' | 'Failed' | 'Skipped'
 

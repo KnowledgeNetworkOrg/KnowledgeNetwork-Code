@@ -85,6 +85,11 @@ public static class OrchestrationServiceCollectionExtensions
 
         services.AddSingleton<IAgentStepRunner, AgentStepRunner>();
 
+        // A person's step: the run waits, and what the person answers is written where every other
+        // step's words live. No process, no model, and nothing for the agent runner to share but
+        // the commit shape.
+        services.AddSingleton<IPersonStepRunner, PersonStepRunner>();
+
         // Publishing what the other steps built: the branch pushed, the pull request opened.
         services.AddSingleton<ILandingStep, LandingStep>();
 

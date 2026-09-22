@@ -21,7 +21,15 @@ public sealed class WorkflowTests
         });
 
         Assert.Equal(RunPerformer.Agent, Workflow.PerformerOf(RunStepKind.Review));
-        Assert.Null(Workflow.PerformerOf(RunStepKind.Approve));
+        Assert.Equal(RunPerformer.Person, Workflow.PerformerOf(RunStepKind.Approve));
+    }
+
+    [Fact]
+    public void PerformerOf_Approve_ReturnsPerson()
+    {
+        // The gate: a run stops at an approve step and waits until a person answers, and the
+        // machine never answers its own gate. The word arrived with the approval kind (#145).
+        Assert.Equal(RunPerformer.Person, Workflow.PerformerOf(RunStepKind.Approve));
     }
 
     [Fact]
