@@ -69,7 +69,8 @@ moves to match.
 
 A run needs a working copy to work in and something to publish what it did; both are the
 tool's own steps, and the trust boundary lives at them. Between those two the list is the
-person's. Nothing else about the list is fixed.
+person's. ~~Nothing else about the list is fixed.~~ **Narrowed 2026-09-22** by the addendum
+of that date: a short set of rules is fixed by the system, and authoring is limited to the rest.
 
 ### 4. Only a kind the engine can run may be chosen
 
@@ -233,3 +234,37 @@ how a list is *shown*; nothing about how it runs changes.
   recorded so #77 and #78 do not design against it.
 - **A node-based picture is the longer-term intent**, stated by the owner, and not scheduled.
   Kanban columns stay the picture for now; nothing here depends on them being columns.
+
+## Addendum, 2026-09-22 — What the system fixes, and what a person authors
+
+Decided by the owner. It narrows §3's "nothing else about the list is fixed": a workflow has two
+layers, and a person authors only the second. The aim is a limited authoring scope, not a free
+one.
+
+- **Fixed by the system.** Rules in code, which no setting and no edit can change:
+  - Prepare is first and Land is last, each exactly once. Every run ends by publishing its work
+    into a pull request; no list may stop short of it.
+  - A step's performer follows from its kind.
+  - Every Approve step is directly followed by an agent step (Plan, Edit, Check or Review). A
+    person's answer at a gate is always picked up by an agent and never goes straight to landing
+    unread, so an Approve may not be the step before Land and two may not be adjacent.
+  - Stages never go backwards, and the list ends in the land stage (addendum of 2026-09-16).
+  - Only a kind the engine can run may be chosen (§4).
+
+  This layer grows only by an ADR.
+- **Authored by a person:** everything else. That is which middle steps there are, their order,
+  their names, their stages within the rules above, and each step's agent and model (ADR-006).
+- **Review rounds are authored as steps, not set as a number.** §7 already absorbed the quantity
+  knob; the Settings rounds number (#102) was a stopgap until the workflow could be stored. The
+  stored workflow is shown and later authored on its own page, not in Settings. When it lands
+  (#77, #78) the rounds setting and the source that inserts steps for it are removed.
+- **The default workflow is the designed one, with three review rounds:** Prepare, Plan, Edit,
+  then Review and Fix three times, then Check and Land. The page that shows the workflow comes
+  first (#78); a person's edits to it come by a later card, and until then every run uses the
+  default.
+- **One checker enforces the fixed layer** everywhere a list is accepted: when a workflow is
+  saved, when a run starts, and when a failed or paused run's remaining steps are edited
+  (addendum of 2026-09-16).
+- **The editor only offers what the fixed layer allows.** Fixed steps are drawn as fixed. The
+  node-based picture intended for later is another picture of the same list, not a wider
+  language: steps connect one after another, with no branches and no loops.
