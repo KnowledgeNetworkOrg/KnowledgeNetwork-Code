@@ -291,10 +291,12 @@ public sealed class RunCoordinator(
             }
             catch (GitCommandException)
             {
-                // The copy went away between two reads — a Discard releasing it partway through
-                // this one. Nothing after this can be read either, so the run answers with the
-                // words read so far rather than a 500 for a folder nobody left.
-                break;
+                // The copy may have gone away between two reads — a Discard releasing it partway
+                // through this one — or one git may have taken too long. Either way this step has
+                // no words, and a timeout leaves the steps around it readable. A copy that is
+                // really gone fails fast on ProcessRunner's own directory check, so the steps
+                // after it cost almost nothing to ask and come back empty too.
+                continue;
             }
 
             // A missing file is the ordinary answer for a step stored before files existed, and for

@@ -1209,12 +1209,13 @@ public sealed class RunCoordinatorTests
     }
 
     /// <summary>
-    /// A working copy released while its words are being read — a Discard racing this read — ends
-    /// the read where it stopped rather than failing it. What was read is still true, and the page
+    /// A read that fails on its own costs only the steps it can no longer reach: one git that took
+    /// too long loses its own step while the steps around it still read, and a working copy
+    /// released partway through by a Discard empties the steps after it. Either way the page
     /// watching a run being cleared away must not be shown a 500.
     /// </summary>
     [Fact]
-    public async Task WordsAsync_WorkingCopyGoneMidRead_ReturnsTheWordsReadSoFar()
+    public async Task WordsAsync_OneReadFails_LosesOnlyItsStep()
     {
         using var folder = new TempFolder();
 
@@ -1224,23 +1225,29 @@ public sealed class RunCoordinatorTests
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null)
                 .Succeeded(2, "Made the change.")
-                .Recording(2, "c2", null);
+                .Recording(2, "c2", null)
+                .Succeeded(3, "Checked the change.")
+                .Recording(3, "c3", null);
 
             store.Add(run);
 
-            // The real FileAsync turns a git that cannot start — the folder gone — into a
-            // GitCommandException, so that is what the second read throws.
-            var commits = new WordsCommits((commit, _) => commit == "c1"
-                ? "The plan's words."
-                : throw new GitCommandException("The working copy is gone.", GitFailure.CouldNotRunGit));
+            // The real FileAsync turns a git that cannot start — the copy gone, or a read that
+            // timed out — into a GitCommandException, so that is what the middle read throws.
+            var commits = new WordsCommits((commit, _) => commit switch
+            {
+                "c1" => "The plan's words.",
+                "c3" => "The check's words.",
+                _ => throw new GitCommandException("The working copy is gone.", GitFailure.CouldNotRunGit),
+            });
 
             using var coordinator = NewCoordinator(store, commits: commits);
 
             var words = await coordinator.WordsAsync(run.Id);
 
             Assert.NotNull(words);
-            Assert.Single(words);
+            Assert.Equal(2, words.Count);
             Assert.Equal((1, "Plan", "The plan's words."), (words[0].Position, words[0].Name, words[0].Words));
+            Assert.Equal((3, "Check", "The check's words."), (words[1].Position, words[1].Name, words[1].Words));
         });
     }
 

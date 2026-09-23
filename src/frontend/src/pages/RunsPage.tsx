@@ -60,7 +60,7 @@ export function RunsPage({
   runs: Run[]
   error: string | null
   hasLoaded: boolean
-  /** Called after a run is discarded, so the list stops showing something that is gone. */
+  /** Called after a run changes on this machine — discarded, merged, answered — so the list catches up. */
   onChanged: () => void
 }) {
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -96,7 +96,7 @@ export function RunsPage({
             runs={runs.filter((run) => columnOf(run) === stage)}
             expanded={expanded}
             onToggle={(id) => setExpanded((current) => (current === id ? null : id))}
-            onDiscarded={onChanged}
+            onChanged={onChanged}
           />
         ))}
       </div>
@@ -223,13 +223,13 @@ function StepColumn({
   runs,
   expanded,
   onToggle,
-  onDiscarded,
+  onChanged,
 }: {
   stage: RunColumn
   runs: Run[]
   expanded: string | null
   onToggle: (id: string) => void
-  onDiscarded: () => void
+  onChanged: () => void
 }) {
   return (
     <section className="flex w-80 shrink-0 flex-col rounded-xl bg-gray-800/60">
@@ -253,7 +253,7 @@ function StepColumn({
               run={run}
               isExpanded={expanded === run.id}
               onToggle={() => onToggle(run.id)}
-              onDiscarded={onDiscarded}
+              onChanged={onChanged}
             />
           ))
         )}
@@ -266,12 +266,12 @@ function RunCard({
   run,
   isExpanded,
   onToggle,
-  onDiscarded,
+  onChanged,
 }: {
   run: Run
   isExpanded: boolean
   onToggle: () => void
-  onDiscarded: () => void
+  onChanged: () => void
 }) {
   const [isDiscarding, setIsDiscarding] = useState(false)
   const [isMerging, setIsMerging] = useState(false)
@@ -305,7 +305,7 @@ function RunCard({
       await discardRun(run.id)
     } finally {
       setIsDiscarding(false)
-      onDiscarded()
+      onChanged()
     }
   }
 
@@ -321,7 +321,7 @@ function RunCard({
 
     try {
       await mergeRun(run.id)
-      onDiscarded()
+      onChanged()
     } catch (caught) {
       // Kept on the card rather than thrown away: GitHub's own sentence is what a person needs to
       // see, and it is the difference between a conflict and a failed check.
@@ -402,7 +402,7 @@ function RunCard({
             position={gate}
             words={words}
             wordsError={wordsError}
-            onAnswered={onDiscarded}
+            onAnswered={onChanged}
           />
         )}
 
