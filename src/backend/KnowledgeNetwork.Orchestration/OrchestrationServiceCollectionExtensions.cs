@@ -90,6 +90,11 @@ public static class OrchestrationServiceCollectionExtensions
         // the commit shape.
         services.AddSingleton<IPersonStepRunner, PersonStepRunner>();
 
+        // The words a run's pull request carries. One home, because the body is built more than
+        // once: landing writes it, and the coordinator rebuilds it after every step while the
+        // draft is open (#144).
+        services.AddSingleton<PullRequestWords>();
+
         // Publishing what the other steps built: the branch pushed, the pull request opened.
         services.AddSingleton<ILandingStep, LandingStep>();
 

@@ -47,6 +47,30 @@ public sealed class PullRequestClientTests
     }
 
     [Fact]
+    public async Task OpenAsync_DraftAsked_SendsDraft()
+    {
+        var gh = new PretendGh("https://github.com/someone/some-repo/pull/50");
+
+        await Open(gh, draft: true);
+
+        // A draft asks for review later: the run opens it while it is still working, and landing
+        // marks it ready when the work is done (#144).
+        Assert.Contains("--draft", gh.Args);
+    }
+
+    [Fact]
+    public async Task OpenAsync_DraftNotAsked_SendsNoDraft()
+    {
+        // A run with no review or approve step asks for its pull request at landing, ready from
+        // the start: the flag is only sent when a draft was asked for.
+        var gh = new PretendGh("https://github.com/someone/some-repo/pull/50");
+
+        await Open(gh);
+
+        Assert.DoesNotContain("--draft", gh.Args);
+    }
+
+    [Fact]
     public async Task OpenAsync_ReplyIsNotAddress_Throws()
     {
         var gh = new PretendGh("Warning: something happened\n");
@@ -57,7 +81,7 @@ public sealed class PullRequestClientTests
         Assert.Contains("did not say where the pull request is", thrown.Message);
     }
 
-    private static Task<PullRequest> Open(IGhCliRunner gh) =>
+    private static Task<PullRequest> Open(IGhCliRunner gh, bool draft = false) =>
         new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance).OpenAsync(
             new NewPullRequest
             {
@@ -66,7 +90,48 @@ public sealed class PullRequestClientTests
                 Base = "main",
                 Title = "Land a finished run as a pull request",
                 Body = "Closes #35\n",
+                Draft = draft,
             });
+
+    [Fact]
+    public async Task UpdateBodyAsync_Always_NamesRepositoryNumberAndSendsBodyAsFile()
+    {
+        var gh = new PretendGh("");
+
+        await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .UpdateBodyAsync("someone/some-repo", 50, "Closes #35\n");
+
+        // The repository and the pull request are both said out loud, and the body travels in a
+        // file rather than as an argument, for the reason opening's body does.
+        Assert.Equal(["pr", "edit", "50", "--repo", "someone/some-repo"], gh.Args.Take(5));
+        Assert.Contains("--body-file", gh.Args);
+        Assert.Contains("Closes #35", gh.Body);
+        Assert.DoesNotContain(gh.Args, argument => argument.Contains("Closes #35"));
+    }
+
+    [Fact]
+    public async Task MarkReadyAsync_Always_NamesRepositoryAndNumber()
+    {
+        var gh = new PretendGh("");
+
+        await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .MarkReadyAsync("someone/some-repo", 50);
+
+        // Nothing is inferred: the repository and the pull request are stated, exactly as they are
+        // for a merge.
+        Assert.Equal(["pr", "ready", "50", "--repo", "someone/some-repo"], gh.Args);
+    }
+
+    [Fact]
+    public async Task CloseAsync_Always_NamesRepositoryAndNumber()
+    {
+        var gh = new PretendGh("");
+
+        await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .CloseAsync("someone/some-repo", 50);
+
+        Assert.Equal(["pr", "close", "50", "--repo", "someone/some-repo"], gh.Args);
+    }
 
     [Fact]
     public async Task MergeAsync_Always_NamesRepositoryAndNumber()

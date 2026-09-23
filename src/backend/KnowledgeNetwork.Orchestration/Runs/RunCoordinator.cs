@@ -109,6 +109,7 @@ public sealed class RunCoordinator(
     ILandingStep landing,
     IPullRequestClient pullRequests,
     IStepCommits commits,
+    PullRequestWords pullRequestWords,
     IRunStatusReporter reporter,
     IRunEventHub events,
     IWorkflowSource workflows,
@@ -206,7 +207,9 @@ public sealed class RunCoordinator(
     /// Checked once, at start, before a run exists. Prepare must come first because every other
     /// step works inside the copy it makes, and land last because it is what publishes the work.
     /// An approve step is performed by a person and is not refused: the run stops there and waits
-    /// until an answer arrives. The list's stages must never move backwards and must end in Land,
+    /// until an answer arrives. The first review or approve step must not come right after prepare
+    /// either, because the draft pull request opens once the step before it has been pushed (#144)
+    /// and prepare pushes nothing. The list's stages must never move backwards and must end in Land,
     /// so the board only ever shows a run moving left to right — since a default stage is never
     /// earlier than the step before it, only an explicitly given stage can trip either of those.
     /// Anything else about a list is the business of whoever edits it.
@@ -228,6 +231,13 @@ public sealed class RunCoordinator(
             return "A run's last step must be a land step, because nothing else publishes the work.";
         }
 
+        if (BoundaryIn(list.Select(step => step.Kind)) == 1)
+        {
+            return "This list's first review or approve step comes right after prepare, and nothing "
+                + "has been pushed for a draft pull request to point at. A step that writes a "
+                + "commit must come before it.";
+        }
+
         var stages = Workflow.DefaultStages(list.Select(step => (step.Kind, step.Stage)));
 
         for (var position = 1; position < stages.Count; position++)
@@ -242,6 +252,32 @@ public sealed class RunCoordinator(
         if (stages[^1] != RunStage.Land)
         {
             return "A run's last step must sit in the land stage, because that is where the board shows a finished run.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Where a run's first review or approve step sits, or null when its list has neither.
+    /// </summary>
+    /// <remarks>
+    /// The point the run's pull request opens as a draft before (#144): the step before this one
+    /// has been pushed, so there is a branch for the draft to point at, and a person pausing at a
+    /// gate has the run's account in front of them. Taken from the run's own list, which is the
+    /// snapshot it started with (ADR-004), and never judged per step.
+    /// </remarks>
+    private static int? BoundaryIn(IEnumerable<RunStepKind> kinds)
+    {
+        var position = 0;
+
+        foreach (var kind in kinds)
+        {
+            if (kind is RunStepKind.Review or RunStepKind.Approve)
+            {
+                return position;
+            }
+
+            position++;
         }
 
         return null;
@@ -395,9 +431,17 @@ public sealed class RunCoordinator(
                 .Succeeded(position, result.Detail)
                 .Recording(position, result.Commit, sessionId: null));
 
-            // After this request returns: what comes next is an agent's work, and a person who sent
-            // an answer should not hold a browser connection open for it.
-            _ = Task.Run(() => ContinueAsync(id, position + 1), _stopping.Token);
+            // The answer is a step that wrote a commit, so the draft's account is one step stale
+            // the moment it lands: rebuilt before the run carries on. Both happen after this
+            // request returns — the rebuild asks GitHub, and what comes next is an agent's work —
+            // so a person who sent an answer is not left holding a browser connection open.
+            _ = Task.Run(
+                async () =>
+                {
+                    await KeepPullRequestCurrentAsync(id, position);
+                    await ContinueAsync(id, position + 1);
+                },
+                _stopping.Token);
 
             logger.LogInformation("Run {RunId} was answered at {Step}.", id, run.Steps[position].Name);
 
@@ -454,6 +498,19 @@ public sealed class RunCoordinator(
             {
                 Succeeded = false,
                 Detail = "This run has no pull request, so there is nothing to merge.",
+            };
+        }
+
+        // A number alone is not enough to merge on: a run that failed after its draft opened still
+        // carries one, pointing at the draft it closed. Only a finished run has a pull request that
+        // is ready, so anything else is the same kind of request that does not apply — said in a
+        // sentence rather than left for GitHub to refuse.
+        if (run.State is not RunState.Finished)
+        {
+            return new MergeResult
+            {
+                Succeeded = false,
+                Detail = "This run did not finish, so its pull request is not ready to merge.",
             };
         }
 
@@ -689,6 +746,8 @@ public sealed class RunCoordinator(
             runs.Update(runId, run => run
                 .Succeeded(position, result.Detail)
                 .Recording(position, result.Commit, result.SessionId, result.RanWith));
+
+            await KeepPullRequestCurrentAsync(runId, position);
         }
 
         await LandAsync(runId);
@@ -774,6 +833,136 @@ public sealed class RunCoordinator(
         // The run is over. A tab still watching its transcript needs to be told so, rather than
         // sit open waiting for a live tail that will now never arrive.
         events.Close(runId);
+    }
+
+    /// <summary>
+    /// Keeps the run's draft pull request in step with the run, after a step that wrote a commit:
+    /// opens the draft once the step before the boundary has been pushed, and rebuilds its
+    /// description while it is open.
+    /// </summary>
+    /// <remarks>
+    /// A run with no review or approve step has no draft and never gets one — its pull request
+    /// opens at landing, exactly as it did before #144. Nothing here can fail the run: a GitHub
+    /// that refused is tried again after the next step, and landing opens the pull request itself
+    /// if the draft never made it.
+    /// </remarks>
+    private async Task KeepPullRequestCurrentAsync(string runId, int position)
+    {
+        if (runs.Find(runId) is not { } run)
+        {
+            return;
+        }
+
+        if (run.PullRequestNumber is { } number)
+        {
+            await RefreshDescriptionAsync(run, number);
+
+            return;
+        }
+
+        if (BoundaryIn(run.Steps.Select(step => step.Kind)) is not { } boundary
+            || position + 1 < boundary)
+        {
+            return;
+        }
+
+        await OpenDraftAsync(run);
+    }
+
+    /// <summary>
+    /// Opens the run's pull request as a draft, pointing at the branch the step before the
+    /// boundary just pushed.
+    /// </summary>
+    /// <remarks>
+    /// Stored on the run the moment it exists, so the board shows it while the run is under way.
+    /// A draft that could not be opened is logged rather than failed: the run's own step
+    /// succeeded, and the next step tries again.
+    /// </remarks>
+    private async Task OpenDraftAsync(Run run)
+    {
+        if (run is not
+            {
+                Directory: { Length: > 0 } directory,
+                Branch: { Length: > 0 } branch,
+                BaseBranch: { Length: > 0 } baseBranch,
+                BaseCommit: { Length: > 0 } baseCommit,
+            })
+        {
+            return;
+        }
+
+        try
+        {
+            var size = await commits.MeasureAsync(directory, baseCommit, "HEAD", _stopping.Token);
+            var body = await pullRequestWords.BodyAsync(run, size, _stopping.Token);
+
+            var opened = await pullRequests.OpenAsync(
+                new NewPullRequest
+                {
+                    Repository = run.Repository,
+                    Head = branch,
+                    Base = baseBranch,
+                    Title = PullRequestWords.Title(run),
+                    Body = body,
+                    Draft = true,
+                },
+                _stopping.Token);
+
+            runs.Update(run.Id, current => current with
+            {
+                PullRequestNumber = opened.Number,
+                PullRequestUrl = opened.Url,
+            });
+
+            logger.LogInformation("Run {RunId} opened draft pull request #{Number}", run.Id, opened.Number);
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            // The tool is stopping. Nothing is owed to GitHub from here.
+        }
+        catch (Exception ex)
+        {
+            // Broad on purpose: this runs between two of the run's own steps, and a run must never
+            // stall because the draft could not be opened. The step that just finished is already
+            // recorded, and the next step tries again.
+            logger.LogWarning(ex, "Run {RunId} could not open its draft pull request", run.Id);
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the description of the run's draft pull request, out of the run's facts and its
+    /// files as they stand.
+    /// </summary>
+    /// <remarks>
+    /// The description is the account of the run so far, so it is rebuilt after every step that
+    /// wrote a commit rather than only at the end (#144): at an approval pause the person reads
+    /// the plan and the reviews as they stand. A read or a write that failed is logged and the
+    /// step's own work is untouched — the next step rebuilds it again.
+    /// </remarks>
+    private async Task RefreshDescriptionAsync(Run run, int number)
+    {
+        if (run is not { Directory: { Length: > 0 } directory, BaseCommit: { Length: > 0 } baseCommit })
+        {
+            return;
+        }
+
+        try
+        {
+            var size = await commits.MeasureAsync(directory, baseCommit, "HEAD", _stopping.Token);
+            var body = await pullRequestWords.BodyAsync(run, size, _stopping.Token);
+
+            await pullRequests.UpdateBodyAsync(run.Repository, number, body, _stopping.Token);
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            // The tool is stopping. Nothing is owed to GitHub from here.
+        }
+        catch (Exception ex)
+        {
+            // Broad for the same reason opening the draft is: a step that succeeded is never
+            // undone by a description that could not be rebuilt, and the next step rebuilds it.
+            logger.LogWarning(ex, "Run {RunId} could not rebuild its pull request description", run.Id);
+        }
     }
 
     /// <summary>
@@ -866,6 +1055,8 @@ public sealed class RunCoordinator(
         string? sessionId = null,
         StepRanWith? ranWith = null)
     {
+        detail = await CloseDraftIfAnyAsync(runId, position, detail);
+
         var stopped = runs.Update(
             runId, run => run.Failed(position, detail).Recording(position, commit, sessionId, ranWith).SkipAfter(position));
 
@@ -877,6 +1068,49 @@ public sealed class RunCoordinator(
         // Every path that ends a run passes through here or through the successful landing, so
         // this is the one place a failure needs to close the transcript out.
         events.Close(runId);
+    }
+
+    /// <summary>
+    /// Closes the draft a failed run opened, and says so in the step's own sentence.
+    /// </summary>
+    /// <remarks>
+    /// A run that opened a draft and then failed would otherwise leave a pull request nobody will
+    /// finish asking to be reviewed (#144). A failure at landing is the one exception: the draft
+    /// is where the run's work is visible from, and landing's own sentence already says what is
+    /// and is not published, so it is left for the person to look at.
+    /// </remarks>
+    /// <returns>The detail to record, with a sentence about the draft when there was one.</returns>
+    private async Task<string> CloseDraftIfAnyAsync(string runId, int position, string detail)
+    {
+        if (runs.Find(runId) is not { } run
+            || position >= run.Steps.Count - 1
+            || run.PullRequestNumber is not { } number)
+        {
+            return detail;
+        }
+
+        // The tool is stopping, so a close attempted here could only be cancelled on the way to
+        // GitHub and recorded as a close that failed. Saying the draft was left open is the truth
+        // — and it is what a restart says too: EndInterruptedRunsAsync leaves drafts where they are.
+        if (_stopping.IsCancellationRequested)
+        {
+            return $"{detail} Its draft pull request was left open.";
+        }
+
+        try
+        {
+            await pullRequests.CloseAsync(run.Repository, number, _stopping.Token);
+        }
+        catch (Exception ex)
+        {
+            // Broad on purpose: this runs on the way to recording a failure, and the failure must
+            // be recorded whatever the draft does. A close that did not happen is said in words.
+            logger.LogWarning(ex, "Run {RunId} could not close its draft pull request #{Number}", runId, number);
+
+            return $"{detail} Its draft pull request could not be closed.";
+        }
+
+        return $"{detail} The draft pull request was closed.";
     }
 
     private static string Name(RunStep step) => step.Name.ToLowerInvariant();

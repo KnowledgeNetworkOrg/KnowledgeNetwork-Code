@@ -22,6 +22,13 @@ public sealed record NewPullRequest
     /// the card, and is what makes GitHub close the issue when it is merged.
     /// </summary>
     public string Body { get; init; } = "";
+
+    /// <summary>
+    /// Whether to open it as a draft, asking for review later. A run opens its draft before the
+    /// first Review or Approve step, so the person has the branch and the run's account in front
+    /// of them when it pauses, and landing marks it ready when the work is done (#144).
+    /// </summary>
+    public bool Draft { get; init; }
 }
 
 /// <summary>A pull request that now exists.</summary>
@@ -43,6 +50,43 @@ public interface IPullRequestClient
 {
     /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
     Task<PullRequest> OpenAsync(NewPullRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Replaces the body a run's pull request carries.
+    /// </summary>
+    /// <remarks>
+    /// The body is the account of the run, and the run is still working: a draft's is rebuilt
+    /// after every step that writes a commit, so a person at an approval pause reads the plan and
+    /// the reviews as they stand (#144). It travels in a file for the reason
+    /// <see cref="OpenAsync"/> gives.
+    /// </remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task UpdateBodyAsync(
+        string repository,
+        int number,
+        string body,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Marks a run's draft pull request ready for review.
+    /// </summary>
+    /// <remarks>
+    /// Landing's last act when the run opened its draft mid-run (#144): the work is finished, so
+    /// the pull request stops being a draft and the board's merge button applies to it.
+    /// </remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task MarkReadyAsync(string repository, int number, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Closes a run's pull request.
+    /// </summary>
+    /// <remarks>
+    /// Two ways a run ends with nothing to review: it ended exactly where it started, or it
+    /// failed after its draft opened (#144). Closing is not deleting the branch — the branch
+    /// stays as the record (<c>ADR-005</c>) — and a closed pull request can be reopened by hand.
+    /// </remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task CloseAsync(string repository, int number, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Merges the pull request a run opened.
@@ -69,45 +113,121 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
         NewPullRequest request,
         CancellationToken cancellationToken = default)
     {
-        // The body goes through a file rather than an argument. A pull request body is long,
-        // contains newlines and markdown, and is partly written by an agent — all three are
-        // reasons not to let it travel as a command-line argument.
+        // --repo is given even though the branch exists in a working copy on disk, because with it
+        // the CLI never consults the local repository to work out where to send this. Nothing is
+        // inferred: the repository, the branch and the target are all stated.
+        var arguments = new List<string>
+        {
+            "pr", "create",
+            "--repo", request.Repository,
+            "--head", request.Head,
+            "--base", request.Base,
+            "--title", request.Title,
+        };
+
+        if (request.Draft)
+        {
+            arguments.Add("--draft");
+        }
+
+        var output = await WithBodyFileAsync(
+            request.Body,
+            async (bodyFile, token) =>
+            {
+                arguments.AddRange(["--body-file", bodyFile]);
+
+                return await gh.RunAsync(arguments, token);
+            },
+            cancellationToken);
+
+        var url = output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim())
+            .LastOrDefault(line => line.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            ?? throw new GitHubCliException(
+                $"The GitHub CLI did not say where the pull request is. It printed: {output.Trim()}");
+
+        var number = NumberIn(url)
+            ?? throw new GitHubCliException(
+                $"'{url}' does not look like a pull request address, so its number could not be read.");
+
+        logger.LogInformation(
+            "Opened pull request #{Number} on {Repository} from {Head} into {Base}",
+            number, request.Repository, request.Head, request.Base);
+
+        return new PullRequest(number, url);
+    }
+
+    public async Task UpdateBodyAsync(
+        string repository,
+        int number,
+        string body,
+        CancellationToken cancellationToken = default)
+    {
+        await WithBodyFileAsync(
+            body,
+            (bodyFile, token) => gh.RunAsync(
+                [
+                    "pr", "edit", number.ToString(CultureInfo.InvariantCulture),
+                    "--repo", repository,
+                    "--body-file", bodyFile,
+                ],
+                token),
+            cancellationToken);
+
+        logger.LogInformation("Updated the body of pull request #{Number} on {Repository}", number, repository);
+    }
+
+    public async Task MarkReadyAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        await gh.RunAsync(
+            [
+                "pr", "ready", number.ToString(CultureInfo.InvariantCulture),
+                "--repo", repository,
+            ],
+            cancellationToken);
+
+        logger.LogInformation("Marked pull request #{Number} on {Repository} ready", number, repository);
+    }
+
+    public async Task CloseAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        await gh.RunAsync(
+            [
+                "pr", "close", number.ToString(CultureInfo.InvariantCulture),
+                "--repo", repository,
+            ],
+            cancellationToken);
+
+        logger.LogInformation("Closed pull request #{Number} on {Repository}", number, repository);
+    }
+
+    /// <summary>
+    /// Runs a command with the body in a scratch file, and deletes the file afterwards.
+    /// </summary>
+    /// <remarks>
+    /// The body goes through a file rather than an argument. A pull request body is long,
+    /// contains newlines and markdown, and is partly written by an agent — all three are reasons
+    /// not to let it travel as a command-line argument.
+    /// </remarks>
+    private async Task<string> WithBodyFileAsync(
+        string body,
+        Func<string, CancellationToken, Task<string>> run,
+        CancellationToken cancellationToken)
+    {
         var bodyFile = Path.Combine(Path.GetTempPath(), $"kn-pr-{Guid.NewGuid():N}.md");
 
         try
         {
-            await File.WriteAllTextAsync(bodyFile, request.Body, cancellationToken);
+            await File.WriteAllTextAsync(bodyFile, body, cancellationToken);
 
-            // --repo is given even though the branch exists in a working copy on disk, because
-            // with it the CLI never consults the local repository to work out where to send this.
-            // Nothing is inferred: the repository, the branch and the target are all stated.
-            var output = await gh.RunAsync(
-                [
-                    "pr", "create",
-                    "--repo", request.Repository,
-                    "--head", request.Head,
-                    "--base", request.Base,
-                    "--title", request.Title,
-                    "--body-file", bodyFile,
-                ],
-                cancellationToken);
-
-            var url = output
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Trim())
-                .LastOrDefault(line => line.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                ?? throw new GitHubCliException(
-                    $"The GitHub CLI did not say where the pull request is. It printed: {output.Trim()}");
-
-            var number = NumberIn(url)
-                ?? throw new GitHubCliException(
-                    $"'{url}' does not look like a pull request address, so its number could not be read.");
-
-            logger.LogInformation(
-                "Opened pull request #{Number} on {Repository} from {Head} into {Base}",
-                number, request.Repository, request.Head, request.Base);
-
-            return new PullRequest(number, url);
+            return await run(bodyFile, cancellationToken);
         }
         finally
         {

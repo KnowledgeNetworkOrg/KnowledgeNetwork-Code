@@ -679,6 +679,11 @@ public sealed class RunCoordinatorTests
         Array.Empty<RunStepKind>(),
         new[] { RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Land },
         new[] { RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check },
+
+        // The first review or approve is the step right after prepare, so nothing has been pushed
+        // for the draft pull request to point at (#144).
+        new[] { RunStepKind.Prepare, RunStepKind.Review, RunStepKind.Land },
+        new[] { RunStepKind.Prepare, RunStepKind.Approve, RunStepKind.Land },
     };
 
     [Theory]
@@ -698,6 +703,383 @@ public sealed class RunCoordinatorTests
             Assert.Null(refused.ParamName);
             Assert.Empty(store.All());
         });
+    }
+
+    [Fact]
+    public async Task StartAsync_FirstGateRightAfterPrepare_RefusedWithASentence()
+    {
+        // Nothing has been pushed for a draft pull request to point at, so the list is refused
+        // before any run exists rather than failing later at a step that cannot do its job.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(
+                store,
+                workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare, RunStepKind.Approve, RunStepKind.Land)));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+
+            Assert.Contains("nothing has been pushed", refused.Message);
+            Assert.EndsWith(".", refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    /// <summary>
+    /// The draft pull request of #144: opened once the step before the first review or approve has
+    /// been pushed, kept on the run while it works, and closed if the run then fails.
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_RunWithAnApprove_OpensADraftAndKeepsItWhileItWaits()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList(),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            // Opened as a draft once the plan was pushed, which is before the gate the person is
+            // at — and stored on the run, so the board shows it while the run is under way.
+            Assert.NotNull(pullRequests.Asked);
+            Assert.True(pullRequests.Asked.Draft);
+            Assert.Equal(50, waiting.PullRequestNumber);
+            Assert.Equal("https://github.com/someone/some-repo/pull/50", waiting.PullRequestUrl);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_RunWithAReview_OpensTheDraftBeforeThatStepRuns()
+    {
+        var reviewRan = false;
+        var openBeforeReview = false;
+
+        var pullRequests = new PretendPullRequests
+        {
+            WhenAsked = () =>
+            {
+                openBeforeReview = !reviewRan;
+                return Task.CompletedTask;
+            },
+        };
+
+        var steps = new PretendSteps(step =>
+        {
+            if (step == "Review")
+            {
+                reviewRan = true;
+            }
+
+            return PretendSteps.Fine(step);
+        });
+
+        var run = await RunToCompletion(
+            steps,
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)));
+
+        // The review reads the diff on GitHub as well as in the working copy, so the draft has to
+        // be there before the step begins, not after it ends.
+        Assert.True(openBeforeReview, "the draft opened after the review step had run");
+        Assert.True(pullRequests.Asked!.Draft);
+        Assert.Equal(RunState.Finished, run.State);
+    }
+
+    [Fact]
+    public async Task StartAsync_StepFailsBeforeTheDraftOpened_OpensNothing()
+    {
+        var pullRequests = new PretendPullRequests();
+
+        var steps = new PretendSteps(step => step == "Plan"
+            ? new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The plan step failed: the agent finished without a plan.",
+            }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(
+            steps,
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)));
+
+        Assert.Equal(RunState.Failed, run.State);
+
+        // The step before the boundary never pushed anything, so there was never a branch for a
+        // draft to point at — and a run that failed early leaves no abandoned draft behind.
+        Assert.Null(pullRequests.Asked);
+        Assert.Null(pullRequests.Closed);
+    }
+
+    [Fact]
+    public async Task StartAsync_DraftOpenRefused_RunCarriesOnAndTriesAgain()
+    {
+        var pullRequests = new PretendPullRequests { Refuse = "GitHub said no." };
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)));
+
+        // A GitHub that refused the draft is not a step failure: the run's own work carries on,
+        // and the step after the boundary tries the draft again.
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.Equal(["open", "open"], pullRequests.Calls);
+    }
+
+    [Fact]
+    public async Task StartAsync_StepsAfterTheDraft_RefreshItsDescription()
+    {
+        var pullRequests = new PretendPullRequests();
+
+        await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)));
+
+        // The draft opened after the edit; the review's own commit is the one step after it, so
+        // one rebuild carries it — and the body is the run's account, not a placeholder.
+        var updated = Assert.Single(pullRequests.Updated);
+
+        Assert.Equal(("someone/some-repo", 50), (updated.Repository, updated.Number));
+        Assert.Contains("## What the run did", updated.Body);
+        Assert.Contains("## What the reviewer found", updated.Body);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_AnsweredGate_RefreshesTheDraftDescription()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                person,
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList(),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            var answer = await coordinator.AnswerAsync(started.Id, "Looks good.");
+
+            Assert.True(answer!.Succeeded);
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            // The answer is a step that wrote a commit, so the draft's account is rebuilt from it,
+            // and then from each step the run carried on with: the edit and the check.
+            Assert.Equal(3, pullRequests.Updated.Count);
+            Assert.Contains("The person answered", pullRequests.Updated[0].Body);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_DraftRebuildIsSlow_DoesNotHoldTheAnswerOpen()
+    {
+        await WithFreshStore(async store =>
+        {
+            // A GitHub that takes the draft's rebuild slowly, so what waits on it is visible.
+            var slow = new TaskCompletionSource();
+            var pullRequests = new PretendPullRequests { WhenUpdated = () => slow.Task };
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                person,
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList(),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            // The answer comes back while GitHub is still being waited on: the rebuild, and the
+            // agent steps after it, happen after the person's request is over.
+            var answer = await coordinator.AnswerAsync(started.Id, "Looks good.")
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.True(answer!.Succeeded);
+
+            // Once GitHub answers, the run carries on, and the answer's own rebuild is the first
+            // thing the description is asked for.
+            slow.SetResult();
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Contains("The person answered", pullRequests.Updated[0].Body);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepFailsAfterTheDraftOpened_ClosesItAndSaysSo()
+    {
+        var pullRequests = new PretendPullRequests();
+
+        var steps = new PretendSteps(step => step == "Edit"
+            ? new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The edit step failed: the agent finished but changed no files.",
+            }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(
+            steps,
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Land)));
+
+        Assert.Equal(RunState.Failed, run.State);
+
+        // A draft nobody will finish must not be left asking to be reviewed.
+        Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+        Assert.Contains("The draft pull request was closed.", Step(run, "Edit").Detail);
+    }
+
+    [Fact]
+    public async Task StartAsync_ToolStopsAfterTheDraftOpened_SaysItWasLeftOpen()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            // The run is stopped the way a shutdown stops it: the tool's stopping source is
+            // cancelled while a step is in flight, and that step comes back cancelled.
+            RunCoordinator? coordinator = null;
+
+            var steps = new PretendSteps(step =>
+            {
+                if (step == "Edit")
+                {
+                    coordinator!.Dispose();
+
+                    throw new OperationCanceledException();
+                }
+
+                return PretendSteps.Fine(step);
+            });
+
+            coordinator = Coordinated(
+                store,
+                steps,
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                new ListSource(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Review,
+                    RunStepKind.Edit,
+                    RunStepKind.Land)),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            var stopped = await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+
+            // A close attempted now could only be cancelled on the way to GitHub and recorded as a
+            // close that failed, so the run says the draft was left open instead.
+            Assert.Contains("The application stopped before the step finished.", Step(stopped, "Edit").Detail);
+            Assert.Contains("Its draft pull request was left open.", Step(stopped, "Edit").Detail);
+
+            // GitHub was never asked to close it.
+            Assert.DoesNotContain("close", pullRequests.Calls);
+            Assert.Null(pullRequests.Closed);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDraftAlone()
+    {
+        var pullRequests = new PretendPullRequests();
+
+        var landing = new PretendLanding(new LandingResult
+        {
+            Succeeded = false,
+            Detail = "The branch could not be pushed to GitHub, so nothing was published.",
+        });
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            landing,
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)));
+
+        Assert.Equal(RunState.Failed, run.State);
+
+        // The one exception to closing a failed run's draft: landing's own sentence already says
+        // what is and is not published, and the draft is where the run's work can be looked at.
+        Assert.Null(pullRequests.Closed);
+    }
+
+    [Fact]
+    public async Task StartAsync_RunWithNoReviewOrApprove_OpensNoDraft()
+    {
+        var pullRequests = new PretendPullRequests();
+
+        await RunToCompletion(new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests);
+
+        // A run whose list has neither kind asks for its pull request at landing, exactly as it
+        // did before #144: the coordinator opens nothing on its own.
+        Assert.Null(pullRequests.Asked);
+        Assert.Empty(pullRequests.Updated);
     }
 
     [Fact]
@@ -1053,6 +1435,37 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task MergeAsync_FailedRunWithADraft_RefusesAndKeepsRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = NewCoordinator(store, pullRequests: pullRequests);
+
+            // What a run that failed after its draft opened looks like: the number stays on it, so
+            // the board keeps linking to the draft it closed, and the state is Failed.
+            var run = NewStoredRun().Failed(2, "The edit step failed.") with
+            {
+                PullRequestNumber = 50,
+                PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+            };
+
+            store.Add(run);
+
+            var result = await coordinator.MergeAsync(run.Id);
+
+            Assert.NotNull(result);
+            Assert.False(result.Succeeded);
+            Assert.Contains("did not finish", result.Detail);
+
+            // GitHub was never asked, and the run is still there.
+            Assert.Null(pullRequests.Merged);
+            Assert.NotNull(store.Find(run.Id));
+        });
+    }
+
+    [Fact]
     public async Task MergeAsync_GitHubRefuses_LeavesRunAlone()
     {
         await WithFreshStore(async store =>
@@ -1268,7 +1681,8 @@ public sealed class RunCoordinatorTests
         IRunStatusReporter? reporter = null,
         IRunEventHub? events = null,
         IStepCommits? commits = null,
-        IWorkflowSource? workflows = null)
+        IWorkflowSource? workflows = null,
+        IPullRequestClient? pullRequests = null)
     {
         return await WithFreshStore(async store =>
         {
@@ -1283,7 +1697,8 @@ public sealed class RunCoordinatorTests
                 workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
                 reporter,
                 events,
-                commits);
+                commits,
+                pullRequests);
 
             var started = await coordinator.StartAsync(Request());
 
@@ -1398,8 +1813,11 @@ public sealed class RunCoordinatorTests
         IRunStatusReporter? reporter = null,
         IRunEventHub? events = null,
         IStepCommits? commits = null,
-        IPullRequestClient? pullRequests = null) =>
-        new(
+        IPullRequestClient? pullRequests = null)
+    {
+        var stepCommits = commits ?? new PretendCommits();
+
+        return new(
             store,
             workspaces,
             new PretendBriefs(),
@@ -1408,11 +1826,13 @@ public sealed class RunCoordinatorTests
             new TestAgentRegistry(ScriptedAgent.Saying("")),
             landing,
             pullRequests ?? new PretendPullRequests(),
-            commits ?? new PretendCommits(),
+            stepCommits,
+            new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
             workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
             NullLogger<RunCoordinator>.Instance);
+    }
 
     private static StartRunRequest Request() => new()
     {

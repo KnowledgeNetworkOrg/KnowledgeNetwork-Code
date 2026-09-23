@@ -5,13 +5,39 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// <summary>A GitHub that records what it was asked for, and never leaves the machine.</summary>
 internal sealed class PretendPullRequests : IPullRequestClient
 {
+    /// <summary>The pull request it was asked to open, or null when it was never asked.</summary>
     public NewPullRequest? Asked { get; private set; }
+
+    /// <summary>The bodies it was asked to put on a pull request, in order.</summary>
+    public List<(string Repository, int Number, string Body)> Updated { get; } = [];
+
+    /// <summary>The pull request it was asked to mark ready, or null when it was never asked.</summary>
+    public (string Repository, int Number)? Ready { get; private set; }
+
+    /// <summary>The pull request it was asked to close, or null when it was never asked.</summary>
+    public (string Repository, int Number)? Closed { get; private set; }
 
     /// <summary>The pull request it was asked to merge, or null when it was never asked.</summary>
     public (string Repository, int Number)? Merged { get; private set; }
 
+    /// <summary>What it was asked to do, in order, as words: open, update, ready, close, merge.</summary>
+    /// <remarks>
+    /// The only way to check an ordering from the outside — that a draft's body is rebuilt before
+    /// it is marked ready, say — because afterwards all of it is simply done.
+    /// </remarks>
+    public List<string> Calls { get; } = [];
+
     /// <summary>Set to make opening fail, for the case where the push worked and this did not.</summary>
     public string? Refuse { get; init; }
+
+    /// <summary>Set to make updating the body fail, for a draft whose account could not be rebuilt.</summary>
+    public string? RefuseUpdate { get; init; }
+
+    /// <summary>Set to make marking a draft ready fail, for a run that is finished but unpublished.</summary>
+    public string? RefuseReady { get; init; }
+
+    /// <summary>Set to make closing fail, for a draft that will not go away.</summary>
+    public string? RefuseClose { get; init; }
 
     /// <summary>
     /// Set to make merging fail, for the case where the pull request opened fine and the merge was
@@ -31,11 +57,18 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// </remarks>
     public Func<Task>? WhenAsked { get; init; }
 
+    /// <summary>
+    /// Run at the moment a body is asked to be put on a pull request, so a test can hold that
+    /// request open and see what waits on it.
+    /// </summary>
+    public Func<Task>? WhenUpdated { get; init; }
+
     public async Task<PullRequest> OpenAsync(
         NewPullRequest request,
         CancellationToken cancellationToken = default)
     {
         Asked = request;
+        Calls.Add("open");
 
         if (WhenAsked is { } look)
         {
@@ -50,11 +83,68 @@ internal sealed class PretendPullRequests : IPullRequestClient
         return new PullRequest(50, $"https://github.com/{request.Repository}/pull/50");
     }
 
+    public async Task UpdateBodyAsync(
+        string repository,
+        int number,
+        string body,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("update");
+
+        if (WhenUpdated is { } look)
+        {
+            await look();
+        }
+
+        if (RefuseUpdate is { } why)
+        {
+            throw new GitHubCliException(why);
+        }
+
+        Updated.Add((repository, number, body));
+    }
+
+    public Task MarkReadyAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("ready");
+
+        if (RefuseReady is { } why)
+        {
+            throw new GitHubCliException(why);
+        }
+
+        Ready = (repository, number);
+
+        return Task.CompletedTask;
+    }
+
+    public Task CloseAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("close");
+
+        if (RefuseClose is { } why)
+        {
+            throw new GitHubCliException(why);
+        }
+
+        Closed = (repository, number);
+
+        return Task.CompletedTask;
+    }
+
     public Task MergeAsync(
         string repository,
         int number,
         CancellationToken cancellationToken = default)
     {
+        Calls.Add("merge");
+
         if (RefuseMerge is { } why)
         {
             throw new GitHubCliException(why);

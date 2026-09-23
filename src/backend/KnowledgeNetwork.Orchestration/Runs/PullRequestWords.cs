@@ -1,0 +1,529 @@
+using System.Text;
+using KnowledgeNetwork.Orchestration.Git;
+using Microsoft.Extensions.Logging;
+
+namespace KnowledgeNetwork.Orchestration.Runs;
+
+/// <summary>
+/// The words a run's pull request carries: the title a person recognises, and the body that is
+/// the account of the run so far.
+/// </summary>
+/// <remarks>
+/// Built more than once. Landing writes the body when it opens the pull request or one last time
+/// before marking a draft ready, and the coordinator rebuilds it after every step that writes a
+/// commit while the draft is open (#144). Both go through here, so the account a person reads
+/// mid-run and the one they read at the end cannot disagree.
+/// </remarks>
+public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWords> logger)
+{
+    /// <summary>
+    /// How much of the last review's reply the pull request carries. GitHub refuses a body over
+    /// 65,536 characters, and the review is the one section whose length the tool does not control.
+    /// </summary>
+    private const int MaxReviewLength = 20_000;
+
+    private const string ReviewGaveNoVerdict = "The review step did not give a verdict.";
+
+    private const string ReviewDidNotRun = "The review step did not run.";
+
+    private const string ReviewNotReadable =
+        "The review step gave a verdict, but its words could not be read back from its commit.";
+
+    private const string EditAfterReview =
+        "An edit step ran after this review; its commit says which findings it fixed.";
+
+    /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
+    public static string Title(Run run) =>
+        run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
+
+    /// <summary>
+    /// The body as it stands right now: what the run did, what the reviewer found, what it had to
+    /// guess, and how to read it back.
+    /// </summary>
+    /// <remarks>
+    /// Written for a programmer looking at a picture beside the diff. Every fact in it comes from
+    /// the run itself or from git. Reading the steps' files can fail — the working copy is gone,
+    /// or git cannot be started — and that is said and carried on from rather than thrown: the
+    /// body is written after the work is already on GitHub, so a body missing its assumptions list
+    /// or its review section is far better than failing a run that is already public.
+    /// </remarks>
+    public async Task<string> BodyAsync(Run run, DiffSize size, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<string> assumptions;
+        string? reviewerSection;
+
+        try
+        {
+            assumptions = await AssumptionsInAsync(run, run.Directory!, cancellationToken);
+            reviewerSection = await ReviewerSectionAsync(run, run.Directory!, cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not gather what its steps said", run.Id);
+
+            assumptions = [];
+            reviewerSection = null;
+        }
+
+        return Body(run, size, run.BaseBranch!, assumptions, reviewerSection);
+    }
+
+    /// <summary>
+    /// The body: what the run did, what the reviewer found, what it had to guess, and how to read
+    /// it back.
+    /// </summary>
+    private static string Body(
+        Run run,
+        DiffSize size,
+        string baseBranch,
+        IReadOnlyList<string> assumptions,
+        string? reviewerSection)
+    {
+        var body = new StringBuilder();
+
+        // The steps this body names: everything but the landing step, and only those that said what
+        // they did. Worked out once here, so the opening line and the list below cannot disagree
+        // about which agents did the work.
+        var listed = run.Steps
+            .SkipLast(1)
+            .Where(step => step.Detail is { Length: > 0 })
+            .ToList();
+
+        body.AppendLine(Opening(run, listed));
+        body.AppendLine();
+
+        if (run.CardNumber is { } number)
+        {
+            // The line GitHub itself reads. Merging this closes the issue, and the project's own
+            // automation then moves the card to Done — a transition never written from here.
+            body.AppendLine($"Closes #{number}");
+            body.AppendLine();
+        }
+
+        body.AppendLine("## What the run did");
+        body.AppendLine();
+
+        foreach (var step in listed)
+        {
+            body.AppendLine(Line(run, step));
+        }
+
+        // Written only when the run has a review step at all: a run with none gets the body it got
+        // before this section existed, and an empty heading would read as a review that found
+        // nothing rather than no review at all.
+        if (reviewerSection is not null)
+        {
+            body.AppendLine();
+            body.AppendLine("## What the reviewer found");
+            body.AppendLine();
+            body.AppendLine(reviewerSection);
+        }
+
+        body.AppendLine();
+        body.AppendLine("## What the agent assumed");
+        body.AppendLine();
+
+        if (assumptions.Count == 0)
+        {
+            body.AppendLine("It recorded nothing that it had to guess at.");
+        }
+        else
+        {
+            body.AppendLine(
+                "An unattended agent is never allowed to stop and ask a question, so it is told at "
+                + "every step to write down whatever the card left it to decide. This is that list, "
+                + "read back out of its own commits. It is the part worth reading before the diff.");
+            body.AppendLine();
+
+            foreach (var assumption in assumptions)
+            {
+                body.AppendLine($"- {assumption}");
+            }
+        }
+
+        body.AppendLine();
+        body.AppendLine("## Reading it back");
+        body.AppendLine();
+        body.AppendLine(
+            $"{size.Describe()}, on `{run.Branch}`, cut from `{baseBranch}` at `{run.BaseCommit![..7]}`.");
+        body.AppendLine();
+        body.AppendLine(
+            "Every commit carries structured trailers — the run, the step, the card, the agent and "
+            + "the outcome — so the history is queryable with git alone:");
+        body.AppendLine();
+        body.AppendLine("```");
+        body.AppendLine(
+            $"git log {run.BaseCommit[..7]}..{run.Branch} --format='%(trailers:only=true,unfold=true)'");
+        body.AppendLine("```");
+
+        return body.ToString();
+    }
+
+    /// <summary>
+    /// The pull request's opening line, which names who did the work rather than calling it "a
+    /// coding agent".
+    /// </summary>
+    /// <remarks>
+    /// It counts only the steps <paramref name="listed"/>, so it never names an agent that appears
+    /// on no line below. A run's steps can name different agents, so it names the one agent when
+    /// they agree and names them all when they do not.
+    /// </remarks>
+    private static string Opening(Run run, IReadOnlyList<RunStep> listed)
+    {
+        var performed = RunAgents.Performed(run, listed);
+
+        var who = performed.Count switch
+        {
+            // No listed step names an agent. An agent still did the editing, so the line says so
+            // rather than crediting the tool with work the rest of the sentence says it never does.
+            0 => "An agent did this card",
+            1 => $"The agent {performed[0]} did this card",
+            _ => $"The agents {RunAgents.Join(performed)} did this card",
+        };
+
+        return who
+            + " inside an isolated copy of the repository. Every commit on the branch was written "
+            + "by the tool rather than by the agent: the agent edits files and nothing else, and is "
+            + "denied git, the GitHub CLI and docker while it works. Every step was pushed to GitHub "
+            + "as soon as it finished, so the branch was readable there while the run was still "
+            + "working.";
+    }
+
+    /// <summary>
+    /// One "what the run did" line. An agent step names the agent that performed it, always: this
+    /// list is where a reader sees who did what — once the step has run, the program's version, the
+    /// model and the effort it ran with. A tool step has no agent to name.
+    /// </summary>
+    private static string Line(Run run, RunStep step) =>
+        step.Performer == RunPerformer.Agent
+            ? $"- **{Name(step.Name)}** ({RunAgents.Label(run, step)}) — {step.Detail}"
+            : $"- **{Name(step.Name)}** — {step.Detail}";
+
+    /// <summary>
+    /// The guesses the agent wrote down, gathered out of each step's own file.
+    /// </summary>
+    /// <remarks>
+    /// This is the project's answer to its worst failure mode. An agent that cannot ask a question
+    /// guesses instead, and a guess nobody wrote down is only ever found by reading the diff line
+    /// by line. Asking for the list at the end of every step turns a question a person would have
+    /// been interrupted by into something they read at review, which is where they already are.
+    /// <para>
+    /// Read out of each step's commit rather than off disk (ADR-007), because the commit is the
+    /// run's record and the copy on disk is a rendering an agent may have mangled. A step without a
+    /// file contributes nothing, which is what an old run — whose words live in commit bodies —
+    /// amounts to.
+    /// </para>
+    /// </remarks>
+    private async Task<IReadOnlyList<string>> AssumptionsInAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var files = new List<string>();
+
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            if (step.Commit is not { Length: > 0 } commit)
+            {
+                continue;
+            }
+
+            files.Add(await commits.FileAsync(
+                directory, commit, StepFiles.PathOf(run, position, step), cancellationToken));
+        }
+
+        return AssumptionsIn(files);
+    }
+
+    /// <summary>The assumption lines found in the text of a run's step files.</summary>
+    private static IReadOnlyList<string> AssumptionsIn(IReadOnlyList<string> files)
+    {
+        const string label = "Assumptions:";
+
+        var found = new List<string>();
+
+        foreach (var line in files.SelectMany(file => file.Split('\n')))
+        {
+            var bare = Bare(line);
+
+            if (!bare.StartsWith(label, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var said = bare[label.Length..].Trim(' ', '\t', ':', '*', '-');
+
+            // "Assumptions: none" is the agent answering honestly, and is worth nothing to a
+            // reviewer. Only an actual guess is worth carrying to the pull request.
+            if (said.Length == 0
+                || IsNone(said)
+                || found.Contains(said, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            found.Add(said);
+        }
+
+        return found;
+    }
+
+    private static bool IsNone(string said)
+    {
+        var bare = said.Trim().TrimEnd('.', '!').Trim();
+
+        return bare.Equals("none", StringComparison.OrdinalIgnoreCase)
+            || bare.Equals("no assumptions", StringComparison.OrdinalIgnoreCase)
+            || bare.Equals("nothing", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The last review's words as the body's reviewer section shows them: its verdict in bold, its
+    /// Must fix list as written, and its Optional list folded away — or one sentence saying why
+    /// there is nothing to quote.
+    /// </summary>
+    /// <remarks>
+    /// <b>Public because the body is built more than once.</b> Landing writes it, and the
+    /// coordinator rebuilds it after every step while a draft is open (#144); both go through this
+    /// one method, so the section a person reads mid-run and the section they read at the end
+    /// cannot disagree.
+    /// <para>
+    /// The state decides the sentence for a review that is not quotable: a review that failed
+    /// never had a verdict to show, and one that has not finished has none yet. A review that
+    /// succeeded gave one by definition — the step only passes when its first line is a verdict —
+    /// so words that cannot be read back get their own sentence rather than the failed one's.
+    /// </para>
+    /// </remarks>
+    /// <returns>
+    /// Null when the run has no review step, which is a run whose body is exactly what it was
+    /// before this section existed.
+    /// </returns>
+    public static string? ReviewerSection(Run run, string reply)
+    {
+        if (LastReview(run) is not { } review)
+        {
+            return null;
+        }
+
+        if (review.Step.State == RunStepState.Failed)
+        {
+            return ReviewGaveNoVerdict;
+        }
+
+        if (review.Step.State != RunStepState.Succeeded)
+        {
+            return ReviewDidNotRun;
+        }
+
+        // A review that succeeded gave a verdict by definition — the step only passes when its
+        // first line is one — so an empty reply means the words could not be read back, not that
+        // the reviewer stayed silent. #149's unsealed commit is the likeliest way to arrive here,
+        // and the board already says so on the step; the body must not contradict it.
+        return reply.Trim().Length == 0
+            ? ReviewNotReadable
+            : Quote(reply, EditRanAfter(run, review.Position));
+    }
+
+    /// <summary>
+    /// The reviewer's section for the body, its reply read out of the commit that sealed it.
+    /// </summary>
+    /// <remarks>
+    /// Read out of the commit rather than off disk, for the reason every other step read is
+    /// (ADR-007): the copy on disk is a rendering the agent may have mangled, and the commit is
+    /// the record.
+    /// </remarks>
+    private async Task<string?> ReviewerSectionAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (LastReview(run) is not { } review
+            || review.Step.State != RunStepState.Succeeded
+            || review.Step.Commit is not { Length: > 0 } commit)
+        {
+            // Nothing to read: a review that did not succeed is answered by its state, and one
+            // with no commit has words that were never sealed, so they cannot be read back.
+            return ReviewerSection(run, "");
+        }
+
+        return ReviewerSection(
+            run,
+            await commits.FileAsync(
+                directory,
+                commit,
+                StepFiles.PathOf(run, review.Position, review.Step),
+                cancellationToken));
+    }
+
+    /// <summary>The last step of kind Review, with its position, or null when the run has none.</summary>
+    private static (int Position, RunStep Step)? LastReview(Run run)
+    {
+        for (var position = run.Steps.Count - 1; position >= 0; position--)
+        {
+            if (run.Steps[position].Kind == RunStepKind.Review)
+            {
+                return (position, run.Steps[position]);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether an Edit step ran after this review. Its commit is what says which findings it
+    /// fixed, so the sentence about it is only true once that step has finished.
+    /// </summary>
+    private static bool EditRanAfter(Run run, int position) =>
+        run.Steps
+            .Skip(position + 1)
+            .Any(step => step is { Kind: RunStepKind.Edit, State: RunStepState.Succeeded });
+
+    /// <summary>
+    /// A review's reply as the section shows it: the verdict line, the Must fix list, and the
+    /// Optional list folded into a details block.
+    /// </summary>
+    private static string Quote(string reply, bool editRanAfter)
+    {
+        // GitHub refuses a pull request body over 65,536 characters, and a review is the one
+        // section whose length the tool does not control. Cut before the layout, so a truncated
+        // reply never leaves half a details block behind; an open code fence is closed below.
+        var text = reply.Length <= MaxReviewLength
+            ? reply
+            : reply[..MaxReviewLength] + "\n\n(...truncated)";
+
+        var lines = text
+            .Replace("\r\n", "\n")
+            .Split('\n')
+            .Select(line => line.TrimEnd('\r'))
+            .ToList();
+
+        var verdictAt = lines.FindIndex(line => line.Trim().Length > 0);
+
+        if (verdictAt < 0)
+        {
+            return ReviewGaveNoVerdict;
+        }
+
+        var after = lines.GetRange(verdictAt + 1, lines.Count - verdictAt - 1);
+
+        var optionalAt = after.FindIndex(IsOptionalHeading);
+
+        // Everything before the Optional heading is the Must fix part, as written — including any
+        // prose the reviewer put before the heading, because this section carries the reviewer's
+        // words and dropping some of them would be the one thing it must not do. The assumptions
+        // line is dropped wherever it appears: the assumptions section already collects it from
+        // every step's file.
+        var mustFix = WithFencesClosed(Block(after, 0, optionalAt >= 0 ? optionalAt : after.Count));
+        var optional = WithFencesClosed(
+            Block(after, optionalAt >= 0 ? optionalAt : after.Count, after.Count));
+
+        var section = new StringBuilder();
+
+        section.AppendLine(Bold(lines[verdictAt]));
+
+        if (mustFix.Count > 0)
+        {
+            section.AppendLine();
+
+            foreach (var line in mustFix)
+            {
+                section.AppendLine(line);
+            }
+        }
+
+        if (optional.Count > 0)
+        {
+            section.AppendLine();
+            section.AppendLine("<details><summary>Optional findings</summary>");
+            section.AppendLine();
+
+            foreach (var line in optional)
+            {
+                section.AppendLine(line);
+            }
+
+            section.AppendLine("</details>");
+        }
+
+        if (editRanAfter)
+        {
+            section.AppendLine();
+            section.AppendLine(EditAfterReview);
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// One block of the reply: the lines from one heading to the next, less any assumptions line
+    /// and the blank lines around the edges.
+    /// </summary>
+    private static IReadOnlyList<string> Block(IReadOnlyList<string> lines, int from, int to)
+    {
+        var kept = new List<string>();
+
+        for (var index = from; index < to; index++)
+        {
+            if (!IsAssumptionsLine(lines[index]))
+            {
+                kept.Add(lines[index]);
+            }
+        }
+
+        var first = 0;
+        var last = kept.Count;
+
+        while (first < last && kept[first].Trim().Length == 0)
+        {
+            first++;
+        }
+
+        while (last > first && kept[last - 1].Trim().Length == 0)
+        {
+            last--;
+        }
+
+        return kept[first..last];
+    }
+
+    /// <summary>
+    /// The block with a closing fence added when it holds an odd number of them.
+    /// </summary>
+    /// <remarks>
+    /// A review often quotes code, and a cut that lands inside a fence — or a reviewer who simply
+    /// left one open — would otherwise turn everything after it, the details block and the rest of
+    /// the body, into code. Each block is closed on its own, so a fence left open in the Must fix
+    /// part cannot swallow the Optional list either.
+    /// </remarks>
+    private static IReadOnlyList<string> WithFencesClosed(IReadOnlyList<string> lines)
+    {
+        var fences = lines.Count(line => line.TrimStart().StartsWith("```", StringComparison.Ordinal));
+
+        return fences % 2 == 1 ? [.. lines, "```"] : lines;
+    }
+
+    private static bool IsOptionalHeading(string line) =>
+        Bare(line).StartsWith("Optional:", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAssumptionsLine(string line) =>
+        Bare(line).StartsWith("Assumptions:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A line without the decoration an agent puts around a label it was asked for: a bullet, a
+    /// markdown heading, bold markers, or a combination.
+    /// </summary>
+    private static string Bare(string line) =>
+        line
+            .Replace("**", "")
+            .Replace("__", "")
+            .TrimStart('-', '*', '#', '>', ' ', '\t')
+            .Trim();
+
+    /// <summary>The verdict as the body shows it, bold and without any decoration it arrived in.</summary>
+    private static string Bold(string line) =>
+        $"**{Bare(line)}**";
+
+    private static string Name(string step) => step.ToLowerInvariant();
+}

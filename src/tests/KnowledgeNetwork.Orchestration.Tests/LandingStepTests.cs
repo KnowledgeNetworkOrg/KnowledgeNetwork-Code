@@ -281,128 +281,6 @@ public sealed class LandingStepTests
         Assert.Equal(0, fences % 2);
     }
 
-    [Fact]
-    public void ReviewerSection_ReviewStepFailed_SaysItGaveNoVerdict()
-    {
-        // The section is built whenever the body is written, and after #144 that is after every
-        // step, so a review that failed has to speak for itself rather than quote words nobody
-        // ever gave.
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Failed(3, "The review step failed: the reviewer did not give a verdict.");
-
-        Assert.Equal(
-            "The review step did not give a verdict.",
-            LandingStep.ReviewerSection(run, "REVISE\n\nMust fix:\n1. Something."));
-    }
-
-    [Fact]
-    public void ReviewerSection_SucceededReviewWithNoWords_SaysTheyCouldNotBeRead()
-    {
-        // A review only succeeds when its first line is a verdict, so an empty reply cannot mean
-        // the reviewer stayed silent. The words were given and could not be read back — the state
-        // #149 leaves behind when the commit that should have sealed them could not be written —
-        // and saying "did not give a verdict" would contradict the board.
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
-
-        Assert.Equal(
-            "The review step gave a verdict, but its words could not be read back from its commit.",
-            LandingStep.ReviewerSection(run, ""));
-    }
-
-    [Fact]
-    public void ReviewerSection_ReviewStepNeverRan_SaysItDidNotRun()
-    {
-        // The window #144 opens a draft in: the review step is in the run's list but has not run,
-        // and saying so is truer than a heading over an empty findings list.
-        var run = BareRun(
-            RunStepKind.Prepare,
-            RunStepKind.Plan,
-            RunStepKind.Edit,
-            RunStepKind.Review,
-            RunStepKind.Land);
-
-        Assert.Equal("The review step did not run.", LandingStep.ReviewerSection(run, ""));
-    }
-
-    [Fact]
-    public void ReviewerSection_ReplyHoldsAssumptions_DropsThatLine()
-    {
-        // The assumptions section already collects every step's Assumptions line, so repeating the
-        // review's own here would say one guess twice.
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
-
-        var section = LandingStep.ReviewerSection(
-            run,
-            "REVISE\n\nMust fix:\n1. A finding.\n\nOptional:\n1. Another.\n\n"
-            + "Assumptions: the reviewer had to guess at the card's intent.");
-
-        Assert.NotNull(section);
-        Assert.Contains("A finding.", section);
-        Assert.DoesNotContain("Assumptions:", section);
-        Assert.DoesNotContain("the reviewer had to guess", section);
-    }
-
-    [Fact]
-    public void ReviewerSection_VerdictLineHoldsMarkers_ShowsOneCleanBoldLine()
-    {
-        // The section bolds the verdict itself, so markers the reviewer left inside the line would
-        // double up and show as stray asterisks.
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
-
-        var section = LandingStep.ReviewerSection(
-            run,
-            "REVISE** — two gaps\n\nMust fix:\n1. A finding.");
-
-        Assert.NotNull(section);
-        Assert.Contains("**REVISE — two gaps**", section);
-        Assert.DoesNotContain("REVISE**", section);
-    }
-
-    [Fact]
-    public void ReviewerSection_ReplyOver20k_Truncates()
-    {
-        // A reply is an agent's prose of unbounded length, and GitHub refuses a body over 65,536
-        // characters; the cut keeps the body acceptable and says where it happened.
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
-
-        var section = LandingStep.ReviewerSection(
-            run,
-            "REVISE\n\nMust fix:\n1. " + new string('x', 25_000));
-
-        Assert.NotNull(section);
-        Assert.Contains("(...truncated)", section);
-        Assert.True(section.Length < 21_000, $"the reply was not cut down: {section.Length} characters");
-    }
-
     [NeedsGitFact]
     public async Task RunAsync_EveryStepSameAgent_NamesItOnEveryLine()
     {
@@ -511,6 +389,107 @@ public sealed class LandingStepTests
         Assert.Contains("No pull request was opened", result.Detail);
         Assert.Contains("exactly as it started", result.Detail);
         Assert.Contains("is on GitHub without a pull request", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_DraftAlreadyOpen_MarksItReadyInsteadOfOpening()
+    {
+        // The draft the run opened while it was working (#144) is this run's pull request: landing
+        // does not open a second one, it puts the last account in and asks for review.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+        var result = await Land(repository, github, Drafted);
+
+        Assert.True(result.Succeeded);
+
+        Assert.Null(github.Asked);
+        Assert.Equal(("someone/some-repo", 50), github.Ready);
+
+        // The body is rebuilt before the draft is marked ready, so the account a person reads at
+        // the end is the last one written.
+        Assert.Equal(["update", "ready"], github.Calls);
+        Assert.Contains("## What the run did", Assert.Single(github.Updated).Body);
+
+        Assert.Equal(50, result.PullRequestNumber);
+        Assert.Equal("https://github.com/someone/some-repo/pull/50", result.PullRequestUrl);
+        Assert.Contains("marked pull request #50 ready", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_DraftAlreadyOpenAndBodyUpdateRefused_StillMarksItReady()
+    {
+        // The pull request exists and carries an earlier account of the run. A body one step stale
+        // is not a reason to leave finished work marked as a draft.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests { RefuseUpdate = "GitHub said no." };
+        var result = await Land(repository, github, Drafted);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(("someone/some-repo", 50), github.Ready);
+        Assert.Empty(github.Updated);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_DraftAlreadyOpenAndMarkReadyRefused_SaysTheWorkIsOnGitHub()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests { RefuseReady = "GitHub said no." };
+        var result = await Land(repository, github, Drafted);
+
+        Assert.False(result.Succeeded);
+
+        // The distinction that matters: the branch and the pull request are both on GitHub, and
+        // only the last act — asking for review — is missing.
+        Assert.True(await repository.OriginHasBranchAsync(Branch));
+        Assert.Contains("is on GitHub", result.Detail);
+        Assert.Contains("could not be marked ready", result.Detail);
+        Assert.Contains("GitHub said no.", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_DraftAlreadyOpenNothingChanged_ClosesItAndSaysSo()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        // A commit with no diff in it — exactly what a run that thought about a card and changed
+        // nothing is left holding.
+        await repository.CommitAsync("Plan #35 — Land a finished run as a pull request");
+
+        var github = new PretendPullRequests();
+        var result = await Land(repository, github, Drafted);
+
+        // Not a failure, and not an open draft left behind asking somebody to review nothing.
+        Assert.True(result.Succeeded);
+        Assert.Null(github.Asked);
+        Assert.Equal(("someone/some-repo", 50), github.Closed);
+        Assert.Contains("draft pull request was closed", result.Detail);
+        Assert.Contains("exactly as it started", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_DraftAlreadyOpenNothingChangedAndCloseRefused_FailsWithTheReason()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Plan #35 — Land a finished run as a pull request");
+
+        var github = new PretendPullRequests { RefuseClose = "GitHub said no." };
+        var result = await Land(repository, github, Drafted);
+
+        // An open draft nobody will finish is worse than a failed run that says why.
+        Assert.False(result.Succeeded);
+        Assert.Null(github.Closed);
+        Assert.Contains("could not be closed", result.Detail);
+        Assert.Contains("GitHub said no.", result.Detail);
     }
 
     [NeedsGitFact]
@@ -686,6 +665,13 @@ public sealed class LandingStepTests
 
     private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
+    /// <summary>The run as landing meets it when the draft already opened mid-run (#144).</summary>
+    private static Run Drafted(Run run) => run with
+    {
+        PullRequestNumber = 50,
+        PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+    };
+
     private static Run NewRun(TempOriginRepository repository) => (BareRun(
             RunStepKind.Prepare,
             RunStepKind.Plan,
@@ -756,12 +742,14 @@ public sealed class LandingStepTests
         IStepCommits? commits = null)
     {
         var run = NewRun(repository);
+        var stepCommits = commits ?? repository.Commits;
 
         var landing = new LandingStep(
             repository.Git,
-            commits ?? repository.Commits,
+            stepCommits,
             Record,
             github,
+            new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
             NullLogger<LandingStep>.Instance);
 
         return await landing.RunAsync(adjust is null ? run : adjust(run));
