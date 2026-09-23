@@ -137,6 +137,273 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_NoReviewStep_ShowsNoReviewerSection()
+    {
+        // A run whose list has no review step gets exactly the body it got before this card. A
+        // heading saying no review happened would be noise on every run that never had one, and
+        // an empty one would read as a review that found nothing.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+        await Land(repository, github);
+
+        Assert.DoesNotContain("What the reviewer found", github.Asked!.Body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_TwoReviewSteps_QuotesOnlyTheLast()
+    {
+        // Only the last review is current; earlier rounds stay in their own files and commits. A
+        // body showing both would make a reader work out which findings still stand.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        var first = await repository.CommitAsync(
+            "Review #35 — first round",
+            ".kncode/runs/0badcafe/04-review-claude.md",
+            "REVISE\n\nMust fix:\n1. The card's Done-when line is not implemented.\n\n"
+            + "Optional:\n1. The first round's optional finding.\n\nAssumptions: none\n");
+
+        var second = await repository.CommitAsync(
+            "Review #35 — second round",
+            ".kncode/runs/0badcafe/06-review-claude.md",
+            "MINOR\n\nMust fix:\n1. none\n\nOptional:\n1. The second round's optional finding.\n\n"
+            + "Assumptions: none\n");
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(
+            repository,
+            github,
+            run => WithWorkflow(
+                    run,
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Edit,
+                    RunStepKind.Check,
+                    RunStepKind.Land)
+                .Recording(3, first, null)
+                .Recording(5, second, null));
+
+        var body = github.Asked!.Body;
+
+        Assert.Contains("## What the reviewer found", body);
+        Assert.Contains("**MINOR**", body);
+        Assert.Contains("The second round's optional finding.", body);
+        Assert.Contains("<details><summary>Optional findings</summary>", body);
+
+        Assert.DoesNotContain("**REVISE**", body);
+        Assert.DoesNotContain("The card's Done-when line is not implemented.", body);
+        Assert.DoesNotContain("The first round's optional finding.", body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_EditAfterReview_AddsTheEditSentence()
+    {
+        // A fix's commit is where a person reads which findings it fixed, so the body says one ran
+        // rather than leaving the review's Must fix list looking unanswered.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        var review = await repository.CommitAsync(
+            "Review #35 — the review",
+            ".kncode/runs/0badcafe/04-review-claude.md",
+            "REVISE\n\nMust fix:\n1. The fix is missing.\n\nOptional:\n1. none\n\nAssumptions: none\n");
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(
+            repository,
+            github,
+            run => WithWorkflow(
+                    run,
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Edit,
+                    RunStepKind.Land)
+                .Recording(3, review, null));
+
+        var body = github.Asked!.Body;
+
+        Assert.Contains("**REVISE**", body);
+        Assert.Contains("An edit step ran after this review; its commit says which findings it fixed.", body);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewReplyCutInsideACodeBlock_ClosesTheBlock()
+    {
+        // A review quotes code, and the cut can land inside a fence. Left open, the block would
+        // swallow the details block and the rest of the body — the assumptions section included —
+        // and every word after it would render as code.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        var review = await repository.CommitAsync(
+            "Review #35 — the review",
+            ".kncode/runs/0badcafe/04-review-claude.md",
+            "REVISE\n\nMust fix:\n1. See this:\n\n```csharp\n" + new string('x', 25_000) + "\n");
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests();
+
+        await Land(
+            repository,
+            github,
+            run => WithWorkflow(
+                    run,
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Land)
+                .Recording(3, review, null));
+
+        var body = github.Asked!.Body;
+        var reviewerSection = body[
+            body.IndexOf("## What the reviewer found", StringComparison.Ordinal)
+            ..body.IndexOf("## What the agent assumed", StringComparison.Ordinal)];
+        var fences = reviewerSection
+            .Split('\n')
+            .Count(line => line.TrimStart().StartsWith("```", StringComparison.Ordinal));
+
+        // An odd number of fences means the reviewer's block is still open where the assumptions
+        // section starts, and every word below it would render as code.
+        Assert.Equal(0, fences % 2);
+    }
+
+    [Fact]
+    public void ReviewerSection_ReviewStepFailed_SaysItGaveNoVerdict()
+    {
+        // The section is built whenever the body is written, and after #144 that is after every
+        // step, so a review that failed has to speak for itself rather than quote words nobody
+        // ever gave.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Failed(3, "The review step failed: the reviewer did not give a verdict.");
+
+        Assert.Equal(
+            "The review step did not give a verdict.",
+            LandingStep.ReviewerSection(run, "REVISE\n\nMust fix:\n1. Something."));
+    }
+
+    [Fact]
+    public void ReviewerSection_SucceededReviewWithNoWords_SaysTheyCouldNotBeRead()
+    {
+        // A review only succeeds when its first line is a verdict, so an empty reply cannot mean
+        // the reviewer stayed silent. The words were given and could not be read back — the state
+        // #149 leaves behind when the commit that should have sealed them could not be written —
+        // and saying "did not give a verdict" would contradict the board.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
+
+        Assert.Equal(
+            "The review step gave a verdict, but its words could not be read back from its commit.",
+            LandingStep.ReviewerSection(run, ""));
+    }
+
+    [Fact]
+    public void ReviewerSection_ReviewStepNeverRan_SaysItDidNotRun()
+    {
+        // The window #144 opens a draft in: the review step is in the run's list but has not run,
+        // and saying so is truer than a heading over an empty findings list.
+        var run = BareRun(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Review,
+            RunStepKind.Land);
+
+        Assert.Equal("The review step did not run.", LandingStep.ReviewerSection(run, ""));
+    }
+
+    [Fact]
+    public void ReviewerSection_ReplyHoldsAssumptions_DropsThatLine()
+    {
+        // The assumptions section already collects every step's Assumptions line, so repeating the
+        // review's own here would say one guess twice.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
+
+        var section = LandingStep.ReviewerSection(
+            run,
+            "REVISE\n\nMust fix:\n1. A finding.\n\nOptional:\n1. Another.\n\n"
+            + "Assumptions: the reviewer had to guess at the card's intent.");
+
+        Assert.NotNull(section);
+        Assert.Contains("A finding.", section);
+        Assert.DoesNotContain("Assumptions:", section);
+        Assert.DoesNotContain("the reviewer had to guess", section);
+    }
+
+    [Fact]
+    public void ReviewerSection_VerdictLineHoldsMarkers_ShowsOneCleanBoldLine()
+    {
+        // The section bolds the verdict itself, so markers the reviewer left inside the line would
+        // double up and show as stray asterisks.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
+
+        var section = LandingStep.ReviewerSection(
+            run,
+            "REVISE** — two gaps\n\nMust fix:\n1. A finding.");
+
+        Assert.NotNull(section);
+        Assert.Contains("**REVISE — two gaps**", section);
+        Assert.DoesNotContain("REVISE**", section);
+    }
+
+    [Fact]
+    public void ReviewerSection_ReplyOver20k_Truncates()
+    {
+        // A reply is an agent's prose of unbounded length, and GitHub refuses a body over 65,536
+        // characters; the cut keeps the body acceptable and says where it happened.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
+
+        var section = LandingStep.ReviewerSection(
+            run,
+            "REVISE\n\nMust fix:\n1. " + new string('x', 25_000));
+
+        Assert.NotNull(section);
+        Assert.Contains("(...truncated)", section);
+        Assert.True(section.Length < 21_000, $"the reply was not cut down: {section.Length} characters");
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_EveryStepSameAgent_NamesItOnEveryLine()
     {
         // The opening line names who did the work rather than calling it "a coding agent", and every
@@ -419,23 +686,56 @@ public sealed class LandingStepTests
 
     private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
-    private static Run NewRun(TempOriginRepository repository) => new Run
+    private static Run NewRun(TempOriginRepository repository) => (BareRun(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Check,
+            RunStepKind.Land) with
+        {
+            Branch = repository.Branch,
+            Directory = repository.Directory,
+            BaseBranch = "main",
+            BaseCommit = repository.BaseCommit,
+        })
+        .Succeeded(0, "Copied the repository and cut a branch.")
+        .Succeeded(1, "Read the card and wrote a plan in 12s.")
+        .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 30s.")
+        .Succeeded(3, "The build and tests passed.");
+
+    /// <summary>
+    /// A run with no working copy behind it, carrying exactly these steps, for the reviewer
+    /// section's own rules rather than for a repository.
+    /// </summary>
+    private static Run BareRun(params RunStepKind[] kinds) => new Run
     {
         Id = "0badcafe",
         Repository = "someone/some-repo",
         CardNumber = 35,
         CardTitle = "Land a finished run as a pull request",
         StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-        Branch = repository.Branch,
-        Directory = repository.Directory,
-        BaseBranch = "main",
-        BaseCommit = repository.BaseCommit,
-    }
-        .Succeeded(0, "Copied the repository and cut a branch.")
-        .Succeeded(1, "Read the card and wrote a plan in 12s.")
-        .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 30s.")
-        .Succeeded(3, "The build and tests passed.");
+        Steps = Steps(kinds),
+    };
+
+    /// <summary>The steps these kinds make, named for their kinds as a new run's are.</summary>
+    private static IReadOnlyList<RunStep> Steps(params RunStepKind[] kinds) =>
+        Workflow.NewSteps(kinds.Select(kind => new WorkflowStep
+        {
+            Kind = kind,
+            Name = kind.ToString(),
+            Performer = Workflow.PerformerOf(kind)!.Value,
+        }));
+
+    /// <summary>The run's steps replaced with these kinds, every one of them finished.</summary>
+    private static Run WithWorkflow(Run run, params RunStepKind[] kinds) =>
+        run with
+        {
+            Steps = [.. Steps(kinds).Select(step => step with
+            {
+                State = RunStepState.Succeeded,
+                Detail = $"The {step.Name.ToLowerInvariant()} step went fine.",
+            })],
+        };
 
     /// <summary>Where the run's own record sits inside the working copy.</summary>
     private static string RecordPath(TempOriginRepository repository) =>

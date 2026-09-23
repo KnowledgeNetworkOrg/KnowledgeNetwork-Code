@@ -55,6 +55,22 @@ public sealed class LandingStep(
     /// </summary>
     private static readonly TimeSpan PushTimeout = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How much of the last review's reply the pull request carries. GitHub refuses a body over
+    /// 65,536 characters, and the review is the one section whose length the tool does not control.
+    /// </summary>
+    private const int MaxReviewLength = 20_000;
+
+    private const string ReviewGaveNoVerdict = "The review step did not give a verdict.";
+
+    private const string ReviewDidNotRun = "The review step did not run.";
+
+    private const string ReviewNotReadable =
+        "The review step gave a verdict, but its words could not be read back from its commit.";
+
+    private const string EditAfterReview =
+        "An edit step ran after this review; its commit says which findings it fixed.";
+
     public async Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
     {
         if (run.Directory is not { Length: > 0 } directory
@@ -131,18 +147,22 @@ public sealed class LandingStep(
         }
 
         IReadOnlyList<string> assumptions;
+        string? reviewerSection;
 
         try
         {
             assumptions = await AssumptionsInAsync(run, directory, cancellationToken);
+            reviewerSection = await ReviewerSectionAsync(run, directory, cancellationToken);
         }
         catch (GitCommandException ex)
         {
             // The branch is already on GitHub by now. A pull request without its assumptions list
-            // is far better than telling the owner that a published run failed.
-            logger.LogWarning(ex, "Run {RunId} could not gather its assumptions", run.Id);
+            // or its review section is far better than telling the owner that a published run
+            // failed.
+            logger.LogWarning(ex, "Run {RunId} could not gather what its steps said", run.Id);
 
             assumptions = [];
+            reviewerSection = null;
         }
 
         PullRequest opened;
@@ -156,7 +176,7 @@ public sealed class LandingStep(
                     Head = branch,
                     Base = baseBranch,
                     Title = Title(run),
-                    Body = Body(run, size, baseBranch, assumptions),
+                    Body = Body(run, size, baseBranch, assumptions, reviewerSection),
                 },
                 cancellationToken);
         }
@@ -290,7 +310,8 @@ public sealed class LandingStep(
         run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
 
     /// <summary>
-    /// The pull request body: what the run did, what it had to guess, and how to read it back.
+    /// The pull request body: what the run did, what the reviewer found, what it had to guess, and
+    /// how to read it back.
     /// </summary>
     /// <remarks>
     /// Written for a programmer looking at a picture beside the diff. Every fact in it comes from
@@ -300,7 +321,8 @@ public sealed class LandingStep(
         Run run,
         DiffSize size,
         string baseBranch,
-        IReadOnlyList<string> assumptions)
+        IReadOnlyList<string> assumptions,
+        string? reviewerSection)
     {
         var body = new StringBuilder();
 
@@ -329,6 +351,17 @@ public sealed class LandingStep(
         foreach (var step in listed)
         {
             body.AppendLine(Line(run, step));
+        }
+
+        // Written only when the run has a review step at all: a run with none gets the body it got
+        // before this section existed, and an empty heading would read as a review that found
+        // nothing rather than no review at all.
+        if (reviewerSection is not null)
+        {
+            body.AppendLine();
+            body.AppendLine("## What the reviewer found");
+            body.AppendLine();
+            body.AppendLine(reviewerSection);
         }
 
         body.AppendLine();
@@ -458,13 +491,7 @@ public sealed class LandingStep(
 
         foreach (var line in files.SelectMany(file => file.Split('\n')))
         {
-            // An agent writes prose, so the label arrives decorated as often as not: a bullet in
-            // front of it, bold markers around it, or both.
-            var bare = line
-                .Replace("**", "")
-                .Replace("__", "")
-                .TrimStart('-', '*', '#', '>', ' ', '\t')
-                .Trim();
+            var bare = Bare(line);
 
             if (!bare.StartsWith(label, StringComparison.OrdinalIgnoreCase))
             {
@@ -496,4 +523,249 @@ public sealed class LandingStep(
             || bare.Equals("no assumptions", StringComparison.OrdinalIgnoreCase)
             || bare.Equals("nothing", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The last review's words as the body's reviewer section shows them: its verdict in bold, its
+    /// Must fix list as written, and its Optional list folded away — or one sentence saying why
+    /// there is nothing to quote.
+    /// </summary>
+    /// <remarks>
+    /// <b>Public because the body is built more than once.</b> Landing writes it today, and #144
+    /// rebuilds it after every step while a draft is open; both go through this one method, so the
+    /// section a person reads mid-run and the section they read at the end cannot disagree.
+    /// <para>
+    /// The state decides the sentence for a review that is not quotable: a review that failed
+    /// never had a verdict to show, and one that has not finished has none yet. A review that
+    /// succeeded gave one by definition — the step only passes when its first line is a verdict —
+    /// so words that cannot be read back get their own sentence rather than the failed one's.
+    /// </para>
+    /// </remarks>
+    /// <returns>
+    /// Null when the run has no review step, which is a run whose body is exactly what it was
+    /// before this section existed.
+    /// </returns>
+    public static string? ReviewerSection(Run run, string reply)
+    {
+        if (LastReview(run) is not { } review)
+        {
+            return null;
+        }
+
+        if (review.Step.State == RunStepState.Failed)
+        {
+            return ReviewGaveNoVerdict;
+        }
+
+        if (review.Step.State != RunStepState.Succeeded)
+        {
+            return ReviewDidNotRun;
+        }
+
+        // A review that succeeded gave a verdict by definition — the step only passes when its
+        // first line is one — so an empty reply means the words could not be read back, not that
+        // the reviewer stayed silent. #149's unsealed commit is the likeliest way to arrive here,
+        // and the board already says so on the step; the body must not contradict it.
+        return reply.Trim().Length == 0
+            ? ReviewNotReadable
+            : Quote(reply, EditRanAfter(run, review.Position));
+    }
+
+    /// <summary>
+    /// The reviewer's section for the body, its reply read out of the commit that sealed it.
+    /// </summary>
+    /// <remarks>
+    /// Read out of the commit rather than off disk, for the reason every other step read is
+    /// (ADR-007): the copy on disk is a rendering the agent may have mangled, and the commit is
+    /// the record.
+    /// </remarks>
+    private async Task<string?> ReviewerSectionAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (LastReview(run) is not { } review
+            || review.Step.State != RunStepState.Succeeded
+            || review.Step.Commit is not { Length: > 0 } commit)
+        {
+            // Nothing to read: a review that did not succeed is answered by its state, and one
+            // with no commit has words that were never sealed, so they cannot be read back.
+            return ReviewerSection(run, "");
+        }
+
+        return ReviewerSection(
+            run,
+            await commits.FileAsync(
+                directory,
+                commit,
+                StepFiles.PathOf(run, review.Position, review.Step),
+                cancellationToken));
+    }
+
+    /// <summary>The last step of kind Review, with its position, or null when the run has none.</summary>
+    private static (int Position, RunStep Step)? LastReview(Run run)
+    {
+        for (var position = run.Steps.Count - 1; position >= 0; position--)
+        {
+            if (run.Steps[position].Kind == RunStepKind.Review)
+            {
+                return (position, run.Steps[position]);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether an Edit step ran after this review. Its commit is what says which findings it
+    /// fixed, so the sentence about it is only true once that step has finished.
+    /// </summary>
+    private static bool EditRanAfter(Run run, int position) =>
+        run.Steps
+            .Skip(position + 1)
+            .Any(step => step is { Kind: RunStepKind.Edit, State: RunStepState.Succeeded });
+
+    /// <summary>
+    /// A review's reply as the section shows it: the verdict line, the Must fix list, and the
+    /// Optional list folded into a details block.
+    /// </summary>
+    private static string Quote(string reply, bool editRanAfter)
+    {
+        // GitHub refuses a pull request body over 65,536 characters, and a review is the one
+        // section whose length the tool does not control. Cut before the layout, so a truncated
+        // reply never leaves half a details block behind; an open code fence is closed below.
+        var text = reply.Length <= MaxReviewLength
+            ? reply
+            : reply[..MaxReviewLength] + "\n\n(...truncated)";
+
+        var lines = text
+            .Replace("\r\n", "\n")
+            .Split('\n')
+            .Select(line => line.TrimEnd('\r'))
+            .ToList();
+
+        var verdictAt = lines.FindIndex(line => line.Trim().Length > 0);
+
+        if (verdictAt < 0)
+        {
+            return ReviewGaveNoVerdict;
+        }
+
+        var after = lines.GetRange(verdictAt + 1, lines.Count - verdictAt - 1);
+
+        var optionalAt = after.FindIndex(IsOptionalHeading);
+
+        // Everything before the Optional heading is the Must fix part, as written — including any
+        // prose the reviewer put before the heading, because this section carries the reviewer's
+        // words and dropping some of them would be the one thing it must not do. The assumptions
+        // line is dropped wherever it appears: the assumptions section already collects it from
+        // every step's file.
+        var mustFix = WithFencesClosed(Block(after, 0, optionalAt >= 0 ? optionalAt : after.Count));
+        var optional = WithFencesClosed(
+            Block(after, optionalAt >= 0 ? optionalAt : after.Count, after.Count));
+
+        var section = new StringBuilder();
+
+        section.AppendLine(Bold(lines[verdictAt]));
+
+        if (mustFix.Count > 0)
+        {
+            section.AppendLine();
+
+            foreach (var line in mustFix)
+            {
+                section.AppendLine(line);
+            }
+        }
+
+        if (optional.Count > 0)
+        {
+            section.AppendLine();
+            section.AppendLine("<details><summary>Optional findings</summary>");
+            section.AppendLine();
+
+            foreach (var line in optional)
+            {
+                section.AppendLine(line);
+            }
+
+            section.AppendLine("</details>");
+        }
+
+        if (editRanAfter)
+        {
+            section.AppendLine();
+            section.AppendLine(EditAfterReview);
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// One block of the reply: the lines from one heading to the next, less any assumptions line
+    /// and the blank lines around the edges.
+    /// </summary>
+    private static IReadOnlyList<string> Block(IReadOnlyList<string> lines, int from, int to)
+    {
+        var kept = new List<string>();
+
+        for (var index = from; index < to; index++)
+        {
+            if (!IsAssumptionsLine(lines[index]))
+            {
+                kept.Add(lines[index]);
+            }
+        }
+
+        var first = 0;
+        var last = kept.Count;
+
+        while (first < last && kept[first].Trim().Length == 0)
+        {
+            first++;
+        }
+
+        while (last > first && kept[last - 1].Trim().Length == 0)
+        {
+            last--;
+        }
+
+        return kept[first..last];
+    }
+
+    /// <summary>
+    /// The block with a closing fence added when it holds an odd number of them.
+    /// </summary>
+    /// <remarks>
+    /// A review often quotes code, and a cut that lands inside a fence — or a reviewer who simply
+    /// left one open — would otherwise turn everything after it, the details block and the rest of
+    /// the body, into code. Each block is closed on its own, so a fence left open in the Must fix
+    /// part cannot swallow the Optional list either.
+    /// </remarks>
+    private static IReadOnlyList<string> WithFencesClosed(IReadOnlyList<string> lines)
+    {
+        var fences = lines.Count(line => line.TrimStart().StartsWith("```", StringComparison.Ordinal));
+
+        return fences % 2 == 1 ? [.. lines, "```"] : lines;
+    }
+
+    private static bool IsOptionalHeading(string line) =>
+        Bare(line).StartsWith("Optional:", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAssumptionsLine(string line) =>
+        Bare(line).StartsWith("Assumptions:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A line without the decoration an agent puts around a label it was asked for: a bullet, a
+    /// markdown heading, bold markers, or a combination.
+    /// </summary>
+    private static string Bare(string line) =>
+        line
+            .Replace("**", "")
+            .Replace("__", "")
+            .TrimStart('-', '*', '#', '>', ' ', '\t')
+            .Trim();
+
+    /// <summary>The verdict as the body shows it, bold and without any decoration it arrived in.</summary>
+    private static string Bold(string line) =>
+        $"**{Bare(line)}**";
 }
