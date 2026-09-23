@@ -42,6 +42,17 @@ public interface IRunCoordinator
     Run? Find(string id);
 
     /// <summary>
+    /// The run's steps that have words, in order — each step's file read out of the commit that
+    /// sealed it.
+    /// </summary>
+    /// <remarks>
+    /// The material a person reads before answering a gate: the plan, and the reviews since. A step
+    /// with no commit, or whose file is not in its commit, has no words and is left out.
+    /// </remarks>
+    /// <returns>Null if there is no such run.</returns>
+    Task<IReadOnlyList<StepWords>?> WordsAsync(string id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Forgets a run and deletes its working copy.
     /// </summary>
     /// <returns>False if there is no such run.</returns>
@@ -239,6 +250,64 @@ public sealed class RunCoordinator(
     public IReadOnlyList<Run> All() => runs.All();
 
     public Run? Find(string id) => runs.Find(id);
+
+    public async Task<IReadOnlyList<StepWords>?> WordsAsync(
+        string id,
+        CancellationToken cancellationToken = default)
+    {
+        if (runs.Find(id) is not { } run)
+        {
+            return null;
+        }
+
+        // A run that never got its working copy has nothing readable yet, which is an empty answer
+        // rather than a refusal: the page has a run to draw, just no words for it. A copy already
+        // gone — deleted by hand, or lost on a restart — is the same answer, because git cannot be
+        // asked anything in a folder that is not there.
+        if (run.Directory is not { Length: > 0 } directory || !Directory.Exists(directory))
+        {
+            return [];
+        }
+
+        var words = new List<StepWords>();
+
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            // No commit means the step left nothing sealed anywhere: a step not reached yet, a
+            // person's gate still waiting, or one whose commit failed. None of those has words.
+            if (step.Commit is not { Length: > 0 } commit)
+            {
+                continue;
+            }
+
+            string text;
+
+            try
+            {
+                text = await commits.FileAsync(
+                    directory, commit, StepFiles.PathOf(run, position, step), cancellationToken);
+            }
+            catch (GitCommandException)
+            {
+                // The copy went away between two reads — a Discard releasing it partway through
+                // this one. Nothing after this can be read either, so the run answers with the
+                // words read so far rather than a 500 for a folder nobody left.
+                break;
+            }
+
+            // A missing file is the ordinary answer for a step stored before files existed, and for
+            // one whose file could not be written. It has no words to show, so it is left out
+            // rather than shown as an empty step the page would have to explain.
+            if (text.Length > 0)
+            {
+                words.Add(new StepWords { Position = position, Name = step.Name, Words = text });
+            }
+        }
+
+        return words;
+    }
 
     public async Task<bool> DiscardAsync(string id, CancellationToken cancellationToken = default)
     {

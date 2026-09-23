@@ -44,6 +44,24 @@ public class RunsController(
         runs.Find(id) is { } run ? Ok(run) : NotFound(new { error = $"There is no run called '{id}'." });
 
     /// <summary>
+    /// The run's steps that have words — the plan, the reviews — for the page to show beside a
+    /// waiting step.
+    /// </summary>
+    /// <remarks>
+    /// Read from each step's commit (<c>ADR-007</c>), so what a person decides on is what the run
+    /// recorded rather than what its folder happens to hold now. Only the run page asks for these.
+    /// </remarks>
+    [HttpGet("{id}/words")]
+    [ProducesResponseType(typeof(IReadOnlyList<StepWords>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<StepWords>>> Words(
+        string id,
+        CancellationToken cancellationToken) =>
+        await runs.WordsAsync(id, cancellationToken) is { } words
+            ? Ok(words)
+            : NotFound(new { error = $"There is no run called '{id}'." });
+
+    /// <summary>
     /// Watches one run's narration: the agent's own words from inside each of its steps, tagged
     /// with which step produced them.
     /// </summary>

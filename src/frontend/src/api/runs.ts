@@ -144,6 +144,19 @@ export interface StartRunRequest {
   itemId: string | null
 }
 
+/**
+ * One step's words, as the run page reads them: which step, and what its file says.
+ *
+ * Read from the commit that sealed the file (ADR-007), never from the working copy. A step with
+ * no words is left out of the list rather than returned empty.
+ */
+export interface StepWords {
+  /** Zero-based position in `Run.steps`; two steps can share a name. */
+  position: number
+  name: RunStepName
+  words: string
+}
+
 export { ApiError as RunError }
 
 export const fetchRuns = (signal?: AbortSignal) => request<Run[]>('/api/runs', { signal })
@@ -163,3 +176,22 @@ export const discardRun = (id: string, signal?: AbortSignal) =>
  */
 export const mergeRun = (id: string, signal?: AbortSignal) =>
   request<void>(`/api/runs/${id}/merge`, { method: 'POST', signal })
+
+/**
+ * The run's steps that have words — the plan, the reviews — each read from the commit that sealed
+ * its file.
+ *
+ * The material the page shows beside a waiting step, and the only caller that asks for it.
+ */
+export const fetchRunWords = (id: string, signal?: AbortSignal) =>
+  request<StepWords[]>(`/api/runs/${id}/words`, { signal })
+
+/**
+ * Answers a run waiting at a person's step, and lets it carry on.
+ *
+ * Accepted rather than returned: the run carries on into agent steps that take minutes, so the
+ * page refreshes the run instead of waiting for the answer. A run that is not waiting comes back
+ * as an ordinary {@link ApiError} carrying the server's sentence.
+ */
+export const answerRun = (id: string, words: string, signal?: AbortSignal) =>
+  postJson<Run>(`/api/runs/${id}/answer`, { words }, signal)

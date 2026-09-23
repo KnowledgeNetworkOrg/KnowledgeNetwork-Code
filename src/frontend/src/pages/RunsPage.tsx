@@ -12,6 +12,7 @@ import {
   GitPullRequest,
   Loader2,
   MinusCircle,
+  Send,
   Trash2,
   UserRound,
   Wrench,
@@ -22,16 +23,20 @@ import {
   STAGES,
   STAGE_LABEL,
   STAGE_PURPOSE,
+  answerRun,
   discardRun,
   mergeRun,
   type Run,
   type RunColumn,
   type RunState,
   type RunStep,
+  type RunStepKind,
   type RunStepState,
+  type StepWords,
 } from '../api/runs'
 import type { RunEvent } from '../api/runEvents'
 import { useRunEvents } from '../hooks/useRunEvents'
+import { useRunWords } from '../hooks/useRunWords'
 import { StepTranscript } from '../components/StepTranscript'
 
 /**
@@ -278,6 +283,21 @@ function RunCard({
   const [openPosition, setOpenPosition] = useState<number | null>(null)
   const events = useRunEvents(openPosition !== null ? run.id : null)
 
+  // The gate, as the engine itself decides it (`RunCoordinator.WaitingAt`): the step the run has
+  // actually reached, an approve step — which only a person performs — and still waiting. Every
+  // step starts waiting, so the moment it began is what keeps a gate the run has not walked to yet
+  // from opening its box early.
+  const at = run.currentPosition
+  const gate =
+    at !== null &&
+    run.steps[at].performer === 'Person' &&
+    run.steps[at].state === 'Waiting' &&
+    run.steps[at].startedAt !== null
+      ? at
+      : null
+
+  const { words, error: wordsError } = useRunWords(gate !== null ? run.id : null)
+
   const discard = async () => {
     setIsDiscarding(true)
 
@@ -373,6 +393,19 @@ function RunCard({
           </a>
         )}
 
+        {/* The window a waiting run is answered in: the run has stopped here and will not move
+            without an answer. It appears only while the run is waiting at this step, so the same
+            page reloaded mid-wait shows the same box with nothing sent. */}
+        {gate !== null && (
+          <AnswerWindow
+            run={run}
+            position={gate}
+            words={words}
+            wordsError={wordsError}
+            onAnswered={onDiscarded}
+          />
+        )}
+
         {/* The last thing anyone does with a run: merge the pull request it opened, which also
             clears the run away. Only while there is a pull request to merge. */}
         {run.pullRequestNumber !== null && run.state === 'Finished' && (
@@ -442,6 +475,147 @@ function RunCard({
         </ol>
       )}
     </article>
+  )
+}
+
+/**
+ * The position of the nearest earlier step of a kind, or null when there is none.
+ *
+ * The nearest, and never one further back: an older plan is not this run's plan. The engine reads
+ * its handovers the same way (`AgentStepRunner.LastBefore`), so the page shows what the next step
+ * would be handed.
+ */
+const lastBefore = (run: Run, position: number, kind: RunStepKind): number | null => {
+  for (let earlier = position - 1; earlier >= 0; earlier--) {
+    if (run.steps[earlier].kind === kind) {
+      return earlier
+    }
+  }
+
+  return null
+}
+
+/**
+ * The window a waiting run is answered in: the material a person is deciding on, and one box.
+ *
+ * The primary entrance to a gate (#57) — the pull-request comment is the second — so it shows the
+ * words themselves rather than linking to them. Sending is the only act here, and a second answer
+ * cannot race the first: the endpoint refuses anything but the waiting step (#145), and the box
+ * goes as soon as the run is no longer waiting at it.
+ */
+function AnswerWindow({
+  run,
+  position,
+  words,
+  wordsError,
+  onAnswered,
+}: {
+  run: Run
+  /** The position of the waiting step; the material is what the steps before it said. */
+  position: number
+  /** The run's words, or null while they are being read. */
+  words: StepWords[] | null
+  wordsError: string | null
+  /** Called once the answer is taken, so the board stops drawing a run that is no longer waiting. */
+  onAnswered: () => void
+}) {
+  const [answer, setAnswer] = useState('')
+  const [isSending, setIsSending] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
+
+  const step = run.steps[position]
+  const plan = lastBefore(run, position, 'Plan')
+  const review = lastBefore(run, position, 'Review')
+
+  const saidAt = (at: number) => words?.find((said) => said.position === at)?.words ?? null
+
+  const send = async () => {
+    setIsSending(true)
+    setRefusal(null)
+
+    try {
+      await answerRun(run.id, answer)
+      setAnswer('')
+      onAnswered()
+    } catch (caught) {
+      // The server's own sentence, kept where the person is looking: it is the difference between
+      // a run already answered and a working copy that is gone.
+      setRefusal(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setIsSending(false)
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-amber-200">
+        <UserRound size={13} className="shrink-0 text-amber-400" />
+        {step.name.toLowerCase()} — waiting for your answer
+      </p>
+
+      {wordsError && (
+        <p className="mb-2 text-xs leading-relaxed break-words text-red-300">{wordsError}</p>
+      )}
+
+      {words === null && !wordsError && (
+        <p className="mb-2 text-xs text-gray-500">Reading what the run has said…</p>
+      )}
+
+      {/* Nothing about the material until it has been read: an unread plan and one the run never
+          recorded must not look the same, or someone answers a gate without looking for a plan
+          that exists. */}
+      {words !== null && plan !== null && (
+        <Material
+          title="The plan"
+          text={saidAt(plan)}
+          missing="No plan was recorded for this run."
+        />
+      )}
+
+      {words !== null && review !== null && (
+        <Material title="The last review" text={saidAt(review)} missing="This review left no words." />
+      )}
+
+      <textarea
+        value={answer}
+        onChange={(event) => setAnswer(event.target.value)}
+        disabled={isSending}
+        rows={3}
+        placeholder="Type your answer…"
+        aria-label="Your answer"
+        className="w-full resize-y rounded-md border border-gray-700 bg-gray-950/60 px-2 py-1.5 text-xs leading-relaxed text-gray-200 transition-colors placeholder:text-gray-600 focus:border-amber-600 focus:outline-none disabled:opacity-60"
+      />
+
+      <button
+        type="button"
+        onClick={() => void send()}
+        disabled={isSending || answer.trim().length === 0}
+        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500 disabled:cursor-not-allowed disabled:bg-gray-700 disabled:text-gray-400"
+      >
+        {isSending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+        {isSending ? 'Sending…' : 'Send'}
+      </button>
+
+      {refusal && (
+        <p className="mt-2 text-xs leading-relaxed break-words text-red-300">{refusal}</p>
+      )}
+    </div>
+  )
+}
+
+/** One piece of the material a person is deciding on: what it is, and the step's own words. */
+function Material({ title, text, missing }: { title: string; text: string | null; missing: string }) {
+  return (
+    <div className="mb-2">
+      <p className="mb-1 text-[11px] font-semibold tracking-wide text-gray-500 uppercase">{title}</p>
+      {text ? (
+        <pre className="max-h-40 overflow-y-auto rounded-md bg-gray-950/60 px-2 py-1.5 font-sans text-xs leading-relaxed break-words whitespace-pre-wrap text-gray-300">
+          {text}
+        </pre>
+      ) : (
+        <p className="text-xs text-gray-600">{missing}</p>
+      )}
+    </div>
   )
 }
 
