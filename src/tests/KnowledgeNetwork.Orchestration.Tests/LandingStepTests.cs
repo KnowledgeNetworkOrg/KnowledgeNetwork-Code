@@ -723,7 +723,7 @@ public sealed class LandingStepTests
         {
             Kind = kind,
             Name = kind.ToString(),
-            Performer = Workflow.PerformerOf(kind)!.Value,
+            Performer = Workflow.PerformerOf(kind),
         }));
 
     /// <summary>The run's steps replaced with these kinds, every one of them finished.</summary>
