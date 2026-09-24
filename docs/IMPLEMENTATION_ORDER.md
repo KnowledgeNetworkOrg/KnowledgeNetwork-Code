@@ -16,7 +16,7 @@ is #59, the review card; its remaining parts are the cards below.
 ## The milestone
 
 **Narrowed on 2026-09-24: the review stage and choosing the agent and model come first; the plan
-stage waits for the next milestone.** The end-to-end experience the thesis needs, run from the UI
+stage waits for the next milestone.** The end-to-end experience the milestone needs, run from the UI
 and nothing else:
 
 **pick the agent and the model → press Run → the review loop runs until a review is clean, and
@@ -152,7 +152,7 @@ The critical path is **#162 → #163 → #164 → #153 → #165 → the recorded
   #153's wire as well.
 - **Stop and resume are fully written.** Both cards carry every decision an agent needs, so they
   are the safest way to keep a worker busy alongside #162 and #163.
-- **#147 is an entrance, not the path.** It makes the pull request a conversation; the thesis
+- **#147 is an entrance, not the path.** It makes the pull request a conversation; the milestone's
   story works with it landed last.
 
 ## The plan stage, deferred to the next milestone

@@ -66,6 +66,10 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<OpencodeHarness>();
         services.AddSingleton<IAgentHarnessRegistry, AgentHarnessRegistry>();
 
+        // What each agent can run, asked of the agent every time and kept nowhere: which providers
+        // opencode has set up changes while the tool is running.
+        services.AddSingleton<IAgentModels, AgentModels>();
+
         // Turning a card into instructions, which needs the issue's own words. The board query
         // does not fetch them, because drawing a card never needed them.
         services.AddSingleton<IGitHubIssueReader, GitHubIssueReader>();
