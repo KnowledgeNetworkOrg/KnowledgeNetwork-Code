@@ -6,6 +6,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
@@ -1045,6 +1046,136 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task Dispose_StepFinishesAfterIt_NextStepIsToldToStop()
+    {
+        // A step that finishes after the tool began stopping hands on to the next one, which is
+        // handed the stopping token. Disposing the source made that read throw, and the run was
+        // failed with an ObjectDisposedException's words instead of the stopping sentence (#160).
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            RunCoordinator? coordinator = null;
+
+            var steps = new CancellableSteps((step, token) =>
+            {
+                if (step == "Edit")
+                {
+                    coordinator!.Dispose();
+
+                    return PretendSteps.Fine(step);
+                }
+
+                token.ThrowIfCancellationRequested();
+
+                return PretendSteps.Fine(step);
+            });
+
+            coordinator = Coordinated(
+                store,
+                steps,
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+                events: events);
+
+            var started = await coordinator.StartAsync(Request());
+
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunStepState.Succeeded, State(stopped, "Edit"));
+            Assert.Equal(RunStepState.Failed, State(stopped, "Check"));
+            Assert.Equal("The application stopped before the step finished.", Step(stopped, "Check").Detail);
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_StepInFlight_FailsRunWithoutReportingIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+            var events = new PretendEventHub();
+            var logger = new RecordingLogger<RunCoordinator>();
+
+            RunCoordinator? coordinator = null;
+
+            var steps = new PretendSteps(step =>
+            {
+                if (step == "Edit")
+                {
+                    coordinator!.Dispose();
+
+                    throw new OperationCanceledException();
+                }
+
+                return PretendSteps.Fine(step);
+            });
+
+            coordinator = Coordinated(
+                store,
+                steps,
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+                reporter,
+                events,
+                logger: logger);
+
+            var started = await coordinator.StartAsync(Request());
+
+            // Closed last, after the failure is recorded and the report is decided, so reaching it
+            // also says nothing threw on the way there.
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Failed, stopped.State);
+            Assert.Equal("The application stopped before the step finished.", Step(stopped, "Edit").Detail);
+
+            // A machine stopping is not the person's run failing, and a report sent with a
+            // cancelled token could only be cancelled on its way to GitHub.
+            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("board was not told it failed"));
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_LandingInFlight_FailsRunWithoutReportingIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+            var events = new PretendEventHub();
+            var logger = new RecordingLogger<RunCoordinator>();
+
+            RunCoordinator? coordinator = null;
+
+            coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(),
+                new StoppingLanding(() => coordinator!.Dispose()),
+                new PretendWorkspaces(),
+                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+                reporter,
+                events,
+                logger: logger);
+
+            var started = await coordinator.StartAsync(Request());
+
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Failed, stopped.State);
+            Assert.Equal(
+                "The application stopped before the work could be published.", Step(stopped, "Land").Detail);
+
+            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("board was not told it failed"));
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDraftAlone()
     {
         var pullRequests = new PretendPullRequests();
@@ -1813,7 +1944,8 @@ public sealed class RunCoordinatorTests
         IRunStatusReporter? reporter = null,
         IRunEventHub? events = null,
         IStepCommits? commits = null,
-        IPullRequestClient? pullRequests = null)
+        IPullRequestClient? pullRequests = null,
+        ILogger<RunCoordinator>? logger = null)
     {
         var stepCommits = commits ?? new PretendCommits();
 
@@ -1831,7 +1963,7 @@ public sealed class RunCoordinatorTests
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
             workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
-            NullLogger<RunCoordinator>.Instance);
+            logger ?? NullLogger<RunCoordinator>.Instance);
     }
 
     private static StartRunRequest Request() => new()
@@ -1871,6 +2003,32 @@ public sealed class RunCoordinatorTests
     private sealed class ListSource(IReadOnlyList<WorkflowStep> steps) : IWorkflowSource
     {
         public IReadOnlyList<WorkflowStep> Steps() => steps;
+    }
+
+    /// <summary>
+    /// Steps that are handed the token, so one can give up on a cancelled token the way a real step
+    /// runner does.
+    /// </summary>
+    private sealed class CancellableSteps(Func<string, CancellationToken, AgentStepResult> answer)
+        : IAgentStepRunner
+    {
+        public Task<AgentStepResult> RunAsync(
+            Run run,
+            int position,
+            TaskBrief brief,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(answer(run.Steps[position].Name, cancellationToken));
+    }
+
+    /// <summary>Landing that is under way when the tool stops, and comes back cancelled.</summary>
+    private sealed class StoppingLanding(Action stop) : ILandingStep
+    {
+        public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+        {
+            stop();
+
+            throw new OperationCanceledException();
+        }
     }
 
     /// <summary>The person's step, answering with what a real one would, so sequencing is the subject.</summary>

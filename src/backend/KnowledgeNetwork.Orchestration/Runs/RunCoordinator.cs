@@ -1044,8 +1044,8 @@ public sealed class RunCoordinator(
     /// <remarks>
     /// The project board is told too, but only if somebody asked for that — moving a card backwards
     /// because a machine had a bad minute is worse than leaving it where its owner put it, so that
-    /// moment is unmapped by default.
-    /// </para>
+    /// moment is unmapped by default. It is never told while the tool is stopping: a machine
+    /// switching off is not the run failing, as <see cref="EndInterruptedRunsAsync"/> also holds.
     /// </remarks>
     private async Task StopAsync(
         string runId,
@@ -1055,19 +1055,37 @@ public sealed class RunCoordinator(
         string? sessionId = null,
         StepRanWith? ranWith = null)
     {
-        detail = await CloseDraftIfAnyAsync(runId, position, detail);
-
-        var stopped = runs.Update(
-            runId, run => run.Failed(position, detail).Recording(position, commit, sessionId, ranWith).SkipAfter(position));
-
-        if (stopped is not null)
+        try
         {
+            detail = await CloseDraftIfAnyAsync(runId, position, detail);
+
+            var stopped = runs.Update(
+                runId, run => run.Failed(position, detail).Recording(position, commit, sessionId, ranWith).SkipAfter(position));
+
+            if (stopped is null)
+            {
+                return;
+            }
+
+            // The same reason the draft is left open: a report sent now could only be cancelled on
+            // its way to GitHub.
+            if (_stopping.IsCancellationRequested)
+            {
+                logger.LogInformation(
+                    "Run {RunId} stopped with the tool, so the board was not told it failed.", runId);
+
+                return;
+            }
+
             await reporter.ReportAsync(stopped, RunMoment.Failed, _stopping.Token);
         }
-
-        // Every path that ends a run passes through here or through the successful landing, so
-        // this is the one place a failure needs to close the transcript out.
-        events.Close(runId);
+        finally
+        {
+            // Every path that ends a run passes through here or through the successful landing, so
+            // this is the one place a failure needs to close the transcript out — whatever happened
+            // on the way, or a watching tab waits forever for an end that never arrives.
+            events.Close(runId);
+        }
     }
 
     /// <summary>
@@ -1117,7 +1135,9 @@ public sealed class RunCoordinator(
 
     public void Dispose()
     {
+        // Cancelled and deliberately never disposed. A run mid-step unwinds after this returns and
+        // still reads _stopping.Token on its way out, which throws on a disposed source (#160). A
+        // source with no timer and no linked tokens holds nothing that needs freeing.
         _stopping.Cancel();
-        _stopping.Dispose();
     }
 }
