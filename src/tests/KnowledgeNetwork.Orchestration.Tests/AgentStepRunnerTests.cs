@@ -271,7 +271,13 @@ public sealed class AgentStepRunnerTests
         // happened. The in-memory handover this replaced always carried the immediately previous
         // step's own words; walking further back would be a regression it never had.
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path);
+
+        // A check straight after the edit, because a review is handed the plan by design.
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        };
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
         var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
@@ -700,8 +706,8 @@ public sealed class AgentStepRunnerTests
             NullLogger<AgentStepRunner>.Instance);
 
     /// <summary>
-    /// A run carrying a review at position 3 — the position the default list does not have — with
-    /// the commit the run started from known, so the reviewer can be handed the change.
+    /// A run carrying a review at position 3, as the default list does, with the commit the run
+    /// started from known, so the reviewer can be handed the change.
     /// </summary>
     private static Run RunWithAReview(string? directory, string? baseCommit = null) =>
         NewRun(directory) with
@@ -766,12 +772,12 @@ public sealed class AgentStepRunnerTests
     }
 
     /// <summary>The three answers a reviewer may give, and one in a different case.</summary>
-    private static readonly (string Reply, string Recorded)[] ReviewVerdicts =
+    private static readonly (string Reply, string Recorded, ReviewVerdict Verdict)[] ReviewVerdicts =
     [
-        ("PASS", "PASS"),
-        ("MINOR", "MINOR"),
-        ("REVISE", "REVISE"),
-        ("revise", "REVISE"),
+        ("PASS", "PASS", ReviewVerdict.Pass),
+        ("MINOR", "MINOR", ReviewVerdict.Minor),
+        ("REVISE", "REVISE", ReviewVerdict.Revise),
+        ("revise", "REVISE", ReviewVerdict.Revise),
     ];
 
     [NeedsGitFact]
@@ -781,7 +787,7 @@ public sealed class AgentStepRunnerTests
         // run is never stopped by a reviewer's opinion. Only a reply with no verdict fails the step.
         using var repository = await TempRepository.NewAsync();
 
-        foreach (var (reply, recorded) in ReviewVerdicts)
+        foreach (var (reply, recorded, _) in ReviewVerdicts)
         {
             var agent = ScriptedAgent.Saying($"{reply}\n\nMust fix: none.");
             var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
@@ -789,6 +795,35 @@ public sealed class AgentStepRunnerTests
             Assert.True(result.Succeeded, reply);
             Assert.Contains($"{recorded}.", result.Detail);
         }
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewGivesAVerdict_ReturnsIt()
+    {
+        // The review loop goes round again on a REVISE and nowhere else (ADR-008), so the verdict
+        // travels back as a value rather than only as a word in the step's sentence.
+        using var repository = await TempRepository.NewAsync();
+
+        foreach (var (reply, _, verdict) in ReviewVerdicts)
+        {
+            var agent = ScriptedAgent.Saying($"{reply}\n\nMust fix: none.");
+            var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+            Assert.Equal(verdict, result.Verdict);
+        }
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewVerdictBelowTheFirstLine_ReturnsNone()
+    {
+        // Only the first line counts: a REVISE mentioned in passing further down is not the
+        // reviewer asking for another round.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("Looked at it.\nREVISE");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.Null(result.Verdict);
     }
 
     [NeedsGitFact]

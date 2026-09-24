@@ -26,6 +26,29 @@ public sealed record AgentStepResult
     public StepRanWith? RanWith { get; init; }
 
     public AgentOutcome Outcome { get; init; }
+
+    /// <summary>
+    /// What a Review step's reviewer said on its first line. Null for every other kind, and for a
+    /// review that gave no verdict.
+    /// </summary>
+    /// <remarks>
+    /// Handed back rather than left in the step's sentence, because the review loop decides by it
+    /// (ADR-008): a REVISE goes round again, and anything else lets the run move on.
+    /// </remarks>
+    public ReviewVerdict? Verdict { get; init; }
+}
+
+/// <summary>The three answers a reviewer may give, in the order the prompt lists them.</summary>
+public enum ReviewVerdict
+{
+    /// <summary>No Must fix finding.</summary>
+    Pass,
+
+    /// <summary>Only Optional findings worth reading.</summary>
+    Minor,
+
+    /// <summary>At least one Must fix finding.</summary>
+    Revise,
 }
 
 /// <summary>Performs one agent step of kind plan, edit, check or review.</summary>
@@ -184,6 +207,7 @@ public sealed class AgentStepRunner(
             SessionId = watched.SessionId,
             RanWith = ranWith,
             Outcome = watched.Outcome,
+            Verdict = step.Kind == RunStepKind.Review && verdict.Succeeded ? VerdictOf(watched.Message) : null,
         };
     }
 
@@ -554,14 +578,14 @@ public sealed class AgentStepRunner(
     }
 
     /// <summary>
-    /// Which of the three answers the reviewer gave, in capitals, or null when it gave none.
+    /// Which of the three answers the reviewer gave, or null when it gave none.
     /// </summary>
     /// <remarks>
     /// Only the first thing the reviewer says counts, which is why this cannot reuse
     /// <see cref="Passed"/>: a verdict buried below the findings is not a verdict the step was
     /// promised, and searching for one would read a discussion of PASS as a pass.
     /// </remarks>
-    private static string? VerdictOf(string message)
+    private static ReviewVerdict? VerdictOf(string message)
     {
         var first = message
             .Split('\n')
@@ -573,9 +597,9 @@ public sealed class AgentStepRunner(
             return null;
         }
 
-        foreach (var verdict in (string[])["PASS", "MINOR", "REVISE"])
+        foreach (var verdict in Enum.GetValues<ReviewVerdict>())
         {
-            if (first.StartsWith(verdict, StringComparison.OrdinalIgnoreCase))
+            if (first.StartsWith(verdict.ToString(), StringComparison.OrdinalIgnoreCase))
             {
                 return verdict;
             }
@@ -714,7 +738,7 @@ public sealed class AgentStepRunner(
                 $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
 
             RunStepKind.Review =>
-                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {VerdictOf(watched.Message)}.{recorded}",
+                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {VerdictOf(watched.Message)?.ToString().ToUpperInvariant()}.{recorded}",
 
             _ => size.IsNothing
                 ? $"The build and tests passed.{recorded}"

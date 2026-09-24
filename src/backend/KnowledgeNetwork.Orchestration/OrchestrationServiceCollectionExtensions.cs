@@ -23,7 +23,6 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<BoardOptions>(configuration.GetSection(BoardOptions.SectionName));
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
         services.Configure<StatusMappingOptions>(configuration.GetSection(StatusMappingOptions.SectionName));
-        services.Configure<ReviewOptions>(configuration.GetSection(ReviewOptions.SectionName));
         services.Configure<AgentOptions>(configuration.GetSection(AgentOptions.SectionName));
         services.Configure<OpencodeOptions>(configuration.GetSection(OpencodeOptions.SectionName));
         services.Configure<StartupOptions>(configuration.GetSection(StartupOptions.SectionName));
@@ -107,8 +106,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IRunStore>(provider => new SqliteRunStore(
             RunsDatabaseFile.Resolve(configuration[RunsDatabaseFile.PathKey]),
             provider.GetRequiredService<ILogger<SqliteRunStore>>()));
-        // The built-in list, shaped by the Review setting. The card that stores the workflow
-        // replaces this line.
+        // The built-in list. The card that stores the workflow replaces this line.
         services.AddSingleton<IWorkflowSource, DefaultWorkflowSource>();
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
 

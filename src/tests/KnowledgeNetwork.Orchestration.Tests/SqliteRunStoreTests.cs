@@ -195,7 +195,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         Assert.NotNull(found);
         Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Implementation, RunStage.Land],
+            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Land],
             found!.Steps.Select(step => step.Stage));
     }
 
@@ -212,7 +212,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var found = Assert.Single(all);
 
         Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Implementation, RunStage.Land],
+            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Land],
             found.Steps.Select(step => step.Stage));
     }
 
@@ -266,6 +266,20 @@ public sealed class SqliteRunStoreTests : IDisposable
         NewStore().Add(run);
 
         Assert.Equal("opencode", NewStore().Find(run.Id)!.Agent);
+    }
+
+    [Fact]
+    public void Find_AfterRestart_KeepsTheReviewsBound()
+    {
+        // The review loop reads its bound off the run's own Review step, so a run resumed after a
+        // restart must still find it there.
+        var run = NewRun();
+
+        NewStore().Add(run);
+
+        Assert.Equal(
+            [null, null, null, Workflow.DefaultMaxFixes, null, null],
+            NewStore().Find(run.Id)!.Steps.Select(step => step.MaxFixes));
     }
 
     [Fact]

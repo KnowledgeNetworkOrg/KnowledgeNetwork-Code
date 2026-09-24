@@ -32,7 +32,7 @@ public sealed class RunEditsTests
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(5)]
+    [InlineData(6)]
     public void Succeeded_PositionOutsideList_Throws(int position)
     {
         var run = NewRun();
@@ -65,7 +65,7 @@ public sealed class RunEditsTests
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(5)]
+    [InlineData(6)]
     public void Waiting_PositionOutsideList_Throws(int position)
     {
         var run = NewRun();
@@ -75,12 +75,45 @@ public sealed class RunEditsTests
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(5)]
+    [InlineData(6)]
     public void SkipAfter_PositionOutsideList_Throws(int position)
     {
         var run = NewRun();
 
         Assert.Throws<ArgumentOutOfRangeException>(() => run.SkipAfter(position));
+    }
+
+    [Fact]
+    public void InsertingAfter_Position_PutsStepsDirectlyAfterItInTheStage()
+    {
+        // Nothing before the new steps moves, because finished work is addressed by position; and
+        // the stage is the one given, whatever the kind's own default would have been.
+        var run = NewRun().Succeeded(3, "Reviewed the change: REVISE.");
+
+        var edited = run.InsertingAfter(3, RunStage.Review,
+        [
+            new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
+            new() { Name = "Review", Kind = RunStepKind.Review, Performer = RunPerformer.Agent },
+        ]);
+
+        Assert.Equal(
+            ["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"],
+            edited.Steps.Select(step => step.Name));
+
+        Assert.Equal(run.Steps[3], edited.Steps[3]);
+        Assert.Equal(RunStage.Review, edited.Steps[4].Stage);
+        Assert.Equal(RunStage.Review, edited.Steps[5].Stage);
+        Assert.Equal(RunStepState.Waiting, edited.Steps[4].State);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(6)]
+    public void InsertingAfter_PositionOutsideList_Throws(int position)
+    {
+        var run = NewRun();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => run.InsertingAfter(position, RunStage.Review, []));
     }
 
     private static Run NewRun() => new()

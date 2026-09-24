@@ -3,7 +3,6 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
-using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -31,11 +30,11 @@ public sealed class RunCoordinatorTests
         var run = await RunToCompletion(steps, landing);
 
         Assert.Equal(
-            ["Plan", "Edit", "Check"],
+            ["Plan", "Edit", "Review", "Check"],
             steps.Ran.ToArray());
 
         // Everything between prepare, the first step, and land, the last.
-        Assert.Equal([1, 2, 3], steps.RanAt.ToArray());
+        Assert.Equal([1, 2, 3, 4], steps.RanAt.ToArray());
 
         foreach (var step in run.Steps)
         {
@@ -73,7 +72,9 @@ public sealed class RunCoordinatorTests
             Detail = "The branch could not be pushed to GitHub, so nothing was published.",
         });
 
-        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing);
+        // A list with no review, so no draft was opened on the way and any pull request on the run
+        // could only have come from landing.
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, workflows: NoReviewList());
 
         Assert.Equal(RunStepState.Failed, State(run, "Land"));
         Assert.Equal(RunState.Failed, run.State);
@@ -344,25 +345,165 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_OneReviewRound_RunsThePairAndLands()
+    public async Task StartAsync_FirstReviewPasses_InsertsNothing()
     {
-        // A run's list comes from the Review setting the moment it starts, so one round puts five
-        // agent steps between prepare and land: the review, then the fix, both before the check
-        // that judges the fixed code.
-        var steps = new PretendSteps(PretendSteps.Fine);
-
+        // A clean review ends the loop where it started: the run moves straight on to the check
+        // and to landing, and the list is the one it began with.
+        var steps = Reviewing(ReviewVerdict.Pass);
         var landing = new PretendLanding();
+
+        var run = await RunToCompletion(steps, landing);
+
+        Assert.Equal(
+            ["Prepare", "Plan", "Edit", "Review", "Check", "Land"],
+            run.Steps.Select(step => step.Name));
+
+        Assert.Equal(["Plan", "Edit", "Review", "Check"], steps.Ran.ToArray());
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.True(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviseThenMinor_InsertsOneFixAndReview()
+    {
+        // A REVISE goes round once more, directly after that review, and a MINOR ends the loop:
+        // Optional findings alone are no reason for another round. The run always ends the loop on
+        // a review, so no fix goes unreviewed, and nothing is skipped along the way.
+        var steps = Reviewing(ReviewVerdict.Revise, ReviewVerdict.Minor);
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(steps, landing);
+
+        Assert.Equal(
+            ["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"],
+            run.Steps.Select(step => step.Name));
+
+        Assert.Equal(
+            [RunStepKind.Review, RunStepKind.Edit, RunStepKind.Review],
+            run.Steps.Skip(3).Take(3).Select(step => step.Kind));
+
+        // Everything from the first review on sits in the Review stage, the check included, until
+        // Land: the run never goes back to Implementation on the board.
+        Assert.Equal(
+            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Land],
+            run.Steps.Skip(3).Select(step => step.Stage));
+
+        Assert.Equal(["Plan", "Edit", "Review", "Fix", "Review", "Check"], steps.Ran.ToArray());
+        Assert.Equal([1, 2, 3, 4, 5, 6], steps.RanAt.ToArray());
+        Assert.All(run.Steps, step => Assert.Equal(RunStepState.Succeeded, step.State));
+        Assert.True(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewNeverClean_FailsAfterTheFifthFixIsReviewed()
+    {
+        // Five is a ceiling, not a target. The sixth review still asking for changes ends the run
+        // there, on a review, and nothing after it runs: not the check, and not landing.
+        var steps = Reviewing(ReviewVerdict.Revise);
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(steps, landing);
+
+        Assert.Equal(
+            ["Plan", "Edit",
+                "Review", "Fix", "Review", "Fix", "Review", "Fix", "Review", "Fix", "Review", "Fix", "Review"],
+            steps.Ran.ToArray());
+
+        var last = run.Steps[^3];
+
+        Assert.Equal(RunStepKind.Review, last.Kind);
+        Assert.Equal(RunStepState.Failed, last.State);
+        Assert.Contains("Five rounds of review did not reach a clean review.", last.Detail);
+
+        Assert.Equal(RunStepState.Skipped, State(run, "Check"));
+        Assert.Equal(RunStepState.Skipped, State(run, "Land"));
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.False(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_InsertedFixFails_StopsAtItsPosition()
+    {
+        // An inserted step is an ordinary step with a position of its own, so a run that failed
+        // at one is sitting exactly there — which is the position resuming a run (#74) continues
+        // from. The steps the loop inserted are stored with the run, stage and bound included, so
+        // a resumed run counts its rounds from the same list.
+        var fixes = 0;
+        var reviews = 0;
+
+        var steps = new PretendSteps(step => step switch
+        {
+            "Fix" when ++fixes == 2 => new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The fix step failed: the agent said nothing.",
+            },
+            "Review" => PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Revise, SessionId = $"review-{++reviews}" },
+            _ => PretendSteps.Fine(step),
+        });
+
+        var run = await RunToCompletion(steps);
+
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.Equal(6, run.CurrentPosition);
+
+        var failed = run.Steps[6];
+
+        Assert.Equal(("Fix", RunStepKind.Edit, RunStage.Review), (failed.Name, failed.Kind, failed.Stage));
+        Assert.Equal(RunStepState.Failed, failed.State);
+
+        // Every step before it keeps what it recorded, at the position it recorded it.
+        Assert.Equal(
+            ["review-1", "sess-Fix", "review-2"],
+            run.Steps.Skip(3).Take(3).Select(step => step.SessionId));
+
+        Assert.Equal(Workflow.DefaultMaxFixes, run.Steps[5].MaxFixes);
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewAsksForChanges_InsertedStepsCopyAgentAndModel()
+    {
+        // Whoever a person chose to fix and to review keeps doing so every round: each inserted
+        // step takes its agent and model from the step of its kind before it.
+        var steps = Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass);
 
         var run = await RunToCompletion(
             steps,
-            landing,
-            workflows: new DefaultWorkflowSource(
-                new FixedOptions<ReviewOptions>(new ReviewOptions { Rounds = 1 })));
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "writer" },
+                new()
+                {
+                    Kind = RunStepKind.Review,
+                    Name = "Review",
+                    Performer = RunPerformer.Agent,
+                    Agent = "claude",
+                    Model = "reviewer",
+                    MaxFixes = 5,
+                },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
 
-        Assert.Equal(["Plan", "Edit", "Review", "Fix", "Check"], steps.Ran.ToArray());
-        Assert.Equal([1, 2, 3, 4, 5], steps.RanAt.ToArray());
+        Assert.Equal(
+            new (string?, string?)[] { (null, "writer"), ("claude", "reviewer") },
+            run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)));
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewWithoutABound_InsertsNothing()
+    {
+        // Only a Review that carries a bound starts a loop. Any other lets a REVISE stand, as a
+        // review always did before the loop, and the run moves on.
+        var steps = Reviewing(ReviewVerdict.Revise);
+
+        var run = await RunToCompletion(
+            steps,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Review, RunStepKind.Land)));
+
+        Assert.Equal(["Plan", "Edit", "Review"], steps.Ran.ToArray());
         Assert.Equal(RunState.Finished, run.State);
-        Assert.True(landing.WasAsked);
     }
 
     [Fact]
@@ -486,7 +627,7 @@ public sealed class RunCoordinatorTests
                 person,
                 new PretendLanding(),
                 new PretendWorkspaces(),
-                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())));
+                new DefaultWorkflowSource());
 
             // The default list sits at prepare, and prepare is the tool's own step.
             var run = NewStoredRun();
@@ -665,6 +806,14 @@ public sealed class RunCoordinatorTests
             await coordinator.DiscardAsync(started.Id);
         });
     }
+
+    /// <summary>A list with neither a review nor an approve, so no draft pull request opens.</summary>
+    private static ListSource NoReviewList() => new(AgentStepRunnerTests.Kinds(
+        RunStepKind.Prepare,
+        RunStepKind.Plan,
+        RunStepKind.Edit,
+        RunStepKind.Check,
+        RunStepKind.Land));
 
     /// <summary>The list the approval tests run: a plan, the gate, then the rest.</summary>
     private static ListSource ApproveList() => new(AgentStepRunnerTests.Kinds(
@@ -1077,16 +1226,18 @@ public sealed class RunCoordinatorTests
                 new PretendPersonSteps(),
                 new PretendLanding(),
                 new PretendWorkspaces(),
-                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+                new DefaultWorkflowSource(),
                 events: events);
 
             var started = await coordinator.StartAsync(Request());
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
+            // The default list's Review follows Edit (ADR-008). The draft it opened is left open
+            // while the tool stops, and the sentence says so after the stopping sentence.
             Assert.Equal(RunStepState.Succeeded, State(stopped, "Edit"));
-            Assert.Equal(RunStepState.Failed, State(stopped, "Check"));
-            Assert.Equal("The application stopped before the step finished.", Step(stopped, "Check").Detail);
+            Assert.Equal(RunStepState.Failed, State(stopped, "Review"));
+            Assert.StartsWith("The application stopped before the step finished.", Step(stopped, "Review").Detail);
         });
     }
 
@@ -1119,7 +1270,7 @@ public sealed class RunCoordinatorTests
                 new PretendPersonSteps(),
                 new PretendLanding(),
                 new PretendWorkspaces(),
-                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+                new DefaultWorkflowSource(),
                 reporter,
                 events,
                 logger: logger);
@@ -1136,7 +1287,7 @@ public sealed class RunCoordinatorTests
             // A machine stopping is not the person's run failing, and a report sent with a
             // cancelled token could only be cancelled on its way to GitHub.
             Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("board was not told it failed"));
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("its failure was not reported"));
         });
     }
 
@@ -1157,7 +1308,7 @@ public sealed class RunCoordinatorTests
                 new PretendPersonSteps(),
                 new StoppingLanding(() => coordinator!.Dispose()),
                 new PretendWorkspaces(),
-                new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+                new DefaultWorkflowSource(),
                 reporter,
                 events,
                 logger: logger);
@@ -1171,7 +1322,7 @@ public sealed class RunCoordinatorTests
                 "The application stopped before the work could be published.", Step(stopped, "Land").Detail);
 
             Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("board was not told it failed"));
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("its failure was not reported"));
         });
     }
 
@@ -1205,7 +1356,7 @@ public sealed class RunCoordinatorTests
     {
         var pullRequests = new PretendPullRequests();
 
-        await RunToCompletion(new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests);
+        await RunToCompletion(new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests, workflows: NoReviewList());
 
         // A run whose list has neither kind asks for its pull request at landing, exactly as it
         // did before #144: the coordinator opens nothing on its own.
@@ -1439,8 +1590,9 @@ public sealed class RunCoordinatorTests
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Succeeded(2, "Made the change.")
-                .Succeeded(3, "The checks passed.")
-                .Succeeded(4, "Pushed the branch and opened pull request #50.") with
+                .Succeeded(3, "Reviewed the change: PASS.")
+                .Succeeded(4, "The checks passed.")
+                .Succeeded(5, "Pushed the branch and opened pull request #50.") with
             {
                 PullRequestNumber = 50,
                 PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -1479,8 +1631,9 @@ public sealed class RunCoordinatorTests
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Succeeded(2, "Made the change.")
-                .Succeeded(3, "The checks passed.")
-                .Succeeded(4, "Pushed the branch and opened pull request #50.");
+                .Succeeded(3, "Reviewed the change: PASS.")
+                .Succeeded(4, "The checks passed.")
+                .Succeeded(5, "Pushed the branch and opened pull request #50.");
 
             store.Add(running);
             store.Add(finished);
@@ -1770,7 +1923,7 @@ public sealed class RunCoordinatorTests
                 .Recording(1, "c1", null)
                 .Succeeded(2, "Made the change.")
                 .Recording(2, "c2", null)
-                .Succeeded(3, "Checked the change.")
+                .Succeeded(3, "Reviewed the change.")
                 .Recording(3, "c3", null);
 
             store.Add(run);
@@ -1780,7 +1933,7 @@ public sealed class RunCoordinatorTests
             var commits = new WordsCommits((commit, _) => commit switch
             {
                 "c1" => "The plan's words.",
-                "c3" => "The check's words.",
+                "c3" => "The review's words.",
                 _ => throw new GitCommandException("The working copy is gone.", GitFailure.CouldNotRunGit),
             });
 
@@ -1791,7 +1944,7 @@ public sealed class RunCoordinatorTests
             Assert.NotNull(words);
             Assert.Equal(2, words.Count);
             Assert.Equal((1, "Plan", "The plan's words."), (words[0].Position, words[0].Name, words[0].Words));
-            Assert.Equal((3, "Check", "The check's words."), (words[1].Position, words[1].Name, words[1].Words));
+            Assert.Equal((3, "Review", "The review's words."), (words[1].Position, words[1].Name, words[1].Words));
         });
     }
 
@@ -1825,7 +1978,7 @@ public sealed class RunCoordinatorTests
                 new PretendPersonSteps(),
                 landing ?? new PretendLanding(),
                 workspaces,
-                workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+                workflows ?? new DefaultWorkflowSource(),
                 reporter,
                 events,
                 commits,
@@ -1901,8 +2054,9 @@ public sealed class RunCoordinatorTests
         .Succeeded(0, "Copied the repository and cut a branch.")
         .Succeeded(1, "Wrote a plan.")
         .Succeeded(2, "Made the change.")
-        .Succeeded(3, "The checks passed.")
-        .Succeeded(4, "Pushed the branch and opened pull request #50.") with
+        .Succeeded(3, "Reviewed the change: PASS.")
+        .Succeeded(4, "The checks passed.")
+        .Succeeded(5, "Pushed the branch and opened pull request #50.") with
     {
         PullRequestNumber = 50,
         PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
@@ -1924,7 +2078,7 @@ public sealed class RunCoordinatorTests
             new PretendPersonSteps(),
             new PretendLanding(),
             workspaces ?? new PretendWorkspaces(),
-            workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+            workflows ?? new DefaultWorkflowSource(),
             reporter,
             events,
             commits,
@@ -1962,8 +2116,21 @@ public sealed class RunCoordinatorTests
             new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
-            workflows ?? new DefaultWorkflowSource(new FixedOptions<ReviewOptions>(new ReviewOptions())),
+            workflows ?? new DefaultWorkflowSource(),
             logger ?? NullLogger<RunCoordinator>.Instance);
+    }
+
+    /// <summary>
+    /// Steps that all go fine, with each Review in turn giving the next verdict scripted, and the
+    /// last one again once the script runs out.
+    /// </summary>
+    private static PretendSteps Reviewing(params ReviewVerdict[] verdicts)
+    {
+        var reviews = 0;
+
+        return new PretendSteps(step => step == "Review"
+            ? PretendSteps.Fine(step) with { Verdict = verdicts[Math.Min(reviews++, verdicts.Length - 1)] }
+            : PretendSteps.Fine(step));
     }
 
     private static StartRunRequest Request() => new()

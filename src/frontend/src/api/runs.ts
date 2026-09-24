@@ -72,6 +72,11 @@ export interface RunStep {
   /** The model this step asked for, when it named its own. Null means the configured one. */
   model: string | null
   /**
+   * On a Review, the most Fix steps its loop may insert (ADR-008). Null means the step starts no
+   * loop, which is every other step and every run stored before the loop existed.
+   */
+  maxFixes: number | null
+  /**
    * What the agent actually ran with, once it has performed this step. Null for a tool step, a
    * step not yet run, and every step stored before this was recorded.
    */

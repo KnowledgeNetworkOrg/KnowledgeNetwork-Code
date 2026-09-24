@@ -80,6 +80,32 @@ public static class RunEdits
         };
     }
 
+    /// <summary>
+    /// Puts new steps directly after a step, each placed in the stage given.
+    /// </summary>
+    /// <remarks>
+    /// The one way the tool changes a run's list, and only for a loop going round again
+    /// (<c>ADR-008-loops-live-inside-a-stage.md</c> §2). Nothing before the new steps moves, so
+    /// every finished step keeps the position its commit and file are addressed by. The stage is
+    /// set rather than left to a default, because a default follows the kind, and a Fix is an Edit
+    /// that belongs to the stage its loop runs in.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The run has no step at that position.</exception>
+    public static Run InsertingAfter(this Run run, int position, RunStage stage, IEnumerable<RunStep> steps)
+    {
+        Within(run, position);
+
+        return run with
+        {
+            Steps =
+            [
+                .. run.Steps.Take(position + 1),
+                .. steps.Select(step => step with { Stage = stage }),
+                .. run.Steps.Skip(position + 1),
+            ],
+        };
+    }
+
     public static Run Noting(this Run run, int position, string detail) =>
         run.WithStep(position, step => step with { Detail = detail });
 

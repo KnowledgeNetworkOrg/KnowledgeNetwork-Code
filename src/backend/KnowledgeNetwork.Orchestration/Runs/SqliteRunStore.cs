@@ -259,6 +259,7 @@ public sealed class SqliteRunStore : IRunStore
                     SessionId = step.SessionId,
                     Agent = step.Agent,
                     Model = step.Model,
+                    MaxFixes = step.MaxFixes,
                     RanWith = step.RanWith,
                 })
                 .ToList();
@@ -306,6 +307,12 @@ public sealed class SqliteRunStore : IRunStore
 
         /// <summary>The step's own model, or null for the configured one.</summary>
         public string? Model { get; init; }
+
+        /// <summary>
+        /// A Review's bound on its loop, or null — in every row written before the loop existed, by
+        /// the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public int? MaxFixes { get; init; }
 
         public RunStepState State { get; init; } = RunStepState.Waiting;
 

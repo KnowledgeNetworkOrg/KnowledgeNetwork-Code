@@ -29,7 +29,7 @@ public sealed class SettingsStoreTests
         using var folder = new TempFolder();
 
         var mapping = new FixedOptions<StatusMappingOptions>(new StatusMappingOptions());
-        var store = NewStore(FileIn(folder), mapping, new FixedOptions<ReviewOptions>(new ReviewOptions()));
+        var store = NewStore(FileIn(folder), mapping);
 
         var wanted = EveryColumnSet();
 
@@ -56,8 +56,7 @@ public sealed class SettingsStoreTests
 
         var store = NewStore(
             FileIn(folder),
-            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
-            new FixedOptions<ReviewOptions>(new ReviewOptions()));
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
 
         var stored = await store.SaveAsync(new ToolSettings
         {
@@ -74,32 +73,26 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
-    public async Task SaveAsync_RoundsSet_KeepsRounds()
+    public async Task SaveAsync_FileCarriesReviewRounds_DropsThem()
     {
-        // The store copies the settings field by field on the way in and on the way out, so a field
-        // it forgets is dropped in silence: the page would show it, the person would set it, and
-        // every run would still carry no rounds.
+        // Review rounds were a setting until the review loop took their place (ADR-008). A file
+        // written back then still says how many, and nothing reads the number any more, so the
+        // next save leaves it out rather than keeping a setting that looks as if it did something.
         using var folder = new TempFolder();
 
-        var review = new FixedOptions<ReviewOptions>(new ReviewOptions());
-        var store = NewStore(
-            FileIn(folder),
-            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
-            review);
+        var file = FileIn(folder);
+        var path = file.CurrentValue.SettingsFile!;
 
-        var stored = await store.SaveAsync(new ToolSettings
+        await File.WriteAllTextAsync(path, """{ "Review": { "Rounds": 2 } }""");
+
+        var store = NewStore(file, new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+
+        await store.SaveAsync(new ToolSettings
         {
             Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
-            Review = new ReviewOptions { Rounds = 2 },
         });
 
-        Assert.Equal(2, stored.Review.Rounds);
-
-        // Reading copies it again, separately: lay the saved value over the options the way the
-        // file watcher would, then read it back.
-        review.CurrentValue = stored.Review;
-
-        Assert.Equal(2, store.Read().Review.Rounds);
+        Assert.DoesNotContain("Rounds", await File.ReadAllTextAsync(path));
     }
 
     /// <summary>
@@ -120,12 +113,10 @@ public sealed class SettingsStoreTests
 
     private static SettingsStore NewStore(
         FixedOptions<SettingsFileOptions> file,
-        FixedOptions<StatusMappingOptions> mapping,
-        FixedOptions<ReviewOptions> review) =>
+        FixedOptions<StatusMappingOptions> mapping) =>
         new(
             new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 7 }),
             mapping,
-            review,
             file,
             NullLogger<SettingsStore>.Instance);
 

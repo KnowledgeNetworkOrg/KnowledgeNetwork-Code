@@ -120,6 +120,13 @@ public sealed record RunStep
     /// </summary>
     public string? Model { get; init; }
 
+    /// <summary>
+    /// The most Fix steps the review loop may insert after this Review. Null means a REVISE here
+    /// starts no loop, which is so for every other kind and for every run stored before the loop.
+    /// </summary>
+    /// <remarks>Decided by <c>ADR-008-loops-live-inside-a-stage.md</c>, §3 and §7.</remarks>
+    public int? MaxFixes { get; init; }
+
     public RunStepState State { get; init; } = RunStepState.Waiting;
 
     public DateTimeOffset? StartedAt { get; init; }
@@ -207,6 +214,16 @@ public sealed record WorkflowStep
 
     /// <summary>The model this step's agent runs with, when it is not the configured one.</summary>
     public string? Model { get; init; }
+
+    /// <summary>
+    /// On a Review, the most Fix steps its loop may insert before the run fails. Null means a
+    /// REVISE here starts no loop.
+    /// </summary>
+    /// <remarks>
+    /// A bound rather than a number of rounds: the loop stops at the first clean review, so the
+    /// bound is a ceiling, not a target (<c>ADR-008-loops-live-inside-a-stage.md</c>).
+    /// </remarks>
+    public int? MaxFixes { get; init; }
 }
 
 /// <summary>An ordered list of steps a run copies when it starts.</summary>
@@ -221,9 +238,14 @@ public sealed record Workflow
     public required IReadOnlyList<WorkflowStep> Steps { get; init; }
 
     /// <summary>
-    /// The built-in list: prepare, plan, edit, check, land, each named for its own kind — decided
-    /// by the owner on 2026-09-15, so the word on screen is the word the engine dispatches on.
+    /// The built-in list: prepare, plan, edit, review, check, land, each named for its own kind —
+    /// decided by the owner on 2026-09-15, so the word on screen is the word the engine dispatches
+    /// on.
     /// </summary>
+    /// <remarks>
+    /// The Review is where the review loop starts, and Check stays after it so the build and tests
+    /// judge the final code (<c>ADR-008-loops-live-inside-a-stage.md</c>).
+    /// </remarks>
     public static Workflow Default { get; } = new()
     {
         Name = "Default",
@@ -232,10 +254,14 @@ public sealed record Workflow
             Step(RunStepKind.Prepare),
             Step(RunStepKind.Plan),
             Step(RunStepKind.Edit),
+            Step(RunStepKind.Review) with { MaxFixes = DefaultMaxFixes },
             Step(RunStepKind.Check),
             Step(RunStepKind.Land),
         ],
     };
+
+    /// <summary>The owner's upper bound on a review loop's Fix steps (ADR-008).</summary>
+    public const int DefaultMaxFixes = 5;
 
     /// <summary>
     /// Who performs a step of this kind: the tool for prepare and land, the agent for plan, edit,
@@ -270,6 +296,7 @@ public sealed record Workflow
                 // name the run stores identical to the one StartAsync validated against the registry.
                 Agent = string.IsNullOrWhiteSpace(step.Agent) ? null : step.Agent.Trim(),
                 Model = string.IsNullOrWhiteSpace(step.Model) ? null : step.Model.Trim(),
+                MaxFixes = step.MaxFixes,
             })
             .ToList();
     }

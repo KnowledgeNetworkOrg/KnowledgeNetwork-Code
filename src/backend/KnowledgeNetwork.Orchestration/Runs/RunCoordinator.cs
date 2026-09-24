@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
@@ -679,7 +680,9 @@ public sealed class RunCoordinator(
             return;
         }
 
-        // Every step between the first, prepare, and the last, land, is decided by its kind.
+        // Every step between the first, prepare, and the last, land, is decided by its kind. The
+        // review loop inserts steps after the one that just ran (ADR-008), so the end of the list
+        // is read from the run as it stands after each step, never from the list it started with.
         for (var position = from; position < run.Steps.Count - 1; position++)
         {
             if (run.Steps[position].Performer == RunPerformer.Person)
@@ -747,10 +750,107 @@ public sealed class RunCoordinator(
                 .Succeeded(position, result.Detail)
                 .Recording(position, result.Commit, result.SessionId, result.RanWith));
 
+            // Before the loop decides anything, so a review that ends the run has its findings in
+            // the pull request's description already.
             await KeepPullRequestCurrentAsync(runId, position);
+
+            if (result.Verdict == ReviewVerdict.Revise
+                && !await GoRoundAgainAsync(runId, position, result.Detail))
+            {
+                return;
+            }
+
+            if (runs.Find(runId) is not { } walked)
+            {
+                return;
+            }
+
+            run = walked;
         }
 
         await LandAsync(runId);
+    }
+
+    /// <summary>
+    /// The review loop, after a review that asked for changes: a Fix and another Review inserted
+    /// directly after it, or the run ended there once the loop's bound is used up.
+    /// </summary>
+    /// <remarks>
+    /// ADR-008 §3. The Fix steps are counted from the run's own list rather than kept anywhere, so
+    /// a run resumed partway round counts exactly as one that never stopped. A Review without a
+    /// bound starts no loop, and neither does one outside the Review stage: a loop in PlanReview is
+    /// not decided yet. Each inserted step copies its agent and model from the step of its kind
+    /// before it (ADR-006), so whoever was chosen to fix and to review keeps doing so every round.
+    /// </remarks>
+    /// <returns>Whether the run carries on.</returns>
+    private async Task<bool> GoRoundAgainAsync(string runId, int position, string detail)
+    {
+        if (runs.Find(runId) is not { } run)
+        {
+            return false;
+        }
+
+        var review = run.Steps[position];
+
+        if (review is not { MaxFixes: { } bound, Stage: RunStage.Review })
+        {
+            return true;
+        }
+
+        var fixes = run.Steps
+            .Take(position)
+            .Count(step => step is { Kind: RunStepKind.Edit, Stage: RunStage.Review });
+
+        if (fixes >= bound)
+        {
+            logger.LogInformation(
+                "Run {RunId} reached its bound of {Bound} fixes with the review still asking for changes.",
+                runId, bound);
+
+            await StopAsync(runId, position, $"{detail} {RoundsOf(bound)} of review did not reach a clean review.");
+
+            return false;
+        }
+
+        var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
+
+        // An ordinary Edit named Fix: there is no Fix kind, and none is needed.
+        RunStep[] round =
+        [
+            new()
+            {
+                Name = "Fix",
+                Kind = RunStepKind.Edit,
+                Performer = Workflow.PerformerOf(RunStepKind.Edit),
+                Agent = edit?.Agent,
+                Model = edit?.Model,
+            },
+            new()
+            {
+                Name = review.Name,
+                Kind = RunStepKind.Review,
+                Performer = review.Performer,
+                Agent = review.Agent,
+                Model = review.Model,
+                MaxFixes = bound,
+            },
+        ];
+
+        runs.Update(runId, current => current.InsertingAfter(position, RunStage.Review, round));
+
+        logger.LogInformation("Run {RunId} goes round the review loop again after {Step}.", runId, review.Name);
+
+        return true;
+    }
+
+    /// <summary>A number of review rounds as a sentence begins it, as "Five rounds".</summary>
+    private static string RoundsOf(int count)
+    {
+        string[] words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+
+        var number = count >= 0 && count < words.Length ? words[count] : count.ToString(CultureInfo.InvariantCulture);
+
+        return count == 1 ? $"{number} round" : $"{number} rounds";
     }
 
     /// <summary>
@@ -1072,7 +1172,7 @@ public sealed class RunCoordinator(
             if (_stopping.IsCancellationRequested)
             {
                 logger.LogInformation(
-                    "Run {RunId} stopped with the tool, so the board was not told it failed.", runId);
+                    "Run {RunId} stopped with the tool, so its failure was not reported.", runId);
 
                 return;
             }

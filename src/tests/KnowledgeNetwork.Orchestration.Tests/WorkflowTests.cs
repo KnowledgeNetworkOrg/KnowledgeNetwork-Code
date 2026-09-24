@@ -11,7 +11,7 @@ public sealed class WorkflowTests
     public void Default_Always_NamesAndPerformersFollowKind()
     {
         Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Check", "Land"],
+            ["Prepare", "Plan", "Edit", "Review", "Check", "Land"],
             Workflow.Default.Steps.Select(step => step.Name));
 
         Assert.All(Workflow.Default.Steps, step =>
@@ -36,7 +36,7 @@ public sealed class WorkflowTests
     public void NewSteps_DefaultList_GivesDefaultStages()
     {
         Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Implementation, RunStage.Land],
+            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Land],
             Workflow.Default.NewSteps().Select(step => step.Stage));
     }
 

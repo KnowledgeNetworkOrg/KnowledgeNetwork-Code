@@ -8,11 +8,10 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// What a person can change about how this tool behaves.
 /// </summary>
 /// <remarks>
-/// Three things, and the second is the reason this exists. <b>Which board</b> — currently shipped
+/// Two things, and the second is the reason this exists. <b>Which board</b> — currently shipped
 /// in a source-controlled file, which means anybody but its author is reading somebody else's
-/// project. <b>What a run's moments mean on that board</b>, because "In review" is a column
-/// name that is true here and nowhere in particular else. And <b>how much reviewing a new run's
-/// change gets</b>, as a number of rounds.
+/// project. And <b>what a run's moments mean on that board</b>, because "In review" is a column
+/// name that is true here and nowhere in particular else.
 /// <para>
 /// Nothing on this page writes to GitHub; it decides what a run is <em>allowed</em> to say about
 /// somebody's board when one happens. Every column named here is one a run will really move a
@@ -48,11 +47,6 @@ public class SettingsController(
         if (settings.Board.ProjectNumber <= 0)
         {
             return BadRequest(new { error = "A project number is needed. It is the number in the project's own URL, not its id." });
-        }
-
-        if (settings.Review.Refusal() is { } refusal)
-        {
-            return BadRequest(new { error = refusal });
         }
 
         try

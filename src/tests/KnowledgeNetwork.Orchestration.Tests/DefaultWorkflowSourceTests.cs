@@ -1,28 +1,20 @@
 using KnowledgeNetwork.Orchestration.Runs;
-using KnowledgeNetwork.Orchestration.Settings;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
 /// <summary>
-/// The list a new run copies, as the Review setting shapes it.
+/// The list a new run copies.
 /// </summary>
 /// <remarks>
-/// The pair goes between the change and the check, which is the point of the card: the build and
-/// tests must judge the fixed code. The list is built once per run, so a setting changed while
-/// something is under way cannot rewrite that run.
+/// Review rounds are no longer a setting that adds steps here (ADR-008): the list has one Review,
+/// before the Check, and that Review carries the bound its loop runs to.
 /// </remarks>
 public sealed class DefaultWorkflowSourceTests
 {
     [Fact]
-    public void Steps_ZeroRounds_ReturnsTheDefaultList()
+    public void Steps_Always_ReturnsPrepareToLandWithOneReview()
     {
-        Assert.Equal(Workflow.Default.Steps, Source(0).Steps());
-    }
-
-    [Fact]
-    public void Steps_OneRound_AddsReviewAndFixBeforeCheck()
-    {
-        var steps = Source(1).Steps();
+        var steps = new DefaultWorkflowSource().Steps();
 
         Assert.Equal(
             new[]
@@ -31,7 +23,6 @@ public sealed class DefaultWorkflowSourceTests
                 (RunStepKind.Plan, "Plan", RunPerformer.Agent),
                 (RunStepKind.Edit, "Edit", RunPerformer.Agent),
                 (RunStepKind.Review, "Review", RunPerformer.Agent),
-                (RunStepKind.Edit, "Fix", RunPerformer.Agent),
                 (RunStepKind.Check, "Check", RunPerformer.Agent),
                 (RunStepKind.Land, "Land", RunPerformer.Tool),
             },
@@ -39,25 +30,14 @@ public sealed class DefaultWorkflowSourceTests
     }
 
     [Fact]
-    public void Steps_TwoRounds_AddsTwoPairsBeforeCheck()
+    public void Steps_Always_ReviewCarriesABoundOfFive()
     {
-        var steps = Source(2).Steps();
+        var steps = new DefaultWorkflowSource().Steps();
 
+        // Five is the owner's upper bound, and only the Review carries one: no other step starts
+        // a loop.
         Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Fix", "Check", "Land"],
-            steps.Select(step => step.Name));
+            [null, null, null, 5, null, null],
+            steps.Select(step => step.MaxFixes));
     }
-
-    [Fact]
-    public void Steps_RoundsBeyondTheCeiling_CapsAtTheCeiling()
-    {
-        // The settings file is a person's to hand-edit, and every round is two agent sessions, so
-        // the ceiling holds here too rather than only in the API that refuses a bad save.
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Fix", "Review", "Fix", "Check", "Land"],
-            Source(99).Steps().Select(step => step.Name));
-    }
-
-    private static DefaultWorkflowSource Source(int rounds) =>
-        new(new FixedOptions<ReviewOptions>(new ReviewOptions { Rounds = rounds }));
 }

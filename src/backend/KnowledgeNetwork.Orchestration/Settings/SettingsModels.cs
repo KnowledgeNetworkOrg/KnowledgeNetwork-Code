@@ -73,37 +73,6 @@ public sealed class StatusMappingOptions
 }
 
 /// <summary>
-/// How much reviewing a new run's change gets.
-/// </summary>
-/// <remarks>
-/// Decided by the owner on 2026-09-16, in <c>docs/IMPLEMENTATION_ORDER.md</c>'s review cluster:
-/// the writer/reviewer loop is set here, as a number of rounds, rather than by typing a command or
-/// editing a run's list by hand. Each round is two agent sessions — one reviewing, one fixing —
-/// which is why there is a ceiling. A run copies its rounds when it starts, so changing this never
-/// rewrites a run already under way.
-/// </remarks>
-public sealed class ReviewOptions
-{
-    public const string SectionName = "Review";
-
-    /// <summary>The most rounds a run may carry; the API refuses more, and the list is capped here.</summary>
-    public const int MaxRounds = 3;
-
-    /// <summary>How many Review-and-Fix pairs every new run gets, before its Check step. Off by default.</summary>
-    public int Rounds { get; set; }
-
-    /// <summary>Why this many rounds cannot be run, or null when it can.</summary>
-    /// <remarks>
-    /// On the type rather than in the controller that refuses a bad value, so the rule and the
-    /// sentence the person reads have one home. The page shows the sentence as it comes.
-    /// </remarks>
-    public string? Refusal() =>
-        Rounds is < 0 or > MaxRounds
-            ? $"Review rounds must be a whole number from 0 to {MaxRounds}."
-            : null;
-}
-
-/// <summary>
 /// Everything a person can change about how this tool behaves, in the shape it is stored in.
 /// </summary>
 /// <remarks>
@@ -111,14 +80,17 @@ public sealed class ReviewOptions
 /// layered over the shipped defaults as an ordinary configuration source. That is why there is no
 /// second set of types here: the thing the page edits, the thing written to disk, and the thing
 /// the rest of the application binds its options from are all the same shape.
+/// <para>
+/// A file written while review rounds were a setting still carries <c>Review:Rounds</c>. Nothing
+/// binds it any more, so it is read without complaint and ignored, and the next save drops it:
+/// the review loop's bound lives on the workflow's Review step (ADR-008).
+/// </para>
 /// </remarks>
 public sealed class ToolSettings
 {
     public BoardOptions Board { get; set; } = new();
 
     public StatusMappingOptions StatusMapping { get; set; } = new();
-
-    public ReviewOptions Review { get; set; } = new();
 }
 
 /// <summary>Where the writable settings file lives.</summary>

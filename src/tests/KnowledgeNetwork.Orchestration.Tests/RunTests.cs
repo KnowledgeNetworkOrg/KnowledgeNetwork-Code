@@ -14,10 +14,10 @@ public sealed class RunTests
 
         Assert.Equal(0, fresh.CurrentPosition);
 
-        var fourDone = fresh.Succeeded(0, "a").Succeeded(1, "b").Succeeded(2, "c").Succeeded(3, "d");
+        var fiveDone = fresh.Succeeded(0, "a").Succeeded(1, "b").Succeeded(2, "c").Succeeded(3, "d").Succeeded(4, "e");
 
-        Assert.Equal(4, fourDone.CurrentPosition);
-        Assert.Null(fourDone.Succeeded(4, "e").CurrentPosition);
+        Assert.Equal(5, fiveDone.CurrentPosition);
+        Assert.Null(fiveDone.Succeeded(5, "f").CurrentPosition);
     }
 
     private static Run NewRun() => new()
