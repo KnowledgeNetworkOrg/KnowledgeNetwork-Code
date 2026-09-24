@@ -268,3 +268,17 @@ one.
 - **The editor only offers what the fixed layer allows.** Fixed steps are drawn as fixed. The
   node-based picture intended for later is another picture of the same list, not a wider
   language: steps connect one after another, with no branches and no loops.
+
+## Addendum, 2026-09-24 — A loop lives inside a stage (ADR-008)
+
+`ADR-008-loops-live-inside-a-stage.md` narrows this record in three places. The rest stands.
+
+- **§1's "no loops" now holds between stages.** The stages are a line, and the list a person
+  authors has no conditions. Inside a stage the tool may run a loop, and only the loops ADR-008
+  lists: Review → Fix, a failed Check retried, and a merge conflict at Land.
+- **The 2026-09-16 sentence "Neither the agent nor the tool ever changes the list"** now reads:
+  the agent never does, and the tool does so only by inserting a loop's steps after the current
+  step, in the current stage.
+- **The 2026-09-22 bullets on review rounds, and §7, are replaced.** Rounds are neither a number in
+  Settings nor Review entries in a row. The default workflow is Prepare, Plan, Edit, Review,
+  Check, Land, and its Review step carries an upper bound of five.

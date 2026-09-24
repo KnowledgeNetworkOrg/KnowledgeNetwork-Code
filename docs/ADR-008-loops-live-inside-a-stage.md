@@ -1,0 +1,171 @@
+# ADR-008 — Stages are a line, and a loop lives only inside a stage
+
+Decided 2026-09-24 by the owner, in the conversation that also revised
+`IMPLEMENTATION_ORDER.md`. Status: **accepted; the cards are named at the bottom.**
+
+This record **narrows** three earlier statements, deliberately and in writing:
+
+- `ADR-004-steps-are-an-editable-list.md` §1 and its addendum of 2026-09-16:
+  - *no conditions, branches or loops*;
+  - *neither the agent nor the tool ever changes the list — that would be a condition in
+    disguise.*
+- `ADR-004`'s addendum of 2026-09-22:
+  - *review rounds are authored as steps, not set as a number*;
+  - *the default workflow has three review rounds.*
+
+  `ADR-004` §7, which counted review rounds as Review entries in a row, goes with them.
+- `VISION.md`, addendum 2026-09-10: *the human stands at the two ends of a run, never in the
+  middle.*
+
+It **keeps** what those statements were protecting:
+- the list a person authors is a line with no conditions;
+- the board never shows a run going back;
+- the agent edits files only;
+- a machine never answers a human gate;
+- no two agents ever talk to each other while they work.
+
+## The problem
+
+- **Review rounds were a number chosen before the run.**
+  - #102 adds a fixed count of Review → Fix pairs. Every pair runs even after a clean review, because the list carries no conditions.
+  - The last step to run is a Fix that nobody reviews.
+  - The count is a guess made before anyone knows how the review will go.
+- **A stuck review has nowhere to go.**
+  - The reviewer and the fixer can disagree, the card can be ambiguous, or a fix can change what a test promises.
+  - More rounds do not help with any of these, and the only way out today is a failed run.
+- **A failed Check ends the run.** It ends there even when the failure is a missed `using` that one more attempt would fix.
+- **A merge conflict goes unnoticed until the person presses Merge.**
+
+All four have the same shape: *do this again until it is right, but not forever*. ADR-004 banned loops to keep this tool from becoming a workflow engine, and that ban was aimed at loops a *person* writes into a list. These loops are small, fixed, and the tool's own.
+
+## The decision
+
+### 1. Two tiers
+
+- **Tier 1: the stages are a line.** The stages are Plan, PlanReview, Implementation, Review and Land. ADR-004 holds here unchanged:
+  - the list is authored;
+  - no step has a condition;
+  - stages never go backwards;
+  - a person may edit only the stages a failed or paused run has not entered.
+- **Tier 2: inside a stage, the tool decides.** Loops exist only here.
+  - Every loop is defined in code and listed in §3.
+  - The list in §3 grows only by an ADR. It belongs to the fixed layer of ADR-004's addendum of 2026-09-22.
+  - A person never authors a loop.
+
+### 2. The tool may add steps inside the stage the run is in
+
+A loop shows as steps added while it runs. When a loop goes round again, the tool inserts its steps directly after the current step, in the current stage. The rules:
+
+- It inserts only the kinds that loop names in §3.
+- It never removes or reorders a step.
+- It never touches another stage or any position before the current one. Finished work is addressed by position (ADR-003, ADR-007).
+- Every inserted step is an ordinary step:
+  - it is committed and pushed as it finishes;
+  - a restart or a resume finds it by its position;
+  - it copies its agent and model from the step of its kind before it (ADR-006).
+- Nothing is ever marked Skipped for a loop that ended early, so the board shows only steps that ran or will run.
+
+This narrows the 2026-09-16 sentence. The agent still never changes the list. The tool changes it only as this record lists. **It is not a condition in disguise.** A condition is a branch a person writes, which turns the list's shape into a program. Here the shape of each loop is fixed in code, bounded, and visible as ordinary steps once taken.
+
+### 3. The loops: the whole list
+
+| Where | Loop | Ends when | At most | Then |
+| --- | --- | --- | --- | --- |
+| Review | Review → Fix | a review has no Must fix (PASS or MINOR) | 5 Fix steps, set on the Review step | a pause (§4) |
+| wherever the Check sits | a Check that says FAIL → Fix → Check | a Check passes | 3 | the run fails |
+| Land | a trial merge that conflicts → Resolve → Check | the merge is clean and the Check passes | 3 | a pause (§4) |
+
+- **A review loop always ends on a Review,** so no Fix goes unreviewed.
+- **Check stays after the review loop,** so the build and tests judge the final code. A fix made by the Check loop is therefore not reviewed, and that cost is accepted. The Check loop runs in whatever stage its Check sits in, which in the default workflow is Review.
+- **Why a failed Check fails the run rather than pausing.** It is a mechanical problem, three tries is enough to say so, and #74's resume continues the run.
+- **The numbers.**
+  - Three is the automatic-retry ceiling `LESSONS_FROM_OTHERS.md` took from Orca.
+  - Five is the owner's upper bound for reviews. It is a ceiling, not a target.
+- **The Land merge is git's.**
+  - The tool tries merging the base branch in on the machine, not with GitHub's `mergeable`, which can still read "unknown" when asked.
+  - The agent only edits the files that conflict.
+  - A clean trial merge is abandoned, so no merge commit is added when none is needed.
+
+### 4. A pause is a person step the tool inserts
+
+- **Only the review loop and the Land loop pause.** A pause is an Approve-kind step named **Decide**, inserted like any loop step. There is no new kind, just as a Fix is an Edit named Fix.
+- **The run waits exactly as at a gate (#145):** the step is waiting, the run is idle, and the project board is unmoved. The window on the run's page (#146) shows why the run paused.
+- **The review loop pauses for three reasons:**
+  1. **A flag.** The reviewer or the fixer ends its reply with `FLAG: <category>: <one question>`. The categories are a fixed list, decided now, because the list of things that can happen is the expensive thing to extend (`LESSONS_FROM_OTHERS.md`, Orca's migration 8):
+     - `conflict`
+     - `scope`
+     - `ambiguous`
+     - `test-contract`
+     - `adr`
+     - `risky`
+     - `unverifiable`
+  2. **No progress.** The reviewer marks a Must fix that repeats one from the earlier review as `(again)`.
+  3. **The upper bound** is reached.
+- **The Land loop pauses** when its three attempts are used up.
+- **The person gives one of three answers:**
+  - **Continue**, with their words. The words reach every later agent step (#153), and the count toward the upper bound starts again.
+  - **Accept as it is.** The loop ends and the run moves on. The open findings go into the pull request's description.
+  - **Stop.** This is #54's cancel.
+- **The machine never answers a Decide step,** the same as every human gate.
+- **The card is never edited at a pause.** To change what the card asks, stop the run, edit the card, and start a new run.
+- **A scope observation that does not block** goes into the pull request's description under "Noticed outside this card's scope". The tool files nothing.
+
+### 5. A person may be asked between two steps, never inside one
+
+This narrows VISION's *never in the middle*. A person may now be asked in the middle of a run, but only:
+- at a Decide step;
+- for one of the reasons in §4;
+- about a finished piece of work, with one question.
+
+**What stays:**
+- **No agent asks during its session.** The Assumptions list still carries every guess.
+- **No machine answers a question.**
+- **No two agents talk while they work.** The reviewer and the fixer are fresh sessions that read files. Nothing waits for another process.
+
+**Why Orca's lesson does not apply here.** Orca's cost was a live mailbox between running processes: answers delivered to dead workers, and questions left open after tasks finished. Here nothing is alive while a run waits:
+- the pause is a waiting step in the run's own list;
+- the answer is a file sealed by a commit (ADR-007);
+- the mechanism is the one Approve already uses (#145).
+
+### 6. Every round is a fresh session
+
+- **Each step starts its own agent process and ends it.** No session is resumed across steps.
+- **The memory is the run's files and commits,** not a conversation. A fixer reads the review cold, and a reviewer reads the change cold. That is the independence a review exists for.
+- **Who reviews.** By default the reviewer is the other agent. When the other agent is not available, it is a fresh session of the same one (ADR-006, #163).
+
+### 7. Review rounds are neither a setting nor a count of steps
+
+- **The default workflow becomes Prepare, Plan, Edit, Review, Check, Land.** Its Review step carries the upper bound.
+- **The rounds number in Settings (#102) goes.** So does the default of three rounds.
+- **A Review step a person places is where a loop starts,** not one round among several placed in a row.
+
+## What it costs, honestly
+
+- **A run's list is no longer fully known at start.**
+  - Steps appear as loops go round.
+  - Every step is still drawn before it runs, and an old run still shows exactly the steps it had.
+  - What weakens is guessing a run's length from its first picture.
+- **Every run is reviewed.** With the rounds setting gone, review is always on, and a run costs at least one more agent session than it does today by default.
+- **Pauses depend on words a model writes.** A model that forgets to write `FLAG:` or `(again)` does not pause, and only the upper bound catches it. That is acceptable for now, and noted for when the rounds are read.
+- **Land now touches the base branch** before it publishes.
+
+## Not now
+
+- **Editing the card at a pause.** That is a new run.
+- **A loop in Plan or PlanReview, and a Plan step handed a review of its plan.** Whether a card's plan is sound is checked on the card, before the run (#95), which moved to the next milestone.
+- **A pause anywhere other than the review loop and Land.**
+- **Resuming an agent's session across steps.**
+- **A limit on how long a paused run waits.** For now it waits until it is answered or discarded (#151).
+- **The tool filing a new card for something noticed outside a card's scope.**
+
+## The cards
+
+- #162: each agent's models, and whether it is available.
+- #163: the Run flow chooses the agent, the model and the reviewer.
+- #164: the review loop.
+- #153: a person's answer reaches the next step. The pause's answer travels on it.
+- #165: the loop pauses and asks.
+- #166: a failed Check is retried.
+- #167: Land catches a merge conflict.
+
+The order they run in is in `IMPLEMENTATION_ORDER.md`.

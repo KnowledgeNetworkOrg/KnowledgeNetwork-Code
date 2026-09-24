@@ -411,3 +411,13 @@ another machine" is out of scope by definition, including as a reason for pushin
 to push is that GitHub is where the person already looks, and that the local copy is
 deletable by design.
 
+
+## Addendum, 2026-09-24 — asked between two steps, never inside one
+
+The 2026-09-10 rule, *the human stands at the two ends of a run, never in the middle*, is
+narrowed by `ADR-008-loops-live-inside-a-stage.md`. A run's review loop, and its merge at Land,
+may pause at a step the tool inserts and ask the person one question about finished work. The
+person continues with an answer, accepts the work as it is, or stops the run. What the rule
+protected still holds: no agent asks during its session, no machine answers a question, and no
+two agents talk while they work. A paused run waits the way a gate does, with nothing alive, and
+the answer is a file sealed by a commit.
