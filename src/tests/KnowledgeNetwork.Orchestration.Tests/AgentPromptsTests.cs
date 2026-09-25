@@ -115,6 +115,69 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void For_PlanWithAnAnswer_ReturnsPlanPromptWithIt()
+    {
+        // The answer reaches every later agent step (ADR-008 §4), so each kind's entry passes it on.
+        Assert.Equal(
+            AgentPrompts.Plan(Brief, "the answer"),
+            AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("", Answer: "the answer")));
+    }
+
+    [Fact]
+    public void For_EditWithAnAnswer_ReturnsEditPromptWithIt()
+    {
+        Assert.Equal(
+            AgentPrompts.Edit(Brief, "the plan", "the answer"),
+            AgentPrompts.For(
+                RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan", Answer: "the answer")));
+    }
+
+    [Fact]
+    public void For_EditAfterReviewWithAnAnswer_ReturnsFixPromptWithIt()
+    {
+        // A pause in the review loop sits between a Review and its Fix, and the Fix still answers
+        // the review: the gate is a person's step, so the nearest agent step is still the Review.
+        Assert.Equal(
+            AgentPrompts.Fix(Brief, "the plan", "the review", "the answer"),
+            AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput(
+                    "the review", "the plan", AfterAgentStep: RunStepKind.Review, Answer: "the answer")));
+    }
+
+    [Fact]
+    public void For_EditAfterCheckWithAnAnswer_ReturnsFixAfterCheckPromptWithIt()
+    {
+        Assert.Equal(
+            AgentPrompts.FixAfterCheck(Brief, "the check", "the answer"),
+            AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput("the check", AfterAgentStep: RunStepKind.Check, Answer: "the answer")));
+    }
+
+    [Fact]
+    public void For_CheckWithAnAnswer_ReturnsCheckPromptWithIt()
+    {
+        Assert.Equal(
+            AgentPrompts.Check(Brief, "the summary", "the answer"),
+            AgentPrompts.For(
+                RunStepKind.Check, Brief, new AgentPrompts.PromptInput("the summary", Answer: "the answer")));
+    }
+
+    [Fact]
+    public void For_ReviewWithAnAnswer_ReturnsReviewPromptWithIt()
+    {
+        Assert.Equal(
+            AgentPrompts.Review(Brief, "the plan", "the previous", "the change", "", "the answer"),
+            AgentPrompts.For(
+                RunStepKind.Review,
+                Brief,
+                new AgentPrompts.PromptInput("the previous", "the plan", "the change", Answer: "the answer")));
+    }
+
+    [Fact]
     public void For_Prepare_Throws()
     {
         // Prepare is the tool's step, not the agent's. Asking for a prompt for it is a programming
@@ -347,6 +410,135 @@ public sealed class AgentPromptsTests
 
         Assert.DoesNotContain("<previous-review>", prompt);
         Assert.Contains("If there is no earlier review, this sentence does not apply.", prompt);
+    }
+
+    [Fact]
+    public void Edit_WithAnAnswer_CarriesThePersonsWordsBesideThePlan()
+    {
+        // Without this the gate could stop a run but not change what happens next. The answer is
+        // handed beside the plan rather than in its place, in the person's own words and labelled
+        // as theirs, and the prompt says which wins where they disagree: the answer is newer.
+        var answer = "Keep the old reader.\nDo not buffer; the files are tiny.";
+        var prompt = AgentPrompts.Edit(Brief, "1. Buffer the reads.", answer);
+
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
+        var task = prompt.IndexOf("Do this now", StringComparison.Ordinal);
+
+        Assert.True(plan >= 0 && said >= 0, "a block is missing");
+        Assert.True(plan < said && said < task, "the answer sits after the plan and before the task");
+
+        Assert.Contains("1. Buffer the reads.", prompt);
+        Assert.Contains($"<person-answer>\n{answer}\n</person-answer>", prompt.Replace("\r\n", "\n"));
+        Assert.Contains("the person running this card said at the gate", prompt);
+        Assert.Contains("follow the person's answer: it is their latest word, and the plan is older", prompt);
+    }
+
+    [Fact]
+    public void Edit_WithoutAnAnswer_OmitsTheAnswerBlock()
+    {
+        // A run with no gate before this step is not handed an empty answer to interpret, and its
+        // prompt is exactly what it was before answers were handed on.
+        var prompt = AgentPrompts.Edit(Brief, "1. Buffer the reads.");
+
+        Assert.DoesNotContain("<person-answer>", prompt);
+        Assert.DoesNotContain("the plan is older", prompt);
+    }
+
+    [Fact]
+    public void Edit_AnswerOver20k_CarriesItWhole()
+    {
+        // The plan is cut at 20,000 characters; the person's words never are. A cut answer would be
+        // the tool deciding which of the person's words count.
+        var answer = new string('y', 25_000);
+
+        Assert.Contains(answer, AgentPrompts.Edit(Brief, "1. Buffer the reads.", answer));
+    }
+
+    [Fact]
+    public void Fix_WithAnAnswer_CarriesItBetweenThePlanAndTheReview()
+    {
+        // The pause's answer travels on this: a Fix after a Decide step is handed what the person
+        // said, next to the plan it overrides, before the findings it answers.
+        var prompt = AgentPrompts.Fix(
+            Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Leave finding 1.");
+
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
+        var review = prompt.IndexOf("<review>", StringComparison.Ordinal);
+
+        Assert.True(plan >= 0 && said >= 0 && review >= 0, "a block is missing");
+        Assert.True(plan < said && said < review, "the answer sits between the plan and the review");
+        Assert.Contains("Leave finding 1.", prompt);
+    }
+
+    [Fact]
+    public void Review_WithAnAnswer_CarriesItAfterThePlan()
+    {
+        // A reviewer judges the change against the spec, and what the person said at the gate is
+        // part of it now: a change that followed the answer rather than the plan is not a gap.
+        var prompt = AgentPrompts.Review(
+            Brief, "the plan", "the previous", "the change", "the earlier review", "Use the old reader.");
+
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
+        var earlier = prompt.IndexOf("<previous-review>", StringComparison.Ordinal);
+
+        Assert.True(plan >= 0 && said >= 0 && earlier >= 0, "a block is missing");
+        Assert.True(plan < said && said < earlier, "the answer sits directly after the plan");
+        Assert.Contains("Use the old reader.", prompt);
+
+        // A reviewer follows nothing; it judges the change, against the answer where it wins.
+        Assert.Contains("judge the change against the person's answer", prompt);
+        Assert.DoesNotContain("follow the person's answer", prompt);
+    }
+
+    [Fact]
+    public void Check_WithAnAnswer_CarriesItAsContextOnly()
+    {
+        // Nobody reviews what a Check changes (ADR-008 §3), so an answer such as "also rename the
+        // reader" reaches it as context and never as an instruction to follow.
+        var prompt = AgentPrompts.Check(Brief, "Added a reader.", "Only run the reader's tests.");
+
+        Assert.Contains("<person-answer>", prompt);
+        Assert.Contains("Only run the reader's tests.", prompt);
+        Assert.Contains("It does not widen what this step may change", prompt);
+        Assert.DoesNotContain("follow the person's answer", prompt);
+    }
+
+    [Fact]
+    public void FixAfterCheck_WithAnAnswer_CarriesItAsContextOnly()
+    {
+        // The same for the fix the Check loop inserts: it does what failed and nothing else.
+        var prompt = AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.", "Also rename the reader.");
+
+        var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
+        var check = prompt.IndexOf("<check>", StringComparison.Ordinal);
+
+        Assert.True(said >= 0 && check >= 0, "a block is missing");
+        Assert.True(said < check, "the answer sits before what the check said");
+        Assert.Contains("Also rename the reader.", prompt);
+        Assert.Contains("It does not widen what this step may change", prompt);
+        Assert.DoesNotContain("follow the person's answer", prompt);
+    }
+
+    [Fact]
+    public void FixAfterCheck_WithoutAnAnswer_OmitsTheAnswerBlock()
+    {
+        Assert.DoesNotContain("<person-answer>", AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails."));
+    }
+
+    [Fact]
+    public void Plan_WithAnAnswer_CarriesIt()
+    {
+        // A Plan placed after a gate is still a later agent step, so it is handed the answer too.
+        // There is no plan yet, so the answer is read against the card.
+        var prompt = AgentPrompts.Plan(Brief, "Plan for the small files only.");
+
+        Assert.Contains("<person-answer>", prompt);
+        Assert.Contains("Plan for the small files only.", prompt);
+        Assert.Contains("Where the person's answer and the card disagree, follow the person's answer", prompt);
+        Assert.DoesNotContain("the plan is older", prompt);
     }
 
     [Fact]

@@ -36,9 +36,9 @@ public interface IPersonStepRunner
 /// <remarks>
 /// A person's words take the same path as an agent's (<c>ADR-007</c> §6): the tool writes them into
 /// the step's file, commits it and pushes it, and the run carries on from the commit that sealed
-/// them. They go no further than their file for now: handing the answer to the next step's prompt
-/// is later work, and it has to arrive alongside the plan rather than in the plan's place. The step
-/// itself records no agent, no session and no model — there was none.
+/// them. Every later agent step reads them back from that commit and is handed them beside the plan
+/// (<see cref="AgentStepRunner"/>, #153). The step itself records no agent, no session and no model
+/// — there was none.
 /// <para>
 /// Deliberately not an <see cref="IAgentStepRunner"/>: nothing here launches a process, judges an
 /// outcome or asks a model, and the only thing the two share is the commit shape, which lives in

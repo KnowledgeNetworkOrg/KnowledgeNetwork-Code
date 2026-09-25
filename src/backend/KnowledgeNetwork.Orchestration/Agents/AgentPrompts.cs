@@ -54,12 +54,17 @@ public static class AgentPrompts
     /// An earlier Review step's words, handed to a repeat review so it can restate what is still
     /// open. Empty for the run's first review.
     /// </param>
+    /// <param name="Answer">
+    /// What a person said at the nearest gate before this step, read whole from that step's file.
+    /// Empty when no gate came before, or when the answer could not be read.
+    /// </param>
     public sealed record PromptInput(
         string Previous,
         string Plan = "",
         string Change = "",
         RunStepKind? AfterAgentStep = null,
-        string EarlierReview = "");
+        string EarlierReview = "",
+        string Answer = "");
 
     /// <summary>The prompt for a step, chosen by its kind.</summary>
     /// <remarks>
@@ -69,24 +74,25 @@ public static class AgentPrompts
     /// </remarks>
     public static string For(RunStepKind kind, TaskBrief brief, PromptInput input) => kind switch
     {
-        RunStepKind.Plan => Plan(brief),
+        RunStepKind.Plan => Plan(brief, input.Answer),
         RunStepKind.Edit => input.AfterAgentStep switch
         {
-            RunStepKind.Review => Fix(brief, input.Plan, input.Previous),
-            RunStepKind.Check => FixAfterCheck(brief, input.Previous),
-            _ => Edit(brief, input.Previous),
+            RunStepKind.Review => Fix(brief, input.Plan, input.Previous, input.Answer),
+            RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer),
+            _ => Edit(brief, input.Previous, input.Answer),
         },
-        RunStepKind.Check => Check(brief, input.Previous),
-        RunStepKind.Review => Review(brief, input.Plan, input.Previous, input.Change, input.EarlierReview),
+        RunStepKind.Check => Check(brief, input.Previous, input.Answer),
+        RunStepKind.Review => Review(
+            brief, input.Plan, input.Previous, input.Change, input.EarlierReview, input.Answer),
         _ => throw new ArgumentOutOfRangeException(
             nameof(kind), kind, "Only plan, edit, check and review steps run here."),
     };
 
-    public static string Plan(TaskBrief brief) =>
+    public static string Plan(TaskBrief brief, string answer = "") =>
         $"""
         {Header(brief)}
 
-        Do this now: work out how to do the task, and produce a plan.
+        {PersonAnswer(answer, AnswerOverCard)}Do this now: work out how to do the task, and produce a plan.
 
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
@@ -105,7 +111,7 @@ public static class AgentPrompts
            decided to assume. Write "Assumptions: none" if there were none.
         """;
 
-    public static string Edit(TaskBrief brief, string plan) =>
+    public static string Edit(TaskBrief brief, string plan, string answer = "") =>
         $"""
         {Header(brief)}
 
@@ -115,7 +121,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        Do this now: make the changes.
+        {PersonAnswer(answer, AnswerOverPlan)}Do this now: make the changes.
 
         Rules for this step:
         - Edit files. That is the only thing you do.
@@ -138,7 +144,7 @@ public static class AgentPrompts
     /// nothing and says so, and that is a success — the review found nothing to fix rather than
     /// the step failing.
     /// </remarks>
-    public static string Fix(TaskBrief brief, string plan, string review) =>
+    public static string Fix(TaskBrief brief, string plan, string review, string answer = "") =>
         $"""
         {Header(brief)}
 
@@ -148,7 +154,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        This is what a fresh reviewer said about the change:
+        {PersonAnswer(answer, AnswerOverPlan)}This is what a fresh reviewer said about the change:
 
         <review>
         {Trim(review, MaxBodyLength)}
@@ -173,13 +179,14 @@ public static class AgentPrompts
     /// <remarks>
     /// Handed the Check's reply alone, which carries the failing line and the commands it ran. It
     /// is not handed the plan: this fix is not reviewed (ADR-008 §3), so it is kept to what failed
-    /// and given nothing that invites more.
+    /// and given nothing that invites more. The person's answer is handed on for the same reason
+    /// only as context: it says what the change is for, never what else this step may change.
     /// </remarks>
-    public static string FixAfterCheck(TaskBrief brief, string check) =>
+    public static string FixAfterCheck(TaskBrief brief, string check, string answer = "") =>
         $"""
         {Header(brief)}
 
-        This is what the check of this working copy said:
+        {PersonAnswer(answer, AnswerAsContext)}This is what the check of this working copy said:
 
         <check>
         {Trim(check, MaxBodyLength)}
@@ -197,11 +204,11 @@ public static class AgentPrompts
         2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
 
-    public static string Check(TaskBrief brief, string summary) =>
+    public static string Check(TaskBrief brief, string summary, string answer = "") =>
         $"""
         {Header(brief)}
 
-        This is what was just changed in this working copy:
+        {PersonAnswer(answer, AnswerAsContext)}This is what was just changed in this working copy:
 
         <summary>
         {Trim(summary, MaxBodyLength)}
@@ -243,7 +250,8 @@ public static class AgentPrompts
         string plan,
         string previous,
         string change,
-        string earlierReview = "") =>
+        string earlierReview = "",
+        string answer = "") =>
         $"""
         {Header(brief)}
 
@@ -253,7 +261,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {EarlierReview(earlierReview)}This is what the agent step before this one said:
+        {PersonAnswer(answer, AnswerToJudgeBy)}{EarlierReview(earlierReview)}This is what the agent step before this one said:
 
         <previous-step>
         {Trim(previous, MaxBodyLength)}
@@ -294,6 +302,51 @@ public static class AgentPrompts
 
 
               """;
+
+    /// <summary>
+    /// What a person said at the nearest gate before this step, as a block for any agent step's
+    /// prompt, blank-line separated from what follows, or nothing at all when there is no answer.
+    /// </summary>
+    /// <remarks>
+    /// Their words exactly and never cut, labelled as theirs: an answer trimmed or restated by the
+    /// tool would be the tool's words presented as the person's. It sits directly after the plan
+    /// wherever there is one, because the two are read against each other (#153). The sentence
+    /// after it is the step's own, because what an answer means differs by step: see the four
+    /// below.
+    /// </remarks>
+    private static string PersonAnswer(string answer, string rule) =>
+        answer.Length == 0
+            ? ""
+            : $"""
+              This is what the person running this card said at the gate before this step, in their own words:
+
+              <person-answer>
+              {answer}
+              </person-answer>
+
+              {rule}
+
+
+              """;
+
+    /// <summary>For Plan: there is no plan yet, so the answer is read against the card.</summary>
+    private const string AnswerOverCard =
+        "Where the person's answer and the card disagree, follow the person's answer: it is their latest word.";
+
+    /// <summary>For Edit and a Fix after a Review, whose work is reviewed afterwards.</summary>
+    private const string AnswerOverPlan =
+        "Where the person's answer and the plan disagree, follow the person's answer: it is their latest word, and the plan is older.";
+
+    /// <summary>For Review, which follows nothing: it judges the change.</summary>
+    private const string AnswerToJudgeBy =
+        "Where the person's answer and the plan disagree, judge the change against the person's answer: it is their latest word, and the plan is older.";
+
+    /// <summary>
+    /// For Check and a Fix after a Check. Nobody reviews what these change (ADR-008 §3), so an
+    /// answer such as "also rename the reader" must not reach them as an instruction.
+    /// </summary>
+    private const string AnswerAsContext =
+        "This is context for what the change is meant to do. It does not widen what this step may change: keep to the rules for this step below.";
 
     private static string Header(TaskBrief brief)
     {

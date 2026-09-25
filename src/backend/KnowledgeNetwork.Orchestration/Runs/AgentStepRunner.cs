@@ -275,11 +275,11 @@ public sealed class AgentStepRunner(
     /// started on. An Edit step directly after a Review answers it, handed the review as the
     /// previous step's words and the same plan — or, when that review left no words, nothing at
     /// all, which the caller turns into a stopped run rather than a prompt. An Edit step directly
-    /// after a Check is handed that check's words alone, and is stopped the same way when there
-    /// are none. Every other step is handed the nearest earlier agent step's file, and nothing
-    /// when there is none. A person's step is not searched for on purpose: its answer is sealed
-    /// and readable, but the slot this lookup feeds is labelled as the plan for an Edit, so handing
-    /// the answer on has to give it a slot of its own.
+    /// after a Check is handed that check's words, and is stopped the same way when there are none.
+    /// Every other step is handed the nearest earlier agent step's file, and nothing when there is
+    /// none. Every step, whatever its kind, is also handed what the person said at the nearest
+    /// earlier gate, in a slot of its own: the agent step's slot is labelled as the plan for an
+    /// Edit, so the answer put there would replace the plan rather than sit beside it.
     /// </remarks>
     /// <returns>
     /// The prompt, and whether this step answers a review or a check that left no words for it to
@@ -298,9 +298,19 @@ public sealed class AgentStepRunner(
         // The nearest earlier agent step, and never one further back: a step that ran but whose
         // commit could not be written leaves no words anywhere, and walking past it would present
         // an older step's words as though the previous step had just said them. A person's step is
-        // not searched for here on purpose; see the remark above. A plan step is handed nothing at
-        // all, so it does not even ask.
+        // not searched for here on purpose; it has its own lookup below. A plan step is handed no
+        // agent step's words, so it does not even ask.
         var handed = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent);
+
+        // #99's lookup, one performer over: the nearest earlier step a person performed. The prompt
+        // carries an answer only when this finds one, so there is no second rule to disagree with
+        // it. Only that gate's answer is handed on, never an older gate's beside it or in its place:
+        // an answer the person has since followed with another is not their latest word.
+        var answer = await AnswerAsync(
+            run,
+            LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Person),
+            directory,
+            cancellationToken);
 
         var previous = "";
 
@@ -321,7 +331,9 @@ public sealed class AgentStepRunner(
         {
             return (
                 AgentPrompts.For(
-                    step.Kind, brief, new AgentPrompts.PromptInput(handedOver, AfterAgentStep: afterAgentStep)),
+                    step.Kind,
+                    brief,
+                    new AgentPrompts.PromptInput(handedOver, AfterAgentStep: afterAgentStep, Answer: answer)),
                 previous.Length == 0);
         }
 
@@ -329,7 +341,9 @@ public sealed class AgentStepRunner(
         {
             return (
                 AgentPrompts.For(
-                    step.Kind, brief, new AgentPrompts.PromptInput(previous, AfterAgentStep: afterAgentStep)),
+                    step.Kind,
+                    brief,
+                    new AgentPrompts.PromptInput(previous, AfterAgentStep: afterAgentStep, Answer: answer)),
                 false);
         }
 
@@ -350,7 +364,8 @@ public sealed class AgentStepRunner(
                 AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
                     handedOver,
                     plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
-                    AfterAgentStep: afterAgentStep)),
+                    AfterAgentStep: afterAgentStep,
+                    Answer: answer)),
                 previous.Length == 0);
         }
 
@@ -385,7 +400,8 @@ public sealed class AgentStepRunner(
                     _ => change,
                 },
                 afterAgentStep,
-                earlierReview)),
+                earlierReview,
+                answer)),
             false);
     }
 
@@ -411,6 +427,43 @@ public sealed class AgentStepRunner(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// What a person said at a gate, read whole out of the commit that sealed its file, or nothing
+    /// when there was no gate before this step or its answer was never sealed.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws</b>, except when the step is being cancelled. Reading never blocks a step
+    /// (#153): an answer that could not be read is logged, and the step runs without it rather
+    /// than failing over words it was only being handed. An empty answer is not a failed read —
+    /// a person may send one — so it is handed on as nothing, without a warning.
+    /// </remarks>
+    private async Task<string> AnswerAsync(
+        Run run,
+        (int Position, RunStep Step)? gate,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (gate is not { } answered || answered.Step.Commit is not { Length: > 0 })
+        {
+            return "";
+        }
+
+        try
+        {
+            return await WordsOfAsync(run, answered.Position, answered.Step, directory, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                ex,
+                "Run {RunId} could not read the answer given at {Step}; the step runs without it",
+                run.Id,
+                answered.Step.Name);
+
+            return "";
+        }
     }
 
     /// <summary>An earlier step's words, read out of the commit that sealed its file.</summary>

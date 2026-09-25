@@ -4,8 +4,8 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// <remarks>
 /// The words are the step's words, exactly as an agent's closing message is its step's words: one
 /// file, sealed by its commit, where a later step can be handed them
-/// (<c>docs/ADR-007-step-words-live-in-files.md</c>). Handing them on is later work — for now the
-/// answer is sealed and readable, and no step is given it.
+/// (<c>docs/ADR-007-step-words-live-in-files.md</c>), and every later agent step is handed them
+/// (#153).
 /// </remarks>
 public sealed record AnswerStepRequest
 {
