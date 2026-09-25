@@ -7,9 +7,9 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// What each agent step is told to do.
 /// </summary>
 /// <remarks>
-/// Five prompts, one per agent step, sharing a header that states the card. The rules repeated
-/// in each are not belt-and-braces: an agent told what it may not do produces a cleaner refusal
-/// than one that discovers it by being denied halfway through.
+/// Six prompts, one per agent step and one for each thing a fix answers, sharing a header that
+/// states the card. The rules repeated in each are not belt-and-braces: an agent told what it may
+/// not do produces a cleaner refusal than one that discovers it by being denied halfway through.
 /// <para>
 /// Every step ends by asking for an <c>Assumptions:</c> line. That is the cheapest answer this
 /// project has to its own worst failure mode — an agent that cannot ask a question guesses
@@ -47,7 +47,8 @@ public static class AgentPrompts
     /// </summary>
     /// <param name="AfterAgentStep">
     /// The kind of the nearest agent step before this one, or null when there is none. It is what
-    /// tells an Edit step that it is answering a Review rather than making the first change.
+    /// tells an Edit step that it is answering a Review or a Check rather than making the first
+    /// change.
     /// </param>
     /// <param name="EarlierReview">
     /// An earlier Review step's words, handed to a repeat review so it can restate what is still
@@ -69,9 +70,12 @@ public static class AgentPrompts
     public static string For(RunStepKind kind, TaskBrief brief, PromptInput input) => kind switch
     {
         RunStepKind.Plan => Plan(brief),
-        RunStepKind.Edit => input.AfterAgentStep == RunStepKind.Review
-            ? Fix(brief, input.Plan, input.Previous)
-            : Edit(brief, input.Previous),
+        RunStepKind.Edit => input.AfterAgentStep switch
+        {
+            RunStepKind.Review => Fix(brief, input.Plan, input.Previous),
+            RunStepKind.Check => FixAfterCheck(brief, input.Previous),
+            _ => Edit(brief, input.Previous),
+        },
         RunStepKind.Check => Check(brief, input.Previous),
         RunStepKind.Review => Review(brief, input.Plan, input.Previous, input.Change, input.EarlierReview),
         _ => throw new ArgumentOutOfRangeException(
@@ -159,6 +163,37 @@ public static class AgentPrompts
 
         Reply with:
         1. One line per Must fix finding, by its number: "fixed", or "not fixed:" and why. Write "Nothing to fix." if there were none.
+        2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        """;
+
+    /// <summary>
+    /// The prompt for an Edit step directly after a Check: it fixes what the build or the tests
+    /// found.
+    /// </summary>
+    /// <remarks>
+    /// Handed the Check's reply alone, which carries the failing line and the commands it ran. It
+    /// is not handed the plan: this fix is not reviewed (ADR-008 §3), so it is kept to what failed
+    /// and given nothing that invites more.
+    /// </remarks>
+    public static string FixAfterCheck(TaskBrief brief, string check) =>
+        $"""
+        {Header(brief)}
+
+        This is what the check of this working copy said:
+
+        <check>
+        {Trim(check, MaxBodyLength)}
+        </check>
+
+        Do this now: a check failed, and above is what it said. Fix what the build or the tests found, and nothing else.
+
+        Rules for this step:
+        - Edit files. That is the only thing you do.
+        - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
+        - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
+
+        Reply with:
+        1. A short summary of what you changed to make the build and tests pass, in plain sentences.
         2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
 

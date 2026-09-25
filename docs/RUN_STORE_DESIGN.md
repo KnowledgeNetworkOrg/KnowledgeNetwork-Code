@@ -215,7 +215,7 @@ that will exist inside stored rows, taken from the enums in `RunModels.cs` today
 | --- | --- | --- |
 | step names | `Prepare`, `Understand`, `Change`, `Check`, `Land` | a review round (#59); an approval (#57). Under custom flows, a *kind* beside the name — `prepare`, `plan`, `edit`, `check`, `review`, `approve`, `land` — with the name left as the label a person sees |
 | performers | `Tool`, `Agent` | `Person`, for a step a human resolves (#57) — the trust boundary gains a third party |
-| step states | `Waiting`, `Running`, `Succeeded`, `Failed`, `Skipped` | `Cancelled`, for a step a person ended on purpose (#54): a decision, not a fault. Reserved as `Stopped` when this was written; renamed by the 2026-09-15 addendum to `ADR-003-steps-pushed-and-runs-resumed.md`, before any row held it |
+| step states | `Waiting`, `Running`, `Succeeded`, `Failed`, `Skipped`; `Retried`, added 2026-09-24 by #166 for a Check that said FAIL and went round | `Cancelled`, for a step a person ended on purpose (#54): a decision, not a fault. Reserved as `Stopped` when this was written; renamed by the 2026-09-15 addendum to `ADR-003-steps-pushed-and-runs-resumed.md`, before any row held it |
 | step kinds — added 2026-09-14 by ADR-004 | `Prepare`, `Plan`, `Edit`, `Check`, `Review`, `Approve`, `Land`: the fixed vocabulary the engine dispatches on, stored beside the name from the store's first row; the name becomes the label a person sees | a new kind is a new capability of the engine, never a tweak |
 
 The run's own state (`Working`, `Idle`, `Failed`, `Finished`) is derived and not stored; when

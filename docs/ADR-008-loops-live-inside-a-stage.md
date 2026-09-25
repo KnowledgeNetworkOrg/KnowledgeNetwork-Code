@@ -78,6 +78,7 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 - **A review loop always ends on a Review,** so no Fix goes unreviewed.
 - **Check stays after the review loop,** so the build and tests judge the final code. A fix made by the Check loop is therefore not reviewed, and that cost is accepted. The Check loop runs in whatever stage its Check sits in, which in the default workflow is Review.
 - **Why a failed Check fails the run rather than pausing.** It is a mechanical problem, three tries is enough to say so, and #74's resume continues the run.
+- **A Check that goes round is recorded as `Retried`,** added by #166. It is not succeeded, since it found a broken change, and not failed, since a failed step fails the run and stops landing. The run moves past it as it does past a succeeded step.
 - **The numbers.**
   - Three is the automatic-retry ceiling `LESSONS_FROM_OTHERS.md` took from Orca.
   - Five is the owner's upper bound for reviews. It is a ceiling, not a target.

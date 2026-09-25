@@ -36,7 +36,12 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
  */
 export type RunPerformer = 'Tool' | 'Agent' | 'Person'
 
-export type RunStepState = 'Waiting' | 'Running' | 'Succeeded' | 'Failed' | 'Skipped'
+/**
+ * How far one step has got. `Retried` is a Check that said FAIL and went round: a Fix and another
+ * Check follow it. The run has moved past it and it never fails the run, but it found a broken
+ * change, so it is not drawn as succeeded.
+ */
+export type RunStepState = 'Waiting' | 'Running' | 'Succeeded' | 'Retried' | 'Failed' | 'Skipped'
 
 export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished'
 

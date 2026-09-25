@@ -781,7 +781,7 @@ public sealed class RunCoordinator(
         }
 
         // Every step between the first, prepare, and the last, land, is decided by its kind. The
-        // review loop inserts steps after the one that just ran (ADR-008), so the end of the list
+        // loops insert steps after the one that just ran (ADR-008), so the end of the list
         // is read from the run as it stands after each step, never from the list it started with.
         for (var position = from; position < run.Steps.Count - 1; position++)
         {
@@ -837,7 +837,13 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            if (!result.Succeeded)
+            // A Check that said FAIL is the one failed step the tool tries again (ADR-008 §3). A
+            // Check that goes round is recorded as retried: not succeeded, because it found a
+            // broken change, and not failed, because a step marked failed anywhere in the list
+            // fails the whole run and stops landing.
+            var checkAgain = CheckLoop.GoesRound(current, position, result.CheckVerdict);
+
+            if (!result.Succeeded && !checkAgain)
             {
                 logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step.Name, result.Detail);
 
@@ -846,15 +852,20 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            runs.Update(runId, run => run
-                .Succeeded(position, result.Detail)
+            runs.Update(runId, run => (checkAgain
+                    ? run.Retried(position, $"{result.Detail} A fix and another {Name(step)} follow.")
+                    : run.Succeeded(position, result.Detail))
                 .Recording(position, result.Commit, result.SessionId, result.RanWith));
 
             // Before the loop decides anything, so a review that ends the run has its findings in
             // the pull request's description already.
             await KeepPullRequestCurrentAsync(runId, position);
 
-            if (result.Verdict == ReviewVerdict.Revise
+            if (checkAgain)
+            {
+                CheckAgain(runId, position);
+            }
+            else if (result.Verdict == ReviewVerdict.Revise
                 && !await GoRoundAgainAsync(runId, position, result.Detail))
             {
                 return;
@@ -912,19 +923,9 @@ public sealed class RunCoordinator(
             return false;
         }
 
-        var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
-
-        // An ordinary Edit named Fix: there is no Fix kind, and none is needed.
         RunStep[] round =
         [
-            new()
-            {
-                Name = "Fix",
-                Kind = RunStepKind.Edit,
-                Performer = Workflow.PerformerOf(RunStepKind.Edit),
-                Agent = edit?.Agent,
-                Model = edit?.Model,
-            },
+            FixAfter(run, position),
             new()
             {
                 Name = review.Name,
@@ -941,6 +942,61 @@ public sealed class RunCoordinator(
         logger.LogInformation("Run {RunId} goes round the review loop again after {Step}.", runId, review.Name);
 
         return true;
+    }
+
+    /// <summary>
+    /// The Check loop, after a Check that said FAIL: a Fix and another Check inserted directly
+    /// after it, in its stage.
+    /// </summary>
+    /// <remarks>
+    /// ADR-008 §3. The caller has already counted the fixes against <see cref="CheckLoop.MaxFixes"/>;
+    /// once they are used up, the Check's FAIL fails the run as any failed step does, and it never
+    /// pauses. The inserted Check copies its agent and model from the Check that failed.
+    /// </remarks>
+    private void CheckAgain(string runId, int position)
+    {
+        if (runs.Find(runId) is not { } run)
+        {
+            return;
+        }
+
+        var check = run.Steps[position];
+
+        RunStep[] round =
+        [
+            FixAfter(run, position),
+            new()
+            {
+                Name = check.Name,
+                Kind = RunStepKind.Check,
+                Performer = check.Performer,
+                Agent = check.Agent,
+                Model = check.Model,
+            },
+        ];
+
+        runs.Update(runId, current => current.InsertingAfter(position, check.Stage, round));
+
+        logger.LogInformation("Run {RunId} fixes what {Step} found and checks again.", runId, check.Name);
+    }
+
+    /// <summary>
+    /// A Fix for a loop to insert after a position, copying its agent and model from the nearest
+    /// Edit before it (ADR-006).
+    /// </summary>
+    private static RunStep FixAfter(Run run, int position)
+    {
+        var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
+
+        // An ordinary Edit named Fix: there is no Fix kind, and none is needed.
+        return new()
+        {
+            Name = "Fix",
+            Kind = RunStepKind.Edit,
+            Performer = Workflow.PerformerOf(RunStepKind.Edit),
+            Agent = edit?.Agent,
+            Model = edit?.Model,
+        };
     }
 
     /// <summary>A number of review rounds as a sentence begins it, as "Five rounds".</summary>

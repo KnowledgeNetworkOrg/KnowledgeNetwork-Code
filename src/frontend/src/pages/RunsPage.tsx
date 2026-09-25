@@ -12,6 +12,7 @@ import {
   GitPullRequest,
   Loader2,
   MinusCircle,
+  RotateCcw,
   Send,
   Trash2,
   UserRound,
@@ -706,6 +707,8 @@ function StepIcon({ state }: { state: RunStepState }) {
       return <Loader2 size={13} className="animate-spin text-blue-400" />
     case 'Succeeded':
       return <CheckCircle2 size={13} className="text-emerald-400" />
+    case 'Retried':
+      return <RotateCcw size={13} className="text-amber-400" />
     case 'Failed':
       return <XCircle size={13} className="text-red-400" />
     case 'Skipped':
@@ -737,6 +740,7 @@ const segmentColour = (state: RunStepState) =>
     Waiting: 'bg-gray-700',
     Running: 'bg-blue-500 animate-pulse',
     Succeeded: 'bg-emerald-500',
+    Retried: 'bg-amber-500',
     Failed: 'bg-red-500',
     Skipped: 'bg-gray-800',
   })[state]

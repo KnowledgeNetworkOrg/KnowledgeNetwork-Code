@@ -36,6 +36,27 @@ public sealed record AgentStepResult
     /// (ADR-008): a REVISE goes round again, and anything else lets the run move on.
     /// </remarks>
     public ReviewVerdict? Verdict { get; init; }
+
+    /// <summary>
+    /// What a Check step's agent said: PASS or FAIL. Null for every other kind, for a check that
+    /// said neither, and for an agent that did not finish.
+    /// </summary>
+    /// <remarks>
+    /// Handed back because the Check loop decides by it (ADR-008): a FAIL is fixed and checked
+    /// again, while a check with no verdict fails the run at once, since running it again would
+    /// not change anything.
+    /// </remarks>
+    public CheckVerdict? CheckVerdict { get; init; }
+}
+
+/// <summary>The two answers a check may give.</summary>
+public enum CheckVerdict
+{
+    /// <summary>The build and the tests it ran both succeeded.</summary>
+    Pass,
+
+    /// <summary>The build or a test failed.</summary>
+    Fail,
 }
 
 /// <summary>The three answers a reviewer may give, in the order the prompt lists them.</summary>
@@ -107,24 +128,29 @@ public sealed class AgentStepRunner(
         var stepBase = await commits.HeadAsync(directory, cancellationToken);
 
         // The nearest earlier agent step decides which prompt an Edit step gets: directly after a
-        // Review it answers the review, and anywhere else it is an ordinary change. The same value
-        // decides the judgement below, so the prompt and the rule that judges it cannot disagree.
+        // Review it answers the review, directly after a Check it fixes what the check found, and
+        // anywhere else it is an ordinary change. The same value decides the judgement below, so
+        // the prompt and the rule that judges it cannot disagree. Only a fix answering a review may
+        // change nothing: a fix after a check that changes nothing leaves the check to fail again
+        // on the same code, so it is judged as an ordinary change.
         var afterAgentStep = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent)?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
 
-        var (prompt, noReviewToAnswer) = await PromptAsync(
+        var (prompt, nothingToAnswer) = await PromptAsync(
             run, position, brief, directory, afterAgentStep, cancellationToken);
 
-        // A fix exists to answer a review, so a review that left no words leaves it nothing to do.
-        // Sending the agent anyway would make a step that cannot be judged: it has no findings to
-        // fix, and "changed nothing" would read as success while every finding stands. The run
+        // A fix exists to answer a review or a check, so one that left no words leaves it nothing
+        // to do. Sending the agent anyway would make a step that cannot be judged: it has nothing
+        // to fix, and "changed nothing" would read as success while every finding stands. The run
         // stops here instead, with a sentence saying why, and a person decides what happens next.
-        if (noReviewToAnswer)
+        if (nothingToAnswer)
         {
+            var answered = afterAgentStep == RunStepKind.Check ? "check" : "review";
+
             return new AgentStepResult
             {
                 Succeeded = false,
-                Detail = "The review this step answers left no words, so there was nothing to fix."
+                Detail = $"The {answered} this step answers left no words, so there was nothing to fix."
                     + " This step did not run.",
                 Outcome = AgentOutcome.CouldNotRun,
             };
@@ -147,16 +173,26 @@ public sealed class AgentStepRunner(
 
         var verdict = Judge(step.Kind, watched, touchedFiles, usesFix);
 
+        // Only an agent that finished has a verdict: one that crashed or timed out after printing
+        // FAIL fails the run outright rather than going round the Check loop.
+        var checkVerdict = step.Kind == RunStepKind.Check && watched.Outcome == AgentOutcome.Succeeded
+            ? CheckVerdictOf(watched.Message)
+            : null;
+
         // After the question above and before the commit below, and the order is not optional:
         // written any earlier, the file would be a change in the working copy, and the tool would
         // believe the agent had edited something when it had not.
         //
         // The run handed over carries this step already marked with its outcome, built here from
         // the verdict rather than read back from the store, so the page shows the step being
-        // committed as succeeded or failed rather than still running. It shows no commit and no
-        // sentence for it, because both are produced by the very commit that carries the file; the
-        // next step's rebuild fills them in. That is accepted rather than worked around.
-        await record.WriteAsync(Marked(run, position, verdict, ranWith), directory, cancellationToken);
+        // committed as succeeded, retried or failed rather than still running. It shows no commit
+        // and no sentence for it, because both are produced by the very commit that carries the
+        // file; the next step's rebuild fills them in. That is accepted rather than worked around.
+        var outcome = verdict.Succeeded ? RunStepState.Succeeded
+            : CheckLoop.GoesRound(run, position, checkVerdict) ? RunStepState.Retried
+            : RunStepState.Failed;
+
+        await record.WriteAsync(Marked(run, position, outcome, ranWith), directory, cancellationToken);
 
         // The step's own words, written before the commit that seals them and after the question
         // above, for the same reason the record is: written any earlier they would look like a
@@ -208,22 +244,23 @@ public sealed class AgentStepRunner(
             RanWith = ranWith,
             Outcome = watched.Outcome,
             Verdict = step.Kind == RunStepKind.Review && verdict.Succeeded ? VerdictOf(watched.Message) : null,
+            CheckVerdict = checkVerdict,
         };
     }
 
     /// <summary>
     /// The run as it stands the instant before its commit is written: this step ended, with the
-    /// outcome the verdict gave it.
+    /// outcome the verdict gave it, or retried when it is a Check the loop will send round.
     /// </summary>
     /// <remarks>
     /// Deliberately without the sentence and without the commit. Neither exists yet — the sentence
     /// needs the size of the commit that has not been written, and the commit is the one about to
     /// carry this very file — and writing either would mean printing something that is not known.
     /// </remarks>
-    private static Run Marked(Run run, int position, Verdict verdict, StepRanWith ranWith) =>
+    private static Run Marked(Run run, int position, RunStepState outcome, StepRanWith ranWith) =>
         run.WithStep(position, step => step with
         {
-            State = verdict.Succeeded ? RunStepState.Succeeded : RunStepState.Failed,
+            State = outcome,
             FinishedAt = DateTimeOffset.UtcNow,
             RanWith = ranWith,
         });
@@ -237,16 +274,18 @@ public sealed class AgentStepRunner(
     /// most recent earlier Plan step's file — and the whole change as a diff from the commit the run
     /// started on. An Edit step directly after a Review answers it, handed the review as the
     /// previous step's words and the same plan — or, when that review left no words, nothing at
-    /// all, which the caller turns into a stopped run rather than a prompt. Every other step is
-    /// handed the nearest earlier agent step's file, and nothing when there is none. A person's
-    /// step is not searched for on purpose: its answer is sealed and readable, but the slot this
-    /// lookup feeds is labelled as the plan for an Edit, so handing the answer on has to give it a
-    /// slot of its own.
+    /// all, which the caller turns into a stopped run rather than a prompt. An Edit step directly
+    /// after a Check is handed that check's words alone, and is stopped the same way when there
+    /// are none. Every other step is handed the nearest earlier agent step's file, and nothing
+    /// when there is none. A person's step is not searched for on purpose: its answer is sealed
+    /// and readable, but the slot this lookup feeds is labelled as the plan for an Edit, so handing
+    /// the answer on has to give it a slot of its own.
     /// </remarks>
     /// <returns>
-    /// The prompt, and whether this step answers a review that left no words for it to answer.
+    /// The prompt, and whether this step answers a review or a check that left no words for it to
+    /// answer.
     /// </returns>
-    private async Task<(string Prompt, bool NoReviewToAnswer)> PromptAsync(
+    private async Task<(string Prompt, bool NothingToAnswer)> PromptAsync(
         Run run,
         int position,
         TaskBrief brief,
@@ -277,6 +316,14 @@ public sealed class AgentStepRunner(
         var handedOver = previous.Length > 0 ? previous : "(No words from the step before this one.)";
 
         var answeringReview = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
+
+        if (step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Check)
+        {
+            return (
+                AgentPrompts.For(
+                    step.Kind, brief, new AgentPrompts.PromptInput(handedOver, AfterAgentStep: afterAgentStep)),
+                previous.Length == 0);
+        }
 
         if (step.Kind != RunStepKind.Review && !answeringReview)
         {
@@ -562,11 +609,11 @@ public sealed class AgentStepRunner(
 
             RunStepKind.Edit => new Verdict(false, true, "the agent finished but changed no files"),
 
-            RunStepKind.Check => Passed(watched.Message) switch
+            RunStepKind.Check => CheckVerdictOf(watched.Message) switch
             {
-                true => new Verdict(true, true, null),
-                false => new Verdict(false, true, FirstLine(watched.Message)),
-                null => new Verdict(false, true, "the agent did not say whether the check passed"),
+                CheckVerdict.Pass => new Verdict(true, true, null),
+                CheckVerdict.Fail => new Verdict(false, true, FirstLine(watched.Message)),
+                _ => new Verdict(false, true, "the agent did not say whether the check passed"),
             },
 
             RunStepKind.Review => VerdictOf(watched.Message) is not null
@@ -582,8 +629,8 @@ public sealed class AgentStepRunner(
     /// </summary>
     /// <remarks>
     /// Only the first thing the reviewer says counts, which is why this cannot reuse
-    /// <see cref="Passed"/>: a verdict buried below the findings is not a verdict the step was
-    /// promised, and searching for one would read a discussion of PASS as a pass.
+    /// <see cref="CheckVerdictOf"/>: a verdict buried below the findings is not a verdict the step
+    /// was promised, and searching for one would read a discussion of PASS as a pass.
     /// </remarks>
     private static ReviewVerdict? VerdictOf(string message)
     {
@@ -616,12 +663,12 @@ public sealed class AgentStepRunner(
     /// instruction it was given about its reply has not demonstrated a passing build, and quietly
     /// reading that as success is how a broken change reaches a pull request.
     /// </remarks>
-    private static bool? Passed(string message)
+    private static CheckVerdict? CheckVerdictOf(string message)
     {
         foreach (var line in message.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
         {
-            if (line.StartsWith("PASS", StringComparison.OrdinalIgnoreCase)) return true;
-            if (line.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase)) return false;
+            if (line.StartsWith("PASS", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Pass;
+            if (line.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Fail;
         }
 
         return null;

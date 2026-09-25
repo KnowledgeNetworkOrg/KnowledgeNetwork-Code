@@ -75,12 +75,12 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void For_EditAfterCheck_ReturnsEditPrompt()
+    public void For_EditAfterCheck_ReturnsFixAfterCheckPrompt()
     {
-        // The nearest agent step before it is the Check, not the Review before that: an Edit
-        // answers a review only when nothing ran in between.
+        // An Edit directly after a Check fixes what the check found (ADR-008 §3). The nearest agent
+        // step decides, so a Review further back does not make it a fix of that review.
         Assert.Equal(
-            AgentPrompts.Edit(Brief, "the check"),
+            AgentPrompts.FixAfterCheck(Brief, "the check"),
             AgentPrompts.For(
                 RunStepKind.Edit,
                 Brief,
@@ -293,6 +293,26 @@ public sealed class AgentPromptsTests
         Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
         Assert.Contains("Fix every finding under \"Must fix\"", prompt);
         Assert.Contains("Nothing to fix.", prompt);
+        Assert.Contains("Assumptions:", prompt);
+        Assert.Contains("Do not run git", prompt);
+    }
+
+    [Fact]
+    public void FixAfterCheck_Always_CarriesTheCheckReplyAndTheScopeRule()
+    {
+        // The fix is told what the check found: its reply carries the failing line and the
+        // commands it ran. This fix is not reviewed, so the prompt keeps it to what failed.
+        var prompt = AgentPrompts.FixAfterCheck(
+            Brief,
+            "FAIL\nReaderTests.Buffers fails: expected 2 reads, got 1.\ndotnet test src/Reader.Tests");
+
+        AssertCarriesCard(prompt);
+
+        Assert.Contains("<check>", prompt);
+        Assert.Contains("ReaderTests.Buffers fails: expected 2 reads, got 1.", prompt);
+        Assert.Contains("dotnet test src/Reader.Tests", prompt);
+        Assert.Contains("Fix what the build or the tests found, and nothing else.", prompt);
+        Assert.DoesNotContain("<plan>", prompt);
         Assert.Contains("Assumptions:", prompt);
         Assert.Contains("Do not run git", prompt);
     }

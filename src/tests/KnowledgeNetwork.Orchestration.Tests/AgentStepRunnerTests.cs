@@ -1096,34 +1096,124 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_EditAfterReviewThenCheck_SendsTheOrdinaryPrompt()
+    public async Task RunAsync_EditAfterCheck_SendsTheFixAfterCheckPrompt()
     {
-        // The fix prompt is for the Edit directly after a Review. A Check in between makes the
-        // Edit an ordinary one, because the nearest agent step before it is the Check.
+        // An Edit directly after a Check fixes what the check found, handed the check's reply from
+        // its file. The Review further back is not what it answers, because the nearest agent step
+        // before it is the Check.
         using var repository = await TempRepository.NewAsync();
         var run = RunWithAReviewCheckThenEdit(repository.Path);
 
-        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
-
-        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
-
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
-        var reviewed = await Runner(repository, reviewer).RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
-
-        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
-        var checkedResult = await Runner(repository, checker).RunAsync(
-            After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
-
-        Assert.True(checkedResult.Succeeded);
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.\ndotnet test");
 
         var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
-        var fixedResult = await Runner(repository, fixer).RunAsync(
-            After(run, (1, planned), (2, edited), (3, reviewed), (4, checkedResult)), 5, Brief);
+        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
 
         Assert.True(fixedResult.Succeeded);
-        Assert.Equal(AgentPrompts.Edit(Brief, "PASS\ndotnet test"), Assert.Single(fixer.Prompts));
+        Assert.Equal(
+            AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.\ndotnet test"),
+            Assert.Single(fixer.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterCheckChangesNoFiles_Fails()
+    {
+        // Only a fix answering a review may change nothing. A fix after a check that changes
+        // nothing would leave the next check to fail again on the same code, so it fails here as an
+        // ordinary change does, and the run stops with that step's sentence.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAReviewCheckThenEdit(repository.Path);
+
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
+
+        var fixer = ScriptedAgent.Saying("The test is wrong, not the code.");
+        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+
+        Assert.False(fixedResult.Succeeded);
+        Assert.Contains("changed no files", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckLeftNoWords_FailsWithoutAskingTheAgent()
+    {
+        // A fix after a check is told what the check found, so a check whose words were never
+        // sealed leaves it nothing to go on. It fails without running, the way a fix after a
+        // review that left no words does.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAReviewCheckThenEdit(repository.Path);
+
+        var checkedRun = (await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails."))
+            .WithStep(4, step => step with { Commit = null });
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+
+        Assert.False(fixedResult.Succeeded);
+        Assert.Empty(fixer.Prompts);
+        Assert.Contains("The check this step answers left no words", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckGivesAVerdict_ReturnsIt()
+    {
+        // The Check loop fixes and checks again on a FAIL and nowhere else (ADR-008), so the
+        // verdict travels back as a value rather than only as a word in the step's sentence.
+        using var repository = await TempRepository.NewAsync();
+
+        var passed = await Run(repository, ScriptedAgent.Saying("PASS\ndotnet test"), RunStepKind.Check);
+        var failed = await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
+
+        Assert.Equal(CheckVerdict.Pass, passed.CheckVerdict);
+        Assert.Equal(CheckVerdict.Fail, failed.CheckVerdict);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckGivesNoVerdict_ReturnsNone()
+    {
+        // A check with no verdict fails the run at once rather than going round: running it again
+        // would not change anything.
+        using var repository = await TempRepository.NewAsync();
+
+        var result = await Run(repository, ScriptedAgent.Saying("I ran the build."), RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.CheckVerdict);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckAgentFailsAfterSayingFail_ReturnsNoVerdict()
+    {
+        // Only an agent that finished has a verdict. One that crashed or timed out after printing
+        // FAIL fails the run outright; going round the loop would fix a failure nobody confirmed.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.", AgentOutcome.Failed);
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.CheckVerdict);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains("### 5. check — agent — failed", page.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsRetried()
+    {
+        // The coordinator stores a Check that goes round as retried, so the record in the Check's
+        // own commit says the same rather than failed.
+        using var repository = await TempRepository.NewAsync();
+
+        var result = await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
+
+        Assert.Equal(CheckVerdict.Fail, result.CheckVerdict);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains("### 5. check — agent — retried", page.StandardOutput);
     }
 
     [NeedsGitFact]
@@ -1443,6 +1533,35 @@ public sealed class AgentStepRunnerTests
         Assert.True(reviewed.Succeeded);
 
         return After(run, (1, planned), (2, edited), (3, reviewed));
+    }
+
+    /// <summary>
+    /// A run from <see cref="RunWithAReviewCheckThenEdit"/> walked through a plan, a change, a
+    /// clean review and a check that gave the reply scripted, so the Edit at position 5 has that
+    /// check's words to be handed.
+    /// </summary>
+    /// <remarks>
+    /// The check is marked succeeded whatever it said, as the coordinator records a Check that
+    /// goes round the Check loop.
+    /// </remarks>
+    private static async Task<Run> BeforeTheCheckFixAsync(TempRepository repository, Run run, string checkReply)
+    {
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
+
+        var checker = ScriptedAgent.Saying(checkReply);
+        var checkedResult = await Runner(repository, checker).RunAsync(
+            After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+
+        Assert.NotNull(checkedResult.Commit);
+
+        return After(run, (1, planned), (2, edited), (3, reviewed), (4, checkedResult));
     }
 
     /// <summary>

@@ -43,6 +43,24 @@ public enum RunStepState
 
     /// <summary>Will never run, because something before it failed.</summary>
     Skipped,
+
+    /// <summary>
+    /// Ran and found the change broken, and the run went on: a Fix and another try follow it.
+    /// </summary>
+    /// <remarks>
+    /// Only a Check that said FAIL with the Check loop's bound not yet used up ends this way
+    /// (ADR-008 §3). It is done, in that the run moves past it and it never makes the run failed or
+    /// stops landing; it is not succeeded, because what it found was a broken build or failing
+    /// tests, and a board that drew it green would say otherwise.
+    /// </remarks>
+    Retried,
+}
+
+public static class RunStepStates
+{
+    /// <summary>Whether the run has moved past a step in this state: it succeeded, or went round.</summary>
+    public static bool IsDone(this RunStepState state) =>
+        state is RunStepState.Succeeded or RunStepState.Retried;
 }
 
 /// <summary>What a whole run amounts to right now, derived from its steps.</summary>
@@ -429,15 +447,15 @@ public sealed record Run
     public string? PullRequestUrl { get; init; }
 
     /// <summary>
-    /// The step this run is sitting at: the first that has not succeeded. Null once every step
-    /// has. This is the run board's column.
+    /// The step this run is sitting at: the first the run has not moved past. Null once it has
+    /// moved past every step. This is the run board's column.
     /// </summary>
     public string? CurrentStep =>
-        Steps.FirstOrDefault(step => step.State != RunStepState.Succeeded)?.Name;
+        Steps.FirstOrDefault(step => !step.State.IsDone())?.Name;
 
     /// <summary>
     /// Where this run is sitting, as a zero-based position in <see cref="Steps"/>: the first step
-    /// that has not succeeded. Null once every step has.
+    /// the run has not moved past. Null once it has moved past every step.
     /// </summary>
     /// <remarks>
     /// The position, not the name, is what identifies a step, because two steps in one run can
@@ -449,7 +467,7 @@ public sealed record Run
         {
             for (var position = 0; position < Steps.Count; position++)
             {
-                if (Steps[position].State != RunStepState.Succeeded) return position;
+                if (!Steps[position].State.IsDone()) return position;
             }
 
             return null;
@@ -462,7 +480,7 @@ public sealed record Run
         {
             if (Steps.Any(step => step.State == RunStepState.Failed)) return RunState.Failed;
             if (Steps.Any(step => step.State == RunStepState.Running)) return RunState.Working;
-            if (Steps.All(step => step.State == RunStepState.Succeeded)) return RunState.Finished;
+            if (Steps.All(step => step.State.IsDone())) return RunState.Finished;
 
             return RunState.Idle;
         }

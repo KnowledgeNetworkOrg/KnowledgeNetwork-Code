@@ -295,8 +295,9 @@ does, and would be a new decision that has to argue against `VISION.md` rather t
 
 Both were answered provisionally on 2026-09-08 — see the addendum below.
 
-- ~~**Whether `check` can send work back to `change`.**~~ It does not; a failed check ends the
-  run.
+- ~~**Whether `check` can send work back to `change`.**~~ ~~It does not; a failed check ends the
+  run.~~ **Superseded 2026-09-24 by ADR-008 §3:** a Check that says FAIL is fixed and checked
+  again, at most three times, before the run fails.
 - ~~**What `check` runs** in a repository that does not say.~~ The task brief asks the agent to
   work it out from the repository itself.
 
@@ -323,8 +324,9 @@ is how a broken change reaches review.
 
 ### Whether a failed `check` goes back to `change`
 
-**It does not. A failed check ends the run**, leaving a commit marked failed that someone can look
-at. This matches the retry policy already recorded above — a failed step stops and asks a human —
+~~**It does not. A failed check ends the run**, leaving a commit marked failed that someone can look
+at.~~ **Superseded 2026-09-24 by ADR-008 §3:** a Check that says FAIL goes round a Fix and another
+Check, at most three times, and only then fails the run. This matches the retry policy already recorded above — a failed step stops and asks a human —
 and the reason is the same: automatic rules should come from watching real failures, not from
 guessing which ones are worth retrying.
 

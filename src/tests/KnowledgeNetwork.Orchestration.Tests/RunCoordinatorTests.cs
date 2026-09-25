@@ -637,6 +637,132 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_CheckFailsThenPasses_InsertsOneFixAndCheck()
+    {
+        // A Check that says FAIL is fixed and checked again, directly after it and in its stage,
+        // and a PASS ends the loop. The failed Check is recorded as retried, which is not failed,
+        // so the run can still land; its sentence says what comes next.
+        var steps = Checking(CheckVerdict.Fail, CheckVerdict.Pass);
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(steps, landing);
+
+        Assert.Equal(
+            ["Prepare", "Plan", "Edit", "Review", "Check", "Fix", "Check", "Land"],
+            run.Steps.Select(step => step.Name));
+
+        Assert.Equal(
+            [RunStepKind.Check, RunStepKind.Edit, RunStepKind.Check],
+            run.Steps.Skip(4).Take(3).Select(step => step.Kind));
+
+        Assert.Equal(
+            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Land],
+            run.Steps.Skip(4).Select(step => step.Stage));
+
+        Assert.Equal(["Plan", "Edit", "Review", "Check", "Fix", "Check"], steps.Ran.ToArray());
+        Assert.Equal([1, 2, 3, 4, 5, 6], steps.RanAt.ToArray());
+
+        Assert.Equal(
+            "The check step failed: check 1 fails. A fix and another check follow.",
+            run.Steps[4].Detail);
+
+        Assert.Equal(RunStepState.Retried, run.Steps[4].State);
+        Assert.All(
+            run.Steps.Where((_, position) => position != 4),
+            step => Assert.Equal(RunStepState.Succeeded, step.State));
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.Null(run.CurrentPosition);
+        Assert.True(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckNeverPasses_FailsAfterTheThirdFixIsChecked()
+    {
+        // Three fixes, then the run fails on the Check after the third, as a failed Check always
+        // did: with that Check's own sentence, and without pausing. Landing never runs.
+        var steps = Checking(CheckVerdict.Fail);
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(steps, landing);
+
+        Assert.Equal(
+            ["Plan", "Edit", "Review", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"],
+            steps.Ran.ToArray());
+
+        var last = run.Steps[^2];
+
+        Assert.Equal(
+            [RunStepState.Retried, RunStepState.Retried, RunStepState.Retried, RunStepState.Failed],
+            run.Steps.Where(step => step.Kind == RunStepKind.Check).Select(step => step.State));
+
+        Assert.Equal(RunStepKind.Check, last.Kind);
+        Assert.Equal(RunStepState.Failed, last.State);
+        Assert.StartsWith("The check step failed: check 4 fails.", last.Detail);
+        Assert.DoesNotContain("follow", last.Detail);
+
+        Assert.Equal(RunStepState.Skipped, run.Steps[^1].State);
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.False(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckGivesNoVerdict_FailsWithoutInserting()
+    {
+        // Only a FAIL is retried. A check that said neither PASS nor FAIL fails the run at once,
+        // because running it again would not change anything.
+        var steps = Checking(verdicts: null);
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(steps, landing);
+
+        Assert.Equal(
+            ["Prepare", "Plan", "Edit", "Review", "Check", "Land"],
+            run.Steps.Select(step => step.Name));
+
+        Assert.Equal(["Plan", "Edit", "Review", "Check"], steps.Ran.ToArray());
+        Assert.Equal(RunStepState.Failed, State(run, "Check"));
+        Assert.Equal(RunStepState.Skipped, State(run, "Land"));
+        Assert.False(landing.WasAsked);
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckFails_InsertedStepsCopyAgentAndModel()
+    {
+        // Whoever was chosen to write fixes what the check found, and the check runs again as it
+        // was chosen: each inserted step takes its agent and model from the step of its kind
+        // before it.
+        var steps = Checking(CheckVerdict.Fail, CheckVerdict.Pass);
+
+        var run = await RunToCompletion(
+            steps,
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "writer" },
+                new()
+                {
+                    Kind = RunStepKind.Check,
+                    Name = "Check",
+                    Performer = RunPerformer.Agent,
+                    Agent = "claude",
+                    Model = "checker",
+                },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        Assert.Equal(
+            new (string?, string?)[] { ("claude", "writer"), ("claude", "checker") },
+            run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)));
+
+        // The Check sat in Implementation, with no review before it, and its loop stays there.
+        Assert.Equal(
+            [RunStage.Implementation, RunStage.Implementation, RunStage.Implementation],
+            run.Steps.Skip(2).Take(3).Select(step => step.Stage));
+
+        Assert.Equal(RunState.Finished, run.State);
+    }
+
+    [Fact]
     public async Task StartAsync_TwoReviewRounds_RunsEveryStepAndLands()
     {
         // Two rounds of Review and Fix in one list. To the engine the rounds are ordinary steps,
@@ -2401,6 +2527,48 @@ public sealed class RunCoordinatorTests
         return new PretendSteps(step => step == "Review"
             ? PretendSteps.Fine(step) with { Verdict = verdicts[Math.Min(reviews++, verdicts.Length - 1)] }
             : PretendSteps.Fine(step));
+    }
+
+    /// <summary>
+    /// Steps that all go fine, with each Check in turn giving the next verdict scripted, and the
+    /// last one again once the script runs out. A null script is a check that gave no verdict.
+    /// </summary>
+    /// <remarks>
+    /// A FAIL fails the step the way the step runner does, with the check's first line in its
+    /// sentence, numbered so a test can tell which Check a sentence came from.
+    /// </remarks>
+    private static PretendSteps Checking(params CheckVerdict[]? verdicts)
+    {
+        var checks = 0;
+
+        return new PretendSteps(step =>
+        {
+            if (step != "Check")
+            {
+                return PretendSteps.Fine(step);
+            }
+
+            checks++;
+
+            if (verdicts is null)
+            {
+                return new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The check step failed: the agent did not say whether the check passed.",
+                };
+            }
+
+            return verdicts[Math.Min(checks - 1, verdicts.Length - 1)] == CheckVerdict.Pass
+                ? PretendSteps.Fine(step) with { CheckVerdict = CheckVerdict.Pass }
+                : new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = $"The check step failed: check {checks} fails.",
+                    Commit = "abcdef1234567890",
+                    CheckVerdict = CheckVerdict.Fail,
+                };
+        });
     }
 
     private static StartRunRequest Request() => new()

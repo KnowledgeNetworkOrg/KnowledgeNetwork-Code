@@ -35,6 +35,15 @@ public static class RunEdits
             Detail = detail,
         });
 
+    /// <summary>Marks a Check that said FAIL as gone round: a Fix and another Check follow it.</summary>
+    public static Run Retried(this Run run, int position, string detail) =>
+        run.WithStep(position, step => step with
+        {
+            State = RunStepState.Retried,
+            FinishedAt = DateTimeOffset.UtcNow,
+            Detail = detail,
+        });
+
     /// <summary>
     /// Marks a person's step as reached and waiting: the run has arrived, and will not move until
     /// somebody answers.
