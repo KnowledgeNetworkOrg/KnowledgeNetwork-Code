@@ -47,7 +47,7 @@ dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests
 KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests   # + a real agent
 
-cd src/frontend; npm install; npm run dev   # Vite; also build (tsc -b && vite build) and lint
+cd src/frontend; npm ci; npm run dev        # Vite; also build (tsc -b && vite build) and lint
 ```
 
 ## Session start

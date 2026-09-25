@@ -151,7 +151,9 @@ public class RunsController(
         }
         catch (ArgumentException ex)
         {
-            // The list of steps cannot be run at all; the message is already a sentence.
+            // The list of steps cannot be run at all, or the agent or model chosen for it cannot be
+            // used: unknown, not available, or a model the agent does not offer. Either way the
+            // message is already a sentence.
             return BadRequest(new { error = ex.Message });
         }
 

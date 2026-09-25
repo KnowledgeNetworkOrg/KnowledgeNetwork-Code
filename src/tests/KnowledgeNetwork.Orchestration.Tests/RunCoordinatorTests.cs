@@ -486,8 +486,138 @@ public sealed class RunCoordinatorTests
             ]));
 
         Assert.Equal(
-            new (string?, string?)[] { (null, "writer"), ("claude", "reviewer") },
+            new (string?, string?)[] { ("claude", "writer"), ("claude", "reviewer") },
             run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)));
+    }
+
+    [Fact]
+    public async Task StartAsync_NoChoiceBothAvailable_ReviewsUnderOpencodeAndTheRestUnderClaudeSonnet()
+    {
+        // The review is independent of the writing by default: the other agent reviews, each with
+        // its own configured model, and the board's preselection is the same rule.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine), agents: BothAgents(), agentModels: BothListed());
+
+        Assert.Equal("claude", run.Agent);
+        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Review"));
+
+        foreach (var name in new[] { "Plan", "Edit", "Check" })
+        {
+            Assert.Equal(("claude", "sonnet"), AskedFor(run, name));
+        }
+    }
+
+    [Fact]
+    public async Task StartAsync_OpencodeUnavailable_ReviewsFallBackToClaude()
+    {
+        // With no other agent to ask, the reviewer is a fresh session of the same one.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            agents: BothAgents(),
+            agentModels: new PretendAgentModels(
+                PretendAgentModels.Claude,
+                PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
+
+        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Review"));
+        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Edit"));
+    }
+
+    [Fact]
+    public async Task StartAsync_AgentIsOpencodeAndNoReviewer_ReviewsUnderClaude()
+    {
+        // "The other agent" is the other way round when opencode writes.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Agent = "opencode" },
+            agents: BothAgents(),
+            agentModels: BothListed());
+
+        Assert.Equal("opencode", run.Agent);
+        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Edit"));
+        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Review"));
+    }
+
+    [Fact]
+    public async Task StartAsync_ExplicitChoice_StampedAsGiven()
+    {
+        // What "Done when" asks for: opencode and one of its models write, Claude Code with opus
+        // reviews, and each step says so.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with
+            {
+                Agent = "opencode",
+                Model = "anthropic/claude-sonnet-4-5",
+                Reviewer = "claude",
+                ReviewerModel = "opus",
+            },
+            agents: BothAgents(),
+            agentModels: BothListed());
+
+        Assert.Equal("opencode", run.Agent);
+        Assert.Equal(("claude", "opus"), AskedFor(run, "Review"));
+
+        foreach (var name in new[] { "Plan", "Edit", "Check" })
+        {
+            Assert.Equal(("opencode", "anthropic/claude-sonnet-4-5"), AskedFor(run, name));
+        }
+
+        // Tool steps are not the agent's, so the choice is not written on them.
+        Assert.Equal((null, null), AskedFor(run, "Prepare"));
+        Assert.Equal((null, null), AskedFor(run, "Land"));
+    }
+
+    [Fact]
+    public async Task StartAsync_ModelInAnotherCase_StoredAsTheAgentSpellsIt()
+    {
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Model = "Opus" },
+            agents: BothAgents(),
+            agentModels: BothListed());
+
+        Assert.Equal(("claude", "opus"), AskedFor(run, "Edit"));
+    }
+
+    [Fact]
+    public async Task StartAsync_StepNamesItsOwnAgent_KeepsItsAgentAndModel()
+    {
+        // The step's own name wins over the choice made at start. A model belongs to its agent, so
+        // a step that names only its agent keeps a null model, meaning that agent's own default.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Agent = "opencode", Reviewer = "opencode" },
+            agents: BothAgents(),
+            agentModels: BothListed(),
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Agent = "claude", Model = "haiku" },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, Agent = "claude" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Plan"));
+        Assert.Equal(("claude", "haiku"), AskedFor(run, "Edit"));
+        Assert.Equal(("claude", null), AskedFor(run, "Review"));
+    }
+
+    [Fact]
+    public async Task StartAsync_StepNamesOnlyItsOwnModel_KeepsItUnderTheChosenAgent()
+    {
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            agents: BothAgents(),
+            agentModels: BothListed(),
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "haiku" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        Assert.Equal(("claude", "haiku"), AskedFor(run, "Edit"));
     }
 
     [Fact]
@@ -1409,6 +1539,134 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_UnknownReviewer_RefusedBeforeAgentsAreAsked()
+    {
+        // Asking the agents starts their own programs, so a name that can never be run is refused
+        // before that is paid for.
+        await WithFreshStore(async store =>
+        {
+            var listed = BothListed();
+
+            using var coordinator = NewCoordinator(store, agents: BothAgents(), agentModels: listed);
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Reviewer = "codex" }));
+
+            Assert.Equal("Unknown agent 'codex'. Known agents: claude, opencode.", refused.Message);
+            Assert.Equal(0, listed.Asked);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ChosenAgentUnavailable_RefusedBeforeAnyRunExists()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(
+                store,
+                agents: BothAgents(),
+                agentModels: new PretendAgentModels(
+                    PretendAgentModels.Claude,
+                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Agent = "opencode" }));
+
+            // Named, with the listing's own reason, so the person knows what to fix.
+            Assert.Equal(
+                "Agent 'opencode' is not available. 'opencode models' printed no models.",
+                refused.Message);
+            Assert.Null(refused.ParamName);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ModelNotOffered_RefusedBeforeAnyRunExists()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store, agents: BothAgents(), agentModels: BothListed());
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Model = "gpt-5" }));
+
+            Assert.Equal(
+                "Agent 'claude' does not offer the model 'gpt-5'. Its models: fable, opus, sonnet, haiku.",
+                refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewerModelNotOffered_RefusedBeforeAnyRunExists()
+    {
+        // The defaulted reviewer is judged like a named one: opencode here, which has no opus.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store, agents: BothAgents(), agentModels: BothListed());
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { ReviewerModel = "opus" }));
+
+            Assert.StartsWith("Agent 'opencode' does not offer the model 'opus'.", refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ModelNotOfferedByALongList_NamesEightAndCountsTheRest()
+    {
+        // opencode can offer hundreds of models, and a refusal is one sentence a person reads.
+        await WithFreshStore(async store =>
+        {
+            var many = PretendAgentModels.Opencode with
+            {
+                Models = Enumerable.Range(1, 20).Select(number => $"provider/model-{number}").ToList(),
+            };
+
+            using var coordinator = NewCoordinator(
+                store, agents: BothAgents(), agentModels: new PretendAgentModels(PretendAgentModels.Claude, many));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Agent = "opencode", Model = "provider/other" }));
+
+            Assert.EndsWith("provider/model-8 and 12 more.", refused.Message);
+            Assert.DoesNotContain("provider/model-9", refused.Message);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepNamesUnavailableAgent_RefusedBeforeAnyRunExists()
+    {
+        // A step's own agent has to be able to run as much as the chosen one does, or the run would
+        // only find out when it reached that step.
+        await WithFreshStore(async store =>
+        {
+            var list = new List<WorkflowStep>
+            {
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Agent = "opencode" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            };
+
+            using var coordinator = NewCoordinator(
+                store,
+                workflows: new ListSource(list),
+                agents: BothAgents(),
+                agentModels: new PretendAgentModels(
+                    PretendAgentModels.Claude,
+                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+
+            Assert.StartsWith("Agent 'opencode' is not available.", refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_StagesGoBackwards_ThrowsBeforeStoring()
     {
         await WithFreshStore(async store =>
@@ -1966,7 +2224,10 @@ public sealed class RunCoordinatorTests
         IRunEventHub? events = null,
         IStepCommits? commits = null,
         IWorkflowSource? workflows = null,
-        IPullRequestClient? pullRequests = null)
+        IPullRequestClient? pullRequests = null,
+        StartRunRequest? request = null,
+        IAgentHarnessRegistry? agents = null,
+        IAgentModels? agentModels = null)
     {
         return await WithFreshStore(async store =>
         {
@@ -1982,9 +2243,11 @@ public sealed class RunCoordinatorTests
                 reporter,
                 events,
                 commits,
-                pullRequests);
+                pullRequests,
+                agents: agents,
+                agentModels: agentModels);
 
-            var started = await coordinator.StartAsync(Request());
+            var started = await coordinator.StartAsync(request ?? Request());
 
             // The run happens on its own task, because a first clone takes minutes and nothing
             // should wait on that to draw a card. So this waits for it rather than assuming it is
@@ -2071,7 +2334,9 @@ public sealed class RunCoordinatorTests
         IWorkspaceProvider? workspaces = null,
         IWorkflowSource? workflows = null,
         IStepCommits? commits = null,
-        IPullRequestClient? pullRequests = null) =>
+        IPullRequestClient? pullRequests = null,
+        IAgentHarnessRegistry? agents = null,
+        IAgentModels? agentModels = null) =>
         Coordinated(
             store,
             new PretendSteps(PretendSteps.Fine),
@@ -2082,7 +2347,9 @@ public sealed class RunCoordinatorTests
             reporter,
             events,
             commits,
-            pullRequests: pullRequests);
+            pullRequests: pullRequests,
+            agents: agents,
+            agentModels: agentModels);
 
     /// <summary>
     /// A coordinator with every collaborator supplied, so a test states only the ones it cares
@@ -2099,7 +2366,9 @@ public sealed class RunCoordinatorTests
         IRunEventHub? events = null,
         IStepCommits? commits = null,
         IPullRequestClient? pullRequests = null,
-        ILogger<RunCoordinator>? logger = null)
+        ILogger<RunCoordinator>? logger = null,
+        IAgentHarnessRegistry? agents = null,
+        IAgentModels? agentModels = null)
     {
         var stepCommits = commits ?? new PretendCommits();
 
@@ -2109,7 +2378,8 @@ public sealed class RunCoordinatorTests
             new PretendBriefs(),
             steps,
             personSteps,
-            new TestAgentRegistry(ScriptedAgent.Saying("")),
+            agents ?? new TestAgentRegistry(ScriptedAgent.Saying("")),
+            agentModels ?? new PretendAgentModels(PretendAgentModels.Claude),
             landing,
             pullRequests ?? new PretendPullRequests(),
             stepCommits,
@@ -2165,6 +2435,18 @@ public sealed class RunCoordinatorTests
         run.Steps.Single(step => step.Name == name);
 
     private static RunStepState State(Run run, string name) => Step(run, name).State;
+
+    /// <summary>The agent and model the one step called <paramref name="name"/> asked for.</summary>
+    private static (string? Agent, string? Model) AskedFor(Run run, string name) =>
+        (Step(run, name).Agent, Step(run, name).Model);
+
+    /// <summary>A registry that knows both agents, as the real one does.</summary>
+    private static TestAgentRegistry BothAgents() =>
+        new(ScriptedAgent.Saying(""), ScriptedAgent.Saying(""));
+
+    /// <summary>Both agents available, each with its configured default.</summary>
+    private static PretendAgentModels BothListed() =>
+        new(PretendAgentModels.Claude, PretendAgentModels.Opencode);
 
     /// <summary>A workflow source that answers with a list the test chose.</summary>
     private sealed class ListSource(IReadOnlyList<WorkflowStep> steps) : IWorkflowSource

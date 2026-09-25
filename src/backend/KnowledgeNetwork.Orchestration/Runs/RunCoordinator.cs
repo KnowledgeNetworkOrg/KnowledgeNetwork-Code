@@ -33,8 +33,9 @@ public interface IRunCoordinator
     /// on that to draw a card.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// The list of steps cannot be run at all. Its message is a sentence a person can read, and
-    /// no run is created.
+    /// The list of steps cannot be run at all, or it or the request names an agent that is unknown
+    /// or not available, or a model its agent does not offer. Its message is a sentence a person
+    /// can read, and no run is created.
     /// </exception>
     Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default);
 
@@ -107,6 +108,7 @@ public sealed class RunCoordinator(
     IAgentStepRunner steps,
     IPersonStepRunner personSteps,
     IAgentHarnessRegistry agents,
+    IAgentModels agentModels,
     ILandingStep landing,
     IPullRequestClient pullRequests,
     IStepCommits commits,
@@ -143,7 +145,13 @@ public sealed class RunCoordinator(
     /// </summary>
     private readonly CancellationTokenSource _stopping = new();
 
-    public Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The most models a refusal names. opencode can offer hundreds, and a sentence that lists them
+    /// all is no longer one a person reads.
+    /// </summary>
+    private const int ModelsNamed = 8;
+
+    public async Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {
         var list = workflows.Steps();
 
@@ -152,41 +160,49 @@ public sealed class RunCoordinator(
             throw new ArgumentException(refusal);
         }
 
-        var agent = string.IsNullOrWhiteSpace(request.Agent) ? "claude" : request.Agent.Trim();
-
-        if (!agents.Supports(agent))
-        {
-            throw new ArgumentException(
-                $"Unknown agent '{agent}'. Known agents: {string.Join(", ", agents.Names)}.");
-        }
+        var agent = Named(request.Agent) ?? "claude";
+        var reviewer = Named(request.Reviewer);
 
         // A step may name its own agent (ADR-006), and that name must be one this tool can run
         // before a run exists, in the same sentence as the run's own. A step that names none is
-        // not an error: it runs under the run's default.
-        foreach (var stepAgent in list
-            .Select(step => step.Agent)
-            .OfType<string>()
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(name => name.Trim()))
+        // not an error: the choice made at start is stamped on it below.
+        var stepAgents = list.Select(step => Named(step.Agent)).OfType<string>().ToList();
+        string?[] named = [agent, reviewer, .. stepAgents];
+
+        foreach (var name in named)
         {
-            if (!agents.Supports(stepAgent))
+            if (name is not null && !agents.Supports(name))
             {
                 throw new ArgumentException(
-                    $"Unknown agent '{stepAgent}'. Known agents: {string.Join(", ", agents.Names)}.");
+                    $"Unknown agent '{name}'. Known agents: {string.Join(", ", agents.Names)}.");
             }
+        }
+
+        // Asked only once every name is known, because asking starts each agent's own program.
+        var listed = await agentModels.ListAsync(cancellationToken);
+
+        var writing = Chosen(agent, Named(request.Model), listed);
+        var reviewing = Chosen(
+            reviewer ?? OtherThan(writing.Agent, listed), Named(request.ReviewerModel), listed);
+
+        // A step's own model is the workflow's configuration and is not second-guessed, as #162
+        // does not second-guess a configured one; its agent still has to be able to run at all.
+        foreach (var name in stepAgents)
+        {
+            Available(name, listed);
         }
 
         var run = runs.Add(new Run
         {
             Id = WorkspaceNames.NewId(),
             Repository = request.Repository.Trim(),
-            Agent = agent,
+            Agent = writing.Agent,
             CardNumber = request.CardNumber,
             CardTitle = request.CardTitle?.Trim() ?? "",
             CardUrl = request.CardUrl,
             ItemId = request.ItemId,
             StartedAt = DateTimeOffset.UtcNow,
-            Steps = Workflow.NewSteps(list),
+            Steps = Workflow.NewSteps(list.Select(step => Stamped(step, writing, reviewing))),
         }
         // Marked as under way here rather than in the background step, so a run is never briefly
         // shown as idle in the instant between being created and its first step being picked up.
@@ -198,7 +214,91 @@ public sealed class RunCoordinator(
 
         _ = Task.Run(() => WorkAsync(run.Id), _stopping.Token);
 
-        return Task.FromResult(run);
+        return run;
+    }
+
+    /// <summary>An agent and the model it runs with, as chosen when a run starts.</summary>
+    private sealed record AgentChoice(string Agent, string? Model);
+
+    /// <summary>A name as given, or null when it is blank and so means "not chosen".</summary>
+    private static string? Named(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+
+    /// <summary>
+    /// The agent and model a run was asked for, with an omitted model taken as the agent's default.
+    /// </summary>
+    /// <exception cref="ArgumentException">The agent is not available, or does not offer the model.</exception>
+    private static AgentChoice Chosen(string agent, string? model, IReadOnlyList<AgentEntry> listed)
+    {
+        var entry = Available(agent, listed);
+
+        if (model is null)
+        {
+            return new AgentChoice(entry.Name, Named(entry.DefaultModel));
+        }
+
+        // Matched without case so "Opus" finds "opus", and stored as the agent spells it.
+        var offered = entry.Models.FirstOrDefault(
+            name => string.Equals(name, model, StringComparison.OrdinalIgnoreCase));
+
+        return offered is not null
+            ? new AgentChoice(entry.Name, offered)
+            : throw new ArgumentException(
+                $"Agent '{entry.Name}' does not offer the model '{model}'. Its models: {ModelsOf(entry)}.");
+    }
+
+    /// <summary>The agent's entry in the listing, when it can be run on this machine.</summary>
+    /// <exception cref="ArgumentException">It cannot, said with the listing's own reason.</exception>
+    private static AgentEntry Available(string agent, IReadOnlyList<AgentEntry> listed)
+    {
+        var entry = listed.FirstOrDefault(
+            candidate => string.Equals(candidate.Name, agent, StringComparison.OrdinalIgnoreCase));
+
+        return entry switch
+        {
+            { Available: true } => entry,
+            { } unavailable => throw new ArgumentException(
+                $"Agent '{unavailable.Name}' is not available. {unavailable.UnavailableReason}"),
+            null => throw new ArgumentException(
+                $"Agent '{agent}' is not available. This tool could not ask it for its models."),
+        };
+    }
+
+    /// <summary>
+    /// The reviewer when none was named: the other agent, so the review is independent of the
+    /// writing, or the same agent when no other is available (ADR-008 §6). The same agent is still
+    /// a fresh session, because every step is one.
+    /// </summary>
+    private static string OtherThan(string agent, IReadOnlyList<AgentEntry> listed) =>
+        listed.FirstOrDefault(entry =>
+            entry.Available && !string.Equals(entry.Name, agent, StringComparison.OrdinalIgnoreCase))?.Name
+        ?? agent;
+
+    private static string ModelsOf(AgentEntry entry) =>
+        entry.Models.Count <= ModelsNamed
+            ? string.Join(", ", entry.Models)
+            : $"{string.Join(", ", entry.Models.Take(ModelsNamed))} and {entry.Models.Count - ModelsNamed} more";
+
+    /// <summary>
+    /// A workflow step with the choice made at start written onto it: the reviewer on a Review, the
+    /// agent on every other agent step. The choice lives on the steps (ADR-006), so the run's table
+    /// needs nothing new.
+    /// </summary>
+    /// <remarks>
+    /// The step's own name wins. A model belongs to its agent, so a step that names its own agent
+    /// keeps its own model too, and a null one there means that agent's configured default rather
+    /// than a model chosen for a different agent. A step that names only a model keeps that model
+    /// and takes the chosen agent.
+    /// </remarks>
+    private static WorkflowStep Stamped(WorkflowStep step, AgentChoice writing, AgentChoice reviewing)
+    {
+        if (step.Performer != RunPerformer.Agent || Named(step.Agent) is not null)
+        {
+            return step;
+        }
+
+        var choice = step.Kind == RunStepKind.Review ? reviewing : writing;
+
+        return step with { Agent = choice.Agent, Model = Named(step.Model) ?? choice.Model };
     }
 
     /// <summary>

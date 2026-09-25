@@ -147,6 +147,17 @@ export interface StartRunRequest {
   cardTitle: string
   cardUrl: string | null
   itemId: string | null
+  /** The agent for every agent step but a Review. Omitted means Claude Code. */
+  agent?: string
+  /** The model `agent` runs with. Omitted means that agent's default. */
+  model?: string
+  /**
+   * The agent for every Review step. Omitted means the other agent when it is available, and
+   * `agent` when it is not; the server applies the same rule the board preselects with.
+   */
+  reviewer?: string
+  /** The model `reviewer` runs with. Omitted means that agent's default. */
+  reviewerModel?: string
 }
 
 /**

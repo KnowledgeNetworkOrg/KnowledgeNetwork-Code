@@ -169,7 +169,7 @@ dotnet run --project src/backend/KnowledgeNetwork.Api   # http://localhost:5000
 ```
 
 ```bash
-cd src/frontend && npm install && npm run dev           # http://localhost:5173
+cd src/frontend && npm ci && npm run dev                # http://localhost:5173
 ```
 
 The page calls `/api/board`, proxied to the backend in development. Swagger is at

@@ -479,8 +479,23 @@ public sealed record StartRunRequest
 {
     public required string Repository { get; init; }
 
-    /// <summary>Which agent to run this card with, <c>claude</c> or <c>opencode</c>. Empty means Claude Code.</summary>
+    /// <summary>
+    /// The agent that performs every agent step but a Review: Plan, Edit, every Fix and Check.
+    /// Empty means Claude Code.
+    /// </summary>
     public string? Agent { get; init; }
+
+    /// <summary>The model <see cref="Agent"/> runs with. Empty means that agent's default.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>
+    /// The agent that performs every Review step. Empty means the other agent when it is available,
+    /// and <see cref="Agent"/> when it is not (#163).
+    /// </summary>
+    public string? Reviewer { get; init; }
+
+    /// <summary>The model <see cref="Reviewer"/> runs with. Empty means that agent's default.</summary>
+    public string? ReviewerModel { get; init; }
 
     public int? CardNumber { get; init; }
 

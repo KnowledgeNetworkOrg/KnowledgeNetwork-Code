@@ -1,9 +1,22 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, ExternalLink, Loader2, Play, RefreshCw, User } from 'lucide-react'
 import clsx from 'clsx'
+import { fetchAgents, type AgentEntry } from '../api/agents'
 import { fetchBoard, type BoardCard, type ProjectBoard } from '../api/board'
 import { startRun, type Run } from '../api/runs'
+
+/** An agent and the model it runs with. */
+interface AgentChoice {
+  agent: string
+  model: string
+}
+
+/** What the Run panel asks: who writes and fixes, and who reviews. */
+interface RunChoice {
+  writing: AgentChoice
+  reviewing: AgentChoice
+}
 
 /** Refresh interval. Polling is the phase-one sync; webhooks later change the trigger, not the page. */
 const REFRESH_MS = 30_000
@@ -54,13 +67,21 @@ export function BoardPage({
     }
   }, [load, active])
 
-  const start = async (card: BoardCard) => {
+  // No choice means the agents could not be asked, and the server's defaults are the same rule
+  // the panel would have preselected with.
+  const start = async (card: BoardCard, choice: RunChoice | null) => {
     await startRun({
       repository: card.repository ?? '',
       cardNumber: card.number,
       cardTitle: card.title,
       cardUrl: card.url,
       itemId: card.itemId,
+      ...(choice && {
+        agent: choice.writing.agent,
+        model: choice.writing.model || undefined,
+        reviewer: choice.reviewing.agent,
+        reviewerModel: choice.reviewing.model || undefined,
+      }),
     })
 
     onRunStarted()
@@ -142,7 +163,7 @@ function Column({
   cards: BoardCard[]
   showRepository: boolean
   runs: Run[]
-  onRun: (card: BoardCard) => Promise<void>
+  onRun: (card: BoardCard, choice: RunChoice | null) => Promise<void>
 }) {
   return (
     <section className="flex w-80 shrink-0 flex-col rounded-xl bg-gray-800/60">
@@ -185,8 +206,8 @@ const runsFor = (card: BoardCard, runs: Run[]) =>
     : runs.filter((run) => run.cardNumber === card.number && run.repository === card.repository)
 
 /**
- * Shared by the ordinary "Run" button and the two buttons the confirmation footer shows, so a
- * card asking twice still looks like one footer rather than a different control bolted on.
+ * Shared by the ordinary "Run" button and the two buttons the Run panel shows, so a card asking
+ * who runs it still looks like one footer rather than a different control bolted on.
  */
 const RUN_BUTTON_CLASS =
   'flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:text-gray-700 disabled:hover:bg-transparent'
@@ -200,11 +221,11 @@ function Card({
   card: BoardCard
   showRepository: boolean
   runs: Run[]
-  onRun: (card: BoardCard) => Promise<void>
+  onRun: (card: BoardCard, choice: RunChoice | null) => Promise<void>
 }) {
   const [isStarting, setIsStarting] = useState(false)
   const [failedToStart, setFailedToStart] = useState<string | null>(null)
-  const [confirming, setConfirming] = useState(false)
+  const [choosing, setChoosing] = useState(false)
 
   const live = runs.filter((run) => run.state === 'Working' || run.state === 'Idle')
   const canRun = card.repository !== null
@@ -214,12 +235,14 @@ function Card({
   // sitting in Backlog, so reading the column name would be reading the wrong thing.
   const isFinished = card.state === 'CLOSED' || card.state === 'MERGED'
 
-  const run = async () => {
+  // The panel stays open when the server refuses, so the person can pick again beside its sentence.
+  const run = async (choice: RunChoice | null) => {
     setIsStarting(true)
     setFailedToStart(null)
 
     try {
-      await onRun(card)
+      await onRun(card, choice)
+      setChoosing(false)
     } catch (caught) {
       setFailedToStart(caught instanceof Error ? caught.message : String(caught))
     } finally {
@@ -227,20 +250,9 @@ function Card({
     }
   }
 
-  // A card with no runs starts one immediately, as it always has. A card that already has a run
-  // asks first — starting a second run on purpose stays one click away, but it is no longer the
-  // default click, since that second run is what opened a competing pull request before this.
-  const handleRunPressed = () => {
-    if (runs.length === 0) {
-      void run()
-    } else {
-      setConfirming(true)
-    }
-  }
-
-  const runAgain = () => {
-    setConfirming(false)
-    void run()
+  const cancel = () => {
+    setChoosing(false)
+    setFailedToStart(null)
   }
 
   return (
@@ -299,25 +311,24 @@ function Card({
       */}
       {(!isFinished || runs.length > 0) && (
         <div className="border-t border-gray-800 px-3 py-1.5">
-          {confirming ? (
+          {choosing ? (
             <>
-              <p className="text-xs leading-relaxed text-gray-400">
-                <ConfirmationText runs={runs} />
-              </p>
-              <div className="mt-1.5 flex items-center justify-end gap-2">
-                <button type="button" onClick={() => setConfirming(false)} className={RUN_BUTTON_CLASS}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={runAgain}
-                  disabled={isStarting}
-                  className={RUN_BUTTON_CLASS}
-                >
-                  {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-                  Run again
-                </button>
-              </div>
+              {/*
+                A card that already has a run says so above the choices. Starting a second run on
+                purpose stays within reach, but it is never the default click, since that second
+                run is what opened a competing pull request before.
+              */}
+              {runs.length > 0 && (
+                <p className="mb-1.5 text-xs leading-relaxed text-gray-400">
+                  <ConfirmationText runs={runs} />
+                </p>
+              )}
+              <RunPanel
+                isAgain={runs.length > 0}
+                isStarting={isStarting}
+                onCancel={cancel}
+                onStart={(choice) => void run(choice)}
+              />
             </>
           ) : (
             <div className="flex items-center justify-between gap-2">
@@ -342,11 +353,11 @@ function Card({
               {!isFinished && (
                 <button
                   type="button"
-                  onClick={handleRunPressed}
+                  onClick={() => setChoosing(true)}
                   disabled={isStarting || !canRun}
                   title={
                     canRun
-                      ? 'Copy the repository, cut a branch, and start a run'
+                      ? 'Choose who writes the change and who reviews it, then start a run'
                       : 'This card is a draft on the project, so there is no repository to run against'
                   }
                   className={RUN_BUTTON_CLASS}
@@ -364,9 +375,271 @@ function Card({
 }
 
 /**
- * The question the confirmation footer asks, in the order the card sets: a run still going beats
- * an earlier pull request beats however the last run simply ended. Only one of these is ever
- * true at once for a given card, since the branches are checked in that order.
+ * Between pressing Run and the run starting: which agent and model write and fix, and which
+ * review.
+ *
+ * The agents are asked each time the panel opens, because which ones can run, and which models
+ * opencode offers, depend on what is set up at that moment (#162).
+ */
+function RunPanel({
+  isAgain,
+  isStarting,
+  onCancel,
+  onStart,
+}: {
+  isAgain: boolean
+  isStarting: boolean
+  onCancel: () => void
+  onStart: (choice: RunChoice | null) => void
+}) {
+  const [agents, setAgents] = useState<AgentEntry[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    fetchAgents(controller.signal)
+      .then(setAgents)
+      .catch((caught: unknown) => {
+        if (controller.signal.aborted) return
+        setError(caught instanceof Error ? caught.message : String(caught))
+      })
+
+    return () => controller.abort()
+  }, [])
+
+  if (agents !== null) {
+    return (
+      <Choices
+        agents={agents}
+        isAgain={isAgain}
+        isStarting={isStarting}
+        onCancel={onCancel}
+        onStart={onStart}
+      />
+    )
+  }
+
+  return (
+    <>
+      {error === null ? (
+        <p className="flex items-center gap-1.5 text-xs text-gray-400">
+          <Loader2 size={12} className="animate-spin" />
+          Asking the agents which models they offer…
+        </p>
+      ) : (
+        <p className="text-xs leading-relaxed text-gray-400">
+          <span className="block break-words text-red-300">{error}</span>
+          Could not ask the agents, so Start uses the defaults.
+        </p>
+      )}
+      <PanelButtons
+        canStart={error !== null}
+        isAgain={isAgain}
+        isStarting={isStarting}
+        onCancel={onCancel}
+        onStart={() => onStart(null)}
+      />
+    </>
+  )
+}
+
+/** The two choices, preselected, once the agents have answered. */
+function Choices({
+  agents,
+  isAgain,
+  isStarting,
+  onCancel,
+  onStart,
+}: {
+  agents: AgentEntry[]
+  isAgain: boolean
+  isStarting: boolean
+  onCancel: () => void
+  onStart: (choice: RunChoice) => void
+}) {
+  const [writing, setWriting] = useState(() => defaultFor(agents, WRITER))
+  const [reviewing, setReviewing] = useState(() => defaultFor(agents, otherThan(agents, WRITER)))
+
+  // Once the person has picked a reviewer themselves, changing the agent no longer overrides it.
+  const [reviewerChosen, setReviewerChosen] = useState(false)
+
+  const pickWriter = (agent: string) => {
+    setWriting(defaultFor(agents, agent))
+    if (!reviewerChosen) setReviewing(defaultFor(agents, otherThan(agents, agent)))
+  }
+
+  const pickReviewer = (next: AgentChoice) => {
+    setReviewerChosen(true)
+    setReviewing(next)
+  }
+
+  const canStart = isAvailable(agents, writing.agent) && isAvailable(agents, reviewing.agent)
+
+  return (
+    <>
+      <div className="flex flex-col gap-3">
+        <Role
+          title="Agent"
+          purpose="writes and fixes"
+          agents={agents}
+          choice={writing}
+          onAgent={pickWriter}
+          onModel={(model) => setWriting({ ...writing, model })}
+        />
+        <Role
+          title="Reviewer"
+          purpose="reviews"
+          agents={agents}
+          choice={reviewing}
+          onAgent={(agent) => pickReviewer(defaultFor(agents, agent))}
+          onModel={(model) => pickReviewer({ ...reviewing, model })}
+        />
+      </div>
+      <PanelButtons
+        canStart={canStart}
+        isAgain={isAgain}
+        isStarting={isStarting}
+        onCancel={onCancel}
+        onStart={() => onStart({ writing, reviewing })}
+      />
+    </>
+  )
+}
+
+/**
+ * One choice: an agent, and one of its models.
+ *
+ * Every agent is shown, so a person can see why one is missing: one that cannot run here cannot be
+ * picked, and says why beside it.
+ */
+function Role({
+  title,
+  purpose,
+  agents,
+  choice,
+  onAgent,
+  onModel,
+}: {
+  title: string
+  purpose: string
+  agents: AgentEntry[]
+  choice: AgentChoice
+  onAgent: (agent: string) => void
+  onModel: (model: string) => void
+}) {
+  const group = useId()
+  const chosen = agents.find((entry) => entry.name === choice.agent)
+
+  return (
+    <fieldset className="text-xs">
+      <legend className="mb-1 text-gray-300">
+        {title} <span className="text-gray-500">— {purpose}</span>
+      </legend>
+
+      {agents.map((entry) => (
+        <label
+          key={entry.name}
+          className={clsx(
+            'flex items-start gap-1.5 py-0.5',
+            entry.available ? 'cursor-pointer text-gray-200' : 'cursor-not-allowed text-gray-600',
+          )}
+        >
+          <input
+            type="radio"
+            name={group}
+            value={entry.name}
+            checked={entry.name === choice.agent}
+            disabled={!entry.available}
+            onChange={() => onAgent(entry.name)}
+            className="mt-0.5"
+          />
+          <span className="min-w-0">
+            {entry.name}
+            {!entry.available && entry.unavailableReason && (
+              <span className="block leading-relaxed break-words">{entry.unavailableReason}</span>
+            )}
+          </span>
+        </label>
+      ))}
+
+      {chosen && chosen.models.length > 0 && (
+        <select
+          value={choice.model}
+          onChange={(event) => onModel(event.target.value)}
+          aria-label={`${title} model`}
+          className="mt-1 w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100 focus:border-blue-500 focus:outline-none"
+        >
+          {chosen.models.map((model) => (
+            <option key={model} value={model}>
+              {model === chosen.defaultModel ? `${model} (default)` : model}
+            </option>
+          ))}
+        </select>
+      )}
+    </fieldset>
+  )
+}
+
+/**
+ * Cancel and Start. On a card that already has a run, Start says Run again, so the click that
+ * starts a competing run never reads the same as the one that starts a first run.
+ */
+function PanelButtons({
+  canStart,
+  isAgain,
+  isStarting,
+  onCancel,
+  onStart,
+}: {
+  canStart: boolean
+  isAgain: boolean
+  isStarting: boolean
+  onCancel: () => void
+  onStart: () => void
+}) {
+  return (
+    <div className="mt-2 flex items-center justify-end gap-2">
+      <button type="button" onClick={onCancel} className={RUN_BUTTON_CLASS}>
+        Cancel
+      </button>
+      <button
+        type="button"
+        onClick={onStart}
+        disabled={!canStart || isStarting}
+        className={RUN_BUTTON_CLASS}
+      >
+        {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+        {isAgain ? 'Run again' : 'Start'}
+      </button>
+    </div>
+  )
+}
+
+/** The agent preselected to write and fix (#163). */
+const WRITER = 'claude'
+
+/**
+ * The reviewer preselected for a writer: the other agent when it can run, so the review is
+ * independent of the writing, and the same agent when it cannot. The server applies the same rule
+ * to a start request that names no reviewer.
+ */
+const otherThan = (agents: AgentEntry[], writer: string) =>
+  agents.find((entry) => entry.available && entry.name !== writer)?.name ?? writer
+
+/** An agent with its own default model. */
+const defaultFor = (agents: AgentEntry[], agent: string): AgentChoice => ({
+  agent,
+  model: agents.find((entry) => entry.name === agent)?.defaultModel ?? '',
+})
+
+const isAvailable = (agents: AgentEntry[], agent: string) =>
+  agents.some((entry) => entry.name === agent && entry.available)
+
+/**
+ * What the Run panel warns of when the card already has runs, in the order the card sets: a run
+ * still going beats an earlier pull request beats however the last run simply ended. Only one of
+ * these is ever true at once for a given card, since the branches are checked in that order.
  */
 function ConfirmationText({ runs }: { runs: Run[] }) {
   const live = runs.some((run) => run.state === 'Working' || run.state === 'Idle')
