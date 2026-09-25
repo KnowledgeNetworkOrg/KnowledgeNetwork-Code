@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
@@ -129,6 +130,178 @@ public sealed class PullRequestWordsTests
         Assert.NotNull(section);
         Assert.Contains("(...truncated)", section);
         Assert.True(section.Length < 21_000, $"the reply was not cut down: {section.Length} characters");
+    }
+
+    [Fact]
+    public void ScopeNoticesIn_ReplyWithTheHeading_CollectsTheContent()
+    {
+        // A step that wrote a non-blocking scope observation under its own heading has it carried
+        // to the pull request, in the step's own words.
+        var notices = PullRequestWords.ScopeNoticesIn(
+        [
+            "PASS\n\nMust fix: none.\n\nNoticed outside this card's scope:\n"
+            + "1. src/Config.cs also reads the old key.\n\nAssumptions: none",
+        ]);
+
+        Assert.Contains("src/Config.cs also reads the old key.", Assert.Single(notices));
+    }
+
+    [Fact]
+    public void ScopeNoticesIn_NoHeading_ReturnsNothing()
+    {
+        Assert.Empty(PullRequestWords.ScopeNoticesIn(["PASS\n\nMust fix: none."]));
+    }
+
+    [Fact]
+    public void AcceptedFindingsSection_WhenAccepted_ListsTheOpenMustFixFindings()
+    {
+        // A Decide step answered with "Accept as it is" leaves the review's open findings to list,
+        // so the pull request shows them rather than silently dropping them.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .WithStep(3, step => step with { AcceptedOpenFindings = true });
+
+        var section = PullRequestWords.AcceptedFindingsSection(
+            run,
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n2. src/Writer.cs:1 races.");
+
+        Assert.NotNull(section);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", section);
+        Assert.Contains("src/Writer.cs:1 races.", section);
+        Assert.DoesNotContain("REVISE", section);
+    }
+
+    [Fact]
+    public void AcceptedFindingsSection_WhenNotAccepted_IsNull()
+    {
+        var run = BareRun(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Review,
+            RunStepKind.Land);
+
+        Assert.Null(
+            PullRequestWords.AcceptedFindingsSection(run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
+    }
+
+    [Fact]
+    public async Task Body_WithAScopeNotice_ShowsTheScopeHeading()
+    {
+        // The reviewer's or fixer's own words about a change outside the card are carried to the
+        // pull request under their own heading, in the body the description is built from.
+        var body = await BuildBodyAsync(
+            "PASS\n\nMust fix: none.\n\nNoticed outside this card's scope:\n"
+            + "1. src/Config.cs also reads the old key.");
+
+        Assert.Contains("## Noticed outside this card's scope", body);
+        Assert.Contains("src/Config.cs also reads the old key.", body);
+    }
+
+    [Fact]
+    public async Task Body_WithNoScopeNotice_OmitsTheScopeHeading()
+    {
+        var body = await BuildBodyAsync("PASS\n\nMust fix: none.");
+
+        Assert.DoesNotContain("Noticed outside this card's scope", body);
+    }
+
+    [Fact]
+    public async Task Body_WithAcceptedFindings_ShowsTheAcceptedHeading()
+    {
+        // A pause a person ended with "Accept as it is" lists the review's open Must fix findings in
+        // the body, under their own heading, so one only appears when there are findings under it.
+        var body = await BuildBodyAsync(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
+            accepted: true);
+
+        Assert.Contains("## Accepted with open findings", body);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", body);
+    }
+
+    [Fact]
+    public async Task Body_WithNoOpenFindings_OmitsTheAcceptedHeading()
+    {
+        // A clean review has nothing open to accept, even when the person ended the pause by
+        // accepting, so the heading over an empty list is not drawn.
+        var body = await BuildBodyAsync("MINOR\n\nMust fix: none.", accepted: true);
+
+        Assert.DoesNotContain("Accepted with open findings", body);
+    }
+
+    /// <summary>
+    /// A step whose file is not in its commit has no words — a run stored before files existed, or
+    /// one whose file could not be written — and the page must show nothing rather than an empty
+    /// step to explain.
+    /// </summary>
+    private static async Task<string> BuildBodyAsync(string reviewReply, bool accepted = false)
+    {
+        // A run with a working copy, the base branch and commit the body's closing lines read, and a
+        // review whose reply is read back out of its commit — the only step that needs a commit here.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        if (accepted)
+        {
+            run = run.WithStep(3, step => step with { AcceptedOpenFindings = true });
+        }
+
+        var words = new PullRequestWords(
+            new BodyCommits(reviewReply), NullLogger<PullRequestWords>.Instance);
+
+        return await words.BodyAsync(run, DiffSize.Nothing);
+    }
+
+    /// <summary>
+    /// Reads the review's reply for its commit and nothing for every other, so the body's headings
+    /// are exercised without touching a working copy.
+    /// </summary>
+    private sealed class BodyCommits(string reviewReply) : IStepCommits
+    {
+        public Task<string> FileAsync(
+            string directory,
+            string commit,
+            string path,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(commit == "review-commit" ? reviewReply : "");
+
+        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.FromResult("basecafe0");
+
+        public Task<bool> AnythingChangedAsync(
+            string directory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            Task.FromResult(DiffSize.Nothing);
+
+        public Task<string> DiffAsync(
+            string directory, string from, CancellationToken cancellationToken = default) =>
+            Task.FromResult("");
+
+        public Task<string> WriteAsync(
+            StepCommitRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult("basecafe0");
+
+        public Task<bool> PushAsync(
+            string directory, string branch, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
     }
 
     /// <summary>

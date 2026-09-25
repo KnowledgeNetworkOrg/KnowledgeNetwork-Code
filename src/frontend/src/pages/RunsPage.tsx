@@ -27,6 +27,7 @@ import {
   answerRun,
   discardRun,
   mergeRun,
+  type DecideAnswer,
   type Run,
   type RunColumn,
   type RunState,
@@ -528,14 +529,25 @@ function AnswerWindow({
   const plan = lastBefore(run, position, 'Plan')
   const review = lastBefore(run, position, 'Review')
 
+  // A Decide pause is a person step named "Decide", the same way a Fix is an Edit named "Fix":
+  // there is no new kind. It is the one gate a person answers with three choices rather than one.
+  const deciding = step.name.toLowerCase() === 'decide'
+
   const saidAt = (at: number) => words?.find((said) => said.position === at)?.words ?? null
 
-  const send = async () => {
+  const send = async (choice?: DecideAnswer) => {
+    // Stopping ends the run for good, so it asks first, the way Discard and Merge do: a mistaken
+    // Continue or Accept can be undone by another answer, a Stop cannot.
+    if (choice === 'Stop' && !window.confirm('Stop this run? It is cancelled and will not move again.')) {
+      return
+    }
+
     setIsSending(true)
     setRefusal(null)
 
     try {
-      await answerRun(run.id, answer)
+      // Continue sends the words in the box; Accept and Stop have no words of their own.
+      await answerRun(run.id, choice === 'Accept' || choice === 'Stop' ? '' : answer, choice)
       setAnswer('')
       onAnswered()
     } catch (caught) {
@@ -573,6 +585,12 @@ function AnswerWindow({
         />
       )}
 
+      {/* The reason the review loop paused: the category and question the reviewer or fixer named,
+          or the tool's own reason (no progress, or the bound). Shown above the last review. */}
+      {deciding && (
+        <Material title="Why the run paused" text={step.detail} missing="The pause left no reason." />
+      )}
+
       {words !== null && review !== null && (
         <Material title="The last review" text={saidAt(review)} missing="This review left no words." />
       )}
@@ -582,20 +600,42 @@ function AnswerWindow({
         onChange={(event) => setAnswer(event.target.value)}
         disabled={isSending}
         rows={3}
-        placeholder="Type your answer…"
+        placeholder={deciding ? 'Answer and continue…' : 'Type your answer…'}
         aria-label="Your answer"
         className="w-full resize-y rounded-md border border-gray-700 bg-gray-950/60 px-2 py-1.5 text-xs leading-relaxed text-gray-200 transition-colors placeholder:text-gray-600 focus:border-amber-600 focus:outline-none disabled:opacity-60"
       />
 
       <button
         type="button"
-        onClick={() => void send()}
+        onClick={() => void send(deciding ? 'Continue' : undefined)}
         disabled={isSending || answer.trim().length === 0}
         className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500 disabled:cursor-not-allowed disabled:bg-gray-700 disabled:text-gray-400"
       >
         {isSending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
-        {isSending ? 'Sending…' : 'Send'}
+        {isSending ? 'Sending…' : deciding ? 'Continue' : 'Send'}
       </button>
+
+      {/* A pause has two other choices: accept the change as it is, or cancel the run. */}
+      {deciding && (
+        <div className="mt-2 flex gap-2">
+          <button
+            type="button"
+            onClick={() => void send('Accept')}
+            disabled={isSending}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gray-700 px-3 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-600 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Accept as it is
+          </button>
+          <button
+            type="button"
+            onClick={() => void send('Stop')}
+            disabled={isSending}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-red-800/60 px-3 py-1.5 text-xs font-medium text-red-100 transition-colors hover:bg-red-700/60 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Stop
+          </button>
+        </div>
+      )}
 
       {refusal && (
         <p className="mt-2 text-xs leading-relaxed break-words text-red-300">{refusal}</p>

@@ -575,6 +575,31 @@ public sealed class AgentPromptsTests
         Assert.True(AgentPrompts.Plan(huge).Length < 30_000);
     }
 
+    [Fact]
+    public void Fix_Always_MentionsTheFlagAndTheScopeHeading()
+    {
+        // The two things a Fix is told about a pause: the FLAG line with the fixed category list,
+        // and the heading under which a non-blocking scope observation is written.
+        var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.");
+
+        Assert.Contains("FLAG:", prompt);
+        Assert.Contains("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", prompt);
+        Assert.Contains("Noticed outside this card's scope", prompt);
+    }
+
+    [Fact]
+    public void Review_Always_MentionsTheFlagTheScopeHeadingAndTheAgainMark()
+    {
+        // A Review gets the same two, and the `(again)` mark a repeat review uses on a finding it
+        // has already raised, which is what pauses the loop on no progress.
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
+
+        Assert.Contains("FLAG:", prompt);
+        Assert.Contains("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", prompt);
+        Assert.Contains("Noticed outside this card's scope", prompt);
+        Assert.Contains("(again)", prompt);
+    }
+
     /// <summary>The card reaches the agent in the card's own words, comments included.</summary>
     private static void AssertCarriesCard(string prompt)
     {

@@ -67,10 +67,11 @@ public interface IRunCoordinator
     /// <remarks>
     /// The only way a waiting run moves, and the machine never answers its own gate. The answer is
     /// sealed before anything else happens, so an answer that could not be sealed leaves the run
-    /// waiting rather than half moved.
+    /// waiting rather than half moved. At a Decide pause the answer names which of the three it was
+    /// — continue, accept, or stop — rather than leaving the coordinator to read the words back.
     /// </remarks>
     /// <returns>Null if there is no such run; otherwise whether the answer was taken.</returns>
-    Task<AnswerResult?> AnswerAsync(string id, string words);
+    Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null);
 
     /// <summary>
     /// Merges the run's pull request, moves its card if that moment is mapped, and forgets the run.
@@ -120,6 +121,13 @@ public sealed class RunCoordinator(
 {
     /// <summary>Prepare is always the first step; ADR-004 fixes it there, as it fixes land last.</summary>
     private const int PreparePosition = 0;
+
+    /// <summary>
+    /// The name of the pause the review loop inserts: an approve-kind step, performed by a person,
+    /// so there is no new step kind — just as a Fix is an Edit named Fix. The engine recognises it
+    /// by this name, which a person never edits.
+    /// </summary>
+    private const string DecideName = "Decide";
 
     /// <summary>
     /// Working copies, kept beside the runs rather than inside them. Releasing one needs details
@@ -480,7 +488,7 @@ public sealed class RunCoordinator(
         return true;
     }
 
-    public async Task<AnswerResult?> AnswerAsync(string id, string words)
+    public async Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null)
     {
         // One writer per run. The window disables its box once an answer is sent, and this makes the
         // endpoint itself refuse a second answer that races the first, rather than letting two
@@ -503,6 +511,21 @@ public sealed class RunCoordinator(
             if (WaitingAt(run) is not { } position)
             {
                 return Refused("This run is not waiting for a person to answer.");
+            }
+
+            var step = run.Steps[position];
+            var deciding = IsDecide(step);
+
+            // Stop is a cancel, not an answer: the run is ended rather than carried on, and there is
+            // nothing to seal. The person's words, if any, belong to an answer they did not give.
+            // Until #54's cancel exists, the run is ended the way a failure is — the draft is closed
+            // and the run stays on the board with its working copy — rather than discarded, because a
+            // discarded run leaves its draft open on GitHub and no run left to close it.
+            if (deciding && answer == DecideAnswer.Stop)
+            {
+                await StopAsync(id, position, "A person stopped the run at the pause.");
+
+                return new AnswerResult { Succeeded = true, Detail = "The run was stopped at the pause." };
             }
 
             PersonStepResult result;
@@ -539,6 +562,8 @@ public sealed class RunCoordinator(
             _ = Task.Run(
                 async () =>
                 {
+                    ResolveDecide(id, position, deciding ? answer : null);
+
                     await KeepPullRequestCurrentAsync(id, position);
                     await ContinueAsync(id, position + 1);
                 },
@@ -552,6 +577,69 @@ public sealed class RunCoordinator(
         {
             _answering.TryRemove(id, out _);
         }
+    }
+
+    /// <summary>Whether a step is the pause the review loop inserts, recognised by its name.</summary>
+    private static bool IsDecide(RunStep step) =>
+        step.Kind == RunStepKind.Approve
+        && string.Equals(step.Name, DecideName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What answering a Decide step does to the loop, after the answer has been sealed: Continue
+    /// inserts a Fix and a Review after it (unless one is already there) and restarts the bound;
+    /// Accept ends the loop, leaving the review's Must fix findings open for the pull request.
+    /// </summary>
+    private void ResolveDecide(string runId, int position, DecideAnswer? answer)
+    {
+        if (answer is null)
+        {
+            // An ordinary approve step, not a pause: nothing to resolve.
+            return;
+        }
+
+        if (runs.Find(runId) is not { } run)
+        {
+            return;
+        }
+
+        if (answer == DecideAnswer.Accept)
+        {
+            // Accept ends the loop. When the pause came from a Fix, the Review that was already
+            // queued to re-read it sits directly after the Decide and has nothing left to judge, so
+            // the queued loop steps are dropped and the run moves on to Check with the open findings
+            // noted on the pull request.
+            runs.Update(runId, current => current
+                .RemovingLoopStepsAfter(position)
+                .WithStep(position, step => step with { AcceptedOpenFindings = true }));
+
+            logger.LogInformation("Run {RunId} accepted its review as it is, with open findings.", runId);
+
+            return;
+        }
+
+        // Continue. The step directly after the Decide is a Review when the pause came from a Fix —
+        // the Review that was already queued to re-read it. The person's answer goes to a fresh Fix,
+        // and that Review then judges the Fix's work, so a Fix is inserted before it and the bound
+        // starts counting from here. Anything else means the pause came from a Review, and the loop
+        // carries on with a Fix and then a fresh Review, counted from here, which is what restarts
+        // the bound.
+        if (position + 1 < run.Steps.Count && run.Steps[position + 1].Kind == RunStepKind.Review)
+        {
+            runs.Update(runId, current => current.InsertingAfter(
+                position, RunStage.Review, [FixAfter(current, position)]));
+
+            logger.LogInformation(
+                "Run {RunId} carries on from the pause with a Fix before the review that was waiting.", runId);
+
+            return;
+        }
+
+        var review = run.Steps.Take(position).Last(step => step.Kind == RunStepKind.Review);
+
+        runs.Update(runId, current => current.InsertingAfter(
+            position, RunStage.Review, ReviewRound(current, position, review)));
+
+        logger.LogInformation("Run {RunId} carries on from the pause with a Fix and a Review.", runId);
     }
 
     /// <summary>The step a run is sitting at when a person owes it an answer, or null.</summary>
@@ -865,8 +953,22 @@ public sealed class RunCoordinator(
             {
                 CheckAgain(runId, position);
             }
+            else if (step.Stage == RunStage.Review && result.Flag is { } flag)
+            {
+                // A pause raised by the reviewer or the fixer in its own words: the Decide step shows
+                // the category and the question, and the loop stops rather than going round.
+                PauseAt(runId, position, $"{flag.Category}: {flag.Question}");
+
+                return;
+            }
+            else if (step.Kind == RunStepKind.Review && step.Stage == RunStage.Review && result.HadNoProgress)
+            {
+                PauseAt(runId, position, "The review repeated an earlier finding, so another round will not change it.");
+
+                return;
+            }
             else if (result.Verdict == ReviewVerdict.Revise
-                && !await GoRoundAgainAsync(runId, position, result.Detail))
+                && !GoRoundAgain(runId, position))
             {
                 return;
             }
@@ -884,17 +986,22 @@ public sealed class RunCoordinator(
 
     /// <summary>
     /// The review loop, after a review that asked for changes: a Fix and another Review inserted
-    /// directly after it, or the run ended there once the loop's bound is used up.
+    /// directly after it, or a Decide pause once the loop's bound is used up.
     /// </summary>
     /// <remarks>
     /// ADR-008 §3. The Fix steps are counted from the run's own list rather than kept anywhere, so
-    /// a run resumed partway round counts exactly as one that never stopped. A Review without a
-    /// bound starts no loop, and neither does one outside the Review stage: a loop in PlanReview is
+    /// a run resumed partway round counts exactly as one that never stopped — and from the last
+    /// pause, so a person who kept answering Continue gets a fresh bound each time. A Review without
+    /// a bound starts no loop, and neither does one outside the Review stage: a loop in PlanReview is
     /// not decided yet. Each inserted step copies its agent and model from the step of its kind
     /// before it (ADR-006), so whoever was chosen to fix and to review keeps doing so every round.
+    /// <para>
+    /// Reaching the bound pauses the loop at a Decide step rather than failing the run (#165, and
+    /// #171's review): the draft stays open, and nothing after the Review is skipped.
+    /// </para>
     /// </remarks>
     /// <returns>Whether the run carries on.</returns>
-    private async Task<bool> GoRoundAgainAsync(string runId, int position, string detail)
+    private bool GoRoundAgain(string runId, int position)
     {
         if (runs.Find(runId) is not { } run)
         {
@@ -908,40 +1015,96 @@ public sealed class RunCoordinator(
             return true;
         }
 
-        var fixes = run.Steps
-            .Take(position)
-            .Count(step => step is { Kind: RunStepKind.Edit, Stage: RunStage.Review });
+        var fixes = FixesSinceLastDecide(run, position);
 
         if (fixes >= bound)
         {
             logger.LogInformation(
-                "Run {RunId} reached its bound of {Bound} fixes with the review still asking for changes.",
+                "Run {RunId} reached its bound of {Bound} fixes with the review still asking for changes; it pauses.",
                 runId, bound);
 
-            await StopAsync(runId, position, $"{detail} {RoundsOf(bound)} of review did not reach a clean review.");
+            PauseAt(runId, position, $"{RoundsOf(bound)} of review did not reach a clean review.");
 
             return false;
         }
 
-        RunStep[] round =
-        [
-            FixAfter(run, position),
-            new()
-            {
-                Name = review.Name,
-                Kind = RunStepKind.Review,
-                Performer = review.Performer,
-                Agent = review.Agent,
-                Model = review.Model,
-                MaxFixes = bound,
-            },
-        ];
-
-        runs.Update(runId, current => current.InsertingAfter(position, RunStage.Review, round));
+        runs.Update(runId, current => current.InsertingAfter(
+            position, RunStage.Review, ReviewRound(current, position, review)));
 
         logger.LogInformation("Run {RunId} goes round the review loop again after {Step}.", runId, review.Name);
 
         return true;
+    }
+
+    /// <summary>
+    /// How many Fix steps answer this Review since the last Decide pause, so a person who answered
+    /// Continue starts counting toward the bound from fresh rather than inheriting the rounds before
+    /// the pause.
+    /// </summary>
+    private static int FixesSinceLastDecide(Run run, int position)
+    {
+        var lastDecide = -1;
+
+        for (var at = 0; at < position; at++)
+        {
+            if (run.Steps[at].Name == DecideName)
+            {
+                lastDecide = at;
+            }
+        }
+
+        var fixes = 0;
+
+        for (var at = lastDecide + 1; at < position; at++)
+        {
+            if (run.Steps[at] is { Kind: RunStepKind.Edit, Stage: RunStage.Review })
+            {
+                fixes++;
+            }
+        }
+
+        return fixes;
+    }
+
+    /// <summary>
+    /// A Fix and a fresh Review to insert after a step, each copying its agent and model from the
+    /// step of its kind before it (ADR-006), and the Review keeping the bound of the review it
+    /// restates.
+    /// </summary>
+    private static RunStep[] ReviewRound(Run run, int after, RunStep review) =>
+    [
+        FixAfter(run, after),
+        new()
+        {
+            Name = review.Name,
+            Kind = RunStepKind.Review,
+            Performer = review.Performer,
+            Agent = review.Agent,
+            Model = review.Model,
+            MaxFixes = review.MaxFixes,
+        },
+    ];
+
+    /// <summary>
+    /// Inserts the pause — an approve-kind step named Decide, performed by a person — directly after
+    /// a step, and leaves the run waiting at it. The run then waits exactly as it does at any
+    /// approve step (#145): no report, the transcript still live, and only an answer moves it.
+    /// </summary>
+    private void PauseAt(string runId, int position, string reason)
+    {
+        var decide = new RunStep
+        {
+            Name = DecideName,
+            Kind = RunStepKind.Approve,
+            Performer = RunPerformer.Person,
+            Detail = reason,
+        };
+
+        runs.Update(runId, current => current
+            .InsertingAfter(position, RunStage.Review, [decide])
+            .Waiting(position + 1));
+
+        logger.LogInformation("Run {RunId} pauses at a Decide step after {Position}.", runId, position);
     }
 
     /// <summary>

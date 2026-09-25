@@ -32,6 +32,18 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     private const string EditAfterReview =
         "An edit step ran after this review; its commit says which findings it fixed.";
 
+    /// <summary>
+    /// The heading a Review or a Fix writes a non-blocking scope observation under, and the same
+    /// heading the pull request's description repeats it under (#165).
+    /// </summary>
+    private const string ScopeNoticeHeading = "Noticed outside this card's scope";
+
+    /// <summary>
+    /// The heading the pull request lists a review's still-open Must fix findings under when a
+    /// person answered a pause with "Accept as it is" (#165).
+    /// </summary>
+    private const string AcceptedFindingsHeading = "Accepted with open findings";
+
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
     public static string Title(Run run) =>
         run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
@@ -50,22 +62,33 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     public async Task<string> BodyAsync(Run run, DiffSize size, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<string> assumptions;
+        IReadOnlyList<string> scopeNotices;
         string? reviewerSection;
+        string? acceptedFindings;
 
         try
         {
-            assumptions = await AssumptionsInAsync(run, run.Directory!, cancellationToken);
-            reviewerSection = await ReviewerSectionAsync(run, run.Directory!, cancellationToken);
+            var files = await FilesOfAsync(run, run.Directory!, cancellationToken);
+
+            assumptions = AssumptionsIn(files);
+            scopeNotices = ScopeNoticesIn(files);
+
+            var reply = await LastReviewReplyAsync(run, run.Directory!, cancellationToken);
+
+            reviewerSection = ReviewerSection(run, reply);
+            acceptedFindings = AcceptedFindingsSection(run, reply);
         }
         catch (GitCommandException ex)
         {
             logger.LogWarning(ex, "Run {RunId} could not gather what its steps said", run.Id);
 
             assumptions = [];
+            scopeNotices = [];
             reviewerSection = null;
+            acceptedFindings = null;
         }
 
-        return Body(run, size, run.BaseBranch!, assumptions, reviewerSection);
+        return Body(run, size, run.BaseBranch!, assumptions, scopeNotices, reviewerSection, acceptedFindings);
     }
 
     /// <summary>
@@ -77,7 +100,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         DiffSize size,
         string baseBranch,
         IReadOnlyList<string> assumptions,
-        string? reviewerSection)
+        IReadOnlyList<string> scopeNotices,
+        string? reviewerSection,
+        string? acceptedFindings)
     {
         var body = new StringBuilder();
 
@@ -117,6 +142,30 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             body.AppendLine("## What the reviewer found");
             body.AppendLine();
             body.AppendLine(reviewerSection);
+        }
+
+        // The reviewer's or fixer's own words about a change this card does not own, carried whole
+        // rather than filed anywhere: the tool files nothing (#165).
+        if (scopeNotices.Count > 0)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {ScopeNoticeHeading}");
+            body.AppendLine();
+
+            foreach (var notice in scopeNotices)
+            {
+                body.AppendLine($"- {notice}");
+            }
+        }
+
+        // A loop the person ended with "Accept as it is": the review's open findings are listed
+        // where a later reader sees them rather than silently dropped.
+        if (acceptedFindings is not null)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {AcceptedFindingsHeading}");
+            body.AppendLine();
+            body.AppendLine(acceptedFindings);
         }
 
         body.AppendLine();
@@ -214,7 +263,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// amounts to.
     /// </para>
     /// </remarks>
-    private async Task<IReadOnlyList<string>> AssumptionsInAsync(
+    private async Task<IReadOnlyList<string>> FilesOfAsync(
         Run run,
         string directory,
         CancellationToken cancellationToken)
@@ -234,7 +283,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
                 directory, commit, StepFiles.PathOf(run, position, step), cancellationToken));
         }
 
-        return AssumptionsIn(files);
+        return files;
     }
 
     /// <summary>The assumption lines found in the text of a run's step files.</summary>
@@ -327,14 +376,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// The reviewer's section for the body, its reply read out of the commit that sealed it.
+    /// The last review's reply, read out of the commit that sealed it, or empty when it has none.
     /// </summary>
-    /// <remarks>
-    /// Read out of the commit rather than off disk, for the reason every other step read is
-    /// (ADR-007): the copy on disk is a rendering the agent may have mangled, and the commit is
-    /// the record.
-    /// </remarks>
-    private async Task<string?> ReviewerSectionAsync(
+    private async Task<string> LastReviewReplyAsync(
         Run run,
         string directory,
         CancellationToken cancellationToken)
@@ -343,18 +387,176 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             || review.Step.State != RunStepState.Succeeded
             || review.Step.Commit is not { Length: > 0 } commit)
         {
-            // Nothing to read: a review that did not succeed is answered by its state, and one
-            // with no commit has words that were never sealed, so they cannot be read back.
-            return ReviewerSection(run, "");
+            return "";
         }
 
-        return ReviewerSection(
-            run,
-            await commits.FileAsync(
-                directory,
-                commit,
-                StepFiles.PathOf(run, review.Position, review.Step),
-                cancellationToken));
+        return await commits.FileAsync(
+            directory,
+            commit,
+            StepFiles.PathOf(run, review.Position, review.Step),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// The scope observations a run's steps wrote under their own heading, gathered out of each
+    /// step's file just as assumptions are.
+    /// </summary>
+    /// <remarks>
+    /// A Review or a Fix writes what it noticed outside the card under <see cref="ScopeNoticeHeading"/>
+    /// rather than blocking on it, and the tool carries those words to the pull request and files
+    /// nothing. Each heading's lines are one notice, stripped of the heading and its decoration.
+    /// </remarks>
+    public static IReadOnlyList<string> ScopeNoticesIn(IReadOnlyList<string> files)
+    {
+        var notices = new List<string>();
+
+        foreach (var file in files)
+        {
+            var lines = file.Replace("\r\n", "\n").Split('\n');
+            var collecting = false;
+            var current = new StringBuilder();
+
+            foreach (var raw in lines)
+            {
+                var line = raw.Trim().TrimEnd('\r');
+
+                if (IsScopeHeading(line))
+                {
+                    collecting = true;
+                    continue;
+                }
+
+                if (!collecting)
+                {
+                    continue;
+                }
+
+                // A new famous heading ends the notice: scope observations sit between headings.
+                if (line.Length == 0 && current.Length > 0)
+                {
+                    continue;
+                }
+
+                if (current.Length > 0 && IsSectionHeading(line))
+                {
+                    break;
+                }
+
+                if (line.Length > 0)
+                {
+                    if (current.Length > 0)
+                    {
+                        current.Append(' ');
+                    }
+
+                    current.Append(Bare(line));
+                }
+            }
+
+            if (current.Length > 0)
+            {
+                notices.Add(current.ToString());
+            }
+        }
+
+        return notices;
+    }
+
+    /// <summary>
+    /// The open Must fix findings a person accepted, as the pull request shows them, or null when
+    /// the loop was not ended by accepting.
+    /// </summary>
+    /// <remarks>
+    /// Only a Decide step a person answered with "Accept as it is" carries
+    /// <see cref="RunStep.AcceptedOpenFindings"/>, and then only the review's own Must fix findings
+    /// are listed — a clean review has nothing open to accept.
+    /// </remarks>
+    public static string? AcceptedFindingsSection(Run run, string reply)
+    {
+        if (!run.Steps.Any(step => step.AcceptedOpenFindings))
+        {
+            return null;
+        }
+
+        var mustFix = MustFixFindingsOf(reply);
+
+        if (mustFix.Count == 0)
+        {
+            return null;
+        }
+
+        var section = new StringBuilder();
+
+        foreach (var line in mustFix)
+        {
+            section.AppendLine(line);
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>The open Must fix findings of a review's reply, as they were written.</summary>
+    /// <remarks>
+    /// Only the findings themselves, and only when there are any: the "Must fix:" heading is left
+    /// off, "none" is read as no findings, and the list stops at the Optional heading — or at the
+    /// flag or the scope note or the assumptions, when a reply closed with those and no Optional.
+    /// A clean reply ("PASS … Must fix: none") therefore yields nothing, and the pull request shows
+    /// no "Accepted with open findings" heading over an empty list.
+    /// </remarks>
+    private static IReadOnlyList<string> MustFixFindingsOf(string reply)
+    {
+        var found = new List<string>();
+        var inMustFix = false;
+
+        foreach (var raw in reply.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = raw.TrimEnd();
+            var bare = Bare(line);
+
+            if (bare.StartsWith("Must fix:", StringComparison.OrdinalIgnoreCase))
+            {
+                inMustFix = true;
+
+                continue;
+            }
+
+            if (!inMustFix)
+            {
+                continue;
+            }
+
+            if (IsOptionalHeading(line)
+                || IsAssumptionsLine(line)
+                || bare.StartsWith("FLAG:", StringComparison.OrdinalIgnoreCase)
+                || IsScopeHeading(line))
+            {
+                break;
+            }
+
+            var finding = line.Trim();
+
+            if (finding.Length == 0 || IsNone(bare))
+            {
+                continue;
+            }
+
+            found.Add(finding);
+        }
+
+        return found;
+    }
+
+    private static bool IsScopeHeading(string line) =>
+        Bare(line).TrimEnd(':', '.').Equals(ScopeNoticeHeading, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSectionHeading(string line)
+    {
+        var bare = Bare(line).TrimEnd(':', '.');
+
+        return bare.StartsWith("Must fix", StringComparison.OrdinalIgnoreCase)
+            || bare.StartsWith("Optional", StringComparison.OrdinalIgnoreCase)
+            || bare.StartsWith("Assumptions", StringComparison.OrdinalIgnoreCase)
+            || bare.Equals(ScopeNoticeHeading, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The last step of kind Review, with its position, or null when the run has none.</summary>

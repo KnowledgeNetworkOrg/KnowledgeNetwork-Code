@@ -395,30 +395,43 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ReviewNeverClean_FailsAfterTheFifthFixIsReviewed()
+    public async Task StartAsync_ReviewNeverClean_PausesAtADecideAfterTheFifthFix()
     {
-        // Five is a ceiling, not a target. The sixth review still asking for changes ends the run
-        // there, on a review, and nothing after it runs: not the check, and not landing.
-        var steps = Reviewing(ReviewVerdict.Revise);
-        var landing = new PretendLanding();
+        // Five is a ceiling, not a target. Reaching it asks a person rather than failing the run
+        // (#165, #171): the draft stays open, and nothing after the review is skipped.
+        await WithFreshStore(async store =>
+        {
+            var steps = Reviewing(ReviewVerdict.Revise);
+            var landing = new PretendLanding();
+            var workspaces = new PretendWorkspaces();
+            var pullRequests = new PretendPullRequests();
 
-        var run = await RunToCompletion(steps, landing);
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), landing,
+                workspaces, new DefaultWorkflowSource(), pullRequests: pullRequests);
 
-        Assert.Equal(
-            ["Plan", "Edit",
-                "Review", "Fix", "Review", "Fix", "Review", "Fix", "Review", "Fix", "Review", "Fix", "Review"],
-            steps.Ran.ToArray());
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-        var last = run.Steps[^3];
+            Assert.Equal(RunState.Idle, waiting.State);
 
-        Assert.Equal(RunStepKind.Review, last.Kind);
-        Assert.Equal(RunStepState.Failed, last.State);
-        Assert.Contains("Five rounds of review did not reach a clean review.", last.Detail);
+            var decide = waiting.Steps.Single(step => step.Name == "Decide");
 
-        Assert.Equal(RunStepState.Skipped, State(run, "Check"));
-        Assert.Equal(RunStepState.Skipped, State(run, "Land"));
-        Assert.Equal(RunState.Failed, run.State);
-        Assert.False(landing.WasAsked);
+            Assert.Equal(RunStepKind.Approve, decide.Kind);
+            Assert.Equal(RunPerformer.Person, decide.Performer);
+            Assert.Equal(RunStepState.Waiting, decide.State);
+            Assert.NotNull(decide.StartedAt);
+            Assert.Contains("Five rounds of review did not reach a clean review.", decide.Detail);
+
+            // The bound pauses rather than failing: nothing after the review is skipped, and the
+            // draft is not closed — the last review's findings stay on an open, readable draft.
+            Assert.All(waiting.Steps, step => Assert.NotEqual(RunStepState.Skipped, step.State));
+            Assert.Null(pullRequests.Closed);
+            Assert.False(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
     }
 
     [Fact]
@@ -458,6 +471,311 @@ public sealed class RunCoordinatorTests
             run.Steps.Skip(3).Take(3).Select(step => step.SessionId));
 
         Assert.Equal(Workflow.DefaultMaxFixes, run.Steps[5].MaxFixes);
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewRaisesAFlag_InsertsADecideAndWaits()
+    {
+        // A flag from the reviewer pauses the loop: a Decide step, performed by a person, directly
+        // after the review, and the run is idle until they answer.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingOnce();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.Equal(RunState.Idle, waiting.State);
+
+            var decide = waiting.Steps.Single(step => step.Name == "Decide");
+
+            Assert.Equal(RunStepKind.Approve, decide.Kind);
+            Assert.Equal(RunPerformer.Person, decide.Performer);
+            Assert.Equal(RunStepState.Waiting, decide.State);
+            Assert.NotNull(decide.StartedAt);
+            Assert.Equal("scope: Is this too broad?", decide.Detail);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewReportsNoProgress_InsertsADecideAndWaits()
+    {
+        // A repeat review that marks a finding `(again)` pauses the loop rather than going round:
+        // another round would not change it.
+        await WithFreshStore(async store =>
+        {
+            var steps = NoProgressOnce();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.Equal(RunState.Idle, waiting.State);
+
+            var decide = waiting.Steps.Single(step => step.Name == "Decide");
+
+            Assert.Equal(RunStepState.Waiting, decide.State);
+            Assert.Contains("repeated an earlier finding", decide.Detail);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_Continue_CarriesOnWithAFixAndReview()
+    {
+        // Continue is the answer box itself: the person's words are sealed to the Decide step, and
+        // the loop carries on with a Fix and then a fresh Review, so a clean review lets the run land.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingOnce();
+            var person = new PretendPersonSteps();
+            var landing = new PretendLanding();
+
+            using var coordinator = Coordinated(
+                store, steps, person, landing, new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.Continue);
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            // The words reach the Decide step at its own position.
+            var answered = Assert.Single(person.Answered);
+            Assert.Equal("Stay inside the card.", answered.Words);
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            // A Fix and a Review follow the Decide, and the run ends cleanly.
+            var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+            Assert.Equal(("Fix", RunStepKind.Edit), (finished.Steps[decideAt + 1].Name, finished.Steps[decideAt + 1].Kind));
+            Assert.Equal(RunStepKind.Review, finished.Steps[decideAt + 2].Kind);
+            Assert.True(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_Continue_RestartsTheBoundCount()
+    {
+        // After a pause the bound counts fixes from the pause, not from the start: with a bound of
+        // two, a run that had already used both of its fixes pauses, and continuing with one fresh
+        // fix must not hit the bound again — it goes round once more before the next pause.
+        await WithFreshStore(async store =>
+        {
+            var steps = Reviewing(ReviewVerdict.Revise);
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store, steps, person, new PretendLanding(), new PretendWorkspaces(),
+                new ListSource(
+                [
+                    new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                    new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
+                    new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                    new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 2 },
+                    new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
+                    new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+                ]));
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue);
+
+            // A second Decide is the bound being reached again: one fresh fix and review round ran
+            // before it, which is what restarting the count means.
+            await WaitUntil(
+                store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
+
+            var paused = store.Find(started.Id)!;
+
+            var firstDecide = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var lastDecide = paused.Steps.ToList().FindLastIndex(step => step.Name == "Decide");
+
+            var fixes = paused.Steps.Skip(firstDecide + 1).Take(lastDecide - firstDecide - 1)
+                .Count(step => step.Name == "Fix");
+
+            Assert.Equal(2, fixes);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_Accept_EndsTheLoopAndNotesOpenFindings()
+    {
+        // Accept as it is ends the loop: no Fix or Review follows, the run moves on to Check and
+        // lands, and the Decide step records that the findings were accepted open.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingOnce();
+            var landing = new PretendLanding();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept);
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            var decide = finished.Steps.Single(step => step.Name == "Decide");
+
+            Assert.True(decide.AcceptedOpenFindings);
+            Assert.True(landing.WasAsked);
+
+            // No Fix or Review was inserted after the pause: the next step is straight to Check.
+            var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            Assert.Equal(RunStepKind.Check, finished.Steps[decideAt + 1].Kind);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_FromAFixersFlag_ContinuesWithAFixBeforeTheWaitingReview()
+    {
+        // A flag raised by the fixer pauses the loop between the fix and the review that was already
+        // queued to re-read it. Continuing sends the person's answer to a fresh Fix, and that waiting
+        // review then judges the Fix's work, so a Fix is inserted before it rather than nothing.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingFixOnce();
+            var person = new PretendPersonSteps();
+            var landing = new PretendLanding();
+
+            using var coordinator = Coordinated(
+                store, steps, person, landing, new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.Continue);
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            Assert.Equal("Stay inside the card.", Assert.Single(person.Answered).Words);
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+            Assert.Equal(("Fix", RunStepKind.Edit), (finished.Steps[decideAt + 1].Name, finished.Steps[decideAt + 1].Kind));
+            Assert.Equal(RunStepKind.Review, finished.Steps[decideAt + 2].Kind);
+            Assert.True(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_FromAFixersFlag_AcceptSkipsToCheck()
+    {
+        // Accepting a fixer-raised flag ends the loop: the review queued to re-read the fix is
+        // dropped, and the run moves straight on to Check rather than running that queued review.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingFixOnce();
+            var landing = new PretendLanding();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept);
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            var decide = finished.Steps.Single(step => step.Name == "Decide");
+
+            Assert.True(decide.AcceptedOpenFindings);
+
+            // The waiting Review that the fixer's flag left behind is gone: the next step is Check.
+            var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            Assert.Equal(RunStepKind.Check, finished.Steps[decideAt + 1].Kind);
+            Assert.True(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_Stop_CancelsTheRun()
+    {
+        // Stop is a cancel, not a discard: the run is ended the way a failure is, so it stays on the
+        // board with its working copy, and its draft pull request is closed rather than left open on
+        // GitHub with no run to close it. #54's cancel can replace this fail-path stand-in later.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingOnce();
+            var workspaces = new PretendWorkspaces();
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                workspaces, new DefaultWorkflowSource(), pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Stop);
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            // The run is still there, ended, rather than forgotten — and its working copy is kept.
+            var stopped = store.Find(started.Id);
+
+            Assert.NotNull(stopped);
+            Assert.Equal(RunState.Failed, stopped.State);
+            Assert.Contains("A person stopped the run at the pause.", Step(stopped, "Decide").Detail);
+            Assert.Empty(workspaces.Released);
+
+            // The draft the run opened before its review is closed rather than orphaned.
+            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+        });
     }
 
     [Fact]
@@ -2527,6 +2845,90 @@ public sealed class RunCoordinatorTests
         return new PretendSteps(step => step == "Review"
             ? PretendSteps.Fine(step) with { Verdict = verdicts[Math.Min(reviews++, verdicts.Length - 1)] }
             : PretendSteps.Fine(step));
+    }
+
+    /// <summary>
+    /// Steps whose first Review raises a flag, then every later Review passes, so a test can watch a
+    /// run pause and then answer it.
+    /// </summary>
+    private static PretendSteps FlaggingOnce(string category = "scope", string question = "Is this too broad?")
+    {
+        var raised = false;
+
+        return new PretendSteps(step =>
+        {
+            if (step != "Review")
+            {
+                return PretendSteps.Fine(step);
+            }
+
+            if (!raised)
+            {
+                raised = true;
+
+                return PretendSteps.Fine(step) with
+                {
+                    Verdict = ReviewVerdict.Revise,
+                    Flag = new Flag { Category = category, Question = question },
+                };
+            }
+
+            return PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass };
+        });
+    }
+
+    /// <summary>
+    /// Steps whose first Fix raises a flag while the first Review hands back a REVISE that starts the
+    /// loop, so a test can watch the loop pause on the fixer rather than the reviewer, then answer.
+    /// Every later Review passes and every later Fix just goes fine.
+    /// </summary>
+    private static PretendSteps FlaggingFixOnce()
+    {
+        var reviews = 0;
+        var fixes = 0;
+
+        return new PretendSteps(step => step switch
+        {
+            "Review" => PretendSteps.Fine(step) with
+            {
+                Verdict = reviews++ == 0 ? ReviewVerdict.Revise : ReviewVerdict.Pass,
+            },
+            "Fix" when ++fixes == 1 => PretendSteps.Fine(step) with
+            {
+                Flag = new Flag { Category = "scope", Question = "Is this too broad?" },
+            },
+            _ => PretendSteps.Fine(step),
+        });
+    }
+
+    /// <summary>
+    /// Steps whose first Review reports no progress — a Must fix finding marked <c>(again)</c> —
+    /// then every later Review passes.
+    /// </summary>
+    private static PretendSteps NoProgressOnce()
+    {
+        var marked = false;
+
+        return new PretendSteps(step =>
+        {
+            if (step != "Review")
+            {
+                return PretendSteps.Fine(step);
+            }
+
+            if (!marked)
+            {
+                marked = true;
+
+                return PretendSteps.Fine(step) with
+                {
+                    Verdict = ReviewVerdict.Revise,
+                    HadNoProgress = true,
+                };
+            }
+
+            return PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass };
+        });
     }
 
     /// <summary>

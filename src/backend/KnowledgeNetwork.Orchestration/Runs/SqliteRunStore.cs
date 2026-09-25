@@ -261,6 +261,7 @@ public sealed class SqliteRunStore : IRunStore
                     Model = step.Model,
                     MaxFixes = step.MaxFixes,
                     RanWith = step.RanWith,
+                    AcceptedOpenFindings = step.AcceptedOpenFindings,
                 })
                 .ToList();
 
@@ -331,6 +332,12 @@ public sealed class SqliteRunStore : IRunStore
         /// no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public StepRanWith? RanWith { get; init; }
+
+        /// <summary>
+        /// A Decide step's accepted-open-findings flag, or false in every row written before a pause
+        /// could accept, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public bool AcceptedOpenFindings { get; init; }
     }
 
     /// <summary>

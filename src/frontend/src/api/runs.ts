@@ -213,6 +213,17 @@ export const fetchRunWords = (id: string, signal?: AbortSignal) =>
  * Accepted rather than returned: the run carries on into agent steps that take minutes, so the
  * page refreshes the run instead of waiting for the answer. A run that is not waiting comes back
  * as an ordinary {@link ApiError} carrying the server's sentence.
+ *
+ * At a Decide pause (a step named `Decide`) the answer carries which of the three it was —
+ * continue, accept, or stop — rather than leaving the server to read the words back. An ordinary
+ * approve step is answered with words alone.
  */
-export const answerRun = (id: string, words: string, signal?: AbortSignal) =>
-  postJson<Run>(`/api/runs/${id}/answer`, { words }, signal)
+export const answerRun = (
+  id: string,
+  words: string,
+  answer?: DecideAnswer,
+  signal?: AbortSignal,
+) => postJson<Run>(`/api/runs/${id}/answer`, { words, answer }, signal)
+
+/** The three answers a person may give at a Decide pause. Mirrors the backend's `DecideAnswer`. */
+export type DecideAnswer = 'Continue' | 'Accept' | 'Stop'

@@ -77,6 +77,26 @@ public enum RunState
 }
 
 /// <summary>
+/// The three answers a person may give at a pause (a Decide step), as the run's review loop waits
+/// on them. Carried beside the words so the coordinator knows which it got rather than having to
+/// read the words back.
+/// </summary>
+/// <remarks>
+/// An ordinary approve step is answered with just words; only a Decide step picks one of these.
+/// </remarks>
+public enum DecideAnswer
+{
+    /// <summary>Carry on: the loop inserts a Fix and a Review after the pause, and the bound restarts.</summary>
+    Continue,
+
+    /// <summary>End the loop as it is: the run moves on to Check, open findings noted on the pull request.</summary>
+    Accept,
+
+    /// <summary>Cancel the run, as a person discarding it would.</summary>
+    Stop,
+}
+
+/// <summary>
 /// The run board's five fixed columns. A step's stage says only where a run carrying it is drawn —
 /// never what runs next, which the engine still decides by <see cref="RunStepKind"/> alone.
 /// </summary>
@@ -159,6 +179,14 @@ public sealed record RunStep
 
     /// <summary>The commit this step ended on, once it has written one.</summary>
     public string? Commit { get; init; }
+
+    /// <summary>
+    /// On a Decide step a person answered with "Accept as it is": true means the loop ended here
+    /// with the review's Must fix findings still open, which the pull request shows under
+    /// "Accepted with open findings". False for every other step, and for a Decide step the person
+    /// continued from or stopped.
+    /// </summary>
+    public bool AcceptedOpenFindings { get; init; }
 
     /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
     public string? SessionId { get; init; }

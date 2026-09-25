@@ -47,6 +47,45 @@ public sealed record AgentStepResult
     /// not change anything.
     /// </remarks>
     public CheckVerdict? CheckVerdict { get; init; }
+
+    /// <summary>
+    /// A pause the step raised by ending its reply with a <c>FLAG:</c> line, or null when it did
+    /// not. Carries the category the reply named (an unknown one read as <c>ambiguous</c>) and the
+    /// one question it asked. Reported for a Review or a Fix, and read by the coordinator, which is
+    /// the only thing that turns it into a pause.
+    /// </summary>
+    public Flag? Flag { get; init; }
+
+    /// <summary>
+    /// Whether a repeat review marked one of its Must fix findings with <c>(again)</c>, saying it
+    /// repeats a finding from the earlier review it was handed. Another round will not change it,
+    /// so the coordinator pauses there rather than sending the loop round.
+    /// </summary>
+    public bool HadNoProgress { get; init; }
+}
+
+/// <summary>The fixed list a FLAG line may name, decided now because extending it is the costly part.</summary>
+public static class FlagCategories
+{
+    /// <summary>The categories, in the order the prompt lists them.</summary>
+    public static readonly string[] Names =
+        ["conflict", "scope", "ambiguous", "test-contract", "adr", "risky", "unverifiable"];
+
+    /// <summary>
+    /// The category a reply named, or <c>ambiguous</c> when it named none of these.
+    /// </summary>
+    public static string Read(string category) =>
+        Names.Contains(category, StringComparer.OrdinalIgnoreCase)
+            ? Names[Array.FindIndex(Names, name => string.Equals(name, category, StringComparison.OrdinalIgnoreCase))]
+            : "ambiguous";
+}
+
+/// <summary>A pause a reviewer or a fixer raised in its reply, read line by line off the reply.</summary>
+public sealed record Flag
+{
+    public required string Category { get; init; }
+
+    public required string Question { get; init; }
 }
 
 /// <summary>The two answers a check may give.</summary>
@@ -132,8 +171,10 @@ public sealed class AgentStepRunner(
         // anywhere else it is an ordinary change. The same value decides the judgement below, so
         // the prompt and the rule that judges it cannot disagree. Only a fix answering a review may
         // change nothing: a fix after a check that changes nothing leaves the check to fail again
-        // on the same code, so it is judged as an ordinary change.
-        var afterAgentStep = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent)?.Step.Kind;
+        // on the same code, so it is judged as an ordinary change. See <see cref="AnsweredBy"/> for
+        // why a fix that raised a flag and was answered with Continue is still read as answering
+        // its review rather than the flagging fix that now sits before it.
+        var afterAgentStep = AnsweredBy(run, position)?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
 
         var (prompt, nothingToAnswer) = await PromptAsync(
@@ -235,17 +276,22 @@ public sealed class AgentStepRunner(
             detail += " Its words could not be sealed by a commit, so the next step will not be handed them.";
         }
 
-        return new AgentStepResult
-        {
-            Succeeded = verdict.Succeeded,
-            Detail = detail,
-            Commit = commit,
-            SessionId = watched.SessionId,
-            RanWith = ranWith,
-            Outcome = watched.Outcome,
-            Verdict = step.Kind == RunStepKind.Review && verdict.Succeeded ? VerdictOf(watched.Message) : null,
-            CheckVerdict = checkVerdict,
-        };
+            return new AgentStepResult
+            {
+                Succeeded = verdict.Succeeded,
+                Detail = detail,
+                Commit = commit,
+                SessionId = watched.SessionId,
+                RanWith = ranWith,
+                Outcome = watched.Outcome,
+                Verdict = step.Kind == RunStepKind.Review && verdict.Succeeded ? VerdictOf(watched.Message) : null,
+                CheckVerdict = checkVerdict,
+                Flag = (step.Kind == RunStepKind.Review || usesFix) && verdict.Succeeded
+                    ? FlagOf(watched.Message)
+                    : null,
+                HadNoProgress = step.Kind == RunStepKind.Review && verdict.Succeeded
+                    && NoProgressIn(watched.Message),
+            };
     }
 
     /// <summary>
@@ -300,7 +346,7 @@ public sealed class AgentStepRunner(
         // an older step's words as though the previous step had just said them. A person's step is
         // not searched for here on purpose; it has its own lookup below. A plan step is handed no
         // agent step's words, so it does not even ask.
-        var handed = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Agent);
+        var handed = AnsweredBy(run, position);
 
         // #99's lookup, one performer over: the nearest earlier step a person performed. The prompt
         // carries an answer only when this finds one, so there is no second rule to disagree with
@@ -427,6 +473,30 @@ public sealed class AgentStepRunner(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The earlier agent step an Edit step answers, and the one whose words it is handed. For every
+    /// other kind this is simply the nearest earlier agent step.
+    /// </summary>
+    /// <remarks>
+    /// Normally a fix sits directly after the Review it answers, so the nearest earlier agent step
+    /// <em>is</em> the Review. A Fix that raised a flag and was answered with Continue breaks that:
+    /// the new Fix is inserted after the flagging Fix, so the nearest earlier agent step is that
+    /// Fix — itself an Edit — while the Review the new Fix must still answer, and whose Must fix
+    /// findings it must still be handed, sits one step further back. The flagging Fix is the only
+    /// Edit the review loop ever places directly before another Edit, so for an Edit the thing it
+    /// answers is the nearest earlier agent step that is not itself an Edit.
+    /// </remarks>
+    private static (int Position, RunStep Step)? AnsweredBy(Run run, int position)
+    {
+        var answers = run.Steps[position].Kind == RunStepKind.Edit;
+
+        return LastBefore(
+            run,
+            position,
+            earlier => earlier.Performer == RunPerformer.Agent
+                && (!answers || earlier.Kind != RunStepKind.Edit));
     }
 
     /// <summary>
@@ -725,6 +795,113 @@ public sealed class AgentStepRunner(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The flag a reply raised, read off a line on its own the way <see cref="VerdictOf"/> reads a
+    /// verdict: <c>FLAG: scope: one question</c> becomes a flag whose category is <c>scope</c> and
+    /// whose question is the words after it. An unknown category is read as <c>ambiguous</c>, and
+    /// the question is kept.
+    /// </summary>
+    /// <remarks>
+    /// The flag sits in a numbered list of what to reply with, so a reply may number it, bullet it
+    /// or wrap it in bold or backticks; those marks are not part of the line, and a flag written
+    /// with them must still pause the loop. The same list tempts a reply to fill in every item, so
+    /// <c>FLAG: none</c> is a step saying it is not stuck, and pausing on it would stop a healthy
+    /// loop to ask the person a question nobody asked.
+    /// </remarks>
+    private static Flag? FlagOf(string message)
+    {
+        foreach (var line in message.Split('\n').Select(Unmarked))
+        {
+            if (!line.StartsWith("FLAG:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var rest = line["FLAG:".Length..].Trim().Trim('*', '`').Trim();
+
+            if (SaysNothing(rest))
+            {
+                continue;
+            }
+
+            var colon = rest.IndexOf(':');
+
+            if (colon < 0)
+            {
+                return new Flag { Category = "ambiguous", Question = rest };
+            }
+
+            var category = FlagCategories.Read(rest[..colon].Trim());
+            var question = rest[(colon + 1)..].Trim();
+
+            return new Flag { Category = category, Question = question };
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A reply line without the list number, bullet, bold or backticks a reply may put around it.
+    /// </summary>
+    private static string Unmarked(string raw)
+    {
+        var line = raw.Trim();
+        var digits = line.TakeWhile(char.IsAsciiDigit).Count();
+
+        if (digits > 0 && line.Length > digits && line[digits] is '.' or ')')
+        {
+            line = line[(digits + 1)..];
+        }
+        else if (line.Length > 1 && line[0] is '-' or '+' or '>' && line[1] == ' ')
+        {
+            line = line[1..];
+        }
+
+        return line.Trim().Trim('*', '`').Trim();
+    }
+
+    /// <summary>Whether the words after <c>FLAG:</c> say there is nothing to flag.</summary>
+    private static bool SaysNothing(string rest) =>
+        rest.TrimEnd('.').Trim().ToLowerInvariant() is "" or "none" or "n/a" or "no" or "nothing" or "no flag";
+
+    /// <summary>
+    /// Whether a review marked one of its Must fix findings with <c>(again)</c>, saying it repeats
+    /// a finding the earlier review it was handed already raised. Read off the marker's own text,
+    /// so the exact form is what counts rather than a guess at what the reviewer meant.
+    /// </summary>
+    private static bool NoProgressIn(string message)
+    {
+        // The mark only means anything on a Must fix finding, and a repeat review is told to put it
+        // at the end of one. Reading the whole reply would also match "(again)" in an Optional
+        // finding, an assumption or a scope note, and a passing review would then pause the loop as
+        // though it had made no progress.
+        var inMustFix = false;
+
+        foreach (var raw in message.Split('\n'))
+        {
+            var line = raw.Trim();
+
+            if (line.StartsWith("Must fix:", StringComparison.OrdinalIgnoreCase))
+            {
+                inMustFix = true;
+
+                continue;
+            }
+
+            if (inMustFix && line.StartsWith("Optional:", StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            if (inMustFix && line.Contains("(again)", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task<string?> RecordAsync(

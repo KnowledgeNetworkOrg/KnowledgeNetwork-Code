@@ -119,6 +119,52 @@ public static class RunEdits
         run.WithStep(position, step => step with { Detail = detail });
 
     /// <summary>
+    /// Drops the loop steps that sit directly after a Decide pause: the Review (and any Fix) the loop
+    /// had queued to follow the step that raised the pause but that never ran. A pause answered with
+    /// "Accept as it is" ends the loop, so those steps are never going to run, and taking them out
+    /// leaves the run to carry on with whatever came after the loop — the Check, in the default list.
+    /// </summary>
+    /// <remarks>
+    /// Nothing recorded points at a dropped step: it had not run, and the steps after it — Check and
+    /// Land — had not run either, so their positions moving up is harmless. The loop only ever
+    /// inserts Review and Fix steps inside the Review stage, so a Review, or an Edit in that stage,
+    /// directly after the pause is the whole of what is queued; the first step of any other kind or
+    /// stage ends it and is kept, along with everything after it.
+    /// </remarks>
+    public static Run RemovingLoopStepsAfter(this Run run, int position)
+    {
+        Within(run, position);
+
+        var kept = new List<RunStep>(run.Steps.Count);
+
+        foreach (var (step, index) in run.Steps.Select((step, index) => (step, index)))
+        {
+            if (index <= position)
+            {
+                kept.Add(step);
+
+                continue;
+            }
+
+            if (IsLoopStep(step))
+            {
+                continue;
+            }
+
+            kept.AddRange(run.Steps.Skip(index));
+
+            break;
+        }
+
+        return run with { Steps = kept };
+    }
+
+    /// <summary>Whether a step is one the review loop inserts: a Review, or a Fix (an Edit in the Review stage).</summary>
+    private static bool IsLoopStep(RunStep step) =>
+        step.Kind == RunStepKind.Review
+        || (step.Kind == RunStepKind.Edit && step.Stage == RunStage.Review);
+
+    /// <summary>
     /// Records the commit a step ended on, the agent's session id and what the agent ran with,
     /// without disturbing anything else about the step.
     /// </summary>

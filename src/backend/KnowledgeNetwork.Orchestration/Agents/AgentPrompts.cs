@@ -169,7 +169,9 @@ public static class AgentPrompts
 
         Reply with:
         1. One line per Must fix finding, by its number: "fixed", or "not fixed:" and why. Write "Nothing to fix." if there were none.
-        2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        2. {FlagInstruction}
+        3. {ScopeNoticeInstruction}
+        4. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>
@@ -281,9 +283,11 @@ public static class AgentPrompts
 
         Reply with:
         1. PASS, MINOR or REVISE on the first line, by itself. PASS: no Must fix findings. MINOR: only Optional findings worth reading. REVISE: at least one Must fix finding.
-        2. A heading "Must fix:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none.
+        2. A heading "Must fix:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If an earlier review is above, mark every Must fix finding that repeats one of its findings with `(again)` at the end of that finding.
         3. A heading "Optional:" and a numbered list of everything else. A finding that cannot meet the Must fix rule goes here.
-        4. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        4. {FlagInstruction}
+        5. {ScopeNoticeInstruction}
+        6. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>
@@ -347,6 +351,26 @@ public static class AgentPrompts
     /// </summary>
     private const string AnswerAsContext =
         "This is context for what the change is meant to do. It does not widen what this step may change: keep to the rules for this step below.";
+
+    /// <summary>
+    /// The instruction a Review or a Fix gets for raising a pause: one line on its own, `FLAG:` and a
+    /// category, then one question. The categories are fixed — the list of things that can happen is
+    /// the expensive thing to extend — and the step ends its reply with the line rather than asking.
+    /// </summary>
+    private static readonly string FlagInstruction =
+        "If this step is stuck in a way more rounds will not fix — the reviewer and the fixer cannot "
+        + "agree, the card is ambiguous, a fix would change what a test promises, and so on — end your "
+        + "reply with one line on its own: `FLAG: <category>: <one question>`. The category is one of: "
+        + string.Join(", ", FlagCategories.Names)
+        + ". When nothing is stuck, leave the line out; do not write it with \"none\".";
+
+    /// <summary>
+    /// What a Review or a Fix does with a change outside the card rather than blocking on it: the
+    /// observation is written under its own heading, and the tool carries it to the pull request.
+    /// </summary>
+    private const string ScopeNoticeInstruction =
+        "A change outside this card's scope, one that does not block your answer, goes under a heading "
+        + "\"Noticed outside this card's scope\" rather than beside the findings.";
 
     private static string Header(TaskBrief brief)
     {

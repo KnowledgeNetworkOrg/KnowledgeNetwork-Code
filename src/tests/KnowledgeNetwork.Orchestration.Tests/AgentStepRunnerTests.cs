@@ -827,6 +827,108 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_ReviewRaisesAFlag_ReturnsTheCategoryAndQuestion()
+    {
+        // A FLAG line on its own is read the way a verdict is: the category it named and the one
+        // question it asked travel back so the coordinator can pause on them.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n\nFLAG: scope: Does this change also touch the caller?");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.NotNull(result.Flag);
+        Assert.Equal("scope", result.Flag.Category);
+        Assert.Equal("Does this change also touch the caller?", result.Flag.Question);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FlagWithAnUnknownCategory_ReadsAmbiguous()
+    {
+        // The category list is fixed, and a name outside it is read as ambiguous rather than
+        // inventing a new one — the question is kept.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2.\n\nFLAG: something-else: a question?");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.NotNull(result.Flag);
+        Assert.Equal("ambiguous", result.Flag.Category);
+        Assert.Equal("a question?", result.Flag.Question);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FlagSaysNone_ReturnsNoFlag()
+    {
+        // The flag is one item in a numbered list of what to reply with, and a reply that fills in
+        // every item writes it even when nothing is stuck. Read as a flag, that would pause a
+        // healthy loop to ask the person a question nobody asked.
+        using var repository = await TempRepository.NewAsync();
+
+        foreach (var line in new[] { "FLAG: none", "FLAG: None.", "4. FLAG: n/a", "**FLAG:** none", "FLAG:" })
+        {
+            var agent = ScriptedAgent.Saying($"PASS\n\nMust fix: none.\n\n{line}");
+            var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+            Assert.Null(result.Flag);
+        }
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FlagWrappedInMarkdown_ReturnsTheCategoryAndQuestion()
+    {
+        // A reply may number, bullet, bold or backtick the flag line. Those marks are not part of
+        // the flag, and missing a real flag over them would send a stuck loop round again silently.
+        using var repository = await TempRepository.NewAsync();
+
+        var lines = new[]
+        {
+            "4. FLAG: scope: Should the caller change too?",
+            "- FLAG: scope: Should the caller change too?",
+            "**FLAG:** scope: Should the caller change too?",
+            "`FLAG: scope: Should the caller change too?`",
+        };
+
+        foreach (var line in lines)
+        {
+            var agent = ScriptedAgent.Saying($"REVISE\n\nMust fix:\n1. src/Reader.cs:2.\n\n{line}");
+            var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+            Assert.NotNull(result.Flag);
+            Assert.Equal("scope", result.Flag.Category);
+            Assert.Equal("Should the caller change too?", result.Flag.Question);
+        }
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewMarksAFindingAgain_ReadsNoProgress()
+    {
+        // A repeat review that marks a Must fix finding with `(again)` is reporting no progress, not
+        // a fresh finding: another round would not change it.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer. (again)");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.True(result.HadNoProgress);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AgainMarkOutsideTheMustFixList_ReadsNoProgressFalse()
+    {
+        // The `(again)` mark only means anything on a Must fix finding. One in the Optional list, an
+        // assumption or a scope note is the reviewer's own phrasing, not a signal the loop stalled,
+        // and a passing review carrying one must not pause the loop as though nothing had changed.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying(
+            "MINOR\n\nMust fix: none.\n\nOptional:\n1. Consider buffering the reader (again).");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.False(result.HadNoProgress);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_ReviewGivesNoVerdict_Fails()
     {
         // An agent that ignored the one instruction about its reply has not reviewed anything, and
@@ -1544,6 +1646,57 @@ public sealed class AgentStepRunnerTests
                 "1. Buffer the reads.\nAssumptions: none",
                 "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
                 answer),
+            Assert.Single(fixer.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterAFixThatFlagged_SendsTheFixPrompt()
+    {
+        // A Fix that raised a flag and was answered with Continue has the new Fix inserted after it,
+        // so the nearest earlier agent step is the flagging Fix — itself an Edit — rather than the
+        // Review. The new Fix must still answer the Review: it is handed the Review's Must fix
+        // findings, not the flagging Fix's words, and it is judged as a fix that may change nothing.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(
+            After(run, (1, planned), (2, edited)), 3, Brief);
+
+        var flagger = ScriptedAgent.Saying("FLAG: test-contract: may I change the promised test?");
+        var flagged = await Runner(repository, flagger).RunAsync(
+            After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+
+        var review = "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.";
+        var answer = "Leave the test alone.";
+        var decided = await AnsweredAsync(
+            repository, After(run, (1, planned), (2, edited), (3, reviewed), (4, flagged)), 5, answer);
+
+        var fixer = ScriptedAgent.Saying("1. not fixed: the person said to leave it.\nAssumptions: none");
+        await Runner(repository, fixer).RunAsync(decided, 6, Brief);
+
+        Assert.Equal(
+            AgentPrompts.Fix(Brief, "1. Buffer the reads.\nAssumptions: none", review, answer),
             Assert.Single(fixer.Prompts));
     }
 
