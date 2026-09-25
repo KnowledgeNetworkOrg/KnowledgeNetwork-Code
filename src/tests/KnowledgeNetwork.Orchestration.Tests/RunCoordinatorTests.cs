@@ -2,11 +2,13 @@ using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
@@ -2361,6 +2363,81 @@ public sealed class RunCoordinatorTests
             Assert.Empty(store.All());
             Assert.Empty(reporter.Told);
         });
+    }
+
+    /// <summary>
+    /// A run that fails while its working copy is made has no branch to write down why, so the
+    /// store is the only place that sentence is kept. After a restart it has to be the same one
+    /// the board showed at the time.
+    /// </summary>
+    [Fact]
+    public async Task EndInterruptedRunsAsync_PrepareFailed_KeepsItsSentence()
+    {
+        var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
+        var database = Path.Combine(folder, "runs.db");
+
+        try
+        {
+            // The real provider, whose own name check refuses the repository before git is run,
+            // so the sentence under test is one the tool actually writes.
+            var provider = new WorkspaceProvider(
+                new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
+                Options.Create(new WorkspaceOptions { Root = Path.Combine(folder, "workspaces") }),
+                NullLogger<WorkspaceProvider>.Instance);
+
+            var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+
+            Run failed;
+
+            using (var coordinator = NewCoordinator(first, workspaces: provider))
+            {
+                var started = await coordinator.StartAsync(Request() with { Repository = "not-a-repository" });
+
+                failed = await WaitUntil(first, started.Id, run => run.State == RunState.Failed);
+            }
+
+            // Read from the run rather than typed here, or this would test the provider's wording
+            // instead of what survives.
+            var sentence = Step(failed, "Prepare").Detail;
+
+            Assert.Equal(RunStepState.Failed, State(failed, "Prepare"));
+            Assert.False(string.IsNullOrWhiteSpace(sentence));
+
+            // A second store and coordinator on the same file is what the tool looks like after a
+            // restart, and the startup visit is the first thing it does.
+            var second = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+
+            using var after = NewCoordinator(second);
+
+            await after.EndInterruptedRunsAsync();
+
+            var kept = after.Find(failed.Id)!;
+
+            Assert.Equal(RunStepState.Failed, State(kept, "Prepare"));
+            Assert.Equal(sentence, Step(kept, "Prepare").Detail);
+
+            foreach (var step in kept.Steps.SkipWhile(step => step.Name != "Prepare").Skip(1))
+            {
+                Assert.Equal(RunStepState.Skipped, step.State);
+            }
+
+            // The startup visit only ends steps still running, so it left this run as it was.
+            Assert.Equal(
+                failed.Steps.Select(step => step.State),
+                kept.Steps.Select(step => step.State));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 
     /// <summary>
