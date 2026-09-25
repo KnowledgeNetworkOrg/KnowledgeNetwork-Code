@@ -143,11 +143,35 @@ builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
 
-// Ends any run a previous start left mid-step: its agent is gone, so it is failed where it stood
-// rather than shown as working forever. Called here, not from a constructor, so it happens once
-// as the tool is actually starting rather than whenever something first asks for the coordinator
-// — and so it runs on both an ordinary start and the one-file start.
-await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
+var exitCode = 0;
+var failedWhileOpening = false;
+
+// One copy at a time, settled before the clean-up below: it fails the previous start's runs, which
+// is only right when no other copy is still running them.
+var lockPath = InstanceLock.PathFor(RunsDatabaseFile.Resolve(builder.Configuration[RunsDatabaseFile.PathKey]));
+using var instanceLock = InstanceLock.TryAcquire(lockPath);
+
+if (instanceLock is null)
+{
+    // Said to the window rather than stopping quietly, because the person who started this copy
+    // has a board already open somewhere and needs pointing at it.
+    var holder = InstanceLock.HolderOf(lockPath);
+
+    Console.Out.WriteLine(holder is null
+        ? "Another copy of this tool is already running on this machine, so this one did not start."
+        : $"Another copy of this tool is already running on this machine (process {holder}), so this one did not start.");
+    Console.Out.WriteLine("Close that copy first — or, to reach it, open the board it is already serving.");
+
+    exitCode = 1;
+}
+else
+{
+    // Ends any run a previous start left mid-step: its agent is gone, so it is failed where it stood
+    // rather than shown as working forever. Called here, not from a constructor, so it happens once
+    // as the tool is actually starting rather than whenever something first asks for the coordinator
+    // — and so it runs on both an ordinary start and the one-file start.
+    await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
+}
 
 if (app.Environment.IsDevelopment())
 {
@@ -167,10 +191,7 @@ if (!app.Environment.IsDevelopment())
 
 app.MapControllers();
 
-var exitCode = 0;
-var failedWhileOpening = false;
-
-if (launching)
+if (launching && instanceLock is not null)
 {
     var start = app.Services.GetRequiredService<IOneFileStart>();
 
@@ -238,6 +259,8 @@ if (launching)
 {
     if (pauseOnExit && exitCode != 0)
     {
+        // Let go first, so starting again while this pane waits is not refused as a second copy.
+        instanceLock?.Dispose();
         HoldTheWindowOpen();
     }
 
