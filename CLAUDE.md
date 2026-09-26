@@ -31,6 +31,8 @@ reason to build it.
 - `docs/ADR-*.md` — the decisions, one file each.
 - `docs/IMPLEMENTATION_ORDER.md` — the recommended order to run the open cards, and why.
 - `docs/RUN_STORE_DESIGN.md` — how runs are stored.
+- `docs/STEP_MOVES_SPEC.md` — a step's states and events, the moves allowed, and every way a step
+  ends.
 - `docs/PROJECT_HISTORY.md` — the pivot, the deletions, superseded rules.
 - `docs/LESSONS_FROM_OTHERS.md`, `docs/REVIEW_EXPANSION_RESEARCH.md` — dated reference material.
 - `docs/archive/` — finished or abandoned material; do not trust it.

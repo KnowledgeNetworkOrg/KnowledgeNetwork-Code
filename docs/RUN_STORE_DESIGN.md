@@ -373,3 +373,141 @@ workflow is rows, not shape, and was never a reason for it.
 on the board, the finished one exactly as it was with its pull request link, the interrupted one
 failed at its step with the stopped sentence and the rest skipped; either transcript opens and
 ends; Discard on either removes its folder; the project board did not move; the suite passes.
+
+## 11. Addendum, 2026-09-25, extended 2026-09-26 — every move recorded, and a fresh start (ADR-009)
+
+`ADR-009-step-moves-are-checked-and-recorded.md` changes this design in the places below.
+Everything else stands.
+
+**Version 3 starts afresh.** A file at version 1 or 2 has its `Runs` table dropped and the layout
+below created, in one transaction that ends by setting `user_version = 3`. No row is copied.
+§10's `Workflows` never took version 2: that went to the run's `Agent` column. #77's `Workflows`,
+and #182's diagnostics tables, take the version after this one.
+
+**`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
+every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
+`round` are written and read by the loop-marks card that follows #190, and a step list grows a
+field without a version change:
+
+| Field | Holds |
+| --- | --- |
+| `loop` | `Review`, `Check` or `Land`: the loop that inserted the step. Null for a step on the person's list |
+| `round` | which pass of that loop, counted from 1 and restarted by a Continue. Null when `loop` is |
+| `attempt` | how many times the step has been started, 1 until a resume. Planned in §10 and never built until now |
+| `startCommit` | the commit the working copy stood at when the current attempt moved to `Running`: where a resume goes back to (`STEP_MOVES_SPEC.md` §3). Null for Prepare, a person's step, and a step that never started |
+
+**A second table**, appended to and never updated:
+
+```sql
+CREATE TABLE StepMoves (
+    RunId        TEXT    NOT NULL COLLATE NOCASE,
+    Number       INTEGER NOT NULL,
+    Position     INTEGER NOT NULL,
+    FromState    TEXT    NOT NULL,
+    Event        TEXT    NOT NULL,
+    ToState      TEXT    NOT NULL,
+    MovedAt      TEXT    NOT NULL,
+    BranchCommit TEXT,
+    PRIMARY KEY (RunId, Number)
+);
+```
+
+| Column | Holds |
+| --- | --- |
+| `RunId` | the run, as `Runs.Id` |
+| `Number` | the move's number within its run, from 1: the order the moves happened in |
+| `Position` | the step's position in the run's list. Safe as a key, because the list changes only directly after the step that just finished, before the next one starts, where nothing has moved yet |
+| `FromState`, `ToState` | step states, §5's words |
+| `Event` | `STEP_MOVES_SPEC.md` §1's words: `Start`, `Finish`, `RequestFix`, `Fail`, `Interrupt`, `Cancel`, `Answer`, `Continue`, `Accept`, `Resume` |
+| `MovedAt` | UTC text, as every date is (§6) |
+| `BranchCommit` | on a `Start` or `Resume` move to `Running`, the step's starting point; on a move that ends a step, the commit that attempt ended on, when it made one. Null otherwise. Not `Commit`, which is an SQL keyword |
+
+The words in `FromState`, `Event` and `ToState` are written by name, as every stored word is (§5),
+never as the enum's number.
+
+- **Still no foreign keys, indexes or check constraints** (§4, §5).
+- **A move is made by one store function, and its caller names the event** (ADR-009 §4). `Update`
+  is given only a changed copy of the run, and the event cannot be read off the states before and
+  after it — `Waiting → Succeeded` is an `Answer`, a `Continue` or an `Accept`. The function checks
+  the event against `STEP_MOVES_SPEC.md` §2's table, then writes the step and appends the move in
+  one transaction. `Update` stays for changes that move no step, and refuses one that does.
+- **`Add` appends the new run's first move** — the prepare step, already running — in the
+  transaction that writes the row. `Remove` deletes the moves with the row.
+- **`IRunStore` gains a way to read a run's moves.** Its exact shape belongs to #190.
+
+What this changes in the sections above:
+
+- **§2:** a step's `State` is a copy of its last move's `ToState`, kept equal by writing both in
+  one transaction. A step's times are its current attempt's. The moves keep every attempt's.
+- **§5:** the step states lose `Skipped`, retired by the fresh start, since no row holds it;
+  `Retried` is renamed `FixRequested`, which the fresh start also makes safe; and `Interrupted`
+  is added. The run's derived state gains `Interrupted`. The events are a new list of words under
+  the same three rules.
+- **§7:** a restart moves the running step to `Interrupted` with an `Interrupt` move, and the
+  steps after it stay `Waiting`. So does the tool shutting down while a step works, or while the
+  brief is built when a pass begins. A run stopped in the gap between two steps is still missed
+  (`STEP_MOVES_SPEC.md` §4, C4).
+- **§10's Entity Framework trigger:** `StepMoves` is the second table, so #77's `Workflows` would
+  be the third, and #77 reconsiders it.
+
+## 12. Addendum, 2026-09-26 — what is durable and what is not
+
+Written while reviewing #191, because "where does this fact go" kept being answered from different
+documents. It adds no storage and no column; it collects the boundary the design already draws, so
+later questions — a table per grouping, a longer history, a new step fact — are answered against it.
+
+**"The run" means two things, on opposite sides.** The run as a *record* — its row, its steps, its
+moves — is the database's. The run as *activity* — the process coordinating steps right now — is
+memory's. Most "where does this go" confusion is not saying which is meant.
+
+**The boundary.** The database is the account of what happened, complete enough that after a restart
+the board tells the truth and a run can be ended, resumed or discarded with nobody's memory
+consulted. The run's process is the doing — live sessions, streamed words, folder handles, in-flight
+guards — rebuilt or re-earned after a restart, or never important. What was *produced* — the folder,
+the commits, the card, the pull request — lives on disk and GitHub; the database keeps references,
+never copies.
+
+| Data | Side | Survives a restart? | How it comes back |
+| --- | --- | --- | --- |
+| run facts: id, repository, card number, title, link, item id, agent, start, branch, folder, base branch and commit, pull-request number and link | database, the run's row | yes | read back; the board rebuilds |
+| steps: name, kind, performer, state, times, sentence, attempt, starting commit, commit, session id, and the loop marks once built | database, the list in the row | yes | the same |
+| moves: every state change, its event, its order, its time, and the commit where the branch stood | database, `StepMoves` (§11) | yes | the history, a pause's own answer, and every attempt's starting point survive |
+| workflows (#77) | database, its own table | yes | configuration outlives any run |
+| diagnostics (#182) | database, its own tables | yes | measurements outlive any run |
+| run state, active stage, current step, durations, a step's previous state | neither — computed | — | recomputed from the steps and the moves on every read |
+| the coordinator's working run | the run's process | no | nothing rests on it; every change is written as it happens |
+| a live agent session | the run's process | no | a resume starts a fresh session (ADR-008 §6) |
+| streamed words | the run's process, the events hub, bounded per run | no | gone; a tab may still read a finished run's backlog in the same process, never across one |
+| working-copy handles | the run's process | no | rebuilt from the row's folder and branch |
+| an answer being written, a cancel in flight, the stop token | the run's process | no | re-earned; an answer in flight is lost and the step still waits |
+| the working-copy folder | disk | until Discard, or the sweep (#41) | found again from the `Directory` column |
+| commits, the branch, the trailers | GitHub | yes | the record of what was produced |
+| the card | GitHub | yes | the row keeps number, title as it was, link and item id; the tool moves it forward as the run reports and does not move it back (#186) |
+| the pull request | GitHub | yes | the row keeps its number and link |
+| the transcript, and the brief exactly as sent | disposable | no | never kept here; the agent host keeps its own copy, found by the session id (ADR-001, ADR-003) |
+
+**The rules that generate it.**
+1. Must the board say it after a restart? — the database.
+2. Is it computable from the steps and the moves? — computed, never stored. A stage's state, a
+   loop's state and a round's state are this rule. The marks they are computed from — each step's
+   stage, loop and round — are stored on the step (§11).
+3. Does it only matter while a process is alive — a session, a stream, a handle, a guard? — memory.
+4. Was it produced as work? — disk and GitHub; the database keeps the reference.
+5. Is it the reasoning behind the work? — not kept; the session id points at the agent host's copy.
+
+**What the database is not for.** Task state, which GitHub owns (ADR-002). The flow's choices: the
+move table permits or refuses a move and never picks the next step (ADR-009). The working copy. The
+transcript.
+
+**Three places the line is deliberately soft.**
+- The narration sits in memory so a tab may still read a finished run's words in the same process;
+  it is gone at a restart. ADR-001 made the why disposable.
+- The in-flight guards are invisible to a restart. ADR-009's one open item is exactly whether a
+  cancel or an answer should claim its step in the database before the slow work begins.
+- The live run's record is held while the run works, but every change is written through in the
+  same action: a working copy, not the mirror §6 forbids.
+
+**What a future table must pass.** A new table earns its place only when the fact must survive a
+restart and cannot be computed from the steps and the moves. Stages and loops fail that test today:
+each is a grouping read off the steps. A fact about a step is a field first — the list grows one
+without a version change — and a table only when it can exist apart from any step.

@@ -219,5 +219,32 @@ renamed before anything holds it; nothing already built changes.
 - **Resuming a run moves its card to In progress**, the same moment a fresh run reports. A
   resumed run is work happening again, and the board should say so.
 
-The restart rule is untouched: a run interrupted by the tool stopping is still *failed*, with
-its own sentence, because a machine being switched off is not a decision about a run.
+~~The restart rule is untouched: a run interrupted by the tool stopping is still *failed*, with
+its own sentence, because a machine being switched off is not a decision about a run.~~
+*Superseded 2026-09-26 by ADR-009: such a run is `Interrupted`. See the next addendum.*
+
+## Addendum, 2026-09-25, extended 2026-09-26 — the database keeps every move (ADR-009)
+
+`ADR-009-step-moves-are-checked-and-recorded.md` narrows this record in five places, with its
+details in `STEP_MOVES_SPEC.md`. The rest stands.
+
+- **§2's "the row is an index" and §4's "the row holds only the current state."** The database
+  also keeps every move a step makes, in its own append-only table, so a move that writes no
+  commit is still recorded. The branch still keeps each attempt's work.
+- **§3's "Every step after it goes back to waiting."** Those steps never leave Waiting, because
+  `Skipped` is no longer written. Resume moves only the resumed step back: a tool's or an agent's
+  step from Failed, Interrupted or Cancelled to Running, and a person's step to Waiting, because
+  a person's step never runs.
+- **§3's "last good checkpoint".** It is the resumed step's recorded starting point: the commit
+  the working copy stood at when that attempt began. It is no longer found from the step before.
+  Going back still moves only the files; the branch still only grows.
+- **The restart rule's word.** A step the tool's stopping ends — a normal shutdown, a crash, or
+  the machine switching off — is **`Interrupted`**, not failed, and so is its run. Everything else
+  in the rule stands: only a tool's or an agent's step is ended, a person's step keeps waiting, the
+  board is not told, and the step keeps its own sentence. A machine being switched off is neither a
+  fault in the work nor a person's decision, so it has a word of its own.
+- **A stop while the brief is built, when a pass begins.** It was recorded as an unreadable card. It is
+  an interrupt: the next step, if a tool's or an agent's, becomes `Interrupted`; if a person's, it
+  is marked reached, and keeps waiting. A run stopped in the gap between one step's ending and the
+  next step's start is still missed by the startup visit, and stays stuck until the stuck-run card
+  (`STEP_MOVES_SPEC.md` §4, C4).

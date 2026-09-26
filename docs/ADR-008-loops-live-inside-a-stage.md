@@ -170,3 +170,28 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 - #167: Land catches a merge conflict.
 
 The order they run in is in `IMPLEMENTATION_ORDER.md`.
+
+## Addendum, 2026-09-25, extended 2026-09-26 — a loop's steps carry their loop (ADR-009)
+
+`ADR-009-step-moves-are-checked-and-recorded.md` adds to §2, §3 and §4. The rest stands.
+
+- **Every step the tool inserts carries the loop that inserted it, and its round.** The loops
+  read those, not the steps' kind, stage and name. A Decide step is an Approve step with a loop,
+  so a person's own Approve step named Decide is not a pause. Built by the loop-marks card that
+  follows #190 (ADR-009 §6).
+- **§2's "Nothing is ever marked Skipped" now holds for every step,** because `Skipped` is no
+  longer written (#190).
+- **§3's `Retried` is renamed `FixRequested`,** and the move to it is `RequestFix` (#190). The step
+  is never run again: a Fix and a new Check follow it, so the old word said something that did not
+  happen. Its meaning, its amber, and the run moving past it are unchanged.
+
+## Addendum, 2026-09-26 — the fifth stage is renamed Delivery (ADR-009)
+
+"Land" named both the stage and the step that publishes. The step keeps its kind and its name;
+the stage takes a new one. The five stages are Plan, PlanReview, Implementation, Review and
+**Delivery**, and once #190 builds the rename, every use of "the Land stage" here and elsewhere
+reads "the Delivery stage". Until then the code still calls the stage `Land`. The Land loop, which
+wraps that step, keeps its name.
+
+The rename rides #190's fresh start (`ADR-009` §8): a step stores its stage as a word, so changing
+the word would leave every stored run unreadable, and the fresh start drops them instead.

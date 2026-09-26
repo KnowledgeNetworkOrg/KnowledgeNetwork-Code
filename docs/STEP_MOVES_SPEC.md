@@ -1,0 +1,308 @@
+# Step moves — the words, the table, every way a step ends, and how a run recovers
+
+Written 2026-09-26 while reviewing #191, from the code on `main` at `0c4f40a`.
+`ADR-009-step-moves-are-checked-and-recorded.md` decides that a step's state moves only as a
+table allows, that every move is recorded, and that a step records where it started. This file is
+that table, and the list of every way a step ends, each traced to the code that makes it. Where the
+code and this file disagree, one of them is a bug: find out which before changing either.
+
+#190 builds the words, the table and the starting point. #74 (resume) is the first to read the
+starting point. Nothing here builds an automatic resolution (§5).
+
+**This is a living catalogue.** Every ending says how a run recovers from it, where that recovery
+leaves its record and what it costs (§5), or that it needs a design session (§6). It grows as new
+endings are found (§7).
+
+## 1. The words
+
+### A step's states
+
+| State | Means | The run moves past it? |
+| --- | --- | --- |
+| `Waiting` | not reached yet, or reached and waiting for a person's answer | — |
+| `Running` | a tool's or an agent's step is working | — |
+| `Succeeded` | the step did its job | yes |
+| `FixRequested` | a Check said FAIL while its loop had rounds left, so a Fix and a new Check were added directly after it. This step is not run again | yes |
+| `Failed` | the step went wrong, or something it needed did | no: the run has ended |
+| `Interrupted` | the tool stopped while the step worked, or before it began. Nothing is known to be wrong with the work | no: the run has ended |
+| `Cancelled` | a person ended it | no: the run has ended |
+
+- **`FixRequested` was `Retried`.** Renamed because the step it marks is never tried again: a new
+  step is added after it.
+- **`Interrupted` is new.** Until #190 the tool stopping wrote `Failed`, and the board drew a
+  machine switching off as a red failure.
+- **`Skipped` is retired.** A `Waiting` step of an ended run is drawn as skipped; nothing stores it.
+- `FixRequested` is drawn amber, and neither it nor `Succeeded` is ever red. `Interrupted` and
+  `Cancelled` are drawn apart from red, since neither says anything is wrong with the work.
+
+### The events
+
+| Event | Means |
+| --- | --- |
+| `Start` | a tool's or an agent's step begins |
+| `Finish` | the step did its job |
+| `RequestFix` | a Check said FAIL, and its loop has rounds left |
+| `Fail` | the step went wrong, or something it needed did |
+| `Interrupt` | the tool stopped: shut down, crashed, or the machine went off |
+| `Cancel` | a person ended the run: Cancel on the board, or Stop at a pause |
+| `Answer` | a person answered a gate |
+| `Continue`, `Accept` | a person answered a pause (a Decide step) |
+| `Resume` | a person resumed an ended run (#74) |
+
+Every event is a verb, and most lead to the state of the same meaning. The exceptions are plain:
+`Start` leads to `Running`, `Resume` back to `Running` or `Waiting`, and the three answers to
+`Succeeded`.
+
+### The run's own state, derived from its steps
+
+`Working`, `Idle`, `Finished`, `Failed`, `Interrupted` and `Cancelled`. A run is **ended** when it
+is `Finished`, `Failed`, `Interrupted` or `Cancelled`. At most one step of a run is ever `Failed`,
+`Interrupted` or `Cancelled`, because the steps after it stay `Waiting`, and the run's state is that
+step's.
+
+## 2. The table
+
+A step starts only when every step before it is done (`Succeeded` or `FixRequested`).
+
+| From | Event | To | When |
+| --- | --- | --- | --- |
+| Waiting | `Start` | Running | a tool's or an agent's step begins |
+| Waiting | `Answer` | Succeeded | a person answers a gate |
+| Waiting | `Continue`, `Accept` | Succeeded | a person answers a pause |
+| Waiting | `Cancel` | Cancelled | a person cancels at a gate or a pause, or between two steps |
+| Waiting | `Fail` | Failed | building the brief went wrong, before the step began |
+| Waiting | `Interrupt` | Interrupted | the tool stopped while building the brief a pass begins with, before this step began |
+| Running | `Finish` | Succeeded | the step did its job |
+| Running | `RequestFix` | FixRequested | a Check said FAIL, and rounds are left |
+| Running | `Fail` | Failed | the step went wrong, or a Check said FAIL with no rounds left |
+| Running | `Interrupt` | Interrupted | the tool stopped while the step worked |
+| Running, not the Land step | `Cancel` | Cancelled | a person cancels while the step works |
+| Failed, Interrupted, Cancelled — a tool's or an agent's step | `Resume` | Running | #74; the attempt goes up by one |
+| Failed, Interrupted, Cancelled — a person's step | `Resume` | Waiting | #74; the attempt goes up by one |
+
+Everything else is refused.
+
+- **`Resume` is the only move backwards.** `Succeeded` and `FixRequested` are final.
+- **A person's step never runs.** It waits until it is answered, so resuming one puts it back to
+  `Waiting`, where it can be answered again.
+- **The Land step cannot be cancelled once it has started.** Publishing half of the work is worse
+  than finishing it (#186). It can still be interrupted: a machine can switch off mid-publish.
+  "The Land step" means that one step, not the Delivery stage; a Resolve or Check a loop inserts
+  there is an ordinary step.
+- **The tool stopping never moves a person's step.** Nothing was lost. A person's step the run had
+  reached stays `Waiting` and can be answered after the restart. One the run was about to reach
+  while it built the brief a pass begins with is marked reached (§4, C3), which records a time and moves no state —
+  exactly what walking to it would have done (ADR-003, the restart rule). A person's step can still
+  end `Failed` before it is reached, when building the brief goes wrong (§4, B2).
+- **The caller names the event.** The store reads the step's state and checks the pair. The event
+  cannot be worked out from the states before and after: `Waiting → Succeeded` is an `Answer`, a
+  `Continue` or an `Accept`.
+
+## 3. Where each step starts
+
+- **Every attempt of a tool's or an agent's step records its starting point:** the commit the
+  working copy stood at when the step moved to `Running`, by `Start` or by `Resume`. The step holds
+  its current attempt's as `startCommit`; the move that started each attempt holds that attempt's.
+- **Some steps have none, and need none.**
+  - Prepare: there is no working copy yet.
+  - A person's step: it never runs, and nothing changes until its answer is sealed.
+  - A step that ended while still `Waiting`: it changed nothing.
+- **Every move that ends a step records the commit that attempt ended on**, when it made one. So the
+  moves say where the branch stood at every start and every ending.
+- **The starting point is where a resume goes back to.** #74's first text found it by taking the
+  commit of the step before, and refused a resume when that step had recorded none — a commit that
+  could not be written, for instance. The recorded point is exact, including after a person's
+  answer and after a step a loop inserted.
+- **Going back moves the files, never the record or the branch.** The moves are only appended to.
+  The branch only grows: what the ended attempt left is committed first, then a commit whose files
+  equal the starting point (ADR-003 rule 3, #74). Nothing is reset and nothing is force-pushed.
+
+## 4. Every way a step ends
+
+Each row is traced to `main` at `0c4f40a`. "Today" is what the code writes before #190; the moves
+are what it writes after. There are 19 endings with a move, one stop that leaves a run stuck with
+no move at all (C4), and two cancels that are refused.
+
+### A. The step's work went wrong
+
+- The run's draft pull request is closed, except at Land.
+- The project board is told the run failed, **if** the owner has mapped that moment to a column.
+  It is unmapped by default.
+- The steps after it stay `Waiting`.
+- A1–A4 commit what the agent left with `Outcome: failed`, and push it. A5 has no agent and makes
+  no step commit.
+
+| # | What happened | Moves | The sentence on the board |
+| --- | --- | --- | --- |
+| A1 | The agent reported failure, or exited with an error | Waiting `Start` Running `Fail` Failed | "The *step* step failed: …" |
+| A2 | The agent ran past its time limit and was killed | Waiting `Start` Running `Fail` Failed | "The agent was stopped after *n* minutes without finishing." |
+| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS or FAIL, a Review with no verdict | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files" |
+| A4 | A Check said FAIL, and its loop has no rounds left | Waiting `Start` Running `Fail` Failed | "The check step failed: " and the Check's first line |
+| A5 | Publishing was refused or went wrong: the push, or the pull request | Waiting `Start` Running `Fail` Failed | "The work could not be published: …", or landing's own sentence. The draft is left open |
+
+### B. The step could not be done at all
+
+The same draft and board consequences as A. Only B3 and B5 commit anything: the agent was started,
+or reached, and what it left is committed with `Outcome: failed`.
+
+| # | What happened | Moves | The sentence on the board |
+| --- | --- | --- | --- |
+| B1 | The working copy could not be made | Running `Fail` Failed — Prepare is already running when a run is created | git's own explanation, or "Preparing the working copy failed: …" |
+| B2 | Building the brief, when a pass begins, threw something unexpected | Waiting `Fail` Failed — charged to the step the run was about to take, which may be a person's step | "The card could not be read: …" |
+| B3 | The agent program could not be started | Waiting `Start` Running `Fail` Failed | "The agent could not be started: …" |
+| B4 | The list has a kind of step this tool cannot run yet | Waiting `Start` Running `Fail` Failed | "This tool cannot run a step of kind *kind* yet." |
+| B5 | The account's usage allowance ran out | Waiting `Start` Running `Fail` Failed | "Stopped because the account's allowance ran out. Nothing to do with this card; it can be run again once the window resets." |
+| B6 | Anything else the tool did not expect while running the step, or no working copy to run in | Waiting `Start` Running `Fail` Failed | "The *step* step could not be run: …", or "There is no working copy to run in." |
+| B7 | A Fix had nothing to answer: the Review or Check before it left no words | Waiting `Start` Running `Fail` Failed | "The review this step answers left no words, so there was nothing to fix. This step did not run." (or "check") |
+
+- **B2 is not a GitHub error.** When GitHub cannot be reached or answers with something unreadable,
+  the card reader logs it and the run carries on with the card's title alone. Nothing retries the
+  read. B2 is left for what nobody expected — until #190, mostly the tool shutting down (C3).
+- **B5 contradicts its own code.** The agent's outcome says running out of allowance "must not be
+  reported as the card failing", yet it reaches the board by the same failure report as A. Not
+  decided here.
+
+### C. The tool stopped
+
+The board is **not** told: moving a card because a machine switched off is worse than leaving it.
+The draft pull request is left open. Nothing is committed: what an agent had done stays in the
+working copy, for #74 to commit before it goes back.
+
+| # | What happened | Moves | Today |
+| --- | --- | --- | --- |
+| C1 | The tool shut down normally while a step worked: Prepare, an agent's step, or Land | Running `Interrupt` Interrupted, as it shuts down | `Failed`, "The application stopped before the step finished." (or "…before the copy finished.", "…before the work could be published.") |
+| C2 | The tool crashed, or the machine went off, while a step worked | Running `Interrupt` Interrupted, found at the next start | `Failed`, "The tool was stopped before this step finished." |
+| C3 | The tool stopped while building the brief a pass begins with: after Prepare, or after an answer | a tool's or an agent's step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's step is marked reached, and no state moves | recorded as B2: `Failed`, "The card could not be read: " followed by the shutdown's own message, and logged as an error |
+| C4 | The tool stopped in the gap after one step's ending was written and before the next step began: before a loop added the steps its decision called for, or after an answer and before the run carried on | **none**, before or after #190 | the run is stuck: it reads as waiting, but nothing is running, no person's step can be answered, and only Discard is offered |
+
+- C1 and C2 keep their sentences.
+- C3 is safe to end at once. The brief is built once per pass — after Prepare, and after each
+  answer once the pause's answer has been resolved — so every loop has already added its steps, and
+  the step it is charged to is the one the run would really have taken next.
+- **C4 is a known gap, left as it is by #190.** Its window is not small: after a step ends, the tool
+  updates the pull request on GitHub before a loop adds its next steps. And a normal shutdown
+  straight after an answer never starts the pass that would resolve the pause and carry the run on.
+  Ending such a run at the next start is **not** safe today: the step after the gap may not be the
+  one the loop decided on. Interrupting it and resuming would, for instance, publish a change whose
+  Check said FAIL, or skip a pause a person was owed. A stuck run publishes nothing, so it is left
+  stuck. The stuck-run card (to be filed, after the loop marks) first writes a loop's added steps in the
+  same move as the ending that decides them, so the gap no longer exists, then extends the startup
+  visit to a run stopped between two steps.
+
+### D. A person ended it
+
+The card is not moved (#186). The draft pull request is closed.
+
+| # | What happened | Moves | The sentence on the board |
+| --- | --- | --- | --- |
+| D1 | Cancel while an agent's step works | Running `Cancel` Cancelled | "Cancelled by a person before this step finished." The agent is ended first; what it left is committed with `Outcome: cancelled` and pushed |
+| D2 | Cancel between two steps | Waiting `Cancel` Cancelled, charged to the step the run was about to take | "Cancelled by a person before this step started." |
+| D3 | Cancel at a gate | Waiting `Cancel` Cancelled | "Cancelled by a person before this step finished." — reaching the gate recorded a time |
+| D4 | Stop at a pause | Waiting `Cancel` Cancelled | the same as D3: Stop is a cancel, not an answer |
+| D5 | Cancel while Land publishes | refused; no move | "This run has started publishing its work, which is short, so it is left to finish: publishing half of the work would be worse." |
+| D6 | Cancel arriving just after the run ended by itself | refused; no move | "This run ended by itself before it could be cancelled." |
+
+- Prepare cannot be cancelled mid-copy: it works on the tool's own stop signal, so a cancel waits
+  for the copy and lands on the next step, as D2.
+
+### Not an ending, for contrast
+
+| # | What happened | Moves |
+| --- | --- | --- |
+| E1 | A Check said FAIL, and its loop has rounds left | Running `RequestFix` FixRequested; a Fix and a new Check are added directly after it |
+| E2 | A Review asked for fixes | Running `Finish` Succeeded; the review loop adds a Fix and a new Review after it |
+
+## 5. Recovery: what brings a run back, what it leaves behind, what it costs
+
+### The mechanisms
+
+Every ending waits for a person today. What a person can do, and what each leaves on record:
+
+| Mechanism | Built | What it does | Its record, and where | What it costs |
+| --- | --- | --- | --- | --- |
+| **Resume** | #74, after #190 | The same run carries on: the ended step goes back to its starting point (§3) and runs again as its next attempt | **Database:** one `Resume` move, and the step's attempt one higher. **GitHub:** if the ended attempt left anything uncommitted, a "left behind" commit of it, carrying that attempt's own `Attempt` and `Cause`; then a commit restoring the starting point's files, with the new `Attempt` and `Cause: person`; a push after each. The draft pull request is reopened if its ending closed it, and the board is told the run started | Storage is small: one row and at most two commits; the "left behind" commit may add files. **The real cost is the re-run:** the resumed step and the steps after it, which never ran, spend their time and the account's allowance |
+| **Run again** | yes | A new run of the card, from `main` | **Database:** a new run row with its own moves. **Disk:** a new working copy, checked out from the shared clone of the repository. **GitHub:** a new branch. The old run stays until discarded | The new working copy's checked-out files, a branch on GitHub, and every step run again from the start |
+| **Discard** | yes, in part | Forgets the run | **Built:** the working copy is removed, and the row and its moves are deleted. The local branch is deleted only if nothing was ever committed to it. **Decided, not built** (ADR-003, addendum of 2026-09-15): closing an open pull request unmerged, and deleting the branch on GitHub. So today the branch and its commits stay on GitHub, and a finished run's pull request stays open; a failed or cancelled run's draft was already closed when it ended | Frees the working copy's disk |
+| **Resume without a person** | no | The tool resumes an ending on its own, up to a ceiling | **Must say who resumed.** The branch already reserves `Cause: retry`. `StepMoves` has no column saying who made a move; the card that builds this adds one. That is a version change under `RUN_STORE_DESIGN.md` §5's rules, though not a fresh start | The same as Resume, up to ADR-003's borrowed ceiling of three, spent while nobody watches. Unattended allowance is the cost to cap |
+
+### What #74 must do, rewritten against #190
+
+#74's text was written before this design, and the verdicts below count on it being rewritten to:
+
+- resume a step that is `Interrupted`, as well as `Failed` and `Cancelled`;
+- go back to the resumed step's own `startCommit`, not the commit of the step before;
+- resume a step that ended while still `Waiting` (B2, C3, D2–D4) without restoring anything: it
+  changed nothing, so it has no starting point and needs none;
+- refuse a step that started but has no `startCommit` (its read failed, #190 item 6), with a sentence;
+- return a person's step to `Waiting`, not `Running`;
+- take `Attempt` from #190 rather than adding it.
+
+### Every ending, and whether it can recover
+
+"Can recover" means a mechanism above brings the run back once its cause has passed. **"Needs a
+design session"** means no mechanism does: repeating the same step would end the same way, or the
+remedy is outside anything the tool can do.
+
+| # | Recovery | Status | Could it happen without a person later? |
+| --- | --- | --- | --- |
+| A1, A2, A3 | Resume, when the cause was passing: a crashed, timed-out or wordless agent often succeeds on a second try. A wrong card needs editing, then Run again | can recover | perhaps: a resume, capped at the ceiling |
+| A4 | Resume re-runs the Check on the same files, and it says FAIL again; Run again starts over | **needs a design session** (§6) | no |
+| A5 | Resume, when the cause was the network or GitHub. A merge conflict does not reach here until #167 | can recover | perhaps |
+| B1 | Run again: there is no working copy to resume | can recover | perhaps: a new run after a wait |
+| B2 | Resume, reading the sentence first | can recover | no: the cause was unexpected |
+| B3 | The person fixes the agent's setup outside the tool, then resumes | can recover | no: the setup is wrong |
+| B4 | Not reached today: the only list is the built-in one, and every kind in it runs. Once #77 lets a person write lists, Run again with a corrected list | can recover, once reachable | no |
+| B5 | Resume once the allowance resets | can recover; its report **needs a design session** (§6) | yes: a resume once the window resets |
+| B6 | Resume, when the cause was passing | can recover | no |
+| B7 | Resume re-runs the Fix, whose Review or Check still left no words, and it fails the same way | **needs a design session** (§6) | no |
+| C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to resume | can recover | perhaps: a new run at the next start |
+| C1, C2 on any other step; C3 on a tool's or an agent's step | Resume | can recover | **the first candidate:** nothing was wrong with the work, so resuming at the next start is always right |
+| C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |
+| C4 | None: the run is stuck, and only Discard is offered | **designed, not built:** the stuck-run card (§4) | once C4 ends like C3, the same as C3 |
+| D1–D4 | Resume, or leave it | can recover | **never:** a person decided |
+
+**An edge at Land.** Land records the pull request's number only after landing returns. A run with
+no draft, stopped just after GitHub created its pull request (C1 or C2 at Land), leaves a pull
+request the row does not know about: a resume would try to open a second one and fail as A5, and
+Discard could not close it. Rare, and noted rather than designed for.
+
+## 6. Design sessions needed
+
+Each is an ending no mechanism recovers from, or, for B4, one to prevent rather than recover. Each becomes a card, labelled as needing a decision,
+when its turn comes. None is in the current milestone's order.
+
+- **A4 — a Check that still fails after its last round.** Resume re-runs the Check against the same
+  files, and the loop still counts its rounds as spent, so it fails again. The question: should a
+  resume of a failed Check add another Fix before it, should the run pause for a person instead of
+  failing (as the review loop does at its bound), or is Run again the answer?
+  `IMPLEMENTATION_ORDER.md`'s decision 6 of 2026-09-24 assumed #74's resume "continues it"; it does
+  not, on its own.
+- **B7 — a Fix with nothing to answer.** Resume re-runs the Fix, whose Review or Check still left no
+  words. It is reached only when that step's words could not be sealed by a commit, since a Review
+  with no words already fails as A3. The question: may a resume go back to an earlier step than the
+  one that ended — here, the step whose words are missing? #74 resumes only the ended step.
+- **B5 — running out of allowance, as the board hears it.** The run recovers by Resume, but it is
+  reported as the card failing, which the code's own comment forbids. The question: which moment,
+  if any, the board is told, and whether the run should wait for the window instead of ending.
+- **B4, when #77 is designed:** whether saving a list with a step of a kind the tool cannot run is
+  refused then, so B4 never happens.
+
+## 7. How this file grows
+
+This file is a living catalogue, not a finished list. It grows every time a new way to end is
+found — in the code, in a review, or in a real run.
+
+- **A new ending** gets a row in §4, with its moves and the code that makes it, and a row in §5.
+- **An ending with no recovery** gets an entry in §6, and a card when its turn comes.
+- **A mechanism built** — Resume, an automatic resume, anything new — gets a row in §5's first
+  table, saying where its record lives and what it costs, and the rows it recovers are updated.
+- **Rows are never deleted.** An ending the code no longer makes is marked "no longer reached
+  since #N", so the history of why it mattered stays readable.
+- **Every change says when.** A row that changes says so with its date and card, as the design
+  records do.
+
+## 8. What holds this file to the code
+
+- A test walks every state against every event, and allows exactly §2's rows (#190).
+- Every row of §4 with a move has a test on the coordinator asserting its moves (#190).
+- A card that adds an ending, a mechanism or a recovery updates this file in the same pull request.
