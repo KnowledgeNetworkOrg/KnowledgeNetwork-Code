@@ -74,6 +74,23 @@ public interface IRunCoordinator
     Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null);
 
     /// <summary>
+    /// Cancels a run that is working, or waiting at a person's step: ends its agent now, and
+    /// commits and pushes what the agent left.
+    /// </summary>
+    /// <remarks>
+    /// A cancel ends the attempt, not the run: the working copy and the branch are kept and no pull
+    /// request is opened, so a later resume (#74) has everything it needs. A run that has ended is
+    /// refused, and so is one whose last step has started — publishing is short, and publishing
+    /// half the work is worse than finishing it.
+    /// <para>
+    /// Takes no caller token, for the reason <see cref="MergeAsync"/> takes none: once the agent
+    /// has been ended, a browser hanging up must not leave the cancel half recorded.
+    /// </para>
+    /// </remarks>
+    /// <returns>Null if there is no such run; otherwise whether it was cancelled.</returns>
+    Task<CancelResult?> CancelAsync(string id);
+
+    /// <summary>
     /// Merges the run's pull request, moves its card if that moment is mapped, and forgets the run.
     /// </summary>
     /// <remarks>
@@ -137,21 +154,58 @@ public sealed class RunCoordinator(
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Runs whose waiting step an answer is being written into right now.
+    /// Runs an answer or a cancel is being written into right now.
     /// </summary>
     /// <remarks>
-    /// A set rather than a count, because one answer at a time is the whole rule. The entry goes as
-    /// soon as the answer has been sealed, so a retry after a refused one is not blocked by the
-    /// attempt before it.
+    /// A set rather than a count, because one writer at a time is the whole rule. The entry goes as
+    /// soon as the answer has been sealed or the cancel recorded, so a retry after a refused one is
+    /// not blocked by the one before it.
     /// </remarks>
-    private readonly ConcurrentDictionary<string, byte> _answering =
+    private readonly ConcurrentDictionary<string, byte> _writing =
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Steps outlive the web request that asked for them, so they must not be cancelled when it
-    /// ends. They are cancelled when the application stops, which is the only time it is right.
+    /// ends. They are cancelled when the application stops, or when a person cancels their run
+    /// through the run's own <see cref="Attempt"/>.
     /// </summary>
     private readonly CancellationTokenSource _stopping = new();
+
+    /// <summary>The attempt each run under way in this process is making, by run id.</summary>
+    private readonly ConcurrentDictionary<string, Attempt> _attempts =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// One attempt at a run while it is under way in this process: its own cancellation source, the
+    /// background work it is doing, and whether a person is cancelling it.
+    /// </summary>
+    /// <remarks>
+    /// The source is linked to <see cref="_stopping"/>, so the tool stopping still reaches every
+    /// run while a cancel reaches only its own. The token is read once, here, and handed on as a
+    /// value, because a run still unwinding reads it and a disposed source's token throws (#160).
+    /// <see cref="Cancelling"/> and <see cref="Settled"/> change only under a lock on the attempt.
+    /// </remarks>
+    private sealed class Attempt
+    {
+        public Attempt(CancellationToken stopping)
+        {
+            Source = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            Token = Source.Token;
+        }
+
+        public CancellationTokenSource Source { get; }
+
+        public CancellationToken Token { get; }
+
+        /// <summary>The run's background work, or a finished task when it is waiting for a person.</summary>
+        public Task Work { get; set; } = Task.CompletedTask;
+
+        /// <summary>A person is cancelling this attempt, so landing must not start.</summary>
+        public bool Cancelling { get; set; }
+
+        /// <summary>The attempt is over and its source disposed, so nothing may cancel it now.</summary>
+        public bool Settled { get; set; }
+    }
 
     /// <summary>
     /// The most models a refusal names. opencode can offer hundreds, and a sentence that lists them
@@ -220,10 +274,88 @@ public sealed class RunCoordinator(
             "Run {RunId} started for {Repository} card {Card}",
             run.Id, run.Repository, run.CardNumber?.ToString() ?? "(draft)");
 
-        _ = Task.Run(() => WorkAsync(run.Id), _stopping.Token);
+        var attempt = _attempts[run.Id] = new Attempt(_stopping.Token);
+
+        Launch(run.Id, attempt, () => WorkAsync(run.Id, attempt));
 
         return run;
     }
+
+    /// <summary>
+    /// Starts a run's background work under its attempt, and settles the attempt once that work is
+    /// at rest and the run has ended.
+    /// </summary>
+    private void Launch(string runId, Attempt attempt, Func<Task> work)
+    {
+        attempt.Work = Task.Run(
+            async () =>
+            {
+                try
+                {
+                    await work();
+                }
+                finally
+                {
+                    SettleIfEnded(runId, attempt);
+                }
+            },
+            attempt.Token);
+    }
+
+    /// <summary>
+    /// The run's attempt in this process, made afresh when there is none: a run waiting at a
+    /// person's step across a restart has lost the one it had.
+    /// </summary>
+    private Attempt AttemptFor(string runId) =>
+        _attempts.GetOrAdd(runId, static (_, stopping) => new Attempt(stopping), _stopping.Token);
+
+    /// <summary>
+    /// Disposes an attempt's source once its work is at rest and the run has ended or gone.
+    /// </summary>
+    /// <remarks>
+    /// Never in <see cref="Dispose"/>, and never while a cancel is under way, which settles the
+    /// attempt itself. A run waiting at a person's step keeps its attempt, because the answer
+    /// carries on under the same token and a cancel there still has to reach it.
+    /// </remarks>
+    private void SettleIfEnded(string runId, Attempt attempt)
+    {
+        lock (attempt)
+        {
+            if (attempt.Cancelling || attempt.Settled)
+            {
+                return;
+            }
+
+            if (runs.Find(runId) is { } run && !Ended(run))
+            {
+                return;
+            }
+
+            Settle(runId, attempt);
+        }
+    }
+
+    /// <summary>Forgets an attempt and disposes its source. Called with the attempt's lock held.</summary>
+    private void Settle(string runId, Attempt attempt)
+    {
+        attempt.Settled = true;
+        _attempts.TryRemove(new KeyValuePair<string, Attempt>(runId, attempt));
+        attempt.Source.Dispose();
+    }
+
+    /// <summary>Whether a run has reached an ending, after which nothing moves it again.</summary>
+    private static bool Ended(Run run) => run.State is RunState.Failed or RunState.Finished or RunState.Cancelled;
+
+    /// <summary>
+    /// Whether a person's cancel, rather than the tool stopping, is what cancelled a run's token.
+    /// </summary>
+    /// <remarks>
+    /// Asked wherever a run's work gives up. A cancel records its own ending once the work is at
+    /// rest, so the work records nothing; the tool stopping is not a decision about a run, and it
+    /// still fails the step it interrupted, as it always has.
+    /// </remarks>
+    private bool PersonCancelled(CancellationToken token) =>
+        token.IsCancellationRequested && !_stopping.IsCancellationRequested;
 
     /// <summary>An agent and the model it runs with, as chosen when a run starts.</summary>
     private sealed record AgentChoice(string Agent, string? Model);
@@ -485,17 +617,29 @@ public sealed class RunCoordinator(
 
         runs.Remove(id);
 
+        // Work under way settles its own attempt; a run waiting at a gate has none left to do it.
+        if (_attempts.TryGetValue(id, out var attempt))
+        {
+            lock (attempt)
+            {
+                if (!attempt.Settled && !attempt.Cancelling && attempt.Work.IsCompleted)
+                {
+                    Settle(id, attempt);
+                }
+            }
+        }
+
         return true;
     }
 
     public async Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null)
     {
         // One writer per run. The window disables its box once an answer is sent, and this makes the
-        // endpoint itself refuse a second answer that races the first, rather than letting two
-        // commits and two continuations run over each other in one working copy.
-        if (!_answering.TryAdd(id, 0))
+        // endpoint itself refuse a second answer that races the first, or a cancel, rather than
+        // letting two commits and two continuations run over each other in one working copy.
+        if (!_writing.TryAdd(id, 0))
         {
-            return Refused("An answer for this run is already being written.");
+            return Refused("This run is already being answered or cancelled.");
         }
 
         try
@@ -518,21 +662,26 @@ public sealed class RunCoordinator(
 
             // Stop is a cancel, not an answer: the run is ended rather than carried on, and there is
             // nothing to seal. The person's words, if any, belong to an answer they did not give.
-            // Until #54's cancel exists, the run is ended the way a failure is — the draft is closed
-            // and the run stays on the board with its working copy — rather than discarded, because a
-            // discarded run leaves its draft open on GitHub and no run left to close it.
+            // This request already holds the run's one writer slot, which the cancel needs.
             if (deciding && answer == DecideAnswer.Stop)
             {
-                await StopAsync(id, position, "A person stopped the run at the pause.");
+                var cancelled = await CancelHeldAsync(id);
 
-                return new AnswerResult { Succeeded = true, Detail = "The run was stopped at the pause." };
+                return cancelled switch
+                {
+                    null => null,
+                    { Succeeded: true } => new AnswerResult { Succeeded = true, Detail = "The run was cancelled at the pause." },
+                    _ => Refused(cancelled.Detail),
+                };
             }
+
+            var attempt = AttemptFor(id);
 
             PersonStepResult result;
 
             try
             {
-                result = await personSteps.AnswerAsync(run, position, words, _stopping.Token);
+                result = await personSteps.AnswerAsync(run, position, words, attempt.Token);
             }
             catch (Exception ex)
             {
@@ -559,15 +708,16 @@ public sealed class RunCoordinator(
             // the moment it lands: rebuilt before the run carries on. Both happen after this
             // request returns — the rebuild asks GitHub, and what comes next is an agent's work —
             // so a person who sent an answer is not left holding a browser connection open.
-            _ = Task.Run(
+            Launch(
+                id,
+                attempt,
                 async () =>
                 {
                     ResolveDecide(id, position, deciding ? answer : null);
 
                     await KeepPullRequestCurrentAsync(id, position);
-                    await ContinueAsync(id, position + 1);
-                },
-                _stopping.Token);
+                    await ContinueAsync(id, position + 1, attempt);
+                });
 
             logger.LogInformation("Run {RunId} was answered at {Step}.", id, run.Steps[position].Name);
 
@@ -575,9 +725,183 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _answering.TryRemove(id, out _);
+            _writing.TryRemove(id, out _);
         }
     }
+
+    public async Task<CancelResult?> CancelAsync(string id)
+    {
+        // The same one-writer slot an answer takes, so a cancel never races an answer being sealed
+        // into the same working copy.
+        if (!_writing.TryAdd(id, 0))
+        {
+            return runs.Find(id) is null ? null : CancelRefused("This run is already being answered or cancelled.");
+        }
+
+        try
+        {
+            return await CancelHeldAsync(id);
+        }
+        finally
+        {
+            _writing.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>The cancel itself, with the run's one-writer slot already held by the caller.</summary>
+    /// <remarks>
+    /// The order is the point: the agent is ended first and its work left to come to rest, then
+    /// what it left is committed, then the row records the cancel, and only then is the transcript
+    /// closed — so nothing can publish into a transcript after it has been closed. The working
+    /// copy is never released.
+    /// </remarks>
+    private async Task<CancelResult?> CancelHeldAsync(string id)
+    {
+        if (runs.Find(id) is not { } run)
+        {
+            return null;
+        }
+
+        if (Uncancellable(run) is { } early)
+        {
+            return CancelRefused(early);
+        }
+
+        var attempt = AttemptFor(id);
+        string? refusal;
+
+        // Asked again under the lock landing starts under, so a cancel either comes before landing
+        // and landing never starts, or comes after and is refused. Never half of each.
+        lock (attempt)
+        {
+            var current = attempt.Settled ? null : runs.Find(id);
+
+            refusal = Uncancellable(current);
+
+            if (refusal is null)
+            {
+                attempt.Cancelling = true;
+            }
+            else if (!attempt.Settled && attempt.Work.IsCompleted && (current is null || Ended(current)))
+            {
+                // An attempt made just now for a run that ended in the meantime: no work of its own
+                // will ever finish to settle it.
+                Settle(id, attempt);
+            }
+        }
+
+        if (refusal is not null)
+        {
+            return CancelRefused(refusal);
+        }
+
+        try
+        {
+            // Reaches the agent, not only the record: cancelling a streaming process kills its
+            // whole process tree.
+            await attempt.Source.CancelAsync();
+
+            try
+            {
+                await attempt.Work;
+            }
+            catch (OperationCanceledException)
+            {
+                // What a cancelled step ends in, and what the work's own task ends in when it was
+                // cancelled before it began. Either way it is at rest.
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} ended its work with an error while it was being cancelled", id);
+            }
+
+            return await CancelAtRestAsync(id);
+        }
+        finally
+        {
+            lock (attempt)
+            {
+                Settle(id, attempt);
+            }
+        }
+    }
+
+    /// <summary>Why a run cannot be cancelled now, or null when it can.</summary>
+    private static string? Uncancellable(Run? run) => run switch
+    {
+        null => "This run has already ended, so there is nothing to cancel.",
+        _ when Ended(run) => "This run has already ended, so there is nothing to cancel.",
+        _ when run.Steps[^1].State != RunStepState.Waiting =>
+            "This run has started publishing its work, which is short, so it is left to finish: "
+            + "publishing half of the work would be worse.",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Records a cancel once the run's work is at rest: what the agent left committed and pushed,
+    /// any draft closed, the step cancelled and the rest skipped, the transcript closed.
+    /// </summary>
+    private async Task<CancelResult?> CancelAtRestAsync(string id)
+    {
+        if (runs.Find(id) is not { } run)
+        {
+            return null;
+        }
+
+        // The run may have reached an ending of its own while the cancel waited for it — a step
+        // that failed just before. That ending is what happened, so it is kept.
+        if (Ended(run) || run.CurrentPosition is not { } position)
+        {
+            return CancelRefused("This run ended by itself before it could be cancelled.");
+        }
+
+        try
+        {
+            var step = run.Steps[position];
+            string? commit = null;
+
+            // A cancel between steps lands on one that never started, so there is nothing to commit.
+            var started = step.StartedAt is not null;
+
+            // Only an agent's step leaves work to keep. Prepare has made no working copy yet, a
+            // person's step has nothing but the words it never got, and landing never started.
+            if (started && step.Performer == RunPerformer.Agent && run.Directory is { Length: > 0 })
+            {
+                try
+                {
+                    // The application's token, not the run's: the run's is the one just cancelled.
+                    commit = await steps.RecordCancelAsync(run, position, _stopping.Token);
+                }
+                catch (Exception ex)
+                {
+                    // Broad on purpose: whatever the agent left is still in the working copy, which
+                    // is kept, and a cancel is a cancel whether or not its commit could be written.
+                    logger.LogWarning(ex, "Run {RunId} could not commit what its {Step} step left", id, step.Name);
+                }
+            }
+
+            // Straight to the draft rather than through the failure path's rule, which spares a
+            // draft at landing: a cancel never reaches a landing that has started.
+            var detail = await CloseDraftAsync(
+                run, started ? RunEdits.CancelledByAPerson : RunEdits.CancelledBeforeItStarted);
+
+            runs.Update(id, current => current
+                .Cancelled(position, detail)
+                .Recording(position, commit, sessionId: null)
+                .SkipAfter(position));
+
+            logger.LogInformation("Run {RunId} was cancelled at {Step}.", id, step.Name);
+
+            return new CancelResult { Succeeded = true, Detail = $"The run was cancelled at {Name(step)}." };
+        }
+        finally
+        {
+            events.Close(id);
+        }
+    }
+
+    /// <summary>The one sentence a run that cannot be cancelled is told, for the caller to hand on.</summary>
+    private static CancelResult CancelRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
     /// <summary>Whether a step is the pause the review loop inserts, recognised by its name.</summary>
     private static bool IsDecide(RunStep step) =>
@@ -796,7 +1120,7 @@ public sealed class RunCoordinator(
     /// is handed what the last one produced — and because a run that is abandoned halfway needs
     /// exactly one thing to stop.
     /// </remarks>
-    private async Task WorkAsync(string runId)
+    private async Task WorkAsync(string runId, Attempt attempt)
     {
         if (runs.Find(runId) is { } starting)
         {
@@ -811,7 +1135,7 @@ public sealed class RunCoordinator(
             return;
         }
 
-        await ContinueAsync(runId, PreparePosition + 1);
+        await ContinueAsync(runId, PreparePosition + 1, attempt);
     }
 
     /// <summary>
@@ -822,7 +1146,7 @@ public sealed class RunCoordinator(
     /// after a person's answer both come through here, so the two cannot drift apart. Reading the
     /// card again rather than keeping a brief in memory is what makes that true across a restart.
     /// </remarks>
-    private async Task ContinueAsync(string runId, int from)
+    private async Task ContinueAsync(string runId, int from, Attempt attempt)
     {
         var run = runs.Find(runId);
 
@@ -836,7 +1160,12 @@ public sealed class RunCoordinator(
 
         try
         {
-            brief = await briefs.BuildAsync(run, _stopping.Token);
+            brief = await briefs.BuildAsync(run, attempt.Token);
+        }
+        catch (Exception) when (PersonCancelled(attempt.Token))
+        {
+            // The cancel records the step this was about to take.
+            return;
         }
         catch (Exception ex)
         {
@@ -848,7 +1177,7 @@ public sealed class RunCoordinator(
             return;
         }
 
-        await RunStepsAsync(runId, from, brief);
+        await RunStepsAsync(runId, from, brief, attempt);
     }
 
     /// <summary>
@@ -858,8 +1187,13 @@ public sealed class RunCoordinator(
     /// A person's step is where the run stops: the step is left waiting and the run idle, and
     /// nothing here picks it up again — only <see cref="AnswerAsync"/> does that, and a machine
     /// never answers its own gate.
+    /// <para>
+    /// A person's cancel is the other thing that stops it. A step whose agent it ended records
+    /// nothing; one whose agent had finished records its result, and the run stops before the next.
+    /// The cancel records the rest once this has come to rest.
+    /// </para>
     /// </remarks>
-    private async Task RunStepsAsync(string runId, int from, TaskBrief brief)
+    private async Task RunStepsAsync(string runId, int from, TaskBrief brief, Attempt attempt)
     {
         var run = runs.Find(runId);
 
@@ -873,6 +1207,11 @@ public sealed class RunCoordinator(
         // is read from the run as it stands after each step, never from the list it started with.
         for (var position = from; position < run.Steps.Count - 1; position++)
         {
+            if (PersonCancelled(attempt.Token))
+            {
+                return;
+            }
+
             if (run.Steps[position].Performer == RunPerformer.Person)
             {
                 logger.LogInformation(
@@ -908,12 +1247,16 @@ public sealed class RunCoordinator(
 
             try
             {
-                result = await steps.RunAsync(current, position, brief, _stopping.Token);
+                result = await steps.RunAsync(current, position, brief, attempt.Token, _stopping.Token);
             }
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
                 await StopAsync(runId, position, "The application stopped before the step finished.");
 
+                return;
+            }
+            catch (Exception) when (PersonCancelled(attempt.Token))
+            {
                 return;
             }
             catch (Exception ex)
@@ -981,7 +1324,7 @@ public sealed class RunCoordinator(
             run = walked;
         }
 
-        await LandAsync(runId);
+        await LandAsync(runId, attempt);
     }
 
     /// <summary>
@@ -1180,10 +1523,19 @@ public sealed class RunCoordinator(
     /// before this. Landing checks that for itself as well — it is the one step that makes work
     /// public, so it does not take its caller's word for whether it should.
     /// </remarks>
-    private async Task LandAsync(string runId)
+    private async Task LandAsync(string runId, Attempt attempt)
     {
-        // Land is always the last step.
-        runs.Update(runId, run => run.Starting(run.Steps.Count - 1));
+        // Land is always the last step. It starts under the lock a cancel takes to check that it
+        // has not, so a cancel that got there first keeps landing from ever starting.
+        lock (attempt)
+        {
+            if (attempt.Cancelling)
+            {
+                return;
+            }
+
+            runs.Update(runId, run => run.Starting(run.Steps.Count - 1));
+        }
 
         var finished = runs.Find(runId);
 
@@ -1199,7 +1551,7 @@ public sealed class RunCoordinator(
 
         try
         {
-            result = await landing.RunAsync(finished, _stopping.Token);
+            result = await landing.RunAsync(finished, attempt.Token);
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
@@ -1229,7 +1581,7 @@ public sealed class RunCoordinator(
         // landing itself does not always push — a run that changed nothing does not, and by the
         // time it does the branch is usually already at this commit from the last step's own push.
         var landCommit = finished.Directory is { } directory
-            ? await commits.HeadAsync(directory, _stopping.Token)
+            ? await commits.HeadAsync(directory, attempt.Token)
             : null;
 
         var landed = runs.Update(runId, run => (run with
@@ -1244,7 +1596,7 @@ public sealed class RunCoordinator(
         // produced anything for a person to look at, so saying it had would be a lie on the board.
         if (landed is not null && result.PullRequestNumber is not null)
         {
-            await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, _stopping.Token);
+            await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
         }
 
         logger.LogInformation("Run {RunId} finished. {Detail}", runId, result.Detail);
@@ -1519,9 +1871,24 @@ public sealed class RunCoordinator(
     /// <returns>The detail to record, with a sentence about the draft when there was one.</returns>
     private async Task<string> CloseDraftIfAnyAsync(string runId, int position, string detail)
     {
-        if (runs.Find(runId) is not { } run
-            || position >= run.Steps.Count - 1
-            || run.PullRequestNumber is not { } number)
+        if (runs.Find(runId) is not { } run || position >= run.Steps.Count - 1)
+        {
+            return detail;
+        }
+
+        return await CloseDraftAsync(run, detail);
+    }
+
+    /// <summary>
+    /// Closes the run's draft pull request, when it has one, and says so after the sentence given.
+    /// </summary>
+    /// <remarks>
+    /// Shared by a failure and a cancel: neither opens a pull request, and a draft left open would
+    /// be one nobody will finish asking to be reviewed.
+    /// </remarks>
+    private async Task<string> CloseDraftAsync(Run run, string detail)
+    {
+        if (run.PullRequestNumber is not { } number)
         {
             return detail;
         }
@@ -1540,9 +1907,9 @@ public sealed class RunCoordinator(
         }
         catch (Exception ex)
         {
-            // Broad on purpose: this runs on the way to recording a failure, and the failure must
-            // be recorded whatever the draft does. A close that did not happen is said in words.
-            logger.LogWarning(ex, "Run {RunId} could not close its draft pull request #{Number}", runId, number);
+            // Broad on purpose: this runs on the way to recording a failure or a cancel, and either
+            // must be recorded whatever the draft does. A close that did not happen is said in words.
+            logger.LogWarning(ex, "Run {RunId} could not close its draft pull request #{Number}", run.Id, number);
 
             return $"{detail} Its draft pull request could not be closed.";
         }
@@ -1556,7 +1923,8 @@ public sealed class RunCoordinator(
     {
         // Cancelled and deliberately never disposed. A run mid-step unwinds after this returns and
         // still reads _stopping.Token on its way out, which throws on a disposed source (#160). A
-        // source with no timer and no linked tokens holds nothing that needs freeing.
+        // source with no timer and no linked tokens holds nothing that needs freeing. No run's own
+        // source is disposed here either, for the same reason: each goes once its work is at rest.
         _stopping.Cancel();
     }
 }

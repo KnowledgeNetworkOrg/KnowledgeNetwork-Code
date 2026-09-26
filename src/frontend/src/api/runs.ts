@@ -39,11 +39,19 @@ export type RunPerformer = 'Tool' | 'Agent' | 'Person'
 /**
  * How far one step has got. `Retried` is a Check that said FAIL and went round: a Fix and another
  * Check follow it. The run has moved past it and it never fails the run, but it found a broken
- * change, so it is not drawn as succeeded.
+ * change, so it is not drawn as succeeded. `Cancelled` is a step a person ended on purpose: a
+ * decision, not a fault, so it is never drawn as a failure either.
  */
-export type RunStepState = 'Waiting' | 'Running' | 'Succeeded' | 'Retried' | 'Failed' | 'Skipped'
+export type RunStepState =
+  | 'Waiting'
+  | 'Running'
+  | 'Succeeded'
+  | 'Retried'
+  | 'Failed'
+  | 'Skipped'
+  | 'Cancelled'
 
-export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished'
+export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished' | 'Cancelled'
 
 /** The heading word for each column. */
 export const STAGE_LABEL: Record<RunStage, string> = {
@@ -187,6 +195,16 @@ export const startRun = (body: StartRunRequest, signal?: AbortSignal) =>
 
 export const discardRun = (id: string, signal?: AbortSignal) =>
   request<void>(`/api/runs/${id}`, { method: 'DELETE', signal })
+
+/**
+ * Cancels a run that is working, or waiting at a person's step.
+ *
+ * Answers once the agent has been ended and the cancel recorded, with the run as it now stands. A
+ * run that has ended, or has started publishing, comes back as an ordinary {@link ApiError}
+ * carrying the server's sentence.
+ */
+export const cancelRun = (id: string, signal?: AbortSignal) =>
+  request<Run>(`/api/runs/${id}/cancel`, { method: 'POST', signal })
 
 /**
  * Merges the run's pull request.

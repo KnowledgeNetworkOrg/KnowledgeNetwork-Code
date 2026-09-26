@@ -120,7 +120,7 @@ public sealed class PersonStepRunner(
                     // No agent and no session: a person's step has neither, and leaving an empty
                     // trailer behind would record a fact that never happened.
                     Trailers = StepTrailers.For(
-                        run, step.Name.ToLowerInvariant(), position, stepBase, succeeded: true),
+                        run, step.Name.ToLowerInvariant(), position, stepBase, StepOutcome.Succeeded),
                 },
                 cancellationToken);
         }

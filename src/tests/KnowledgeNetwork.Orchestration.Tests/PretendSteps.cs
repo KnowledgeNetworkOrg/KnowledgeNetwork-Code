@@ -15,7 +15,8 @@ internal sealed class PretendSteps(Func<string, AgentStepResult> answer) : IAgen
         Run run,
         int position,
         TaskBrief brief,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CancellationToken stoppingToken = default)
     {
         var step = run.Steps[position].Name;
 
@@ -23,6 +24,19 @@ internal sealed class PretendSteps(Func<string, AgentStepResult> answer) : IAgen
         RanAt.Enqueue(position);
 
         return Task.FromResult(answer(step));
+    }
+
+    /// <summary>The positions a cancel was recorded at, in order.</summary>
+    public ConcurrentQueue<int> CancelledAt { get; } = new();
+
+    /// <summary>The commit every recorded cancel says it wrote.</summary>
+    public const string CancelCommit = "cancel1234567890";
+
+    public Task<string?> RecordCancelAsync(Run run, int position, CancellationToken cancellationToken = default)
+    {
+        CancelledAt.Enqueue(position);
+
+        return Task.FromResult<string?>(CancelCommit);
     }
 
     public static AgentStepResult Fine(string step) => new()

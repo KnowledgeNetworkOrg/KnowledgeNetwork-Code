@@ -67,11 +67,28 @@ public static class RunEdits
         });
 
     /// <summary>
+    /// The sentence a cancelled step carries, on the board and as the body of its commit.
+    /// </summary>
+    public const string CancelledByAPerson = "Cancelled by a person before this step finished.";
+
+    /// <summary>The sentence a step carries when a cancel reached it before it began.</summary>
+    public const string CancelledBeforeItStarted = "Cancelled by a person before this step started.";
+
+    /// <summary>Marks a step as ended by a person on purpose: a decision, not a fault.</summary>
+    public static Run Cancelled(this Run run, int position, string detail) =>
+        run.WithStep(position, step => step with
+        {
+            State = RunStepState.Cancelled,
+            FinishedAt = DateTimeOffset.UtcNow,
+            Detail = detail,
+        });
+
+    /// <summary>
     /// Marks everything after a step as never going to happen.
     /// </summary>
     /// <remarks>
-    /// A run that failed at step two should not leave three steps looking like they are still
-    /// coming. "Skipped" and "waiting" look different on the board on purpose.
+    /// A run that failed or was cancelled at step two should not leave three steps looking like
+    /// they are still coming. "Skipped" and "waiting" look different on the board on purpose.
     /// </remarks>
     public static Run SkipAfter(this Run run, int position)
     {

@@ -2,6 +2,19 @@ using System.Globalization;
 
 namespace KnowledgeNetwork.Orchestration.Runs;
 
+/// <summary>How a step ended, as its commit's <c>Outcome</c> trailer says it, in lower case.</summary>
+/// <remarks>
+/// A word rather than a yes or no, because a step a person cancelled neither succeeded nor failed.
+/// <c>cancelled</c> takes the place of the <c>stopped</c> that
+/// <c>ADR-003-steps-pushed-and-runs-resumed.md</c> first wrote down.
+/// </remarks>
+public enum StepOutcome
+{
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
 /// <summary>
 /// The structured facts a step's commit carries, as git trailers.
 /// </summary>
@@ -24,7 +37,7 @@ public static class StepTrailers
         string step,
         int position,
         string stepBase,
-        bool succeeded,
+        StepOutcome outcome,
         string? agent = null,
         string? sessionId = null)
     {
@@ -58,7 +71,7 @@ public static class StepTrailers
 
         // "needs-input" is the third value ADR-001 reserves. The person's step is deliberately not
         // it: outcome is about the step, and an answered step succeeded, however it was answered.
-        trailers.Add(new KeyValuePair<string, string>("Outcome", succeeded ? "succeeded" : "failed"));
+        trailers.Add(new KeyValuePair<string, string>("Outcome", outcome.ToString().ToLowerInvariant()));
 
         return trailers;
     }

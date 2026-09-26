@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import {
   AlertTriangle,
+  Ban,
   Bot,
   CheckCircle2,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   STAGE_LABEL,
   STAGE_PURPOSE,
   answerRun,
+  cancelRun,
   discardRun,
   mergeRun,
   type DecideAnswer,
@@ -62,7 +64,7 @@ export function RunsPage({
   runs: Run[]
   error: string | null
   hasLoaded: boolean
-  /** Called after a run changes on this machine — discarded, merged, answered — so the list catches up. */
+  /** Called after a run changes on this machine — discarded, merged, answered, cancelled — so the list catches up. */
   onChanged: () => void
 }) {
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -278,6 +280,9 @@ function RunCard({
   const [isDiscarding, setIsDiscarding] = useState(false)
   const [isMerging, setIsMerging] = useState(false)
   const [mergeError, setMergeError] = useState<string | null>(null)
+  const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
   const acting = run.steps.find((step) => step.state === 'Running')
   const lastSaid = acting ?? [...run.steps].reverse().find((step) => step.detail !== null)
 
@@ -299,6 +304,28 @@ function RunCard({
       : null
 
   const { words, error: wordsError } = useRunWords(gate !== null ? run.id : null)
+
+  // The server's own rule (`RunCoordinator.Uncancellable`): a run that is working or waiting at a
+  // person's step, whose last step has not started. Publishing is short, and half of it is worse.
+  const canCancel =
+    (run.state === 'Working' || gate !== null) && run.steps[run.steps.length - 1].state === 'Waiting'
+
+  const cancel = async () => {
+    setIsCancelling(true)
+    setCancelError(null)
+
+    try {
+      await cancelRun(run.id)
+      setIsConfirmingCancel(false)
+      onChanged()
+    } catch (caught) {
+      // Kept where the person is looking: the server's sentence says whether the run ended by
+      // itself in the meantime or had started publishing.
+      setCancelError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setIsCancelling(false)
+    }
+  }
 
   const discard = async () => {
     setIsDiscarding(true)
@@ -428,27 +455,81 @@ function RunCard({
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-gray-800 px-3 py-1.5">
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-300"
-        >
-          {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          {isExpanded ? 'Hide steps' : `All ${run.steps.length} steps`}
-        </button>
+      {/* Cancelling asks first, in the card itself rather than in a pop-up: the footer swaps for
+          what cancelling does and two buttons, the way a project card's footer swaps for its Run
+          panel. */}
+      {isConfirmingCancel ? (
+        <div className="border-t border-gray-800 px-3 py-2">
+          <p className="text-xs leading-relaxed text-gray-400">
+            {gate !== null
+              ? 'Cancel this run? It ends here instead of waiting for an answer.'
+              : 'Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.'}
+          </p>
 
-        <button
-          type="button"
-          onClick={() => void discard()}
-          disabled={isDiscarding}
-          title="Forget this run and delete its working copy"
-          className="flex items-center gap-1 text-xs text-gray-600 transition-colors hover:text-red-400 disabled:opacity-50"
-        >
-          <Trash2 size={13} />
-          Discard
-        </button>
-      </div>
+          {cancelError && (
+            <p className="mt-1.5 text-xs leading-relaxed break-words text-red-300">{cancelError}</p>
+          )}
+
+          <div className="mt-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setIsConfirmingCancel(false)
+                setCancelError(null)
+              }}
+              disabled={isCancelling}
+              className="rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-50"
+            >
+              Go back
+            </button>
+            <button
+              type="button"
+              onClick={() => void cancel()}
+              disabled={isCancelling}
+              className="flex items-center gap-1.5 rounded bg-gray-700 px-2 py-1 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-600 disabled:opacity-50"
+            >
+              {isCancelling ? <Loader2 size={12} className="animate-spin" /> : <Ban size={12} />}
+              {isCancelling ? 'Cancelling…' : 'Cancel run'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between border-t border-gray-800 px-3 py-1.5">
+          <button
+            type="button"
+            onClick={onToggle}
+            className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-300"
+          >
+            {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            {isExpanded ? 'Hide steps' : `All ${run.steps.length} steps`}
+          </button>
+
+          <div className="flex items-center gap-3">
+            {canCancel && (
+              <button
+                type="button"
+                onClick={() => setIsConfirmingCancel(true)}
+                title="End the agent now and keep what it has done"
+                className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-200"
+              >
+                <Ban size={13} />
+                Cancel
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void discard()}
+              disabled={isDiscarding}
+              title="Forget this run and delete its working copy"
+              className="flex items-center gap-1 text-xs text-gray-600 transition-colors hover:text-red-400 disabled:opacity-50"
+            >
+              <Trash2 size={13} />
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       {isExpanded && (
         <ol className="border-t border-gray-800 px-3 py-2">
@@ -753,6 +834,8 @@ function StepIcon({ state }: { state: RunStepState }) {
       return <XCircle size={13} className="text-red-400" />
     case 'Skipped':
       return <MinusCircle size={13} className="text-gray-700" />
+    case 'Cancelled':
+      return <Ban size={13} className="text-gray-400" />
     default:
       return <Circle size={13} className="text-gray-700" />
   }
@@ -760,12 +843,14 @@ function StepIcon({ state }: { state: RunStepState }) {
 
 function RunStatePill({ state }: { state: RunState }) {
   // "Waiting" rather than "idle": nothing is wrong, but nothing will move it either, and that has
-  // to be distinguishable from work in progress at a glance.
+  // to be distinguishable from work in progress at a glance. Cancelled is neutral on purpose: a
+  // person's decision, and never to be mistaken for the red of a failure.
   const look = {
     Idle: { label: 'waiting', className: 'bg-amber-900/50 text-amber-200' },
     Working: { label: 'working', className: 'bg-blue-900/50 text-blue-200' },
     Failed: { label: 'failed', className: 'bg-red-900/50 text-red-200' },
     Finished: { label: 'finished', className: 'bg-emerald-900/50 text-emerald-200' },
+    Cancelled: { label: 'cancelled', className: 'bg-gray-700 text-gray-200' },
   }[state]
 
   return (
@@ -783,4 +868,5 @@ const segmentColour = (state: RunStepState) =>
     Retried: 'bg-amber-500',
     Failed: 'bg-red-500',
     Skipped: 'bg-gray-800',
+    Cancelled: 'bg-gray-400',
   })[state]

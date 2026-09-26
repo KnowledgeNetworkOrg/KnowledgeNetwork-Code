@@ -221,6 +221,9 @@ that will exist inside stored rows, taken from the enums in `RunModels.cs` today
 The run's own state (`Working`, `Idle`, `Failed`, `Finished`) is derived and not stored; when
 `Cancelled` arrives it is derived too.
 
+**2026-09-25, #54:** `Cancelled` has arrived, as a step state and as the run state derived from
+it.
+
 Every addition above is a new word in a text field: an enum value and nothing else. That is
 the whole reason for the next three rules.
 

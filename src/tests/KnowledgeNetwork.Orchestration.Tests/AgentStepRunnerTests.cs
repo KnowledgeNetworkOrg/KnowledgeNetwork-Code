@@ -490,6 +490,72 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_CancelledAsTheAgentFinishes_StillCommitsTheStep()
+    {
+        // Git cut off part-way would hold the index lock the cancel's own commit needs.
+        using var repository = await TempRepository.NewAsync();
+        using var cancel = new CancellationTokenSource();
+
+        var agent = new ScriptedAgent(_ =>
+        {
+            cancel.Cancel();
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+            [
+                new AgentRunFinished(
+                    AgentOutcome.Succeeded, "1. Read the card.\nAssumptions: none", TimeSpan.FromSeconds(2), 3, 0.1m, "session"),
+            ]);
+        });
+
+        var result = await Runner(repository, agent).RunAsync(NewRun(repository.Path), 1, Brief, cancel.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(await repository.Commits.HeadAsync(repository.Path), result.Commit);
+        Assert.Equal("succeeded", (await repository.TrailersOfHeadAsync())["Outcome"]);
+    }
+
+    [NeedsGitFact]
+    public async Task RecordCancelAsync_AgentLeftAChange_CommitsItCancelledAndAsksForAPush()
+    {
+        // Nothing an attempt did is thrown away (ADR-003): what the agent left when it was ended is
+        // committed with the step marked cancelled, and pushed, so a resume has a checkpoint.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("src/Reader.cs", "// half written when it was cancelled\n");
+
+        var commits = new CommitsThatRecordPushes(repository.Commits);
+        var runner = Runner(repository, ScriptedAgent.Saying(""), commits);
+
+        var commit = await runner.RecordCancelAsync(NewRun(repository.Path), 2);
+
+        Assert.Equal(await repository.Commits.HeadAsync(repository.Path), commit);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("cancelled", trailers["Outcome"]);
+        Assert.Equal("edit", trailers["Step"]);
+        Assert.Equal("claude-code test", trailers["Agent"]);
+
+        // The killed agent never finished its reply, so there is no session to name.
+        Assert.False(trailers.ContainsKey("Session"));
+
+        var message = await repository.MessageOfHeadAsync();
+
+        Assert.StartsWith("Cancelled edit #31 — The agent steps", message);
+        Assert.Contains(RunEdits.CancelledByAPerson, message);
+
+        // What the agent left rides in the commit, beside a record that says the step was cancelled.
+        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains("### 3. edit — agent — cancelled", page.StandardOutput);
+
+        Assert.Equal(["run/31-the-agent-steps-0badcafe"], commits.Pushed);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_AgentAnnouncesSession_ReturnsSessionId()
     {
         using var repository = await TempRepository.NewAsync();
@@ -2199,6 +2265,45 @@ public sealed class AgentStepRunnerTests
         public Task<bool> PushAsync(
             string directory, string branch, CancellationToken cancellationToken = default) =>
             real.PushAsync(directory, branch, cancellationToken);
+    }
+
+    /// <summary>Commits that work, except that a push is only remembered rather than sent.</summary>
+    /// <remarks>
+    /// A test repository has no remote, so whether a push was asked for is the question that can be
+    /// answered; whether one arrives is <c>RunAsync_StepSucceeds_PushesBranch</c>'s business.
+    /// </remarks>
+    private sealed class CommitsThatRecordPushes(IStepCommits real) : IStepCommits
+    {
+        public List<string> Pushed { get; } = [];
+
+        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.HeadAsync(directory, cancellationToken);
+
+        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.AnythingChangedAsync(directory, cancellationToken);
+
+        public Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            real.MeasureAsync(directory, from, to, cancellationToken);
+
+        public Task<string> DiffAsync(
+            string directory, string from, CancellationToken cancellationToken = default) =>
+            real.DiffAsync(directory, from, cancellationToken);
+
+        public Task<string> FileAsync(
+            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
+            real.FileAsync(directory, commit, path, cancellationToken);
+
+        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+            real.WriteAsync(request, cancellationToken);
+
+        public Task<bool> PushAsync(
+            string directory, string branch, CancellationToken cancellationToken = default)
+        {
+            Pushed.Add(branch);
+
+            return Task.FromResult(true);
+        }
     }
 
     /// <summary>Commits that work except when a person's answer is read, where git cannot be started.</summary>

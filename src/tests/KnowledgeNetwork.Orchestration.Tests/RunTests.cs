@@ -20,6 +20,26 @@ public sealed class RunTests
         Assert.Null(fiveDone.Succeeded(5, "f").CurrentPosition);
     }
 
+    [Fact]
+    public void State_StepCancelled_IsCancelled()
+    {
+        // Asked before every other rule, so a person's decision is never read as a fault — even on
+        // a run that also carries a failed step.
+        var cancelled = NewRun().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson).SkipAfter(1);
+
+        Assert.Equal(RunState.Cancelled, cancelled.State);
+        Assert.Equal(RunState.Cancelled, cancelled.Failed(2, "b").State);
+    }
+
+    [Fact]
+    public void FinishedAt_StepCancelled_IsWhenItWasCancelled()
+    {
+        // A cancel is an ending like any other, so a cancelled run has finished.
+        var cancelled = NewRun().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
+
+        Assert.Equal(cancelled.Steps[1].FinishedAt, cancelled.FinishedAt);
+    }
+
     private static Run NewRun() => new()
     {
         Id = "aaaaaaaa",

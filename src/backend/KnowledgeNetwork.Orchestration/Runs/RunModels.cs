@@ -54,6 +54,15 @@ public enum RunStepState
     /// tests, and a board that drew it green would say otherwise.
     /// </remarks>
     Retried,
+
+    /// <summary>
+    /// A person ended this step on purpose, before it finished: a decision, not a fault.
+    /// </summary>
+    /// <remarks>
+    /// Only a person pressing Cancel ends a step this way (#54). A step the tool's own restart
+    /// interrupted stays <see cref="Failed"/>, because a shutdown is not a decision about a run.
+    /// </remarks>
+    Cancelled,
 }
 
 public static class RunStepStates
@@ -74,6 +83,9 @@ public enum RunState
 
     Failed,
     Finished,
+
+    /// <summary>A person cancelled the run: an ending, not a fault.</summary>
+    Cancelled,
 }
 
 /// <summary>
@@ -92,7 +104,7 @@ public enum DecideAnswer
     /// <summary>End the loop as it is: the run moves on to Check, open findings noted on the pull request.</summary>
     Accept,
 
-    /// <summary>Cancel the run, as a person discarding it would.</summary>
+    /// <summary>Cancel the run, as pressing Cancel on it would.</summary>
     Stop,
 }
 
@@ -506,6 +518,8 @@ public sealed record Run
     {
         get
         {
+            // First, so a person's decision is never read as a fault by the rule below it.
+            if (Steps.Any(step => step.State == RunStepState.Cancelled)) return RunState.Cancelled;
             if (Steps.Any(step => step.State == RunStepState.Failed)) return RunState.Failed;
             if (Steps.Any(step => step.State == RunStepState.Running)) return RunState.Working;
             if (Steps.All(step => step.State.IsDone())) return RunState.Finished;
@@ -515,7 +529,7 @@ public sealed record Run
     }
 
     public DateTimeOffset? FinishedAt =>
-        State is RunState.Failed or RunState.Finished
+        State is RunState.Failed or RunState.Finished or RunState.Cancelled
             ? Steps.Where(step => step.FinishedAt is not null).Max(step => step.FinishedAt)
             : null;
 }

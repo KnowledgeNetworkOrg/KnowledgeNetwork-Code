@@ -63,11 +63,15 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// </summary>
     public Func<Task>? WhenUpdated { get; init; }
 
+    /// <summary>The token opening was handed.</summary>
+    public CancellationToken OpenedWith { get; private set; }
+
     public async Task<PullRequest> OpenAsync(
         NewPullRequest request,
         CancellationToken cancellationToken = default)
     {
         Asked = request;
+        OpenedWith = cancellationToken;
         Calls.Add("open");
 
         if (WhenAsked is { } look)

@@ -119,11 +119,31 @@ public interface IAgentStepRunner
     /// <em>kind</em> chooses the prompt; its events and commit are labelled with the position,
     /// because two steps can share a name.
     /// </param>
+    /// <param name="cancellationToken">Ends the agent: a person's cancel or the application stopping.</param>
+    /// <param name="stoppingToken">
+    /// The only token the step's commit and push see. A git process cut off part-way keeps running
+    /// and holds the index lock, so a cancel lets the step finish recording.
+    /// </param>
     Task<AgentStepResult> RunAsync(
         Run run,
         int position,
         TaskBrief brief,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        CancellationToken stoppingToken = default);
+
+    /// <summary>
+    /// Records a cancel at a step: commits whatever the agent left in the working copy, with the
+    /// step marked cancelled, and pushes it.
+    /// </summary>
+    /// <remarks>
+    /// Called once the agent's process is gone and before the run's row records the cancel.
+    /// Nothing an attempt did is thrown away (<c>ADR-003-steps-pushed-and-runs-resumed.md</c>), so
+    /// a later resume starts from this commit. <b>Never throws</b> for a commit or a push that
+    /// failed: those are logged, and a cancel is a cancel whether or not its commit could be
+    /// written.
+    /// </remarks>
+    /// <returns>The commit, or null when there was no working copy or it could not be written.</returns>
+    Task<string?> RecordCancelAsync(Run run, int position, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -146,7 +166,8 @@ public sealed class AgentStepRunner(
         Run run,
         int position,
         TaskBrief brief,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CancellationToken stoppingToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(position);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
@@ -201,7 +222,7 @@ public sealed class AgentStepRunner(
 
         // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
         // it ran with say the same words.
-        var description = await agent.DescribeAsync(cancellationToken);
+        var description = await agent.DescribeAsync(stoppingToken);
 
         var ranWith = new StepRanWith
         {
@@ -210,7 +231,7 @@ public sealed class AgentStepRunner(
             Effort = agent.Effort,
         };
 
-        var touchedFiles = await commits.AnythingChangedAsync(directory, cancellationToken);
+        var touchedFiles = await commits.AnythingChangedAsync(directory, stoppingToken);
 
         var verdict = Judge(step.Kind, watched, touchedFiles, usesFix);
 
@@ -233,7 +254,7 @@ public sealed class AgentStepRunner(
             : CheckLoop.GoesRound(run, position, checkVerdict) ? RunStepState.Retried
             : RunStepState.Failed;
 
-        await record.WriteAsync(Marked(run, position, outcome, ranWith), directory, cancellationToken);
+        await record.WriteAsync(Marked(run, position, outcome, ranWith), directory, stoppingToken);
 
         // The step's own words, written before the commit that seals them and after the question
         // above, for the same reason the record is: written any earlier they would look like a
@@ -241,10 +262,10 @@ public sealed class AgentStepRunner(
         // file is also staged with the commit, the way the record already is.
         var wordsFile = StepFiles.PathOf(run, position, step with { RanWith = ranWith });
 
-        var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, cancellationToken);
+        var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, stoppingToken);
 
         var commit = await RecordAsync(
-            description, run, position, step, stepBase, watched, verdict, wordsFile, directory, cancellationToken);
+            description, run, position, step, stepBase, watched, verdict, wordsFile, directory, stoppingToken);
 
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
         // more than one step behind the working copy. A step whose commit could not be written has
@@ -252,12 +273,12 @@ public sealed class AgentStepRunner(
         // the push method itself, and the next push carries what this one could not.
         if (commit is not null && run.Branch is { Length: > 0 } branch)
         {
-            await commits.PushAsync(directory, branch, cancellationToken);
+            await commits.PushAsync(directory, branch, stoppingToken);
         }
 
         var size = commit is null
             ? DiffSize.Nothing
-            : await commits.MeasureAsync(directory, stepBase, commit, cancellationToken);
+            : await commits.MeasureAsync(directory, stepBase, commit, stoppingToken);
 
         var detail = Explain(step, watched, verdict, size, commit, usesFix && !touchedFiles);
 
@@ -931,7 +952,13 @@ public sealed class AgentStepRunner(
                     // and the file has to ride in it or it is not read back from anywhere.
                     AlsoStage = [record.PathOf(run), wordsFile],
                     Trailers = StepTrailers.For(
-                        run, name, position, stepBase, verdict.Succeeded, description, watched.SessionId),
+                        run,
+                        name,
+                        position,
+                        stepBase,
+                        verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
+                        description,
+                        watched.SessionId),
                 },
                 cancellationToken);
         }
@@ -945,11 +972,69 @@ public sealed class AgentStepRunner(
         }
     }
 
+    public async Task<string?> RecordCancelAsync(
+        Run run,
+        int position,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(position);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
+
+        if (run.Directory is not { } directory)
+        {
+            return null;
+        }
+
+        var step = run.Steps[position];
+        var name = step.Name.ToLowerInvariant();
+        string commit;
+
+        try
+        {
+            var stepBase = await commits.HeadAsync(directory, cancellationToken);
+            var description = await agents.Get(step.Agent ?? run.Agent).DescribeAsync(cancellationToken);
+
+            // The record shows the run as the row is about to: this step cancelled and everything
+            // after it skipped, so the branch and the board agree once the row catches up.
+            await record.WriteAsync(
+                run.Cancelled(position, RunEdits.CancelledByAPerson).SkipAfter(position),
+                directory,
+                cancellationToken);
+
+            // Everything staged, whatever the kind: the agent was ended part-way, so what it left
+            // is the attempt's only evidence. No words file and no session trailer, because an
+            // agent that was killed never finished its reply.
+            commit = await commits.WriteAsync(
+                new StepCommitRequest
+                {
+                    Directory = directory,
+                    Subject = $"Cancelled {name} {Card(run)}",
+                    Body = RunEdits.CancelledByAPerson,
+                    StageEverything = true,
+                    AlsoStage = [record.PathOf(run)],
+                    Trailers = StepTrailers.For(
+                        run, name, position, stepBase, StepOutcome.Cancelled, description),
+                },
+                cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not commit the cancel of its {Step} step", run.Id, name);
+
+            return null;
+        }
+
+        // A push that fails is logged inside the push itself and changes nothing about the cancel.
+        if (run.Branch is { Length: > 0 } branch)
+        {
+            await commits.PushAsync(directory, branch, cancellationToken);
+        }
+
+        return commit;
+    }
+
     private static string Subject(Run run, RunStepKind kind, bool succeeded)
     {
-        var card = run.CardNumber is { } number ? $"#{number}" : "card";
-        var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";
-
         var verb = kind switch
         {
             RunStepKind.Plan => succeeded ? "Plan" : "Failed to plan",
@@ -958,7 +1043,16 @@ public sealed class AgentStepRunner(
             _ => succeeded ? "Check" : "Failed check",
         };
 
-        return $"{verb} {card}{title}";
+        return $"{verb} {Card(run)}";
+    }
+
+    /// <summary>The card as a subject names it: <c>#31 — The agent steps</c>, or <c>card</c>.</summary>
+    private static string Card(Run run)
+    {
+        var card = run.CardNumber is { } number ? $"#{number}" : "card";
+        var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";
+
+        return $"{card}{title}";
     }
 
     /// <summary>The sentence the board shows. No jargon, no stack traces, no raw output.</summary>
