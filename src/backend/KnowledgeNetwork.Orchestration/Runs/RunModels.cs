@@ -32,44 +32,104 @@ public enum RunPerformer
 }
 
 /// <summary>How far one step has got.</summary>
+/// <remarks>
+/// A state changes only by a move <see cref="StepMoveTable"/> allows (<c>docs/STEP_MOVES_SPEC.md</c>
+/// §1 and §2, ADR-009). A <see cref="Waiting"/> step of an ended run is drawn as skipped; nothing
+/// stores that.
+/// </remarks>
 public enum RunStepState
 {
-    /// <summary>Not started. Drawn anyway — a step nobody has reached yet is information.</summary>
+    /// <summary>
+    /// Not reached yet, or reached and waiting for a person's answer. Drawn anyway — a step nobody
+    /// has reached yet is information.
+    /// </summary>
     Waiting,
 
+    /// <summary>A tool's or an agent's step is working.</summary>
     Running,
+
+    /// <summary>The step did its job. The run moves past it.</summary>
     Succeeded,
+
+    /// <summary>
+    /// A Check said FAIL while its loop had rounds left, so a Fix and a new Check were added directly
+    /// after it. This step is not run again. The run moves past it.
+    /// </summary>
+    /// <remarks>
+    /// It is done, in that the run moves past it and it never makes the run failed or stops
+    /// landing; it is not succeeded, because what it found was a broken build or failing tests, and
+    /// a board that drew it green would say otherwise (ADR-008 §3).
+    /// </remarks>
+    FixRequested,
+
+    /// <summary>The step went wrong, or something it needed did. The run has ended.</summary>
     Failed,
 
-    /// <summary>Will never run, because something before it failed.</summary>
-    Skipped,
+    /// <summary>
+    /// The tool stopped while the step worked, or before it began. Nothing is known to be wrong with
+    /// the work. The run has ended.
+    /// </summary>
+    Interrupted,
 
     /// <summary>
-    /// Ran and found the change broken, and the run went on: a Fix and another try follow it.
+    /// A person ended this step on purpose, before it finished: a decision, not a fault. The run
+    /// has ended.
     /// </summary>
     /// <remarks>
-    /// Only a Check that said FAIL with the Check loop's bound not yet used up ends this way
-    /// (ADR-008 §3). It is done, in that the run moves past it and it never makes the run failed or
-    /// stops landing; it is not succeeded, because what it found was a broken build or failing
-    /// tests, and a board that drew it green would say otherwise.
-    /// </remarks>
-    Retried,
-
-    /// <summary>
-    /// A person ended this step on purpose, before it finished: a decision, not a fault.
-    /// </summary>
-    /// <remarks>
-    /// Only a person pressing Cancel ends a step this way (#54). A step the tool's own restart
-    /// interrupted stays <see cref="Failed"/>, because a shutdown is not a decision about a run.
+    /// Only a person ends a step this way: Cancel on the board, or Stop at a pause. A step the
+    /// tool's own stopping cut off is <see cref="Interrupted"/>, because a shutdown is not a
+    /// decision about a run.
     /// </remarks>
     Cancelled,
 }
 
+/// <summary>What happened to a step: the one word a move is made with (<c>docs/STEP_MOVES_SPEC.md</c> §1).</summary>
+/// <remarks>
+/// Stored by name, like every other word (<c>RUN_STORE_DESIGN.md</c> §5). The event cannot be read
+/// off the states before and after a move — <see cref="RunStepState.Waiting"/> to
+/// <see cref="RunStepState.Succeeded"/> is an <see cref="Answer"/>, a <see cref="Continue"/> or an
+/// <see cref="Accept"/> — so the caller names it.
+/// </remarks>
+public enum StepEvent
+{
+    /// <summary>A tool's or an agent's step begins.</summary>
+    Start,
+
+    /// <summary>The step did its job.</summary>
+    Finish,
+
+    /// <summary>A Check said FAIL, and its loop has rounds left.</summary>
+    RequestFix,
+
+    /// <summary>The step went wrong, or something it needed did.</summary>
+    Fail,
+
+    /// <summary>The tool stopped: shut down, crashed, or the machine went off.</summary>
+    Interrupt,
+
+    /// <summary>A person ended the run: Cancel on the board, or Stop at a pause.</summary>
+    Cancel,
+
+    /// <summary>A person answered a gate.</summary>
+    Answer,
+
+    /// <summary>A person answered a pause with Continue.</summary>
+    Continue,
+
+    /// <summary>A person answered a pause with Accept.</summary>
+    Accept,
+
+    /// <summary>A person resumed an ended run (#74).</summary>
+    Resume,
+}
+
 public static class RunStepStates
 {
-    /// <summary>Whether the run has moved past a step in this state: it succeeded, or went round.</summary>
+    /// <summary>
+    /// Whether the run has moved past a step in this state: it succeeded, or a fix was requested.
+    /// </summary>
     public static bool IsDone(this RunStepState state) =>
-        state is RunStepState.Succeeded or RunStepState.Retried;
+        state is RunStepState.Succeeded or RunStepState.FixRequested;
 }
 
 /// <summary>What a whole run amounts to right now, derived from its steps.</summary>
@@ -86,6 +146,19 @@ public enum RunState
 
     /// <summary>A person cancelled the run: an ending, not a fault.</summary>
     Cancelled,
+
+    /// <summary>The tool stopped while a step worked, or before it began: an ending, not a fault.</summary>
+    Interrupted,
+}
+
+public static class RunStates
+{
+    /// <summary>
+    /// Whether a run in this state has reached an ending, after which nothing moves it again:
+    /// finished, failed, interrupted or cancelled (<c>STEP_MOVES_SPEC.md</c> §1).
+    /// </summary>
+    public static bool IsEnded(this RunState state) =>
+        state is RunState.Finished or RunState.Failed or RunState.Interrupted or RunState.Cancelled;
 }
 
 /// <summary>
@@ -124,7 +197,9 @@ public enum RunStage
     PlanReview,
     Implementation,
     Review,
-    Land,
+
+    /// <summary>Publishes the work. The Land step sits here, always last.</summary>
+    Delivery,
 }
 
 /// <summary>One step of one run.</summary>
@@ -144,11 +219,9 @@ public sealed record RunStep
     /// Which of the run board's five columns this step is drawn under.
     /// </summary>
     /// <remarks>
-    /// Deliberately not <c>required</c>, unlike the rest of this record: a run stored before stages
-    /// existed has none of this in its JSON, and <see cref="SqliteRunStore"/> needs to tell "no
-    /// stage was stored" apart from "stage Plan was stored", which is this property's zero value,
-    /// before it fills the gap in — so it reads steps into a shape of its own where the field is
-    /// nullable, and only builds a <see cref="RunStep"/> once every step has a real answer.
+    /// Not <c>required</c>, unlike the rest of this record, so a step written out by hand need not
+    /// name one. Every step the tool builds takes its stage from <see cref="Workflow.DefaultStages"/>,
+    /// and the store requires one in every row it reads.
     /// </remarks>
     public RunStage Stage { get; init; }
 
@@ -178,6 +251,20 @@ public sealed record RunStep
     public int? MaxFixes { get; init; }
 
     public RunStepState State { get; init; } = RunStepState.Waiting;
+
+    /// <summary>
+    /// How many times the step has been started: 1 until a resume. Every other field of a step is
+    /// its current attempt's; the moves keep every attempt's (<c>RUN_STORE_DESIGN.md</c> §11).
+    /// </summary>
+    public int Attempt { get; init; } = 1;
+
+    /// <summary>
+    /// The commit the working copy stood at when the current attempt moved to
+    /// <see cref="RunStepState.Running"/>: where a resume goes back to
+    /// (<c>docs/STEP_MOVES_SPEC.md</c> §3). Null for Prepare, a person's step, a step that never
+    /// started, and one whose read of the working copy failed.
+    /// </summary>
+    public string? StartCommit { get; init; }
 
     public DateTimeOffset? StartedAt { get; init; }
 
@@ -366,14 +453,13 @@ public sealed record Workflow
     /// An explicitly given stage is kept exactly as given. Everything else takes its kind's own
     /// stage — Prepare and Plan sit in Plan; Approve and a Review with no Edit before it in the
     /// list sit in PlanReview, and a Review with one sits in Review; Edit and Check sit in
-    /// Implementation; Land sits in Land — or the stage of the step before it, whichever is later,
+    /// Implementation; Land sits in Delivery — or the stage of the step before it, whichever is later,
     /// so a fix-up edit and check that follow a review stay in Review rather than sending the run
     /// back to Implementation.
     /// <para>
-    /// Shared rather than private to either caller: <see cref="RunCoordinator"/> resolves a list's
-    /// stages before any run exists, to refuse one that would move backwards or not end in Land,
-    /// and <see cref="SqliteRunStore"/> resolves the same rule to fill in stages for a run stored
-    /// before this card, whose JSON has none.
+    /// Public rather than private to <see cref="Workflow"/>: <see cref="RunCoordinator"/> resolves a
+    /// list's stages before any run exists, to refuse one that would move backwards or not end in
+    /// Delivery.
     /// </para>
     /// </remarks>
     public static IReadOnlyList<RunStage> DefaultStages(IEnumerable<(RunStepKind Kind, RunStage? Given)> steps)
@@ -408,7 +494,7 @@ public sealed record Workflow
         RunStepKind.Approve => RunStage.PlanReview,
         RunStepKind.Review => sawEditBefore ? RunStage.Review : RunStage.PlanReview,
         RunStepKind.Edit or RunStepKind.Check => RunStage.Implementation,
-        RunStepKind.Land => RunStage.Land,
+        RunStepKind.Land => RunStage.Delivery,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This step kind has no stage."),
     };
 
@@ -520,6 +606,7 @@ public sealed record Run
         {
             // First, so a person's decision is never read as a fault by the rule below it.
             if (Steps.Any(step => step.State == RunStepState.Cancelled)) return RunState.Cancelled;
+            if (Steps.Any(step => step.State == RunStepState.Interrupted)) return RunState.Interrupted;
             if (Steps.Any(step => step.State == RunStepState.Failed)) return RunState.Failed;
             if (Steps.Any(step => step.State == RunStepState.Running)) return RunState.Working;
             if (Steps.All(step => step.State.IsDone())) return RunState.Finished;
@@ -529,7 +616,7 @@ public sealed record Run
     }
 
     public DateTimeOffset? FinishedAt =>
-        State is RunState.Failed or RunState.Finished or RunState.Cancelled
+        State.IsEnded()
             ? Steps.Where(step => step.FinishedAt is not null).Max(step => step.FinishedAt)
             : null;
 }

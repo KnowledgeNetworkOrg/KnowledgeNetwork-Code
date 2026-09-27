@@ -36,7 +36,7 @@ public sealed class WorkflowTests
     public void NewSteps_DefaultList_GivesDefaultStages()
     {
         Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Land],
+            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Delivery],
             Workflow.Default.NewSteps().Select(step => step.Stage));
     }
 
@@ -115,7 +115,7 @@ public sealed class WorkflowTests
                 RunStage.Review,
                 RunStage.Review,
                 RunStage.Review,
-                RunStage.Land,
+                RunStage.Delivery,
             ],
             steps.Select(step => step.Stage));
     }

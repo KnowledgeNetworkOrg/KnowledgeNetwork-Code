@@ -8,7 +8,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 public sealed class RunEditsTests
 {
     [Fact]
-    public void Succeeded_TwoStepsShareName_ChangesOnlyThatPosition()
+    public void WithStep_TwoStepsShareName_ChangesOnlyThatPosition()
     {
         // Steps are addressed by position, because two steps in one run can share a name.
         var run = NewRun() with
@@ -22,7 +22,7 @@ public sealed class RunEditsTests
             ],
         };
 
-        var edited = run.Succeeded(2, "The second one.");
+        var edited = run.WithStep(2, step => step with { State = RunStepState.Succeeded, Detail = "The second one." });
 
         Assert.Equal(RunStepState.Waiting, edited.Steps[1].State);
         Assert.Null(edited.Steps[1].Detail);
@@ -33,21 +33,11 @@ public sealed class RunEditsTests
     [Theory]
     [InlineData(-1)]
     [InlineData(6)]
-    public void Succeeded_PositionOutsideList_Throws(int position)
+    public void WithStep_PositionOutsideList_Throws(int position)
     {
         var run = NewRun();
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.Succeeded(position, "nowhere"));
-    }
-
-    [Fact]
-    public void SkipAfter_Position_LeavesItAndEarlierStepsAlone()
-    {
-        var run = NewRun().SkipAfter(1);
-
-        Assert.Equal(RunStepState.Waiting, run.Steps[0].State);
-        Assert.Equal(RunStepState.Waiting, run.Steps[1].State);
-        Assert.All(run.Steps.Skip(2), step => Assert.Equal(RunStepState.Skipped, step.State));
+        Assert.Throws<ArgumentOutOfRangeException>(() => run.WithStep(position, step => step with { Detail = "nowhere" }));
     }
 
     [Fact]
@@ -71,16 +61,6 @@ public sealed class RunEditsTests
         var run = NewRun();
 
         Assert.Throws<ArgumentOutOfRangeException>(() => run.Waiting(position));
-    }
-
-    [Theory]
-    [InlineData(-1)]
-    [InlineData(6)]
-    public void SkipAfter_PositionOutsideList_Throws(int position)
-    {
-        var run = NewRun();
-
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.SkipAfter(position));
     }
 
     [Fact]

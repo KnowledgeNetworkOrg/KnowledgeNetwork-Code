@@ -177,8 +177,8 @@ The order they run in is in `IMPLEMENTATION_ORDER.md`.
 
 - **Every step the tool inserts carries the loop that inserted it, and its round.** The loops
   read those, not the steps' kind, stage and name. A Decide step is an Approve step with a loop,
-  so a person's own Approve step named Decide is not a pause. Built by the loop-marks card that
-  follows #190 (ADR-009 §6).
+  so a person's own Approve step named Decide is not a pause. Built by #193, the loop-marks card
+  that follows #190 (ADR-009 §6).
 - **§2's "Nothing is ever marked Skipped" now holds for every step,** because `Skipped` is no
   longer written (#190).
 - **§3's `Retried` is renamed `FixRequested`,** and the move to it is `RequestFix` (#190). The step
@@ -189,9 +189,9 @@ The order they run in is in `IMPLEMENTATION_ORDER.md`.
 
 "Land" named both the stage and the step that publishes. The step keeps its kind and its name;
 the stage takes a new one. The five stages are Plan, PlanReview, Implementation, Review and
-**Delivery**, and once #190 builds the rename, every use of "the Land stage" here and elsewhere
-reads "the Delivery stage". Until then the code still calls the stage `Land`. The Land loop, which
-wraps that step, keeps its name.
+**Delivery**. #190 built the rename on 2026-09-27, so every use of "the Land stage" here and
+elsewhere reads "the Delivery stage", as the code does. The Land loop, which wraps that step, keeps
+its name.
 
 The rename rides #190's fresh start (`ADR-009` §8): a step stores its stage as a word, so changing
 the word would leave every stored run unreadable, and the fresh start drops them instead.

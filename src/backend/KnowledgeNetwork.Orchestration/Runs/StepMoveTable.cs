@@ -1,0 +1,46 @@
+namespace KnowledgeNetwork.Orchestration.Runs;
+
+/// <summary>
+/// Which moves a step may make: <c>docs/STEP_MOVES_SPEC.md</c> §2's table, as code.
+/// </summary>
+/// <remarks>
+/// Decided by <c>ADR-009-step-moves-are-checked-and-recorded.md</c> §2. Anything the table does not
+/// list is refused. It sees one step, so it says only whether that step may make a move, never
+/// which step comes next; the store checks that every step before it is done.
+/// </remarks>
+public static class StepMoveTable
+{
+    /// <summary>The state a move leads to, or null when the table refuses it.</summary>
+    public static RunStepState? To(RunStep step, StepEvent @event) => (step.State, @event) switch
+    {
+        // Only a person answers. A person's step never runs, so it is never started, never running,
+        // and never moved by the tool stopping.
+        (_, StepEvent.Answer or StepEvent.Continue or StepEvent.Accept) when step.Performer != RunPerformer.Person
+            => null,
+        (_, StepEvent.Start or StepEvent.Interrupt) when step.Performer == RunPerformer.Person => null,
+        (RunStepState.Running, _) when step.Performer == RunPerformer.Person => null,
+
+        // Only a Check says FAIL and goes round (ADR-008 §3).
+        (_, StepEvent.RequestFix) when step.Kind != RunStepKind.Check => null,
+
+        (RunStepState.Waiting, StepEvent.Start) => RunStepState.Running,
+        (RunStepState.Waiting, StepEvent.Answer or StepEvent.Continue or StepEvent.Accept) => RunStepState.Succeeded,
+        (RunStepState.Waiting, StepEvent.Cancel) => RunStepState.Cancelled,
+        (RunStepState.Waiting, StepEvent.Fail) => RunStepState.Failed,
+        (RunStepState.Waiting, StepEvent.Interrupt) => RunStepState.Interrupted,
+
+        (RunStepState.Running, StepEvent.Finish) => RunStepState.Succeeded,
+        (RunStepState.Running, StepEvent.RequestFix) => RunStepState.FixRequested,
+        (RunStepState.Running, StepEvent.Fail) => RunStepState.Failed,
+        (RunStepState.Running, StepEvent.Interrupt) => RunStepState.Interrupted,
+
+        // Publishing half of the work is worse than finishing it (#186). It can still be interrupted.
+        (RunStepState.Running, StepEvent.Cancel) when step.Kind != RunStepKind.Land => RunStepState.Cancelled,
+
+        // A person's step never runs: it waits until it is answered, so a resume puts it back there.
+        (RunStepState.Failed or RunStepState.Interrupted or RunStepState.Cancelled, StepEvent.Resume) =>
+            step.Performer == RunPerformer.Person ? RunStepState.Waiting : RunStepState.Running,
+
+        _ => null,
+    };
+}

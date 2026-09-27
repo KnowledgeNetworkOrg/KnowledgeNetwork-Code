@@ -168,7 +168,7 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
 
             lines.Add("");
             lines.Add(
-                $"### {position + 1}. {step.Name.ToLowerInvariant()} — {Performer(mixed, run, step)} — {Word(step.State)}");
+                $"### {position + 1}. {step.Name.ToLowerInvariant()} — {Performer(mixed, run, step)} — {StateOf(run, step)}");
 
             var facts = Facts(step);
 
@@ -313,14 +313,39 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     }
 
     /// <summary>
-    /// A state or a performer as the plain word it already carries.
+    /// A step's state as the heading spells it: its own word, except "skipped" for a waiting step of a
+    /// run that has ended, which nothing stores (ADR-009 §7).
+    /// </summary>
+    private static string StateOf(Run run, RunStep step) =>
+        step.State == RunStepState.Waiting && run.State.IsEnded()
+            ? "skipped"
+            : Word(step.State);
+
+    /// <summary>
+    /// A state or a performer as the plain words it already carries: <c>FixRequested</c> is
+    /// "fix requested".
     /// </summary>
     /// <remarks>
     /// Taken from the name rather than switched on, so a word already on the enum — <c>person</c>
     /// arrived with the approval kind — appears here without this file being touched.
     /// </remarks>
-    private static string Word<T>(T value) where T : struct, Enum =>
-        value.ToString()!.ToLowerInvariant();
+    private static string Word<T>(T value) where T : struct, Enum
+    {
+        var name = value.ToString()!;
+        var words = new StringBuilder(name.Length + 4);
+
+        for (var index = 0; index < name.Length; index++)
+        {
+            if (index > 0 && char.IsUpper(name[index]))
+            {
+                words.Append(' ');
+            }
+
+            words.Append(char.ToLowerInvariant(name[index]));
+        }
+
+        return words.ToString();
+    }
 
     private static string Moment(DateTimeOffset moment) =>
         moment.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);

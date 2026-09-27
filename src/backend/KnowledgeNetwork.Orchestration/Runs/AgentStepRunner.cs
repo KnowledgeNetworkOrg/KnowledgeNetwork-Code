@@ -247,11 +247,11 @@ public sealed class AgentStepRunner(
         //
         // The run handed over carries this step already marked with its outcome, built here from
         // the verdict rather than read back from the store, so the page shows the step being
-        // committed as succeeded, retried or failed rather than still running. It shows no commit
+        // committed as succeeded, fix requested or failed rather than still running. It shows no commit
         // and no sentence for it, because both are produced by the very commit that carries the
         // file; the next step's rebuild fills them in. That is accepted rather than worked around.
         var outcome = verdict.Succeeded ? RunStepState.Succeeded
-            : CheckLoop.GoesRound(run, position, checkVerdict) ? RunStepState.Retried
+            : CheckLoop.GoesRound(run, position, checkVerdict) ? RunStepState.FixRequested
             : RunStepState.Failed;
 
         await record.WriteAsync(Marked(run, position, outcome, ranWith), directory, stoppingToken);
@@ -317,7 +317,7 @@ public sealed class AgentStepRunner(
 
     /// <summary>
     /// The run as it stands the instant before its commit is written: this step ended, with the
-    /// outcome the verdict gave it, or retried when it is a Check the loop will send round.
+    /// outcome the verdict gave it, or fix requested when it is a Check the loop will send round.
     /// </summary>
     /// <remarks>
     /// Deliberately without the sentence and without the commit. Neither exists yet — the sentence
@@ -995,9 +995,10 @@ public sealed class AgentStepRunner(
             var description = await agents.Get(step.Agent ?? run.Agent).DescribeAsync(cancellationToken);
 
             // The record shows the run as the row is about to: this step cancelled and everything
-            // after it skipped, so the branch and the board agree once the row catches up.
+            // after it waiting, drawn as skipped, so the branch and the board agree once the row
+            // catches up.
             await record.WriteAsync(
-                run.Cancelled(position, RunEdits.CancelledByAPerson).SkipAfter(position),
+                run.Cancelled(position, RunEdits.CancelledByAPerson),
                 directory,
                 cancellationToken);
 

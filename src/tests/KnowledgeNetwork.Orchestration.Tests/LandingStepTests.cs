@@ -514,6 +514,50 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_StepInterrupted_PublishesNothing()
+    {
+        // Any ending before landing refuses it, not only a failure: an interrupted Check has not
+        // judged the change.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// unchecked\n");
+
+        var github = new PretendPullRequests();
+
+        var result = await Land(
+            repository,
+            github,
+            run => run.Interrupted(3, "The application stopped before the step finished."));
+
+        Assert.False(result.Succeeded);
+        Assert.Null(github.Asked);
+        Assert.False(await repository.OriginHasBranchAsync(Branch), "an interrupted run's branch was pushed");
+        Assert.Contains("check step was interrupted", result.Detail);
+        Assert.Contains("is on GitHub without a pull request", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepNotRun_PublishesNothingAndSaysItHasNotRun()
+    {
+        // A step still waiting never ran, which is not the same as one that has not finished yet.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// unchecked\n");
+
+        var github = new PretendPullRequests();
+
+        var result = await Land(
+            repository,
+            github,
+            run => run.WithStep(3, step => step with { State = RunStepState.Waiting, FinishedAt = null, Detail = null }));
+
+        Assert.False(result.Succeeded);
+        Assert.Null(github.Asked);
+        Assert.False(await repository.OriginHasBranchAsync(Branch), "a run with a step not run had its branch pushed");
+        Assert.Contains("check step has not run", result.Detail);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_PullRequestRefused_SaysBranchIsOnGitHub()
     {
         using var repository = await TempOriginRepository.NewAsync(Branch);

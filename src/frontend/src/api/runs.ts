@@ -14,7 +14,7 @@ import { request, postJson, ApiError } from './http'
  * A stage says only where a run is drawn; it never decides what runs next, which the engine still
  * decides by a step's kind alone.
  */
-export const STAGES = ['Plan', 'PlanReview', 'Implementation', 'Review', 'Land'] as const
+export const STAGES = ['Plan', 'PlanReview', 'Implementation', 'Review', 'Delivery'] as const
 
 export type RunStage = (typeof STAGES)[number]
 
@@ -37,21 +37,37 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
 export type RunPerformer = 'Tool' | 'Agent' | 'Person'
 
 /**
- * How far one step has got. `Retried` is a Check that said FAIL and went round: a Fix and another
- * Check follow it. The run has moved past it and it never fails the run, but it found a broken
- * change, so it is not drawn as succeeded. `Cancelled` is a step a person ended on purpose: a
- * decision, not a fault, so it is never drawn as a failure either.
+ * How far one step has got (docs/STEP_MOVES_SPEC.md §1). `FixRequested` is a Check that said FAIL
+ * while its loop had rounds left: a Fix and another Check follow it. The run has moved past it and
+ * it never fails the run, but it found a broken change, so it is not drawn as succeeded.
+ * `Interrupted` is a step the tool's stopping cut off, and `Cancelled` one a person ended on
+ * purpose: neither says anything is wrong with the work, so neither is drawn as a failure. A
+ * `Waiting` step of an ended run is drawn as skipped; nothing stores that.
  */
 export type RunStepState =
   | 'Waiting'
   | 'Running'
   | 'Succeeded'
-  | 'Retried'
+  | 'FixRequested'
   | 'Failed'
-  | 'Skipped'
+  | 'Interrupted'
   | 'Cancelled'
 
-export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished' | 'Cancelled'
+export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished' | 'Cancelled' | 'Interrupted'
+
+/**
+ * A step's state as the page draws it: its own, except that a `Waiting` step of a run that has
+ * ended — failed, interrupted or cancelled — is drawn as `Skipped`. Nothing stores that word
+ * (ADR-009 §7); it is worked out here from the run's state.
+ */
+export type DrawnStepState = RunStepState | 'Skipped'
+
+/** Whether a run has ended without finishing: failed, interrupted or cancelled. */
+const endedUnfinished = (state: RunState) =>
+  state === 'Failed' || state === 'Interrupted' || state === 'Cancelled'
+
+export const drawnState = (runState: RunState, step: RunStep): DrawnStepState =>
+  step.state === 'Waiting' && endedUnfinished(runState) ? 'Skipped' : step.state
 
 /** The heading word for each column. */
 export const STAGE_LABEL: Record<RunStage, string> = {
@@ -59,7 +75,7 @@ export const STAGE_LABEL: Record<RunStage, string> = {
   PlanReview: 'plan-review',
   Implementation: 'implementation',
   Review: 'review',
-  Land: 'land',
+  Delivery: 'delivery',
 }
 
 /** What each stage is for, in the fewest words that are still true. */
@@ -68,7 +84,7 @@ export const STAGE_PURPOSE: Record<RunStage, string> = {
   PlanReview: 'the plan judged before any code is written',
   Implementation: 'the edits the card asked for, built and tested',
   Review: 'the result judged, and fixed where it fell short',
-  Land: 'a pull request, and the card moved',
+  Delivery: 'the work published: a pull request, and the card moved',
 }
 
 export interface RunStep {
@@ -95,6 +111,13 @@ export interface RunStep {
    */
   ranWith: StepRanWith | null
   state: RunStepState
+  /** How many times the step has been started: 1 until a resume (#74). Not shown yet. */
+  attempt: number
+  /**
+   * The commit the working copy stood at when the current attempt started: where a resume goes
+   * back to. Null for Prepare, a person's step, and a step that never started. Not shown yet.
+   */
+  startCommit: string | null
   startedAt: string | null
   finishedAt: string | null
   /** One sentence: what this step did, or why it could not. Never raw output. */

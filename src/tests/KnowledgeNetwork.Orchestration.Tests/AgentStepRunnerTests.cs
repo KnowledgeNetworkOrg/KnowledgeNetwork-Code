@@ -1368,9 +1368,9 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsRetried()
+    public async Task RunAsync_CheckFailsWithTheLoopUnused_CommitsItsRecordAsFixRequested()
     {
-        // The coordinator stores a Check that goes round as retried, so the record in the Check's
+        // The coordinator stores a Check that goes round as fix requested, so the record in the Check's
         // own commit says the same rather than failed.
         using var repository = await TempRepository.NewAsync();
 
@@ -1381,7 +1381,7 @@ public sealed class AgentStepRunnerTests
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.Contains("### 5. check — agent — retried", page.StandardOutput);
+        Assert.Contains("### 5. check — agent — fix requested", page.StandardOutput);
     }
 
     [NeedsGitFact]
@@ -2025,7 +2025,7 @@ public sealed class AgentStepRunnerTests
     /// </summary>
     /// <remarks>
     /// The check is marked succeeded whatever it said. The coordinator records a Check that goes
-    /// round the Check loop as retried, but the step after it is handed the same words either way:
+    /// round the Check loop as fix requested, but the step after it is handed the same words either way:
     /// the lookup reads commits, not states.
     /// </remarks>
     private static async Task<Run> BeforeTheCheckFixAsync(TempRepository repository, Run run, string checkReply)

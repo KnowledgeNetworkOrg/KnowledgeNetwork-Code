@@ -107,6 +107,60 @@ public sealed class RunRecordFileTests
     }
 
     [Fact]
+    public async Task WriteAsync_CheckAskedForAFix_SaysFixRequested()
+    {
+        // The state's name is two words, and the page spells it as two.
+        using var folder = new TempFolder();
+
+        var run = FiveSteps() with
+        {
+            Steps =
+            [
+                Step(RunStepKind.Prepare, "prepare", RunPerformer.Tool, RunStepState.Succeeded),
+                Step(RunStepKind.Check, "check", RunPerformer.Agent, RunStepState.FixRequested),
+                Step(RunStepKind.Edit, "fix", RunPerformer.Agent, RunStepState.Running),
+                Step(RunStepKind.Land, "land", RunPerformer.Tool, RunStepState.Waiting),
+            ],
+        };
+
+        await New().WriteAsync(run, folder.Path);
+
+        var page = await ReadAsync(folder, "7a3f2b91");
+
+        Assert.Contains("### 2. check — agent — fix requested", page);
+        Assert.Contains("### 4. land — tool — waiting", page);
+    }
+
+    [Theory]
+    [InlineData(RunStepState.Failed, "failed")]
+    [InlineData(RunStepState.Interrupted, "interrupted")]
+    [InlineData(RunStepState.Cancelled, "cancelled")]
+    public async Task WriteAsync_RunEnded_SaysTheWaitingStepsWereSkipped(RunStepState ending, string word)
+    {
+        // Nothing stores a skipped step: a waiting step of a run that has ended is drawn as one.
+        using var folder = new TempFolder();
+
+        var run = FiveSteps() with
+        {
+            Steps =
+            [
+                Step(RunStepKind.Prepare, "prepare", RunPerformer.Tool, RunStepState.Succeeded),
+                Step(RunStepKind.Edit, "change", RunPerformer.Agent, ending),
+                Step(RunStepKind.Check, "check", RunPerformer.Agent, RunStepState.Waiting),
+                Step(RunStepKind.Land, "land", RunPerformer.Tool, RunStepState.Waiting),
+            ],
+        };
+
+        await New().WriteAsync(run, folder.Path);
+
+        var page = await ReadAsync(folder, "7a3f2b91");
+
+        Assert.Contains($"### 2. change — agent — {word}", page);
+        Assert.Contains("### 3. check — agent — skipped", page);
+        Assert.Contains("### 4. land — tool — skipped", page);
+    }
+
+    [Fact]
     public async Task WriteAsync_OneStepNamesAnotherAgent_NamesEachStep()
     {
         // The run's steps disagree about which agent performed them, so the opening line names every

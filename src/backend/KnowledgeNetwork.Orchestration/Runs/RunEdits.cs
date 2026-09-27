@@ -20,30 +20,6 @@ public static class RunEdits
         };
     }
 
-    public static Run Starting(this Run run, int position) =>
-        run.WithStep(position, step => step with
-        {
-            State = RunStepState.Running,
-            StartedAt = DateTimeOffset.UtcNow,
-        });
-
-    public static Run Succeeded(this Run run, int position, string detail) =>
-        run.WithStep(position, step => step with
-        {
-            State = RunStepState.Succeeded,
-            FinishedAt = DateTimeOffset.UtcNow,
-            Detail = detail,
-        });
-
-    /// <summary>Marks a Check that said FAIL as gone round: a Fix and another Check follow it.</summary>
-    public static Run Retried(this Run run, int position, string detail) =>
-        run.WithStep(position, step => step with
-        {
-            State = RunStepState.Retried,
-            FinishedAt = DateTimeOffset.UtcNow,
-            Detail = detail,
-        });
-
     /// <summary>
     /// Marks a person's step as reached and waiting: the run has arrived, and will not move until
     /// somebody answers.
@@ -57,14 +33,6 @@ public static class RunEdits
     /// </remarks>
     public static Run Waiting(this Run run, int position) =>
         run.WithStep(position, step => step with { StartedAt = DateTimeOffset.UtcNow });
-
-    public static Run Failed(this Run run, int position, string detail) =>
-        run.WithStep(position, step => step with
-        {
-            State = RunStepState.Failed,
-            FinishedAt = DateTimeOffset.UtcNow,
-            Detail = detail,
-        });
 
     /// <summary>
     /// The sentence a cancelled step carries, on the board and as the body of its commit.
@@ -82,29 +50,6 @@ public static class RunEdits
             FinishedAt = DateTimeOffset.UtcNow,
             Detail = detail,
         });
-
-    /// <summary>
-    /// Marks everything after a step as never going to happen.
-    /// </summary>
-    /// <remarks>
-    /// A run that failed or was cancelled at step two should not leave three steps looking like
-    /// they are still coming. "Skipped" and "waiting" look different on the board on purpose.
-    /// </remarks>
-    public static Run SkipAfter(this Run run, int position)
-    {
-        Within(run, position);
-
-        return run with
-        {
-            Steps =
-            [
-                .. run.Steps.Select((step, index) =>
-                    index > position && step.State == RunStepState.Waiting
-                        ? step with { State = RunStepState.Skipped }
-                        : step),
-            ],
-        };
-    }
 
     /// <summary>
     /// Puts new steps directly after a step, each placed in the stage given.
@@ -131,9 +76,6 @@ public static class RunEdits
             ],
         };
     }
-
-    public static Run Noting(this Run run, int position, string detail) =>
-        run.WithStep(position, step => step with { Detail = detail });
 
     /// <summary>
     /// Drops the loop steps that sit directly after a Decide pause: the Review (and any Fix) the loop

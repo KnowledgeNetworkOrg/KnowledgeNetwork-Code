@@ -7,13 +7,14 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  CornerDownRight,
   ExternalLink,
   GitBranch,
   GitMerge,
   GitPullRequest,
   Loader2,
   MinusCircle,
-  RotateCcw,
+  PowerOff,
   Send,
   Trash2,
   UserRound,
@@ -26,16 +27,17 @@ import {
   STAGE_LABEL,
   STAGE_PURPOSE,
   answerRun,
+  drawnState,
   cancelRun,
   discardRun,
   mergeRun,
   type DecideAnswer,
+  type DrawnStepState,
   type Run,
   type RunColumn,
   type RunState,
   type RunStep,
   type RunStepKind,
-  type RunStepState,
   type StepWords,
 } from '../api/runs'
 import type { RunEvent } from '../api/runEvents'
@@ -391,7 +393,7 @@ function RunCard({
               key={index}
               className={clsx(
                 'h-1.5 flex-1 rounded-full',
-                segmentColour(step.state),
+                segmentColour(drawnState(run.state, step)),
                 index > 0 && run.steps[index - 1].stage !== step.stage && 'ml-1.5',
               )}
             />
@@ -545,6 +547,7 @@ function RunCard({
                 )}
                 <StepRow
                   step={step}
+                  drawn={drawnState(run.state, step)}
                   agent={labelOf(run, step)}
                   isOpen={openPosition === index}
                   onToggleOpen={() =>
@@ -743,12 +746,15 @@ function Material({ title, text, missing }: { title: string; text: string | null
 
 function StepRow({
   step,
+  drawn,
   agent,
   isOpen,
   onToggleOpen,
   events,
 }: {
   step: RunStep
+  /** The step's state as it is drawn: skipped, when it is waiting in a run that has ended. */
+  drawn: DrawnStepState
   /**
    * Who performed this step, already resolved against the run's default: what it ran with once it
    * has run, or the agent and model it asked for before that.
@@ -767,7 +773,7 @@ function StepRow({
     <li className="py-1.5">
       <div className="flex gap-2.5">
         <span className="mt-0.5 shrink-0">
-          <StepIcon state={step.state} />
+          <StepIcon state={drawn} />
         </span>
 
         <div className="min-w-0 flex-1">
@@ -813,7 +819,7 @@ function StepRow({
 
           {canOpen && isOpen && (
             <div className="mt-1.5">
-              <StepTranscript events={events} state={step.state} />
+              <StepTranscript events={events} state={drawn} />
             </div>
           )}
         </div>
@@ -822,35 +828,56 @@ function StepRow({
   )
 }
 
-function StepIcon({ state }: { state: RunStepState }) {
+function StepIcon({ state }: { state: DrawnStepState }) {
+  // Named for a screen reader, since the colour and the shape are all a sighted reader gets. An
+  // image by role too, or some readers pass over a label on an SVG.
+  const named = { role: 'img', 'aria-label': STEP_STATE_WORDS[state] }
+
   switch (state) {
     case 'Running':
-      return <Loader2 size={13} className="animate-spin text-blue-400" />
+      return <Loader2 size={13} className="animate-spin text-blue-400" {...named} />
     case 'Succeeded':
-      return <CheckCircle2 size={13} className="text-emerald-400" />
-    case 'Retried':
-      return <RotateCcw size={13} className="text-amber-400" />
+      return <CheckCircle2 size={13} className="text-emerald-400" {...named} />
+    case 'FixRequested':
+      // A fix was asked for, and follows in a step of its own; this step is not run again. Not the
+      // wrench, which the legend gives to the tool's own steps.
+      return <CornerDownRight size={13} className="text-amber-400" {...named} />
     case 'Failed':
-      return <XCircle size={13} className="text-red-400" />
+      return <XCircle size={13} className="text-red-400" {...named} />
+    case 'Interrupted':
+      return <PowerOff size={13} className="text-gray-400" {...named} />
     case 'Skipped':
-      return <MinusCircle size={13} className="text-gray-700" />
+      return <MinusCircle size={13} className="text-gray-700" {...named} />
     case 'Cancelled':
-      return <Ban size={13} className="text-gray-400" />
+      return <Ban size={13} className="text-gray-400" {...named} />
     default:
-      return <Circle size={13} className="text-gray-700" />
+      return <Circle size={13} className="text-gray-700" {...named} />
   }
+}
+
+const STEP_STATE_WORDS: Record<DrawnStepState, string> = {
+  Waiting: 'waiting',
+  Running: 'running',
+  Succeeded: 'succeeded',
+  FixRequested: 'a fix was asked for',
+  Failed: 'failed',
+  Interrupted: 'interrupted',
+  Skipped: 'skipped',
+  Cancelled: 'cancelled',
 }
 
 function RunStatePill({ state }: { state: RunState }) {
   // "Waiting" rather than "idle": nothing is wrong, but nothing will move it either, and that has
   // to be distinguishable from work in progress at a glance. Cancelled is neutral on purpose: a
-  // person's decision, and never to be mistaken for the red of a failure.
+  // person's decision, and never to be mistaken for the red of a failure. Interrupted shares that
+  // look: the tool stopping is neither a fault nor a decision, so it is never red either.
   const look = {
     Idle: { label: 'waiting', className: 'bg-amber-900/50 text-amber-200' },
     Working: { label: 'working', className: 'bg-blue-900/50 text-blue-200' },
     Failed: { label: 'failed', className: 'bg-red-900/50 text-red-200' },
     Finished: { label: 'finished', className: 'bg-emerald-900/50 text-emerald-200' },
     Cancelled: { label: 'cancelled', className: 'bg-gray-700 text-gray-200' },
+    Interrupted: { label: 'interrupted', className: 'bg-gray-700 text-gray-200' },
   }[state]
 
   return (
@@ -860,13 +887,14 @@ function RunStatePill({ state }: { state: RunState }) {
   )
 }
 
-const segmentColour = (state: RunStepState) =>
+const segmentColour = (state: DrawnStepState) =>
   ({
     Waiting: 'bg-gray-700',
     Running: 'bg-blue-500 animate-pulse',
     Succeeded: 'bg-emerald-500',
-    Retried: 'bg-amber-500',
+    FixRequested: 'bg-amber-500',
     Failed: 'bg-red-500',
+    Interrupted: 'bg-gray-500',
     Skipped: 'bg-gray-800',
     Cancelled: 'bg-gray-400',
   })[state]

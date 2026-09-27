@@ -1,0 +1,99 @@
+using KnowledgeNetwork.Orchestration.Runs;
+
+namespace KnowledgeNetwork.Orchestration.Tests;
+
+/// <summary>
+/// Stores a run built part-way through, as the coordinator would have left it, by the moves that
+/// would have got it there.
+/// </summary>
+/// <remarks>
+/// <see cref="IRunStore.Add"/> takes only a run whose steps are all waiting, and a state changes only
+/// by a move, so a test that wants a run stored at a failed Edit walks it there. The stored run is
+/// the same as the one described, and its moves are real.
+/// </remarks>
+internal static class StoredRuns
+{
+    /// <summary>Stores <paramref name="run"/>, every step moved to the state it has there.</summary>
+    /// <returns>The run as stored.</returns>
+    /// <exception cref="ArgumentException">
+    /// The run's prepare step is waiting, which no move leads back to once the run is stored, or a
+    /// step is in a state its performer never reaches.
+    /// </exception>
+    public static Run AddWithMoves(IRunStore store, Run run)
+    {
+        store.Add(run with { Steps = [.. run.Steps.Select(step => step with { State = RunStepState.Waiting })] });
+
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            foreach (var @event in EventsTo(step, position))
+            {
+                var moved = store.Move(
+                    run.Id,
+                    position,
+                    @event,
+                    step.Detail,
+                    step.StartCommit,
+                    current => current.Recording(position, step.Commit, step.SessionId, step.RanWith));
+
+                if (moved is not MoveResult.Moved)
+                {
+                    throw new ArgumentException(
+                        $"Step {position} could not be moved by {@event}: {moved}.", nameof(run));
+                }
+            }
+        }
+
+        // The moves stamped their own times, so every other field is copied from the run described.
+        return store.Update(run.Id, _ => run)
+            ?? throw new InvalidOperationException("The run was stored and is gone.");
+    }
+
+    /// <summary>The events that take a step from where it stands once added to its state in the run.</summary>
+    private static StepEvent[] EventsTo(RunStep step, int position)
+    {
+        // Add has already started Prepare, and nothing leads back to waiting.
+        if (position == 0)
+        {
+            return step.State switch
+            {
+                RunStepState.Running => [],
+                RunStepState.Succeeded => [StepEvent.Finish],
+                RunStepState.Failed => [StepEvent.Fail],
+                RunStepState.Interrupted => [StepEvent.Interrupt],
+                RunStepState.Cancelled => [StepEvent.Cancel],
+                _ => throw new ArgumentException(
+                    $"A stored run's prepare step cannot be {step.State}: Add starts it."),
+            };
+        }
+
+        if (step.Performer == RunPerformer.Person)
+        {
+            return step.State switch
+            {
+                RunStepState.Waiting => [],
+                RunStepState.Succeeded => [StepEvent.Answer],
+                RunStepState.Failed => [StepEvent.Fail],
+                RunStepState.Interrupted => [StepEvent.Interrupt],
+                RunStepState.Cancelled => [StepEvent.Cancel],
+                _ => throw new ArgumentException($"A person's step is never {step.State}."),
+            };
+        }
+
+        return step.State switch
+        {
+            RunStepState.Waiting => [],
+            RunStepState.Running => [StepEvent.Start],
+            RunStepState.Succeeded => [StepEvent.Start, StepEvent.Finish],
+            RunStepState.FixRequested => [StepEvent.Start, StepEvent.RequestFix],
+            RunStepState.Failed => [StepEvent.Start, StepEvent.Fail],
+            RunStepState.Interrupted => [StepEvent.Start, StepEvent.Interrupt],
+
+            // The Land step cannot be cancelled once it has started, so a cancelled one never started.
+            RunStepState.Cancelled when step.Kind == RunStepKind.Land => [StepEvent.Cancel],
+            RunStepState.Cancelled => [StepEvent.Start, StepEvent.Cancel],
+            _ => throw new ArgumentException($"A stored run's step cannot be {step.State}."),
+        };
+    }
+}

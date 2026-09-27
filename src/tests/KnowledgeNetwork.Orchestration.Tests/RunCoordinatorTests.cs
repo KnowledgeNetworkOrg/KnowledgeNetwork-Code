@@ -85,34 +85,6 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_StepFails_SkipsRemainingSteps()
-    {
-        var steps = new PretendSteps(step => step == "Edit"
-            ? new AgentStepResult
-            {
-                Succeeded = false,
-                Detail = "The change step failed: the agent finished but changed no files.",
-            }
-            : PretendSteps.Fine(step));
-
-        var run = await RunToCompletion(steps);
-
-        Assert.Equal(RunStepState.Succeeded, State(run, "Plan"));
-        Assert.Equal(RunStepState.Failed, State(run, "Edit"));
-
-        // "Skipped" and "waiting" look different on purpose: a run that failed at step three must
-        // not leave two steps looking like they are still coming.
-        Assert.Equal(RunStepState.Skipped, State(run, "Check"));
-        Assert.Equal(RunStepState.Skipped, State(run, "Land"));
-
-        Assert.Equal(RunState.Failed, run.State);
-        Assert.Contains("changed no files", Step(run, "Edit").Detail);
-
-        // Check never ran, rather than running and being ignored.
-        Assert.DoesNotContain("Check", steps.Ran);
-    }
-
-    [Fact]
     public async Task StartAsync_CheckFails_NeverAsksLanding()
     {
         var landing = new PretendLanding();
@@ -126,7 +98,7 @@ public sealed class RunCoordinatorTests
         // The step that makes work public is never even reached. Landing refuses on its own
         // account as well, but a run that failed should not get as far as asking.
         Assert.False(landing.WasAsked);
-        Assert.Equal(RunStepState.Skipped, State(run, "Land"));
+        Assert.Equal(RunStepState.Waiting, State(run, "Land"));
     }
 
     [Fact]
@@ -387,7 +359,7 @@ public sealed class RunCoordinatorTests
         // Everything from the first review on sits in the Review stage, the check included, until
         // Land: the run never goes back to Implementation on the board.
         Assert.Equal(
-            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Land],
+            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery],
             run.Steps.Skip(3).Select(step => step.Stage));
 
         Assert.Equal(["Plan", "Edit", "Review", "Fix", "Review", "Check"], steps.Ran.ToArray());
@@ -426,9 +398,10 @@ public sealed class RunCoordinatorTests
             Assert.NotNull(decide.StartedAt);
             Assert.Contains("Five rounds of review did not reach a clean review.", decide.Detail);
 
-            // The bound pauses rather than failing: nothing after the review is skipped, and the
-            // draft is not closed — the last review's findings stay on an open, readable draft.
-            Assert.All(waiting.Steps, step => Assert.NotEqual(RunStepState.Skipped, step.State));
+            // The bound pauses rather than failing: the run has not ended, so nothing after the review
+            // is drawn as skipped, and the draft is not closed — the last review's findings stay on
+            // an open, readable draft.
+            Assert.Equal(RunState.Idle, waiting.State);
             Assert.Null(pullRequests.Closed);
             Assert.False(landing.WasAsked);
 
@@ -774,7 +747,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunState.Cancelled, cancelled.State);
             Assert.Equal(RunStepState.Cancelled, State(cancelled, "Decide"));
             Assert.StartsWith(RunEdits.CancelledByAPerson, Step(cancelled, "Decide").Detail);
-            Assert.Equal(RunStepState.Skipped, State(cancelled, "Land"));
+            Assert.Equal(RunStepState.Waiting, State(cancelled, "Land"));
             Assert.Empty(workspaces.Released);
 
             // A person's step has no agent to end and nothing of its own to commit.
@@ -1010,7 +983,7 @@ public sealed class RunCoordinatorTests
     public async Task StartAsync_CheckFailsThenPasses_InsertsOneFixAndCheck()
     {
         // A Check that says FAIL is fixed and checked again, directly after it and in its stage,
-        // and a PASS ends the loop. The failed Check is recorded as retried, which is not failed,
+        // and a PASS ends the loop. The failed Check is recorded as fix requested, which is not failed,
         // so the run can still land; its sentence says what comes next.
         var steps = Checking(CheckVerdict.Fail, CheckVerdict.Pass);
         var landing = new PretendLanding();
@@ -1026,7 +999,7 @@ public sealed class RunCoordinatorTests
             run.Steps.Skip(4).Take(3).Select(step => step.Kind));
 
         Assert.Equal(
-            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Land],
+            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery],
             run.Steps.Skip(4).Select(step => step.Stage));
 
         Assert.Equal(["Plan", "Edit", "Review", "Check", "Fix", "Check"], steps.Ran.ToArray());
@@ -1036,7 +1009,7 @@ public sealed class RunCoordinatorTests
             "The check step failed: check 1 fails. A fix and another check follow.",
             run.Steps[4].Detail);
 
-        Assert.Equal(RunStepState.Retried, run.Steps[4].State);
+        Assert.Equal(RunStepState.FixRequested, run.Steps[4].State);
         Assert.All(
             run.Steps.Where((_, position) => position != 4),
             step => Assert.Equal(RunStepState.Succeeded, step.State));
@@ -1062,7 +1035,7 @@ public sealed class RunCoordinatorTests
         var last = run.Steps[^2];
 
         Assert.Equal(
-            [RunStepState.Retried, RunStepState.Retried, RunStepState.Retried, RunStepState.Failed],
+            [RunStepState.FixRequested, RunStepState.FixRequested, RunStepState.FixRequested, RunStepState.Failed],
             run.Steps.Where(step => step.Kind == RunStepKind.Check).Select(step => step.State));
 
         Assert.Equal(RunStepKind.Check, last.Kind);
@@ -1070,7 +1043,7 @@ public sealed class RunCoordinatorTests
         Assert.StartsWith("The check step failed: check 4 fails.", last.Detail);
         Assert.DoesNotContain("follow", last.Detail);
 
-        Assert.Equal(RunStepState.Skipped, run.Steps[^1].State);
+        Assert.Equal(RunStepState.Waiting, run.Steps[^1].State);
         Assert.Equal(RunState.Failed, run.State);
         Assert.False(landing.WasAsked);
     }
@@ -1091,7 +1064,7 @@ public sealed class RunCoordinatorTests
 
         Assert.Equal(["Plan", "Edit", "Review", "Check"], steps.Ran.ToArray());
         Assert.Equal(RunStepState.Failed, State(run, "Check"));
-        Assert.Equal(RunStepState.Skipped, State(run, "Land"));
+        Assert.Equal(RunStepState.Waiting, State(run, "Land"));
         Assert.False(landing.WasAsked);
     }
 
@@ -1268,7 +1241,47 @@ public sealed class RunCoordinatorTests
 
             // Nothing was written and the run is exactly where it was.
             Assert.Empty(person.Answered);
-            Assert.Equal(RunStepState.Waiting, store.Find(run.Id)!.Steps[0].State);
+            Assert.Equal(RunStepState.Running, store.Find(run.Id)!.Steps[0].State);
+        });
+    }
+
+    /// <summary>
+    /// A resume puts a person's step back to waiting, where it can be answered again
+    /// (<c>STEP_MOVES_SPEC.md</c> §2). The store's resume stands in for the one #74 builds.
+    /// </summary>
+    [Fact]
+    public async Task AnswerAsync_PersonsStepResumedAfterACancel_AnswersIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var person = new PretendPersonSteps();
+            var list = ApproveList();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), person, new PretendLanding(),
+                new PretendWorkspaces(), list);
+
+            var started = await coordinator.StartAsync(Request());
+            var reached = await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            var approve = reached.Steps.Select(step => step.Name).ToList().IndexOf("Approve");
+
+            Assert.True((await coordinator.CancelAsync(started.Id))!.Succeeded);
+            Assert.IsType<MoveResult.Moved>(store.Move(started.Id, approve, StepEvent.Resume));
+
+            var answer = await coordinator.AnswerAsync(started.Id, "Go ahead.");
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+            Assert.Equal(
+                [
+                    (approve, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
+                    (approve, RunStepState.Cancelled, StepEvent.Resume, RunStepState.Waiting),
+                    (approve, RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded),
+                ],
+                Tuples(store.Moves(started.Id)).Where(move => move.Position == approve));
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
+            await coordinator.DiscardAsync(started.Id);
         });
     }
 
@@ -1375,7 +1388,7 @@ public sealed class RunCoordinatorTests
                 .Succeeded(1, "Wrote a plan.")
                 .Succeeded(2, "The person answered the first gate.");
 
-            store.Add(answeredFirstGate);
+            StoredRuns.AddWithMoves(store, answeredFirstGate);
 
             var answer = await coordinator.AnswerAsync(answeredFirstGate.Id, "Go ahead.");
 
@@ -1434,7 +1447,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task CancelAsync_DuringEdit_CancelsEditAndSkipsTheRest()
+    public async Task CancelAsync_DuringEdit_CancelsEditAndLeavesTheRestWaiting()
     {
         // A cancel is an ending, not a fault: Edit reads cancelled with its sentence, nothing after
         // it will happen, nothing is published, and the working copy stays for a person to look
@@ -1460,13 +1473,19 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunStepState.Succeeded, State(run, "Plan"));
             Assert.Equal(RunStepState.Cancelled, State(run, "Edit"));
             Assert.Equal(RunEdits.CancelledByAPerson, Step(run, "Edit").Detail);
-            Assert.Equal(RunStepState.Skipped, State(run, "Review"));
-            Assert.Equal(RunStepState.Skipped, State(run, "Check"));
-            Assert.Equal(RunStepState.Skipped, State(run, "Land"));
+            Assert.Equal(RunStepState.Waiting, State(run, "Review"));
+            Assert.Equal(RunStepState.Waiting, State(run, "Check"));
+            Assert.Equal(RunStepState.Waiting, State(run, "Land"));
 
             Assert.False(landing.WasAsked);
             Assert.Empty(workspaces.Released);
             Assert.Contains(run.Id, events.Closed);
+
+            // D1: the cancel is the last move, and its commit is where the attempt ended.
+            Assert.Equal(
+                (2, RunStepState.Running, StepEvent.Cancel, RunStepState.Cancelled),
+                Tuples(store.Moves(run.Id))[^1]);
+            Assert.Equal(WaitingSteps.CancelCommit, store.Moves(run.Id)[^1].BranchCommit);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -1665,7 +1684,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(PretendSteps.Fine("Edit").Detail, Step(run, "Edit").Detail);
             Assert.Equal(RunStepState.Cancelled, State(run, "Check"));
             Assert.Equal(RunEdits.CancelledBeforeItStarted, Step(run, "Check").Detail);
-            Assert.Equal(RunStepState.Skipped, State(run, "Land"));
+            Assert.Equal(RunStepState.Waiting, State(run, "Land"));
             Assert.Empty(steps.CancelledAt);
 
             await coordinator.DiscardAsync(run.Id);
@@ -1694,7 +1713,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunState.Cancelled, run.State);
             Assert.Equal(RunStepState.Cancelled, State(run, "Approve"));
             Assert.StartsWith(RunEdits.CancelledByAPerson, Step(run, "Approve").Detail);
-            Assert.Equal(RunStepState.Skipped, State(run, "Edit"));
+            Assert.Equal(RunStepState.Waiting, State(run, "Edit"));
             Assert.Empty(steps.CancelledAt);
             Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
 
@@ -1768,7 +1787,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunStepState.Succeeded, run.Steps[0].State);
             Assert.Equal(RunStepState.Cancelled, State(run, "Plan"));
             Assert.Equal(RunEdits.CancelledBeforeItStarted, Step(run, "Plan").Detail);
-            Assert.All(run.Steps.Skip(2), step => Assert.Equal(RunStepState.Skipped, step.State));
+            Assert.All(run.Steps.Skip(2), step => Assert.Equal(RunStepState.Waiting, step.State));
             Assert.Empty(steps.Ran);
             Assert.Empty(steps.CancelledAt);
             Assert.Empty(workspaces.Released);
@@ -1826,14 +1845,61 @@ public sealed class RunCoordinatorTests
             using var coordinator = NewCoordinator(store);
 
             var run = FinishedRun();
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
+            var before = store.Moves(run.Id).Count;
             var result = await coordinator.CancelAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
             Assert.Contains("already ended", result.Detail);
             Assert.Equal(RunState.Finished, store.Find(run.Id)!.State);
+
+            // D6: refused, so no move.
+            Assert.Equal(before, store.Moves(run.Id).Count);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_StepFailsWhileTheCancelWaits_RefusedAndKeepsTheFailure()
+    {
+        // D6 as it happens: the cancel is under way, and the step it waits for ends by failing
+        // rather than by being cancelled. That ending is what happened, so the cancel moves nothing.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            var steps = new CancellableSteps((step, token) =>
+            {
+                if (step != "Edit")
+                {
+                    return PretendSteps.Fine(step);
+                }
+
+                token.WaitHandle.WaitOne(TimeSpan.FromSeconds(10));
+
+                return new AgentStepResult { Succeeded = false, Detail = "The change step failed." };
+            });
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), events: events);
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => State(run, "Edit") == RunStepState.Running);
+
+            var result = await coordinator.CancelAsync(started.Id);
+
+            Assert.NotNull(result);
+            Assert.False(result.Succeeded);
+            Assert.Equal("This run ended by itself before it could be cancelled.", result.Detail);
+
+            var ended = store.Find(started.Id)!;
+
+            Assert.Equal(RunState.Failed, ended.State);
+            Assert.Equal(
+                (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed), Tuples(store.Moves(started.Id))[^1]);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.Event == StepEvent.Cancel);
         });
     }
 
@@ -1853,8 +1919,9 @@ public sealed class RunCoordinatorTests
                 .Succeeded(4, "The checks passed.")
                 .Starting(5);
 
-            store.Add(landing);
+            StoredRuns.AddWithMoves(store, landing);
 
+            var before = store.Moves(landing.Id).Count;
             var result = await coordinator.CancelAsync(landing.Id);
 
             Assert.NotNull(result);
@@ -1865,14 +1932,17 @@ public sealed class RunCoordinatorTests
 
             Assert.Equal(RunState.Working, after.State);
             Assert.Equal(RunStepState.Running, State(after, "Land"));
+
+            // D5: refused, so no move.
+            Assert.Equal(before, store.Moves(landing.Id).Count);
         });
     }
 
     [Fact]
-    public async Task Dispose_StepWaitingOnItsToken_FailsWithTheStoppingSentence()
+    public async Task Dispose_StepWaitingOnItsToken_InterruptsWithTheStoppingSentence()
     {
-        // The tool stopping is not a person's decision about a run: the step it interrupted fails
-        // with the sentence it always has, and no cancel is recorded.
+        // The tool stopping is not a person's decision about a run: the step it cut off is
+        // interrupted, with the sentence it always had, and no cancel is recorded.
         await WithFreshStore(async store =>
         {
             var steps = new WaitingSteps(store, "Edit");
@@ -1890,7 +1960,7 @@ public sealed class RunCoordinatorTests
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Failed, stopped.State);
+            Assert.Equal(RunState.Interrupted, stopped.State);
             Assert.Equal("The application stopped before the step finished.", Step(stopped, "Edit").Detail);
             Assert.Empty(steps.CancelledAt);
 
@@ -2290,7 +2360,7 @@ public sealed class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
 
-            var stopped = await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+            var stopped = await WaitUntil(store, started.Id, run => run.State is RunState.Interrupted);
 
             // A close attempted now could only be cancelled on the way to GitHub and recorded as a
             // close that failed, so the run says the draft was left open instead.
@@ -2304,11 +2374,12 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Dispose_StepFinishesAfterIt_NextStepIsToldToStop()
+    public async Task Dispose_StepFinishesAfterIt_InterruptsTheNextBeforeItBegins()
     {
-        // A step that finishes after the tool began stopping hands on to the next one, which is
-        // handed the stopping token. Disposing the source made that read throw, and the run was
-        // failed with an ObjectDisposedException's words instead of the stopping sentence (#160).
+        // A step that finishes after the tool began stopping hands on to the next one. Disposing
+        // the source made reading its token throw, and the run was failed with an
+        // ObjectDisposedException's words instead of the stopping sentence (#160). The next step
+        // now never starts: the tool stopping is found before it does (STEP_MOVES_SPEC.md §4, C3).
         await WithFreshStore(async store =>
         {
             var events = new PretendEventHub();
@@ -2345,13 +2416,15 @@ public sealed class RunCoordinatorTests
             // The default list's Review follows Edit (ADR-008). The draft it opened is left open
             // while the tool stops, and the sentence says so after the stopping sentence.
             Assert.Equal(RunStepState.Succeeded, State(stopped, "Edit"));
-            Assert.Equal(RunStepState.Failed, State(stopped, "Review"));
-            Assert.StartsWith("The application stopped before the step finished.", Step(stopped, "Review").Detail);
+            Assert.Equal(RunStepState.Interrupted, State(stopped, "Review"));
+            Assert.StartsWith("The tool stopped before this step began.", Step(stopped, "Review").Detail);
+            Assert.Null(Step(stopped, "Review").StartedAt);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position == 3 && move.Event == StepEvent.Start);
         });
     }
 
     [Fact]
-    public async Task Dispose_StepInFlight_FailsRunWithoutReportingIt()
+    public async Task Dispose_StepInFlight_InterruptsRunWithoutReportingIt()
     {
         await WithFreshStore(async store =>
         {
@@ -2386,22 +2459,27 @@ public sealed class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
 
-            // Closed last, after the failure is recorded and the report is decided, so reaching it
+            // Closed last, after the interrupt is recorded and the report is decided, so reaching it
             // also says nothing threw on the way there.
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Failed, stopped.State);
+            // C1: the tool shutting down while a step works is an interrupt, not a failure.
+            Assert.Equal(RunState.Interrupted, stopped.State);
+            Assert.Equal(RunStepState.Interrupted, State(stopped, "Edit"));
             Assert.Equal("The application stopped before the step finished.", Step(stopped, "Edit").Detail);
+            Assert.Equal(
+                (2, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
+                Tuples(store.Moves(started.Id))[^1]);
 
             // A machine stopping is not the person's run failing, and a report sent with a
             // cancelled token could only be cancelled on its way to GitHub.
             Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("its failure was not reported"));
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
     [Fact]
-    public async Task Dispose_LandingInFlight_FailsRunWithoutReportingIt()
+    public async Task Dispose_LandingInFlight_InterruptsRunWithoutReportingIt()
     {
         await WithFreshStore(async store =>
         {
@@ -2426,12 +2504,15 @@ public sealed class RunCoordinatorTests
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Failed, stopped.State);
+            Assert.Equal(RunState.Interrupted, stopped.State);
             Assert.Equal(
                 "The application stopped before the work could be published.", Step(stopped, "Land").Detail);
+            Assert.Equal(
+                (stopped.Steps.Count - 1, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
+                Tuples(store.Moves(started.Id))[^1]);
 
             Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("its failure was not reported"));
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
@@ -2673,7 +2754,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_LastStepNotInLandStage_ThrowsBeforeStoring()
+    public async Task StartAsync_LastStepNotInDeliveryStage_ThrowsBeforeStoring()
     {
         await WithFreshStore(async store =>
         {
@@ -2720,7 +2801,7 @@ public sealed class RunCoordinatorTests
 
             using (NewCoordinator(first))
             {
-                first.Add(run);
+                StoredRuns.AddWithMoves(first, run);
             }
 
             // A second coordinator on the same file is what the tool looks like after a restart:
@@ -2764,7 +2845,7 @@ public sealed class RunCoordinatorTests
 
             var run = NewStoredRun().Failed(0, "The repository could not be copied.");
 
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             Assert.True(await coordinator.DiscardAsync(run.Id));
 
@@ -2778,7 +2859,7 @@ public sealed class RunCoordinatorTests
     /// restart, so a run left "running" would otherwise sit that way forever.
     /// </summary>
     [Fact]
-    public async Task EndInterruptedRunsAsync_StepRunning_FailsItAndSkipsRest()
+    public async Task EndInterruptedRunsAsync_StepRunning_InterruptsItAndLeavesTheRestWaiting()
     {
         await WithFreshStore(async store =>
         {
@@ -2790,23 +2871,28 @@ public sealed class RunCoordinatorTests
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Starting(1);
 
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             await coordinator.EndInterruptedRunsAsync();
 
             var after = store.Find(run.Id)!;
 
+            // C2: found at the next start.
+            Assert.Equal(RunState.Interrupted, after.State);
             Assert.Equal(RunStepState.Succeeded, State(after, "Prepare"));
-            Assert.Equal(RunStepState.Failed, State(after, "Plan"));
+            Assert.Equal(RunStepState.Interrupted, State(after, "Plan"));
             Assert.Equal(
                 "The tool was stopped before this step finished.",
                 Step(after, "Plan").Detail);
+            Assert.Equal(
+                (1, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
+                Tuples(store.Moves(run.Id))[^1]);
 
-            // "Skipped" and "waiting" look different on purpose: a step nobody will now reach
-            // must not look like it is still coming.
-            Assert.Equal(RunStepState.Skipped, State(after, "Edit"));
-            Assert.Equal(RunStepState.Skipped, State(after, "Check"));
-            Assert.Equal(RunStepState.Skipped, State(after, "Land"));
+            // The steps after it stay waiting, with no move; the page draws a waiting step of an
+            // ended run as skipped, so a step nobody will now reach does not look like it is coming.
+            Assert.Equal(RunStepState.Waiting, State(after, "Edit"));
+            Assert.Equal(RunStepState.Waiting, State(after, "Check"));
+            Assert.Equal(RunStepState.Waiting, State(after, "Land"));
 
             // Moving a card because a machine had a bad minute is worse than leaving it where its
             // owner put it, so the board is never told about this.
@@ -2835,7 +2921,7 @@ public sealed class RunCoordinatorTests
                 PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
             };
 
-            store.Add(finished);
+            StoredRuns.AddWithMoves(store, finished);
 
             await coordinator.EndInterruptedRunsAsync();
 
@@ -2863,7 +2949,7 @@ public sealed class RunCoordinatorTests
 
             using var coordinator = NewCoordinator(store, events: hub);
 
-            var running = NewStoredRun("aaaaaaaa").Starting(1);
+            var running = NewStoredRun("aaaaaaaa").Succeeded(0, "Copied the repository and cut a branch.").Starting(1);
             var finished = NewStoredRun("bbbbbbbb")
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
@@ -2872,8 +2958,8 @@ public sealed class RunCoordinatorTests
                 .Succeeded(4, "The checks passed.")
                 .Succeeded(5, "Pushed the branch and opened pull request #50.");
 
-            store.Add(running);
-            store.Add(finished);
+            StoredRuns.AddWithMoves(store, running);
+            StoredRuns.AddWithMoves(store, finished);
 
             await coordinator.EndInterruptedRunsAsync();
 
@@ -2951,7 +3037,7 @@ public sealed class RunCoordinatorTests
 
             foreach (var step in kept.Steps.SkipWhile(step => step.Name != "Prepare").Skip(1))
             {
-                Assert.Equal(RunStepState.Skipped, step.State);
+                Assert.Equal(RunStepState.Waiting, step.State);
             }
 
             // The startup visit only ends steps still running, so it left this run as it was.
@@ -2988,7 +3074,7 @@ public sealed class RunCoordinatorTests
             using var coordinator = NewCoordinator(store, reporter, pullRequests: pullRequests);
 
             var run = FinishedRun();
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             var result = await coordinator.MergeAsync(run.Id);
 
@@ -3041,13 +3127,16 @@ public sealed class RunCoordinatorTests
 
             // What a run that failed after its draft opened looks like: the number stays on it, so
             // the board keeps linking to the draft it closed, and the state is Failed.
-            var run = NewStoredRun().Failed(2, "The edit step failed.") with
+            var run = NewStoredRun()
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Failed(2, "The edit step failed.") with
             {
                 PullRequestNumber = 50,
                 PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
             };
 
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             var result = await coordinator.MergeAsync(run.Id);
 
@@ -3072,7 +3161,7 @@ public sealed class RunCoordinatorTests
             using var coordinator = NewCoordinator(store, reporter, pullRequests: pullRequests);
 
             var run = FinishedRun();
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             await Assert.ThrowsAsync<GitHubCliException>(() => coordinator.MergeAsync(run.Id));
 
@@ -3106,12 +3195,13 @@ public sealed class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var run = (NewStoredRun() with { Directory = folder.Path })
+                .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null)
                 .Succeeded(2, "Made the change.")
                 .Recording(2, "c2", null);
 
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             var commits = new WordsCommits((commit, _) => commit switch
             {
@@ -3155,10 +3245,11 @@ public sealed class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var run = (NewStoredRun() with { Directory = folder.Path })
+                .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null);
 
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             var commits = new WordsCommits((_, _) => "");
 
@@ -3206,10 +3297,11 @@ public sealed class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var run = (NewStoredRun() with { Directory = Path.Combine(repository.Path, "gone") })
+                .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null);
 
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             using var coordinator = NewCoordinator(store, commits: repository.Commits);
 
@@ -3231,6 +3323,7 @@ public sealed class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var run = (NewStoredRun() with { Directory = folder.Path })
+                .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null)
                 .Succeeded(2, "Made the change.")
@@ -3238,7 +3331,7 @@ public sealed class RunCoordinatorTests
                 .Succeeded(3, "Reviewed the change.")
                 .Recording(3, "c3", null);
 
-            store.Add(run);
+            StoredRuns.AddWithMoves(store, run);
 
             // The real FileAsync turns a git that cannot start — the copy gone, or a read that
             // timed out — into a GitCommandException, so that is what the middle read throws.
@@ -3270,6 +3363,851 @@ public sealed class RunCoordinatorTests
             Assert.Null(await coordinator.WordsAsync("nope"));
         });
     }
+
+    [Fact]
+    public async Task StartAsync_EveryStepSucceeds_RecordsEveryMoveInOrder()
+    {
+        // Every state change is a recorded move, and every start after Prepare carries the commit
+        // the working copy stood at that moment (STEP_MOVES_SPEC.md §3).
+        await WithFreshStore(async store =>
+        {
+            var commits = new CountingCommits();
+            var events = new PretendEventHub();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), events: events, commits: commits);
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            var moves = store.Moves(started.Id);
+
+            Assert.Equal(
+            [
+                (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                (0, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
+                (1, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                (1, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
+                (2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                (2, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
+                (3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
+                (4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                (4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
+            ],
+            Tuples(moves));
+
+            Assert.Equal(Enumerable.Range(1, moves.Count), moves.Select(move => move.Number));
+
+            // Prepare has no working copy to start from. Each later start reads the copy once, in
+            // order, so the heads it was handed are the ones recorded.
+            var starts = moves.Where(move => move.Event == StepEvent.Start).ToList();
+
+            Assert.Null(starts[0].BranchCommit);
+            Assert.Equal(["head-1", "head-2", "head-3", "head-4"], starts.Skip(1).Select(move => move.BranchCommit));
+            Assert.Equal(
+                ["head-1", "head-2", "head-3", "head-4"],
+                finished.Steps.Skip(1).Select(step => step.StartCommit));
+
+            // A step's ending carries the commit it ended on; Land's is read after it published.
+            Assert.Equal("abcdef1234567890", moves[3].BranchCommit);
+            Assert.Equal("head-5", moves[^1].BranchCommit);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepReportsFailure_RecordsStartThenFail()
+    {
+        // A1–A4, B3, B5 and B7 all reach the coordinator as a step that did not succeed, with the
+        // sentence the step runner wrote.
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(step => step == "Edit"
+                ? new AgentStepResult { Succeeded = false, Detail = "The edit step failed: the agent finished but changed no files." }
+                : PretendSteps.Fine(step));
+
+            var run = await RunAndKeep(store, steps, NoReviewList());
+
+            Assert.Equal(
+                [(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(store.Moves(run.Id)).Where(move => move.Position == 2));
+
+            Assert.Equal("The edit step failed: the agent finished but changed no files.", Step(run, "Edit").Detail);
+            Assert.Equal(RunStepState.Succeeded, State(run, "Plan"));
+            Assert.Equal(RunState.Failed, run.State);
+
+            // The steps after it stay waiting, and nothing moved them; the page draws a waiting step
+            // of an ended run as skipped, so a run that failed at step three does not leave two steps
+            // looking like they are coming.
+            Assert.All(run.Steps.Skip(3), step => Assert.Equal(RunStepState.Waiting, step.State));
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 2);
+
+            // Check never ran, rather than running and being ignored.
+            Assert.DoesNotContain("Check", steps.Ran);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepThrows_RecordsStartThenFail()
+    {
+        // B6: anything the tool did not expect while running the step.
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(step => step == "Plan"
+                ? throw new InvalidOperationException("Something nobody expected.")
+                : PretendSteps.Fine(step));
+
+            var run = await RunAndKeep(store, steps, NoReviewList());
+
+            Assert.Equal(
+                [(1, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (1, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(store.Moves(run.Id)).Where(move => move.Position == 1));
+
+            Assert.Equal("The plan step could not be run: Something nobody expected.", Step(run, "Plan").Detail);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 1);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepOfAKindItCannotRun_RecordsStartThenFail()
+    {
+        // B4: a list with a kind the tool cannot run in the middle of it.
+        await WithFreshStore(async store =>
+        {
+            var run = await RunAndKeep(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new ListSource(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Prepare, RunStepKind.Land)));
+
+            Assert.Equal(
+                [(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(store.Moves(run.Id)).Where(move => move.Position == 2));
+
+            Assert.Equal("This tool cannot run a step of kind Prepare yet.", run.Steps[2].Detail);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 2);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LandingRefuses_RecordsStartThenFail()
+    {
+        // A5: publishing was refused.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding(new LandingResult
+            {
+                Succeeded = false,
+                Detail = "The branch could not be pushed to GitHub, so nothing was published.",
+            });
+
+            var run = await RunAndKeep(store, new PretendSteps(PretendSteps.Fine), NoReviewList(), landing);
+
+            Assert.Equal(
+                [(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(store.Moves(run.Id)).Where(move => move.Position == 4));
+
+            Assert.Equal("The branch could not be pushed to GitHub, so nothing was published.", Step(run, "Land").Detail);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LandingThrows_RecordsStartThenFail()
+    {
+        // A5: publishing went wrong.
+        await WithFreshStore(async store =>
+        {
+            var run = await RunAndKeep(
+                store, new PretendSteps(PretendSteps.Fine), NoReviewList(), new ThrowingLanding("GitHub is down."));
+
+            Assert.Equal(
+                [(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(store.Moves(run.Id)).Where(move => move.Position == 4));
+
+            Assert.Equal("The work could not be published: GitHub is down.", Step(run, "Land").Detail);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_PrepareFails_RecordsFailOnTheRunningPrepare()
+    {
+        // B1: Prepare is already running when the run is created, so its failure is one move.
+        await WithFreshStore(async store =>
+        {
+            var run = await RunAndKeep(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                NoReviewList(),
+                workspaces: new RefusingWorkspaces("The repository name is not owner/name."));
+
+            Assert.Equal(
+            [
+                (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                (0, RunStepState.Running, StepEvent.Fail, RunStepState.Failed),
+            ],
+            Tuples(store.Moves(run.Id)));
+
+            Assert.Equal("The repository name is not owner/name.", Step(run, "Prepare").Detail);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_BriefThrowsWhileTheToolRuns_RecordsFailFromWaiting()
+    {
+        // B2: charged to the step the run was about to take, which never started.
+        await WithFreshStore(async store =>
+        {
+            var run = await RunAndKeep(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                NoReviewList(),
+                briefs: new ThrowingBriefs(() => throw new InvalidOperationException("The brief went wrong.")));
+
+            Assert.Equal(
+                [(1, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(store.Moves(run.Id)).Where(move => move.Position == 1));
+
+            Assert.Equal("The card could not be read: The brief went wrong.", Step(run, "Plan").Detail);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 1);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_BriefThrowsBeforeTheNextPersonsStep_RecordsFailFromWaitingOnIt()
+    {
+        // B2 at a gate: a pass after an answer begins by building the brief, and when the step it
+        // was about to take is a person's, that step is the one charged.
+        await WithFreshStore(async store =>
+        {
+            var built = 0;
+            var events = new PretendEventHub();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(),
+                new ListSource(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Approve,
+                    RunStepKind.Edit, RunStepKind.Land)),
+                events: events,
+                briefs: new ThrowingBriefs(() =>
+                {
+                    if (Interlocked.Increment(ref built) > 1)
+                    {
+                        throw new InvalidOperationException("The brief went wrong.");
+                    }
+                }));
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps[2].StartedAt is not null);
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go ahead."))!.Succeeded);
+
+            var failed = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Failed, failed.State);
+            Assert.Equal(RunStepState.Failed, failed.Steps[3].State);
+            Assert.Equal(
+                "The card could not be read: The brief went wrong. The draft pull request was closed.",
+                failed.Steps[3].Detail);
+            Assert.Equal(
+                [(3, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(store.Moves(started.Id)).Where(move => move.Position == 3));
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position > 3);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckFailsWithRoundsLeft_RecordsRequestFix()
+    {
+        // E1: not an ending. The Check asked for a fix, and a Fix and a new Check follow it.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Fail, CheckVerdict.Pass), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), events: events);
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(RunStepState.FixRequested, finished.Steps[3].State);
+            Assert.Contains(
+                (3, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested),
+                Tuples(store.Moves(started.Id)));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StartRefusedOnALiveRun_LogsAnErrorAndClosesTheTranscript()
+    {
+        // No row of the table leads here: a refusal on a run that has not ended is a bug. The run is
+        // left as it stands, and a tab watching it is told nothing more is coming.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+            var logger = new RecordingLogger<RunCoordinator>();
+
+            using var coordinator = Coordinated(
+                new RefusingStore(store, position: 2, StepEvent.Start), new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(), NoReviewList(),
+                events: events, logger: logger);
+
+            var started = await coordinator.StartAsync(Request());
+            var stuck = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunStepState.Waiting, State(stuck, "Edit"));
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position >= 2);
+            Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Message.Contains("could not move step 2"));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckFailsWithNoRoundsLeft_RecordsStartThenFail()
+    {
+        // A4: the last round's Check fails like any step, and every Check before it asked for a fix.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), events: events);
+
+            var started = await coordinator.StartAsync(Request());
+            var failed = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            var last = failed.Steps.Count - 2;
+            var moves = store.Moves(started.Id);
+
+            Assert.Equal(RunState.Failed, failed.State);
+            Assert.Equal(RunStepKind.Check, failed.Steps[last].Kind);
+            Assert.Equal(
+                [(last, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (last, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
+                Tuples(moves).Where(move => move.Position == last));
+
+            var earlierChecks = Enumerable.Range(0, last).Where(position => failed.Steps[position].Kind == RunStepKind.Check).ToList();
+
+            Assert.Equal(3, earlierChecks.Count);
+            Assert.All(earlierChecks, position => Assert.Contains(
+                (position, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested), Tuples(moves)));
+
+            Assert.DoesNotContain(moves, move => move.Position > last);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewAsksForFixes_RecordsFinish()
+    {
+        // E2: not an ending. The Review did its job, and a Fix and a new Review follow it.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            using var coordinator = Coordinated(
+                store, Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass), new PretendPersonSteps(),
+                new PretendLanding(), new PretendWorkspaces(), new DefaultWorkflowSource(), events: events);
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(RunStepKind.Review, finished.Steps[3].Kind);
+            Assert.Equal(RunStepState.Succeeded, finished.Steps[3].State);
+            Assert.Equal(
+                [(3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded)],
+                Tuples(store.Moves(started.Id)).Where(move => move.Position == 3));
+
+            // What it asked for came next: a Fix, then a new Review.
+            Assert.Equal(["Fix", "Review"], finished.Steps.Skip(4).Take(2).Select(step => step.Name));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_WhilePrepareCopies_RecordsInterruptOnThePrepareStep()
+    {
+        // C1 on Prepare: already running when the run is created, so its interrupt is its one move.
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+            var events = new PretendEventHub();
+
+            RunCoordinator? coordinator = null;
+
+            coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new StoppingWorkspaces(() => coordinator!.Dispose()), NoReviewList(), reporter, events);
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Interrupted, stopped.State);
+            Assert.Equal("The application stopped before the copy finished.", stopped.Steps[0].Detail);
+            Assert.Equal(
+                [
+                    (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                    (0, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
+                ],
+                Tuples(store.Moves(started.Id)));
+
+            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_WhileTheBriefIsBuiltBeforeAnAgentsStep_InterruptsItBeforeItBegan()
+    {
+        // C3: the tool stopping while the brief is built is an interrupt, not an unreadable card.
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+            var events = new PretendEventHub();
+
+            RunCoordinator? coordinator = null;
+
+            coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), reporter, events,
+                briefs: new ThrowingBriefs(() =>
+                {
+                    coordinator!.Dispose();
+
+                    throw new OperationCanceledException();
+                }));
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Interrupted, stopped.State);
+            Assert.Equal(RunStepState.Interrupted, State(stopped, "Plan"));
+            Assert.Equal("The tool stopped before this step began.", Step(stopped, "Plan").Detail);
+            Assert.Equal(
+                [(1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)],
+                Tuples(store.Moves(started.Id)).Where(move => move.Position == 1));
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position > 1);
+
+            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+        });
+    }
+
+    [Theory]
+    [InlineData(2, "Edit")]
+    [InlineData(4, "Land")]
+    public async Task Dispose_WhileTheStartingPointIsRead_InterruptsTheStepBeforeItBegan(int position, string name)
+    {
+        // C3 again: the stopping cut the read short, so the step never starts, rather than
+        // starting with no starting point and nothing to resume it from.
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+            var events = new PretendEventHub();
+
+            RunCoordinator? coordinator = null;
+
+            // Prepare reads no starting point, so the read before the step at a position is the
+            // position-th one.
+            coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), reporter, events,
+                commits: new HeadsThatStop(position, () => coordinator!.Dispose()));
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Interrupted, stopped.State);
+            Assert.Equal(RunStepState.Interrupted, State(stopped, name));
+            Assert.Equal("The tool stopped before this step began.", Step(stopped, name).Detail);
+            Assert.Null(Step(stopped, name).StartedAt);
+            Assert.Equal(
+                [(position, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)],
+                Tuples(store.Moves(started.Id)).Where(move => move.Position == position));
+
+            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_JustAfterLanding_RecordsTheLandingAndItsPullRequest()
+    {
+        // The work is already public, so the tool stopping as landing returns must not lose it:
+        // Land ends as it did, with its pull request and the commit it landed at.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            RunCoordinator? coordinator = null;
+
+            // Prepare reads no starting point, so after the four at Plan, Edit, Check and Land, the
+            // fifth read is the one after landing.
+            coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), new PretendReporter(), events,
+                commits: new HeadsThatStop(5, () => coordinator!.Dispose()));
+
+            var started = await coordinator.StartAsync(Request());
+            var landed = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Finished, landed.State);
+            Assert.Equal(50, landed.PullRequestNumber);
+            Assert.Equal(PretendCommits.Head, Step(landed, "Land").Commit);
+
+            var moves = store.Moves(started.Id);
+
+            Assert.Equal((4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded), Tuples(moves)[^1]);
+            Assert.Equal(PretendCommits.Head, moves[^1].BranchCommit);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LandedCommitCannotBeRead_RecordsTheLandingWithoutIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+            var logger = new RecordingLogger<RunCoordinator>();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), new PretendReporter(), events, logger: logger,
+                commits: new HeadsThatStop(5, () => throw new InvalidOperationException("git could not be run.")));
+
+            var started = await coordinator.StartAsync(Request());
+            var landed = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Finished, landed.State);
+            Assert.Equal(50, landed.PullRequestNumber);
+            Assert.Null(Step(landed, "Land").Commit);
+            Assert.Equal(
+                (4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded), Tuples(store.Moves(started.Id))[^1]);
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("could not read the commit it landed at"));
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_WhileTheBriefIsBuiltBeforeAPersonsStep_MarksItReachedAndAnswerable()
+    {
+        // C3 at a gate: nothing was lost, so the gate is marked reached, exactly as walking to it
+        // would have, and answered after the restart.
+        await WithFreshStore(async store =>
+        {
+            RunCoordinator? coordinator = null;
+            var built = 0;
+
+            coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(),
+                new ListSource(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Approve,
+                    RunStepKind.Edit, RunStepKind.Land)),
+                briefs: new ThrowingBriefs(() =>
+                {
+                    if (Interlocked.Increment(ref built) == 1)
+                    {
+                        return;
+                    }
+
+                    coordinator!.Dispose();
+
+                    throw new OperationCanceledException();
+                }));
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps[2].StartedAt is not null);
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go ahead."))!.Succeeded);
+
+            var reached = await WaitUntil(store, started.Id, run => run.Steps[3].StartedAt is not null);
+
+            Assert.Equal(RunStepState.Waiting, reached.Steps[3].State);
+            Assert.Equal(RunState.Idle, reached.State);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position == 3);
+
+            // A second coordinator on the same store is the tool after its restart.
+            using var after = NewCoordinator(store);
+
+            var answer = await after.AnswerAsync(started.Id, "Carry on.");
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+            Assert.Contains(
+                (3, RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded),
+                Tuples(store.Moves(started.Id)));
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
+            await after.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_PersonsStepReached_LeavesItWaitingWithNoMove()
+    {
+        // The tool stopping never moves a person's step: nothing was lost.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store, workflows: ApproveList());
+
+            var run = NewStoredRun() with
+            {
+                Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+            };
+
+            var stored = StoredRuns.AddWithMoves(
+                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Waiting(2));
+
+            var before = store.Moves(stored.Id).Count;
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var after = store.Find(stored.Id)!;
+
+            Assert.Equal(RunStepState.Waiting, after.Steps[2].State);
+            Assert.NotNull(after.Steps[2].StartedAt);
+            Assert.Equal(RunState.Idle, after.State);
+            Assert.Equal(before, store.Moves(stored.Id).Count);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_StoppedBetweenTwoSteps_LeavesTheRunAsItWas()
+    {
+        // C4: no running step and an unreached current step. Ending it here is not safe yet, so it
+        // stays as it was (STEP_MOVES_SPEC.md §4).
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            var stored = StoredRuns.AddWithMoves(
+                store, NewStoredRun().Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan."));
+
+            var moves = store.Moves(stored.Id).Count;
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var after = store.Find(stored.Id)!;
+
+            Assert.Equal(stored.Steps, after.Steps);
+            Assert.Equal(RunState.Idle, after.State);
+            Assert.Null(after.Steps[2].StartedAt);
+            Assert.Equal(moves, store.Moves(stored.Id).Count);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_BetweenTwoSteps_RecordsCancelFromWaiting()
+    {
+        // D2: charged to the step the run was about to take.
+        await WithFreshStore(async store =>
+        {
+            var steps = new FinishingSteps("Edit");
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(), NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await steps.AgentFinished.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var result = await coordinator.CancelAsync(started.Id);
+            var run = store.Find(started.Id)!;
+
+            Assert.True(result!.Succeeded);
+            Assert.Equal(RunEdits.CancelledBeforeItStarted, Step(run, "Check").Detail);
+            Assert.Equal(
+                (3, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
+                Tuples(store.Moves(run.Id))[^1]);
+
+            await coordinator.DiscardAsync(run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_WaitingAtAnApprove_RecordsCancelFromWaiting()
+    {
+        // D3: reaching the gate recorded a time, so the sentence says it had begun.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), ApproveList());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            var result = await coordinator.CancelAsync(started.Id);
+            var run = store.Find(started.Id)!;
+
+            Assert.True(result!.Succeeded);
+            Assert.StartsWith(RunEdits.CancelledByAPerson, Step(run, "Approve").Detail);
+            Assert.Equal(
+                (2, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
+                Tuples(store.Moves(run.Id))[^1]);
+
+            await coordinator.DiscardAsync(run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_WaitingAtAnApprove_RecordsAnswer()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), ApproveList());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Looks good."))!.Succeeded);
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
+
+            var move = store.Moves(started.Id).Single(move => move.Position == 2);
+
+            Assert.Equal((RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded), (move.FromState, move.Event, move.ToState));
+
+            // The answer's own commit is where it ended.
+            Assert.Equal(PretendPersonSteps.Commit, move.BranchCommit);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Theory]
+    [InlineData(DecideAnswer.Continue, StepEvent.Continue, RunStepState.Succeeded)]
+    [InlineData(DecideAnswer.Accept, StepEvent.Accept, RunStepState.Succeeded)]
+    [InlineData(DecideAnswer.Stop, StepEvent.Cancel, RunStepState.Cancelled)]
+    public async Task AnswerAsync_AtADecide_RecordsTheAnswerItself(DecideAnswer answer, StepEvent recorded, RunStepState to)
+    {
+        // A pause's move names the answer, so the choice outlives the process (ADR-009 §5). Stop is
+        // a cancel.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Words.", answer))!.Succeeded);
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Cancelled);
+
+            Assert.Equal(
+                [(decideAt, RunStepState.Waiting, recorded, to)],
+                Tuples(store.Moves(started.Id)).Where(move => move.Position == decideAt));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_PauseWithoutAChoice_RefusesAndKeepsWaiting()
+    {
+        // A pause's move names its choice, so words alone there are refused rather than recorded as
+        // an answer that carries the loop neither on nor out.
+        await WithFreshStore(async store =>
+        {
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), person, new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+            var answer = await coordinator.AnswerAsync(started.Id, "Words.");
+
+            Assert.NotNull(answer);
+            Assert.False(answer.Succeeded);
+            Assert.Contains("choose continue, accept or stop", answer.Detail);
+
+            Assert.Empty(person.Answered);
+            Assert.Equal(RunStepState.Waiting, store.Find(started.Id)!.Steps[decideAt].State);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position == decideAt);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task Dispose_WhileAPauseIsAnswered_AppliesTheChoiceAndInterruptsTheNextStep()
+    {
+        // The tool stopping as the answer is sealed still lets the work after it begin: the choice
+        // is applied, so the Fix it asked for is there, and that Fix is interrupted before it began.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            RunCoordinator? coordinator = null;
+
+            coordinator = Coordinated(
+                store, FlaggingOnce(), new StoppingPersonSteps(() => coordinator!.Dispose()), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events);
+
+            var started = await coordinator.StartAsync(Request());
+            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue))!.Succeeded);
+
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Interrupted, stopped.State);
+            Assert.Equal(RunStepState.Succeeded, stopped.Steps[decideAt].State);
+            Assert.Equal(("Fix", RunStepState.Interrupted), (stopped.Steps[decideAt + 1].Name, stopped.Steps[decideAt + 1].State));
+            Assert.Equal(
+                "The tool stopped before this step began. Its draft pull request was left open.",
+                stopped.Steps[decideAt + 1].Detail);
+            Assert.Equal(
+                (decideAt + 1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted),
+                Tuples(store.Moves(started.Id))[^1]);
+        });
+    }
+
+    /// <summary>Starts a run, waits for it to end, and returns it without discarding it, so its moves can be read.</summary>
+    private static async Task<Run> RunAndKeep(
+        SqliteRunStore store,
+        IAgentStepRunner steps,
+        IWorkflowSource workflows,
+        ILandingStep? landing = null,
+        IWorkspaceProvider? workspaces = null,
+        ITaskBriefBuilder? briefs = null)
+    {
+        var events = new PretendEventHub();
+
+        using var coordinator = Coordinated(
+            store, steps, new PretendPersonSteps(), landing ?? new PretendLanding(),
+            workspaces ?? new PretendWorkspaces(), workflows, events: events, briefs: briefs);
+
+        var started = await coordinator.StartAsync(Request());
+
+        return await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+    }
+
+    /// <summary>A run's moves as position, from-state, event and to-state, in order.</summary>
+    private static List<(int Position, RunStepState From, StepEvent Event, RunStepState To)> Tuples(
+        IEnumerable<StepMove> moves) =>
+        [.. moves.Select(move => (move.Position, move.FromState, move.Event, move.ToState))];
 
     private static async Task<Run> RunToCompletion(
         IAgentStepRunner steps,
@@ -3422,14 +4360,15 @@ public sealed class RunCoordinatorTests
         IPullRequestClient? pullRequests = null,
         ILogger<RunCoordinator>? logger = null,
         IAgentHarnessRegistry? agents = null,
-        IAgentModels? agentModels = null)
+        IAgentModels? agentModels = null,
+        ITaskBriefBuilder? briefs = null)
     {
         var stepCommits = commits ?? new PretendCommits();
 
         return new(
             store,
             workspaces,
-            new PretendBriefs(),
+            briefs ?? new PretendBriefs(),
             steps,
             personSteps,
             agents ?? new TestAgentRegistry(ScriptedAgent.Saying("")),
@@ -3777,6 +4716,60 @@ public sealed class RunCoordinatorTests
         }
     }
 
+    /// <summary>The store, except that it refuses one move as if the table did.</summary>
+    private sealed class RefusingStore(IRunStore inner, int position, StepEvent refused) : IRunStore
+    {
+        public Run Add(Run run) => inner.Add(run);
+
+        public Run? Find(string id) => inner.Find(id);
+
+        public IReadOnlyList<Run> All() => inner.All();
+
+        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
+
+        public MoveResult Move(
+            string id,
+            int at,
+            StepEvent @event,
+            string? detail = null,
+            string? startCommit = null,
+            Func<Run, Run>? otherChanges = null) =>
+            at == position && @event == refused && inner.Find(id) is { } run
+                ? new MoveResult.Refused(run, run.Steps[at].State, "Refused by the test.")
+                : inner.Move(id, at, @event, detail, startCommit, otherChanges);
+
+        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
+
+        public bool Remove(string id) => inner.Remove(id);
+    }
+
+    /// <summary>A working copy whose making stops the tool, and then honours its token.</summary>
+    private sealed class StoppingWorkspaces(Action stop) : IWorkspaceProvider
+    {
+        private readonly PretendWorkspaces _inner = new();
+
+        public Task<Workspace> CreateAsync(WorkspaceRequest request, CancellationToken cancellationToken = default)
+        {
+            stop();
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return _inner.CreateAsync(request, cancellationToken);
+        }
+
+        public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Workspace Rebuild(
+            string repository,
+            string directory,
+            string branch,
+            string baseBranch,
+            string baseCommit,
+            DateTimeOffset createdAt) =>
+            _inner.Rebuild(repository, directory, branch, baseBranch, baseCommit, createdAt);
+    }
+
     /// <summary>A working copy that is made only once the test releases it.</summary>
     private sealed class HeldWorkspaces : IWorkspaceProvider
     {
@@ -3805,6 +4798,118 @@ public sealed class RunCoordinatorTests
 
             return await _inner.CreateAsync(request, cancellationToken);
         }
+
+        public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Workspace Rebuild(
+            string repository,
+            string directory,
+            string branch,
+            string baseBranch,
+            string baseCommit,
+            DateTimeOffset createdAt) =>
+            _inner.Rebuild(repository, directory, branch, baseBranch, baseCommit, createdAt);
+    }
+
+    /// <summary>
+    /// Commit answers that go fine, whose working copy moves on each time it is asked where it
+    /// stands, so each recorded starting point can be told apart.
+    /// </summary>
+    private sealed class CountingCommits : IStepCommits
+    {
+        private int _heads;
+
+        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.FromResult($"head-{Interlocked.Increment(ref _heads)}");
+
+        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            Task.FromResult(DiffSize.Nothing);
+
+        public Task<string> DiffAsync(string directory, string from, CancellationToken cancellationToken = default) =>
+            Task.FromResult("");
+
+        public Task<string> FileAsync(
+            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
+            Task.FromResult("");
+
+        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(PretendCommits.Head);
+
+        public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+    }
+
+    /// <summary>
+    /// Commit answers that go fine until the given read of where the working copy stands, which
+    /// stops the tool and then honours its token, as git does when it is killed.
+    /// </summary>
+    private sealed class HeadsThatStop(int at, Action stop) : IStepCommits
+    {
+        private int _heads;
+
+        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _heads) == at)
+            {
+                stop();
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            return Task.FromResult(PretendCommits.Head);
+        }
+
+        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            Task.FromResult(DiffSize.Nothing);
+
+        public Task<string> DiffAsync(string directory, string from, CancellationToken cancellationToken = default) =>
+            Task.FromResult("");
+
+        public Task<string> FileAsync(
+            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
+            Task.FromResult("");
+
+        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(PretendCommits.Head);
+
+        public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+    }
+
+    /// <summary>Builds the brief after doing what the test asked, which may be to throw.</summary>
+    private sealed class ThrowingBriefs(Action before) : ITaskBriefBuilder
+    {
+        public Task<TaskBrief> BuildAsync(Run run, CancellationToken cancellationToken = default)
+        {
+            before();
+
+            return Task.FromResult(new TaskBrief { Repository = run.Repository, Title = run.CardTitle });
+        }
+    }
+
+    /// <summary>Landing that goes wrong the way an unexpected error does.</summary>
+    private sealed class ThrowingLanding(string message) : ILandingStep
+    {
+        public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(message);
+    }
+
+    /// <summary>A working copy that cannot be made, refused with a sentence.</summary>
+    private sealed class RefusingWorkspaces(string sentence) : IWorkspaceProvider
+    {
+        private readonly PretendWorkspaces _inner = new();
+
+        public Task<Workspace> CreateAsync(WorkspaceRequest request, CancellationToken cancellationToken = default) =>
+            throw new WorkspaceException(sentence);
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
@@ -3852,6 +4957,26 @@ public sealed class RunCoordinatorTests
                 Succeeded = true,
                 Detail = Detail,
                 Commit = Commit,
+            });
+        }
+    }
+
+    /// <summary>A person's step runner that seals the answer after doing what the test asked.</summary>
+    private sealed class StoppingPersonSteps(Action stop) : IPersonStepRunner
+    {
+        public Task<PersonStepResult> AnswerAsync(
+            Run run,
+            int position,
+            string words,
+            CancellationToken cancellationToken = default)
+        {
+            stop();
+
+            return Task.FromResult(new PersonStepResult
+            {
+                Succeeded = true,
+                Detail = PretendPersonSteps.Detail,
+                Commit = PretendPersonSteps.Commit,
             });
         }
     }

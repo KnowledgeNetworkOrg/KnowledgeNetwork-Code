@@ -9,7 +9,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import type { RunEvent } from '../api/runEvents'
-import type { RunStepState } from '../api/runs'
+import type { DrawnStepState } from '../api/runs'
 
 /**
  * What actually happened inside one agent step, rather than a shell transcript.
@@ -18,7 +18,7 @@ import type { RunStepState } from '../api/runs'
  * opening it shows the agent's own narration — what it said, which tool it used, whether a tool
  * answered or refused — translated into words rather than replayed as raw process output.
  */
-export function StepTranscript({ events, state }: { events: RunEvent[]; state: RunStepState }) {
+export function StepTranscript({ events, state }: { events: RunEvent[]; state: DrawnStepState }) {
   if (events.length === 0) {
     return <p className="px-1 py-2 text-xs text-gray-600">{emptyMessage(state)}</p>
   }
@@ -32,7 +32,7 @@ export function StepTranscript({ events, state }: { events: RunEvent[]; state: R
   )
 }
 
-function emptyMessage(state: RunStepState): string {
+function emptyMessage(state: DrawnStepState): string {
   switch (state) {
     case 'Waiting':
       return 'This step has not started yet.'

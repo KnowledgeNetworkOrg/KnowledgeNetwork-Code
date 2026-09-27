@@ -6,8 +6,8 @@ table allows, that every move is recorded, and that a step records where it star
 that table, and the list of every way a step ends, each traced to the code that makes it. Where the
 code and this file disagree, one of them is a bug: find out which before changing either.
 
-#190 builds the words, the table and the starting point. #74 (resume) is the first to read the
-starting point. Nothing here builds an automatic resolution (§5).
+#190 built the words, the table and the starting point on 2026-09-27. #74 (resume) is the first
+to read the starting point. Nothing here builds an automatic resolution (§5).
 
 **This is a living catalogue.** Every ending says how a run recovers from it, where that recovery
 leaves its record and what it costs (§5), or that it needs a design session (§6). It grows as new
@@ -62,7 +62,9 @@ step's.
 
 ## 2. The table
 
-A step starts only when every step before it is done (`Succeeded` or `FixRequested`).
+A step starts only when every step before it is done (`Succeeded` or `FixRequested`). The table
+sees one step, so the store checks this itself: `Start`, `Resume` and the three answers are refused
+while any step before is not done (added 2026-09-27, #190).
 
 | From | Event | To | When |
 | --- | --- | --- | --- |
@@ -71,7 +73,7 @@ A step starts only when every step before it is done (`Succeeded` or `FixRequest
 | Waiting | `Continue`, `Accept` | Succeeded | a person answers a pause |
 | Waiting | `Cancel` | Cancelled | a person cancels at a gate or a pause, or between two steps |
 | Waiting | `Fail` | Failed | building the brief went wrong, before the step began |
-| Waiting | `Interrupt` | Interrupted | the tool stopped while building the brief a pass begins with, before this step began |
+| Waiting | `Interrupt` | Interrupted | the tool had stopped by the time the run reached this step, before it began (§4, C3) |
 | Running | `Finish` | Succeeded | the step did its job |
 | Running | `RequestFix` | FixRequested | a Check said FAIL, and rounds are left |
 | Running | `Fail` | Failed | the step went wrong, or a Check said FAIL with no rounds left |
@@ -84,7 +86,10 @@ Everything else is refused.
 
 - **`Resume` is the only move backwards.** `Succeeded` and `FixRequested` are final.
 - **A person's step never runs.** It waits until it is answered, so resuming one puts it back to
-  `Waiting`, where it can be answered again.
+  `Waiting`, marked reached, where it can be answered again. No move leaves `Running` on one.
+- **Only a person's step is answered, and only a Check asks for a fix.** `Answer`, `Continue` and
+  `Accept` move only a person's step, `Start` and `Interrupt` never do, and `RequestFix` moves only
+  a Check. The "When" column says so; the table refuses the rest (added 2026-09-27, #190).
 - **The Land step cannot be cancelled once it has started.** Publishing half of the work is worse
   than finishing it (#186). It can still be interrupted: a machine can switch off mid-publish.
   "The Land step" means that one step, not the Delivery stage; a Resolve or Check a loop inserts
@@ -108,7 +113,9 @@ Everything else is refused.
   - A person's step: it never runs, and nothing changes until its answer is sealed.
   - A step that ended while still `Waiting`: it changed nothing.
 - **Every move that ends a step records the commit that attempt ended on**, when it made one. So the
-  moves say where the branch stood at every start and every ending.
+  moves say where the branch stood at every start and every ending. Land makes no commit of its
+  own: its `Finish` records the commit the working copy stood at once it had published, usually the
+  last step's.
 - **The starting point is where a resume goes back to.** #74's first text found it by taking the
   commit of the step before, and refused a resume when that step had recorded none — a commit that
   could not be written, for instance. The recorded point is exact, including after a person's
@@ -119,8 +126,9 @@ Everything else is refused.
 
 ## 4. Every way a step ends
 
-Each row is traced to `main` at `0c4f40a`. "Today" is what the code writes before #190; the moves
-are what it writes after. There are 19 endings with a move, one stop that leaves a run stuck with
+Each row is traced to `main` at `0c4f40a`. "Today" is what the code wrote before #190; the moves
+are what it writes after. **2026-09-27:** #190 built the moves, so they are what the code writes
+now, and "Today" is kept as the history of what they replaced. There are 19 endings with a move, one stop that leaves a run stuck with
 no move at all (C4), and two cancels that are refused.
 
 ### A. The step's work went wrong
@@ -172,22 +180,24 @@ working copy, for #74 to commit before it goes back.
 | --- | --- | --- | --- |
 | C1 | The tool shut down normally while a step worked: Prepare, an agent's step, or Land | Running `Interrupt` Interrupted, as it shuts down | `Failed`, "The application stopped before the step finished." (or "…before the copy finished.", "…before the work could be published.") |
 | C2 | The tool crashed, or the machine went off, while a step worked | Running `Interrupt` Interrupted, found at the next start | `Failed`, "The tool was stopped before this step finished." |
-| C3 | The tool stopped while building the brief a pass begins with: after Prepare, or after an answer | a tool's or an agent's step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's step is marked reached, and no state moves | recorded as B2: `Failed`, "The card could not be read: " followed by the shutdown's own message, and logged as an error |
-| C4 | The tool stopped in the gap after one step's ending was written and before the next step began: before a loop added the steps its decision called for, or after an answer and before the run carried on | **none**, before or after #190 | the run is stuck: it reads as waiting, but nothing is running, no person's step can be answered, and only Discard is offered |
+| C3 | The tool stopped while building the brief a pass begins with: after Prepare, or after an answer. **Added 2026-09-27 (#190):** or at any time after the step before ended, once the run reaches the next step — while its starting point is read, or while the pull request was updated or a loop decided | a tool's or an agent's step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's step is marked reached, and no state moves | recorded as B2: `Failed`, "The card could not be read: " followed by the shutdown's own message, and logged as an error |
+| C4 | The tool stopped in the gap after one step's ending was written and before the next step began, and the process ended before the run reached the next step: a crash, the machine going off, or a shutdown that exited first | **none**, before or after #190 | the run is stuck: it reads as waiting, but nothing is running, no person's step can be answered, and only Discard is offered |
 
 - C1 and C2 keep their sentences.
-- C3 is safe to end at once. The brief is built once per pass — after Prepare, and after each
-  answer once the pause's answer has been resolved — so every loop has already added its steps, and
-  the step it is charged to is the one the run would really have taken next.
+- C3 is safe to end at once. The run reaches a step only after every loop has added its steps —
+  the brief is built once per pass, after Prepare and after each answer once the pause's answer has
+  been resolved, and a loop decides before the walk moves on — so the step it is charged to is the
+  one the run would really have taken next. The work after an answer always begins, even when the
+  tool has already stopped, so a pause's answer is resolved first (2026-09-27, #190).
 - **C4 is a known gap, left as it is by #190.** Its window is not small: after a step ends, the tool
-  updates the pull request on GitHub before a loop adds its next steps. And a normal shutdown
-  straight after an answer never starts the pass that would resolve the pause and carry the run on.
-  Ending such a run at the next start is **not** safe today: the step after the gap may not be the
-  one the loop decided on. Interrupting it and resuming would, for instance, publish a change whose
-  Check said FAIL, or skip a pause a person was owed. A stuck run publishes nothing, so it is left
-  stuck. The stuck-run card (to be filed, after the loop marks) first writes a loop's added steps in the
-  same move as the ending that decides them, so the gap no longer exists, then extends the startup
-  visit to a run stopped between two steps.
+  updates the pull request on GitHub before a loop adds its next steps. A normal shutdown in that
+  window is C3 when the run's work reaches the next step before the process exits, but nothing
+  waits for it to. Ending such a run at the next start is **not** safe today: the step after the
+  gap may not be the one the loop decided on. Interrupting it and resuming would, for instance,
+  publish a change whose Check said FAIL, or skip a pause a person was owed. A stuck run publishes
+  nothing, so it is left stuck. The stuck-run card, #194 (after the loop marks, #193), first writes
+  a loop's added steps in the same move as the ending that decides them, so the gap no longer
+  exists, then extends the startup visit to a run stopped between two steps.
 
 ### D. A person ended it
 
@@ -204,6 +214,20 @@ The card is not moved (#186). The draft pull request is closed.
 
 - Prepare cannot be cancelled mid-copy: it works on the tool's own stop signal, so a cancel waits
   for the copy and lands on the next step, as D2.
+
+### A move refused on a run still going
+
+Not an ending of its own, and never expected: the tool asks only for moves the table allows, so a
+refusal on a run that has not ended is a bug. **Added 2026-09-27 (#190).** Nothing is moved or
+recorded, the refusal is logged as an error, and the run's transcript is closed, since nothing in
+this process will move the run again. Where it leaves the run depends on the step:
+
+- a refused `Finish`, `Fail` or `RequestFix` leaves the step `Running`, which the next start
+  interrupts as C2;
+- a refused `Start` leaves the step `Waiting` and unreached, stuck as C4 is until #194.
+
+A refusal on a run that has already ended is expected: the move lost a race to a cancel, a failure
+or an interrupt, and is logged quietly.
 
 ### Not an ending, for contrast
 
@@ -258,33 +282,35 @@ remedy is outside anything the tool can do.
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to resume | can recover | perhaps: a new run at the next start |
 | C1, C2 on any other step; C3 on a tool's or an agent's step | Resume | can recover | **the first candidate:** nothing was wrong with the work, so resuming at the next start is always right |
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |
-| C4 | None: the run is stuck, and only Discard is offered | **designed, not built:** the stuck-run card (§4) | once C4 ends like C3, the same as C3 |
+| C4 | None: the run is stuck, and only Discard is offered | **designed, not built:** #194 (§4) | once C4 ends like C3, the same as C3 |
+| A refused move on a run still going | As C2 or C4, whichever it left (§4) | a bug to fix, not an ending to recover | as C2 or C4 |
 | D1–D4 | Resume, or leave it | can recover | **never:** a person decided |
 
-**An edge at Land.** Land records the pull request's number only after landing returns. A run with
-no draft, stopped just after GitHub created its pull request (C1 or C2 at Land), leaves a pull
-request the row does not know about: a resume would try to open a second one and fail as A5, and
-Discard could not close it. Rare, and noted rather than designed for.
+**An edge at Land.** Land records the pull request's number in the move that ends it, once landing
+returns; since 2026-09-27 (#190) a stop after that is recorded too, pull request and all. A run with
+no draft, stopped while landing still worked but after GitHub had created its pull request (C1 or
+C2 at Land), leaves a pull request the row does not know about: a resume would try to open a second
+one and fail as A5, and Discard could not close it. Rare, and noted rather than designed for.
 
 ## 6. Design sessions needed
 
 Each is an ending no mechanism recovers from, or, for B4, one to prevent rather than recover. Each becomes a card, labelled as needing a decision,
 when its turn comes. None is in the current milestone's order.
 
-- **A4 — a Check that still fails after its last round.** Resume re-runs the Check against the same
+- **A4 — a Check that still fails after its last round (#195).** Resume re-runs the Check against the same
   files, and the loop still counts its rounds as spent, so it fails again. The question: should a
   resume of a failed Check add another Fix before it, should the run pause for a person instead of
   failing (as the review loop does at its bound), or is Run again the answer?
   `IMPLEMENTATION_ORDER.md`'s decision 6 of 2026-09-24 assumed #74's resume "continues it"; it does
   not, on its own.
-- **B7 — a Fix with nothing to answer.** Resume re-runs the Fix, whose Review or Check still left no
+- **B7 — a Fix with nothing to answer (#196).** Resume re-runs the Fix, whose Review or Check still left no
   words. It is reached only when that step's words could not be sealed by a commit, since a Review
   with no words already fails as A3. The question: may a resume go back to an earlier step than the
   one that ended — here, the step whose words are missing? #74 resumes only the ended step.
-- **B5 — running out of allowance, as the board hears it.** The run recovers by Resume, but it is
+- **B5 — running out of allowance, as the board hears it (#197).** The run recovers by Resume, but it is
   reported as the card failing, which the code's own comment forbids. The question: which moment,
   if any, the board is told, and whether the run should wait for the window instead of ending.
-- **B4, when #77 is designed:** whether saving a list with a step of a kind the tool cannot run is
+- **B4, when #77 is designed (tracked there):** whether saving a list with a step of a kind the tool cannot run is
   refused then, so B4 never happens.
 
 ## 7. How this file grows
@@ -304,5 +330,6 @@ found — in the code, in a review, or in a real run.
 ## 8. What holds this file to the code
 
 - A test walks every state against every event, and allows exactly §2's rows (#190).
+- A store test refuses a step that begins while a step before it is not done (#190).
 - Every row of §4 with a move has a test on the coordinator asserting its moves (#190).
 - A card that adds an ending, a mechanism or a recovery updates this file in the same pull request.

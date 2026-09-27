@@ -386,8 +386,8 @@ and #182's diagnostics tables, take the version after this one.
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
 every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
-`round` are written and read by the loop-marks card that follows #190, and a step list grows a
-field without a version change:
+`round` are written and read by #193, the loop-marks card that follows #190, and a step list
+grows a field without a version change:
 
 | Field | Holds |
 | --- | --- |
@@ -433,7 +433,8 @@ never as the enum's number.
   one transaction. `Update` stays for changes that move no step, and refuses one that does.
 - **`Add` appends the new run's first move** — the prepare step, already running — in the
   transaction that writes the row. `Remove` deletes the moves with the row.
-- **`IRunStore` gains a way to read a run's moves.** Its exact shape belongs to #190.
+- **`IRunStore` gains a way to read a run's moves:** `Moves`, every move of one run in the order
+  it happened, by `Number`. Built by #190 on 2026-09-27.
 
 What this changes in the sections above:
 
@@ -444,8 +445,9 @@ What this changes in the sections above:
   is added. The run's derived state gains `Interrupted`. The events are a new list of words under
   the same three rules.
 - **§7:** a restart moves the running step to `Interrupted` with an `Interrupt` move, and the
-  steps after it stay `Waiting`. So does the tool shutting down while a step works, or while the
-  brief is built when a pass begins. A run stopped in the gap between two steps is still missed
+  steps after it stay `Waiting`. So does the tool shutting down while a step works, and the next
+  step goes to `Interrupted` from `Waiting` when the tool had stopped by the time the run reached
+  it. A run whose process ended in the gap between two steps is still missed
   (`STEP_MOVES_SPEC.md` §4, C4).
 - **§10's Entity Framework trigger:** `StepMoves` is the second table, so #77's `Workflows` would
   be the third, and #77 reconsiders it.

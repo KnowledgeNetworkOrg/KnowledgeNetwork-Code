@@ -668,10 +668,15 @@ function ConfirmationText({ runs }: { runs: Run[] }) {
   }
 
   const mostRecent = byRecency[0]
+  const at = (mostRecent.currentStep ?? 'the end').toLowerCase()
   const ending =
     mostRecent.state === 'Failed'
-      ? `failed at ${(mostRecent.currentStep ?? 'the end').toLowerCase()}`
-      : 'finished without a pull request'
+      ? `failed at ${at}`
+      : mostRecent.state === 'Interrupted'
+        ? `was interrupted at ${at}`
+        : mostRecent.state === 'Cancelled'
+          ? `was cancelled at ${at}`
+          : 'finished without a pull request'
 
   return (
     <>

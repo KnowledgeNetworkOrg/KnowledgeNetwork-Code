@@ -146,8 +146,8 @@ var app = builder.Build();
 var exitCode = 0;
 var failedWhileOpening = false;
 
-// One copy at a time, settled before the clean-up below: it fails the previous start's runs, which
-// is only right when no other copy is still running them.
+// One copy at a time, settled before the clean-up below: it interrupts the previous start's runs,
+// which is only right when no other copy is still running them.
 var lockPath = InstanceLock.PathFor(RunsDatabaseFile.Resolve(builder.Configuration[RunsDatabaseFile.PathKey]));
 using var instanceLock = InstanceLock.TryAcquire(lockPath);
 
@@ -166,10 +166,10 @@ if (instanceLock is null)
 }
 else
 {
-    // Ends any run a previous start left mid-step: its agent is gone, so it is failed where it stood
-    // rather than shown as working forever. Called here, not from a constructor, so it happens once
-    // as the tool is actually starting rather than whenever something first asks for the coordinator
-    // — and so it runs on both an ordinary start and the one-file start.
+    // Ends any run a previous start left mid-step: its agent is gone, so it is interrupted where it
+    // stood rather than shown as working forever. Called here, not from a constructor, so it happens
+    // once as the tool is actually starting rather than whenever something first asks for the
+    // coordinator — and so it runs on both an ordinary start and the one-file start.
     await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
 }
 

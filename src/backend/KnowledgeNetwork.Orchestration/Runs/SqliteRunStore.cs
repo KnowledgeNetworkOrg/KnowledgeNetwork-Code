@@ -40,7 +40,7 @@ public static class RunsDatabaseFile
 /// The durable half of <see cref="IRunStore"/>: a SQLite file instead of a dictionary.
 /// </summary>
 /// <remarks>
-/// See <c>docs/RUN_STORE_DESIGN.md</c> sections 4, 5, 6 and 10, which this class is those
+/// See <c>docs/RUN_STORE_DESIGN.md</c> sections 4, 5, 6, 10 and 11, which this class is those
 /// sections turned into code. No in-memory mirror: every read opens its own connection and goes
 /// to the file, because a cache in front of a database is a second copy of the same field.
 /// </remarks>
@@ -50,6 +50,12 @@ public sealed class SqliteRunStore : IRunStore
     {
         Converters = { new JsonStringEnumConverter() },
     };
+
+    /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11.</summary>
+    private const long Version = 3;
+
+    /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
+    private const int PreparePosition = 0;
 
     private readonly string _connectionString;
     private readonly ILogger<SqliteRunStore> _logger;
@@ -72,49 +78,16 @@ public sealed class SqliteRunStore : IRunStore
 
         var version = connection.ExecuteScalar<long>("PRAGMA user_version");
 
-        if (version > 2)
+        if (version > Version)
         {
             throw new InvalidOperationException(
                 $"The runs database at '{fullPath}' was written by a newer version of this tool " +
                 "and cannot be opened here.");
         }
 
-        connection.Execute(
-            """
-            CREATE TABLE IF NOT EXISTS Runs (
-                Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
-                Repository        TEXT    NOT NULL,
-                Agent             TEXT    NOT NULL DEFAULT 'claude',
-                CardNumber        INTEGER,
-                CardTitle         TEXT    NOT NULL,
-                CardUrl           TEXT,
-                ItemId            TEXT,
-                StartedAt         TEXT    NOT NULL,
-                Branch            TEXT,
-                Directory         TEXT,
-                BaseBranch        TEXT,
-                BaseCommit        TEXT,
-                PullRequestNumber INTEGER,
-                PullRequestUrl    TEXT,
-                Steps             TEXT    NOT NULL
-            );
-            """);
-
-        // Version 2 added the Agent column. A database written before that has no column, and
-        // CREATE TABLE IF NOT EXISTS will not add one, so it is added here and every old run is
-        // backfilled to Claude Code. The column and the version number are written in one
-        // transaction: a crash between the two would otherwise leave a version-1 file that already
-        // has the column, and every later start would fail trying to add it again.
-        using (var upgrade = connection.BeginTransaction())
+        if (version < Version)
         {
-            if (version == 1)
-            {
-                connection.Execute("ALTER TABLE Runs ADD COLUMN Agent TEXT NOT NULL DEFAULT 'claude';", transaction: upgrade);
-            }
-
-            connection.Execute("PRAGMA user_version = 2;", transaction: upgrade);
-
-            upgrade.Commit();
+            StartAfresh(connection);
         }
 
         connection.Execute("PRAGMA journal_mode = 'WAL';");
@@ -122,20 +95,50 @@ public sealed class SqliteRunStore : IRunStore
 
     public Run Add(Run run)
     {
+        if (run.Steps.Count == 0)
+        {
+            throw new ArgumentException("A run needs at least one step.", nameof(run));
+        }
+
+        // Every state a step reaches is reached by a recorded move, so a run arrives with none made.
+        if (run.Steps.FirstOrDefault(step => step.State != RunStepState.Waiting) is { } moved)
+        {
+            throw new ArgumentException(
+                $"A new run's steps must all be waiting, and its {moved.Name} step is {moved.State}.",
+                nameof(run));
+        }
+
+        // Saved with it running, below, so a run whose first step never runs could not be saved.
+        if (StepMoveTable.To(run.Steps[PreparePosition], StepEvent.Start) is null)
+        {
+            throw new ArgumentException(
+                $"A run's first step must be one the tool or an agent runs, and {run.Steps[PreparePosition].Name} is not.",
+                nameof(run));
+        }
+
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
 
         connection.Execute(
             """
-            INSERT OR REPLACE INTO Runs
+            INSERT INTO Runs
                 (Id, Repository, Agent, CardNumber, CardTitle, CardUrl, ItemId, StartedAt,
                  Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps)
             VALUES
                 (@Id, @Repository, @Agent, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedAt,
                  @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps)
             """,
-            RunRow.From(run));
+            RunRow.From(run),
+            transaction);
 
-        return run;
+        // Saved with its first step already running, so a run is never briefly shown as idle
+        // between being created and its prepare step being picked up (ADR-009 §4). Prepare has no
+        // starting point: there is no working copy yet.
+        var stored = MoveWithin(connection, transaction, run, PreparePosition, StepEvent.Start, null, null, null);
+
+        transaction.Commit();
+
+        return stored;
     }
 
     public Run? Find(string id)
@@ -186,6 +189,257 @@ public sealed class SqliteRunStore : IRunStore
 
         var next = change(current);
 
+        // A throw leaves the transaction uncommitted, and disposing it rolls it back.
+        if (!SameStates(current, next))
+        {
+            throw new InvalidOperationException("A step's state changes only through Move.");
+        }
+
+        WriteRow(connection, transaction, next);
+
+        transaction.Commit();
+
+        return next;
+    }
+
+    public MoveResult Move(
+        string id,
+        int position,
+        StepEvent @event,
+        string? detail = null,
+        string? startCommit = null,
+        Func<Run, Run>? otherChanges = null)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        var row = connection.QuerySingleOrDefault<RunRow>(
+            "SELECT * FROM Runs WHERE Id = @Id",
+            new { Id = id },
+            transaction);
+
+        if (row is null || !TryToRun(row, out var current))
+        {
+            transaction.Rollback();
+
+            return new MoveResult.NoSuchRun();
+        }
+
+        if (position < 0 || position >= current.Steps.Count)
+        {
+            transaction.Rollback();
+
+            return new MoveResult.Refused(
+                current, null, $"The run has {current.Steps.Count} steps, and none at position {position}.");
+        }
+
+        var step = current.Steps[position];
+
+        if (StepMoveTable.To(step, @event) is null)
+        {
+            transaction.Rollback();
+
+            return new MoveResult.Refused(
+                current, step.State, $"The {step.Name} step is {step.State}, and {@event} is not a move it can make from there.");
+        }
+
+        // The table sees one step; the order is the run's (STEP_MOVES_SPEC.md §2).
+        if (Begins(@event) && current.Steps.Take(position).FirstOrDefault(Undone) is { } before)
+        {
+            transaction.Rollback();
+
+            return new MoveResult.Refused(
+                current, step.State, $"The {step.Name} step cannot begin while the {before.Name} step before it is {before.State}.");
+        }
+
+        // An exception from otherChanges leaves the transaction uncommitted, and disposing it rolls
+        // it back, so nothing is written.
+        var moved = MoveWithin(connection, transaction, current, position, @event, detail, startCommit, otherChanges);
+
+        transaction.Commit();
+
+        return new MoveResult.Moved(moved);
+    }
+
+    public IReadOnlyList<StepMove> Moves(string id)
+    {
+        using var connection = OpenConnection();
+
+        var rows = connection.Query<StepMoveRow>(
+            "SELECT * FROM StepMoves WHERE RunId = @Id ORDER BY Number",
+            new { Id = id });
+
+        var moves = new List<StepMove>();
+
+        foreach (var row in rows)
+        {
+            // Skipped and logged, never fatal, as an unreadable run is (RUN_STORE_DESIGN.md §5).
+            if (row.ToMove() is { } move)
+            {
+                moves.Add(move);
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "Run {RunId}'s move {Number} could not be read and was skipped", row.RunId, row.Number);
+            }
+        }
+
+        return moves;
+    }
+
+    public bool Remove(string id)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        connection.Execute("DELETE FROM StepMoves WHERE RunId = @Id", new { Id = id }, transaction);
+
+        var affected = connection.Execute("DELETE FROM Runs WHERE Id = @Id", new { Id = id }, transaction);
+
+        transaction.Commit();
+
+        return affected > 0;
+    }
+
+    /// <summary>
+    /// Drops every stored run and makes version 3's two tables, in one transaction
+    /// (<c>RUN_STORE_DESIGN.md</c> §11, ADR-009 §8).
+    /// </summary>
+    /// <remarks>
+    /// No row is copied: few runs existed, and dropping them makes the renamed and retired words
+    /// free. The dropped runs' working copies stay on disk and their branches on GitHub.
+    /// </remarks>
+    private void StartAfresh(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        var hadRuns = connection.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Runs'",
+            transaction: transaction) > 0;
+
+        var dropped = hadRuns
+            ? connection.ExecuteScalar<long>("SELECT COUNT(*) FROM Runs", transaction: transaction)
+            : 0;
+
+        connection.Execute(
+            """
+            DROP TABLE IF EXISTS Runs;
+            DROP TABLE IF EXISTS StepMoves;
+
+            CREATE TABLE Runs (
+                Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
+                Repository        TEXT    NOT NULL,
+                Agent             TEXT    NOT NULL,
+                CardNumber        INTEGER,
+                CardTitle         TEXT    NOT NULL,
+                CardUrl           TEXT,
+                ItemId            TEXT,
+                StartedAt         TEXT    NOT NULL,
+                Branch            TEXT,
+                Directory         TEXT,
+                BaseBranch        TEXT,
+                BaseCommit        TEXT,
+                PullRequestNumber INTEGER,
+                PullRequestUrl    TEXT,
+                Steps             TEXT    NOT NULL
+            );
+
+            CREATE TABLE StepMoves (
+                RunId        TEXT    NOT NULL COLLATE NOCASE,
+                Number       INTEGER NOT NULL,
+                Position     INTEGER NOT NULL,
+                FromState    TEXT    NOT NULL,
+                Event        TEXT    NOT NULL,
+                ToState      TEXT    NOT NULL,
+                MovedAt      TEXT    NOT NULL,
+                BranchCommit TEXT,
+                PRIMARY KEY (RunId, Number)
+            );
+
+            PRAGMA user_version = 3;
+            """,
+            transaction: transaction);
+
+        transaction.Commit();
+
+        _logger.LogInformation(
+            "The runs database was started afresh at version {Version}; {Dropped} stored runs were dropped",
+            Version, dropped);
+    }
+
+    /// <summary>
+    /// Whether an event begins a step, or ends it in success, which a step may do only once every
+    /// step before it is done.
+    /// </summary>
+    private static bool Begins(StepEvent @event) =>
+        @event is StepEvent.Start or StepEvent.Resume or StepEvent.Answer or StepEvent.Continue or StepEvent.Accept;
+
+    /// <summary>Whether a step is not yet done: neither succeeded nor asked for its fix.</summary>
+    private static bool Undone(RunStep step) =>
+        step.State is not (RunStepState.Succeeded or RunStepState.FixRequested);
+
+    /// <summary>
+    /// Makes one move the table has already allowed: writes the run's row and appends the move, inside
+    /// the caller's transaction.
+    /// </summary>
+    /// <returns>The run as written.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="otherChanges"/> changed a step's state.</exception>
+    private static Run MoveWithin(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        Run current,
+        int position,
+        StepEvent @event,
+        string? detail,
+        string? startCommit,
+        Func<Run, Run>? otherChanges)
+    {
+        var from = current.Steps[position];
+        var to = StepMoveTable.To(from, @event)
+            ?? throw new InvalidOperationException($"The table does not allow {from.State} {@event}.");
+
+        var moved = current.WithStep(position, step => MovedStep(step, @event, to, detail, startCommit));
+        var next = otherChanges is null ? moved : otherChanges(moved);
+
+        if (!SameStates(moved, next))
+        {
+            throw new InvalidOperationException("A move's other changes may not change any step's state.");
+        }
+
+        var step = next.Steps[position];
+
+        WriteRow(connection, transaction, next);
+
+        // Written by name, never as the enum's number (RUN_STORE_DESIGN.md §5).
+        connection.Execute(
+            """
+            INSERT INTO StepMoves (RunId, Number, Position, FromState, Event, ToState, MovedAt, BranchCommit)
+            VALUES (
+                @RunId,
+                (SELECT COALESCE(MAX(Number), 0) + 1 FROM StepMoves WHERE RunId = @RunId),
+                @Position, @FromState, @Event, @ToState, @MovedAt, @BranchCommit)
+            """,
+            new
+            {
+                RunId = current.Id,
+                Position = position,
+                FromState = from.State.ToString(),
+                Event = @event.ToString(),
+                ToState = to.ToString(),
+                MovedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+
+                // Where the branch stood: the starting point on a start, and otherwise the commit this
+                // attempt ended on, which a resume clears so an earlier attempt's is never carried.
+                BranchCommit = to == RunStepState.Running ? step.StartCommit : step.Commit,
+            },
+            transaction);
+
+        return next;
+    }
+
+    /// <summary>Writes a run's row, inside the caller's transaction. Its moves are not touched.</summary>
+    private static void WriteRow(SqliteConnection connection, SqliteTransaction transaction, Run run) =>
         connection.Execute(
             """
             UPDATE Runs SET
@@ -205,21 +459,66 @@ public sealed class SqliteRunStore : IRunStore
                 Steps = @Steps
             WHERE Id = @Id
             """,
-            RunRow.From(next),
+            RunRow.From(run),
             transaction);
 
-        transaction.Commit();
+    /// <summary>A step with a move's own fields applied (<c>RUN_STORE_DESIGN.md</c> §11).</summary>
+    private static RunStep MovedStep(RunStep step, StepEvent @event, RunStepState to, string? detail, string? startCommit)
+    {
+        var now = DateTimeOffset.UtcNow;
 
-        return next;
+        return @event switch
+        {
+            StepEvent.Start => step with { State = to, StartedAt = now, StartCommit = startCommit },
+
+            // A step's fields are its current attempt's, so a resume clears what the ended one left.
+            // A person's step goes back to waiting already reached, so it can be answered again.
+            StepEvent.Resume => step with
+            {
+                State = to,
+                Attempt = step.Attempt + 1,
+                StartedAt = now,
+                StartCommit = to == RunStepState.Running ? startCommit : null,
+                FinishedAt = null,
+                Detail = null,
+                Commit = null,
+                SessionId = null,
+                RanWith = null,
+            },
+
+            _ => step with { State = to, FinishedAt = now, Detail = detail ?? step.Detail },
+        };
     }
 
-    public bool Remove(string id)
+    /// <summary>
+    /// Whether two lists of steps agree on every state that is not waiting: every position where
+    /// either list's step has left waiting is in both, in the same state.
+    /// </summary>
+    /// <remarks>
+    /// So waiting steps may be inserted or dropped directly after the step that just finished, as a
+    /// loop does, and a person's step may be marked reached, while no state moves.
+    /// </remarks>
+    private static bool SameStates(Run before, Run after)
     {
-        using var connection = OpenConnection();
+        var count = Math.Max(before.Steps.Count, after.Steps.Count);
 
-        var affected = connection.Execute("DELETE FROM Runs WHERE Id = @Id", new { Id = id });
+        for (var position = 0; position < count; position++)
+        {
+            var was = position < before.Steps.Count ? before.Steps[position].State : (RunStepState?)null;
+            var now = position < after.Steps.Count ? after.Steps[position].State : (RunStepState?)null;
 
-        return affected > 0;
+            if (was is RunStepState.Waiting or null && now is RunStepState.Waiting or null)
+            {
+                continue;
+            }
+
+            if (was != now)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private SqliteConnection OpenConnection()
@@ -242,16 +541,17 @@ public sealed class SqliteRunStore : IRunStore
         try
         {
             var stored = JsonSerializer.Deserialize<List<StoredStep>>(row.Steps, JsonOptions) ?? [];
-            var stages = Workflow.DefaultStages(stored.Select(step => (step.Kind, step.Stage)));
 
             var steps = stored
-                .Select((step, index) => new RunStep
+                .Select(step => new RunStep
                 {
                     Name = step.Name,
                     Kind = step.Kind,
                     Performer = step.Performer,
-                    Stage = stages[index],
+                    Stage = step.Stage,
                     State = step.State,
+                    Attempt = step.Attempt,
+                    StartCommit = step.StartCommit,
                     StartedAt = step.StartedAt,
                     FinishedAt = step.FinishedAt,
                     Detail = step.Detail,
@@ -280,14 +580,13 @@ public sealed class SqliteRunStore : IRunStore
     }
 
     /// <summary>
-    /// A step exactly as <see cref="RunStep"/>, except its stage is nullable.
+    /// A step exactly as it is stored, read before it becomes a <see cref="RunStep"/>.
     /// </summary>
     /// <remarks>
-    /// Deserializing straight into <see cref="RunStep"/> would silently turn a missing stage — the
-    /// shape every row written before this card has — into stage Plan, its zero value, with nothing
-    /// to say whether that was actually stored or just defaulted. Reading into this shape first
-    /// keeps the two apart, so <see cref="Workflow.DefaultStages"/> can fill in only the ones that
-    /// are genuinely missing, computed over the row's own list.
+    /// A field a later card adds reads here as its default, with no version change
+    /// (<c>RUN_STORE_DESIGN.md</c> §11). A stage is required: every row since the fresh start at
+    /// version 3 has one, and a row without one is damaged, and skipped, rather than read as stage
+    /// Plan, its zero value.
     /// </remarks>
     private sealed record StoredStep
     {
@@ -297,7 +596,7 @@ public sealed class SqliteRunStore : IRunStore
 
         public required RunPerformer Performer { get; init; }
 
-        public RunStage? Stage { get; init; }
+        public required RunStage Stage { get; init; }
 
         /// <summary>
         /// The step's own agent, or null for the run's default. Null in every row written before a
@@ -316,6 +615,15 @@ public sealed class SqliteRunStore : IRunStore
         public int? MaxFixes { get; init; }
 
         public RunStepState State { get; init; } = RunStepState.Waiting;
+
+        /// <summary>
+        /// How many times the step has been started. A step list written without it reads as 1, by
+        /// the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public int Attempt { get; init; } = 1;
+
+        /// <summary>The current attempt's starting point, or null — in a list written without it too.</summary>
+        public string? StartCommit { get; init; }
 
         public DateTimeOffset? StartedAt { get; init; }
 
@@ -341,6 +649,58 @@ public sealed class SqliteRunStore : IRunStore
     }
 
     /// <summary>
+    /// The plain strings and numbers one row of the <c>StepMoves</c> table holds, and the one place a
+    /// <see cref="StepMove"/> is read from them.
+    /// </summary>
+    /// <remarks>
+    /// Plain strings rather than the enums, because Dapper would store and read an enum as a number,
+    /// and every stored word is its name (<c>RUN_STORE_DESIGN.md</c> §5).
+    /// </remarks>
+    private sealed class StepMoveRow
+    {
+        public required string RunId { get; init; }
+
+        public required long Number { get; init; }
+
+        public required long Position { get; init; }
+
+        public required string FromState { get; init; }
+
+        public required string Event { get; init; }
+
+        public required string ToState { get; init; }
+
+        /// <summary>UTC, formatted with the round-trip ("O") format.</summary>
+        public required string MovedAt { get; init; }
+
+        public string? BranchCommit { get; init; }
+
+        /// <summary>The move this row holds, or null when a word or its time cannot be read.</summary>
+        public StepMove? ToMove()
+        {
+            if (!Enum.TryParse<RunStepState>(FromState, out var from)
+                || !Enum.TryParse<StepEvent>(Event, out var @event)
+                || !Enum.TryParse<RunStepState>(ToState, out var to)
+                || !DateTimeOffset.TryParse(MovedAt, CultureInfo.InvariantCulture, out var movedAt))
+            {
+                return null;
+            }
+
+            return new StepMove
+            {
+                RunId = RunId,
+                Number = checked((int)Number),
+                Position = checked((int)Position),
+                FromState = from,
+                Event = @event,
+                ToState = to,
+                MovedAt = movedAt,
+                BranchCommit = BranchCommit,
+            };
+        }
+    }
+
+    /// <summary>
     /// The plain strings and numbers one row of the <c>Runs</c> table holds, and the one place a
     /// <see cref="Run"/> is converted to and from them.
     /// </summary>
@@ -350,7 +710,7 @@ public sealed class SqliteRunStore : IRunStore
 
         public required string Repository { get; init; }
 
-        public string Agent { get; init; } = "claude";
+        public required string Agent { get; init; }
 
         public int? CardNumber { get; init; }
 

@@ -46,12 +46,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = NewRun();
 
-        store.Add(run);
+        var stored = store.Add(run);
 
         var found = store.Find(run.Id);
 
         Assert.NotNull(found);
-        AssertSameRun(run, found!);
+        AssertSameRun(stored, found!);
     }
 
     [Fact]
@@ -124,14 +124,14 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         var run = NewRun();
 
-        NewStore().Add(run);
+        var stored = NewStore().Add(run);
 
         // A brand-new instance, as if the process had restarted, opening the same file.
         var afterRestart = NewStore();
         var found = afterRestart.Find(run.Id);
 
         Assert.NotNull(found);
-        AssertSameRun(run, found!);
+        AssertSameRun(stored, found!);
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = NewRun().Succeeded(0, "Copied the repository and cut a branch.");
 
-        store.Add(run);
+        StoredRuns.AddWithMoves(store, run);
 
         using var connection = new SqliteConnection($"Data Source={_path}");
         connection.Open();
@@ -183,37 +183,29 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_StepsWithoutStage_FillsDefaultStages()
+    public void Find_StepsWithoutStage_SkipsTheRow()
     {
+        // Every row since the fresh start has a stage, so one without is damaged, and never read as
+        // stage Plan, its zero value.
         var store = NewStore();
         var run = NewRun();
 
         store.Add(run);
-        RemoveStageFromStoredSteps(run.Id);
+        RemoveFromStoredSteps(run.Id, "stage");
 
-        var found = store.Find(run.Id);
-
-        Assert.NotNull(found);
-        Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Land],
-            found!.Steps.Select(step => step.Stage));
+        Assert.Null(store.Find(run.Id));
     }
 
     [Fact]
-    public void All_StepsWithoutStage_FillsDefaultStages()
+    public void All_StepsWithoutStage_SkipsTheRow()
     {
         var store = NewStore();
         var run = NewRun();
 
         store.Add(run);
-        RemoveStageFromStoredSteps(run.Id);
+        RemoveFromStoredSteps(run.Id, "stage");
 
-        var all = store.All();
-        var found = Assert.Single(all);
-
-        Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Land],
-            found.Steps.Select(step => step.Stage));
+        Assert.Empty(store.All());
     }
 
     [Fact]
@@ -235,22 +227,22 @@ public sealed class SqliteRunStoreTests : IDisposable
                 RunStepKind.Land)),
         };
 
-        store.Add(run);
+        var stored = store.Add(run);
 
         var found = store.Find(run.Id);
 
         Assert.NotNull(found);
         Assert.Equal(run.Steps.Select(step => step.Stage), found!.Steps.Select(step => step.Stage));
-        AssertSameRun(run, found!);
+        AssertSameRun(stored, found!);
     }
 
     [Fact]
-    public void Constructor_UserVersionAboveTwo_Throws()
+    public void Constructor_UserVersionAboveThree_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 3;");
+            connection.Execute("PRAGMA user_version = 4;");
         }
 
         var exception = Assert.Throws<InvalidOperationException>(NewStore);
@@ -371,17 +363,37 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_VersionOneFile_AddsAgentColumnAsClaude()
+    public void Constructor_NewFile_CreatesVersionThreeWithBothTables()
     {
-        // The layout exactly as version 1 wrote it, before a run named its agent.
-        using (var connection = new SqliteConnection($"Data Source={_path}"))
+        NewStore();
+
+        using var connection = Open();
+
+        Assert.Equal(3, connection.ExecuteScalar<long>("PRAGMA user_version"));
+
+        Assert.Equal(
+            ["Runs", "StepMoves"],
+            connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"));
+
+        // Exactly RUN_STORE_DESIGN.md §11's columns, in its order.
+        Assert.Equal(
+            ["RunId", "Number", "Position", "FromState", "Event", "ToState", "MovedAt", "BranchCommit"],
+            connection.Query<string>("SELECT name FROM pragma_table_info('StepMoves') ORDER BY cid"));
+    }
+
+    [Fact]
+    public void Constructor_VersionTwoFileWithARun_StartsAfreshWithNoRuns()
+    {
+        // The layout exactly as version 2 wrote it, with a run in it. Version 3 drops the runs rather
+        // than copying them (ADR-009 §8).
+        using (var connection = Open())
         {
-            connection.Open();
             connection.Execute(
                 """
                 CREATE TABLE Runs (
                     Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
                     Repository        TEXT    NOT NULL,
+                    Agent             TEXT    NOT NULL DEFAULT 'claude',
                     CardNumber        INTEGER,
                     CardTitle         TEXT    NOT NULL,
                     CardUrl           TEXT,
@@ -396,18 +408,559 @@ public sealed class SqliteRunStoreTests : IDisposable
                     Steps             TEXT    NOT NULL
                 );
                 INSERT INTO Runs (Id, Repository, CardTitle, StartedAt, Steps)
-                VALUES ('0ld0ne01', 'someone/some-repo', 'An old run', '2026-09-10T09:00:00+00:00', '[]');
-                PRAGMA user_version = 1;
+                VALUES ('0ld0ne02', 'someone/some-repo', 'An old run', '2026-09-20T09:00:00+00:00',
+                        '[{"name":"Prepare","kind":"Prepare","performer":"Tool","state":"Skipped"}]');
+                PRAGMA user_version = 2;
                 """);
         }
 
         var store = NewStore();
 
-        Assert.Equal("claude", store.Find("0ld0ne01")!.Agent);
+        Assert.Empty(store.All());
 
-        // And a second start, with the column already there, opens the file without trying to
-        // add it again.
-        Assert.NotNull(NewStore().Find("0ld0ne01"));
+        using var after = Open();
+
+        Assert.Equal(3, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(
+            1,
+            after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepMoves'"));
+
+        // And a second start, at version 3 already, keeps what the first one stored.
+        var run = store.Add(NewRun());
+
+        Assert.NotNull(NewStore().Find(run.Id));
+    }
+
+    [Fact]
+    public void Add_NewRun_StartsPrepareAndRecordsTheFirstMove()
+    {
+        var store = NewStore();
+
+        var stored = store.Add(NewRun());
+
+        Assert.Equal(RunStepState.Running, stored.Steps[0].State);
+        Assert.NotNull(stored.Steps[0].StartedAt);
+        Assert.All(stored.Steps.Skip(1), step => Assert.Equal(RunStepState.Waiting, step.State));
+        Assert.Equal(RunStepState.Running, store.Find(stored.Id)!.Steps[0].State);
+
+        var move = Assert.Single(store.Moves(stored.Id));
+
+        Assert.Equal(stored.Id, move.RunId);
+        Assert.Equal(1, move.Number);
+        Assert.Equal(0, move.Position);
+        Assert.Equal(RunStepState.Waiting, move.FromState);
+        Assert.Equal(StepEvent.Start, move.Event);
+        Assert.Equal(RunStepState.Running, move.ToState);
+
+        // Prepare has no starting point: there is no working copy yet.
+        Assert.Null(move.BranchCommit);
+    }
+
+    [Fact]
+    public void Add_Always_StoresTheMovesWordsNotNumbers()
+    {
+        // Dapper would store an enum as its number; every stored word is its name (RUN_STORE_DESIGN.md §5).
+        var run = NewStore().Add(NewRun());
+
+        using var connection = Open();
+
+        var row = connection.QuerySingle<(string FromState, string Event, string ToState, string Type)>(
+            "SELECT FromState, Event, ToState, typeof(Event) FROM StepMoves WHERE RunId = @Id",
+            new { Id = run.Id });
+
+        Assert.Equal(("Waiting", "Start", "Running", "text"), row);
+    }
+
+    [Fact]
+    public void Add_StepNotWaiting_Throws()
+    {
+        // Every state is reached by a recorded move, so a run cannot arrive with one already made.
+        var store = NewStore();
+
+        Assert.Throws<ArgumentException>(() => store.Add(NewRun().Succeeded(0, "Copied.")));
+        Assert.Null(store.Find(NewRun().Id));
+    }
+
+    [Fact]
+    public void Add_FirstStepIsAPersons_Throws()
+    {
+        // A run is saved with its first step running, and a person's step never runs.
+        var store = NewStore();
+        var run = NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+        };
+
+        Assert.Throws<ArgumentException>(() => store.Add(run));
+        Assert.Null(store.Find(run.Id));
+        Assert.Empty(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Move_AllowedMove_WritesTheStateAndTheNextMove()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var moved = MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied the repository."));
+
+        Assert.Equal(RunStepState.Succeeded, moved.Steps[0].State);
+        Assert.Equal("Copied the repository.", moved.Steps[0].Detail);
+        Assert.NotNull(moved.Steps[0].FinishedAt);
+
+        var found = store.Find(run.Id)!;
+
+        Assert.Equal(RunStepState.Succeeded, found.Steps[0].State);
+        Assert.Equal("Copied the repository.", found.Steps[0].Detail);
+
+        var move = store.Moves(run.Id)[^1];
+
+        Assert.Equal(2, move.Number);
+        Assert.Equal((RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded), (move.FromState, move.Event, move.ToState));
+    }
+
+    [Fact]
+    public void Move_RequestFix_EndsTheCheckWithTheSentence()
+    {
+        // A Check that asked for a fix is done, and never succeeded: a Fix and another Check follow.
+        var store = NewStore();
+        var run = StoredRuns.AddWithMoves(store, NewRun()
+            .Succeeded(0, "Copied.")
+            .Succeeded(1, "Planned.")
+            .Succeeded(2, "Edited.")
+            .Succeeded(3, "Reviewed.")
+            .Starting(4));
+
+        var moved = MovedRun(store.Move(run.Id, 4, StepEvent.RequestFix, "The checks failed. A fix and another check follow."));
+
+        Assert.Equal(RunStepState.FixRequested, moved.Steps[4].State);
+        Assert.NotNull(moved.Steps[4].FinishedAt);
+        Assert.Equal("The checks failed. A fix and another check follow.", moved.Steps[4].Detail);
+        Assert.Equal(RunStepState.Waiting, moved.Steps[5].State);
+    }
+
+    [Fact]
+    public void Move_Interrupt_EndsTheStepAndLeavesTheRestWaiting()
+    {
+        var store = NewStore();
+        var run = StoredRuns.AddWithMoves(store, NewRun()
+            .Succeeded(0, "Copied.")
+            .Succeeded(1, "Planned.")
+            .Starting(2));
+
+        var moved = MovedRun(store.Move(run.Id, 2, StepEvent.Interrupt, "The tool was stopped before this step finished."));
+
+        Assert.Equal(RunStepState.Interrupted, moved.Steps[2].State);
+        Assert.NotNull(moved.Steps[2].FinishedAt);
+        Assert.Equal("The tool was stopped before this step finished.", moved.Steps[2].Detail);
+        Assert.All(moved.Steps.Skip(3), step => Assert.Equal(RunStepState.Waiting, step.State));
+    }
+
+    [Fact]
+    public void Move_RefusedMove_WritesNothingAndReturnsTheState()
+    {
+        // Prepare is running, and a running step is never answered.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var result = store.Move(run.Id, 0, StepEvent.Answer, "An answer.");
+
+        var refused = Assert.IsType<MoveResult.Refused>(result);
+
+        Assert.Equal(RunStepState.Running, refused.State);
+        Assert.False(string.IsNullOrWhiteSpace(refused.Detail));
+
+        AssertSameRun(run, store.Find(run.Id)!);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Move_StartBeforeTheStepAheadIsDone_RefusesAndWritesNothing()
+    {
+        // A step starts only when every step before it is done (STEP_MOVES_SPEC.md §2), and
+        // Prepare is still running.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var refused = Assert.IsType<MoveResult.Refused>(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+
+        Assert.Equal(RunStepState.Waiting, refused.State);
+        Assert.Contains("Prepare", refused.Detail);
+
+        AssertSameRun(run, store.Find(run.Id)!);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Move_AnswerBeforeTheStepAheadIsDone_RefusesAndWritesNothing()
+    {
+        // Answering is how a gate is passed, so a gate the run has not walked to cannot be.
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        var before = store.Moves(run.Id).Count;
+        var refused = Assert.IsType<MoveResult.Refused>(store.Move(run.Id, 2, StepEvent.Answer, "Go ahead."));
+
+        Assert.Equal(RunStepState.Waiting, refused.State);
+        Assert.Contains("Plan", refused.Detail);
+        Assert.Equal(RunStepState.Waiting, store.Find(run.Id)!.Steps[2].State);
+        Assert.Equal(before, store.Moves(run.Id).Count);
+    }
+
+    [Fact]
+    public void Move_NoStepAtThePosition_Refuses()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var refused = Assert.IsType<MoveResult.Refused>(store.Move(run.Id, run.Steps.Count, StepEvent.Start));
+
+        Assert.Null(refused.State);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Move_StartWithAStartCommit_WritesItToTheStepAndTheMove()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        var moved = MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+
+        Assert.Equal("c0ffee1", moved.Steps[1].StartCommit);
+        Assert.Equal("c0ffee1", store.Find(run.Id)!.Steps[1].StartCommit);
+        Assert.Equal("c0ffee1", store.Moves(run.Id)[^1].BranchCommit);
+    }
+
+    [Fact]
+    public void Move_FinishRecordingACommit_WritesItToTheMove()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+
+        var moved = MovedRun(store.Move(
+            run.Id, 1, StepEvent.Finish, "Wrote a plan.",
+            otherChanges: current => current.Recording(1, "beefed2", "sess-1")));
+
+        Assert.Equal("beefed2", moved.Steps[1].Commit);
+        Assert.Equal("sess-1", moved.Steps[1].SessionId);
+
+        // The step keeps its starting point, and the move carries where the attempt ended.
+        Assert.Equal("c0ffee1", moved.Steps[1].StartCommit);
+        Assert.Equal("beefed2", store.Moves(run.Id)[^1].BranchCommit);
+    }
+
+    [Fact]
+    public void Move_FailAfterAResumeWithNoCommit_RecordsNoCommit()
+    {
+        // A step's fields are its current attempt's, so an ending that made no commit after a resume
+        // never carries the first attempt's commit.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(
+            run.Id, 1, StepEvent.Fail, "The plan step failed.",
+            otherChanges: current => current.Recording(1, "beefed2", null)));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Resume, startCommit: "beefed2"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Fail, "The plan step failed again."));
+
+        Assert.Null(store.Moves(run.Id)[^1].BranchCommit);
+        Assert.Null(store.Find(run.Id)!.Steps[1].Commit);
+    }
+
+    [Fact]
+    public void Move_OtherChangesChangeAState_ThrowsAndWritesNothing()
+    {
+        // A bug in the caller, not a refusal: a state changes only by the move itself.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 0, StepEvent.Finish, "Copied.",
+            otherChanges: current => current.WithStep(1, step => step with { State = RunStepState.Running })));
+
+        AssertSameRun(run, store.Find(run.Id)!);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Move_RemovedRun_ReturnsNoSuchRun()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        store.Remove(run.Id);
+
+        Assert.IsType<MoveResult.NoSuchRun>(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        Assert.Empty(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public async Task Move_FinishAndCancelRace_WritesExactlyOne()
+    {
+        // Two moves that race are settled by the store: one is written, the other refused (ADR-009 §4).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        using var ready = new Barrier(2);
+
+        MoveResult Racing(StepEvent @event)
+        {
+            ready.SignalAndWait();
+
+            return store.Move(run.Id, 0, @event, $"By {@event}.");
+        }
+
+        var finishing = Task.Run(() => Racing(StepEvent.Finish));
+        var cancelling = Task.Run(() => Racing(StepEvent.Cancel));
+
+        var results = await Task.WhenAll(finishing, cancelling);
+
+        Assert.Single(results.OfType<MoveResult.Moved>());
+
+        var refused = Assert.Single(results.OfType<MoveResult.Refused>());
+        var stored = store.Find(run.Id)!.Steps[0].State;
+
+        // The loser saw the winner's state.
+        Assert.Equal(stored, refused.State);
+        Assert.Contains(stored, new[] { RunStepState.Succeeded, RunStepState.Cancelled });
+        Assert.Equal(2, store.Moves(run.Id).Count);
+    }
+
+    [Fact]
+    public void Move_ResumeFromInterrupted_RunsTheAgentsStepAsAttemptTwo()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(
+            run.Id, 1, StepEvent.Interrupt, "The tool was stopped before this step finished.",
+            otherChanges: current => current.Recording(1, "beefed2", "sess-1", new StepRanWith { Program = "claude-code 2" })));
+
+        var resumed = MovedRun(store.Move(run.Id, 1, StepEvent.Resume, startCommit: "feed003")).Steps[1];
+
+        Assert.Equal(RunStepState.Running, resumed.State);
+        Assert.Equal(2, resumed.Attempt);
+        Assert.Equal("feed003", resumed.StartCommit);
+        Assert.NotNull(resumed.StartedAt);
+        Assert.Null(resumed.FinishedAt);
+        Assert.Null(resumed.Commit);
+        Assert.Null(resumed.Detail);
+        Assert.Null(resumed.SessionId);
+        Assert.Null(resumed.RanWith);
+
+        var move = store.Moves(run.Id)[^1];
+
+        Assert.Equal((RunStepState.Interrupted, StepEvent.Resume, RunStepState.Running), (move.FromState, move.Event, move.ToState));
+        Assert.Equal("feed003", move.BranchCommit);
+    }
+
+    [Fact]
+    public void Move_ResumeFromFailed_PutsAPersonsStepBackToWaiting()
+    {
+        // A person's step never runs, so a resume puts it back where it can be answered again.
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Wrote a plan."));
+        store.Update(run.Id, current => current.Waiting(2));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Fail, "The card could not be read: something."));
+
+        var before = DateTimeOffset.UtcNow;
+        var resumed = MovedRun(store.Move(run.Id, 2, StepEvent.Resume, startCommit: "ignored")).Steps[2];
+
+        // Marked reached afresh, as walking to it would, since only a reached step is answered.
+        Assert.Equal(RunStepState.Waiting, resumed.State);
+        Assert.True(resumed.StartedAt >= before);
+        Assert.Equal(2, resumed.Attempt);
+        Assert.Null(resumed.StartCommit);
+        Assert.Null(resumed.FinishedAt);
+        Assert.Null(resumed.Detail);
+        Assert.Null(store.Moves(run.Id)[^1].BranchCommit);
+    }
+
+    [Fact]
+    public void Moves_RunWithNone_IsEmpty()
+    {
+        Assert.Empty(NewStore().Moves("deadbeef"));
+    }
+
+    [Fact]
+    public void Moves_UnreadableRow_SkipsItAndReturnsTheRest()
+    {
+        // Skipped, never fatal, as an unreadable run is (RUN_STORE_DESIGN.md §5).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        using (var connection = Open())
+        {
+            connection.Execute("UPDATE StepMoves SET Event = 'Leap' WHERE RunId = @Id AND Number = 1", new { run.Id });
+        }
+
+        var move = Assert.Single(store.Moves(run.Id));
+
+        Assert.Equal((2, StepEvent.Finish), (move.Number, move.Event));
+    }
+
+    [Fact]
+    public void Update_ChangesAState_ThrowsAndWritesNothing()
+    {
+        // A state changes only through Move, which checks it and records it.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => store.Update(run.Id, current => current.Succeeded(0, "Copied.")));
+
+        Assert.Equal("A step's state changes only through Move.", exception.Message);
+        AssertSameRun(run, store.Find(run.Id)!);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Update_InsertsWaitingStepsAfterTheStepThatJustFinished_Succeeds()
+    {
+        // What a loop does: new steps directly after the one that just finished, before the next starts.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+
+        var updated = store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [fix]));
+
+        Assert.NotNull(updated);
+        Assert.Equal("Fix", store.Find(run.Id)!.Steps[1].Name);
+
+        var dropped = store.Update(run.Id, current => current with
+        {
+            Steps = [current.Steps[0], .. current.Steps.Skip(2)],
+        });
+
+        Assert.NotNull(dropped);
+        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
+    public void Update_MarksAStepReached_Succeeds()
+    {
+        // Reaching a person's step records a time and moves no state.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        var updated = store.Update(run.Id, current => current.Waiting(1));
+
+        Assert.NotNull(updated!.Steps[1].StartedAt);
+        Assert.Equal(RunStepState.Waiting, store.Find(run.Id)!.Steps[1].State);
+    }
+
+    [Fact]
+    public void Remove_Always_RemovesTheRunsMoves()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var other = store.Add(NewRun("bbbbbbbb"));
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        Assert.True(store.Remove(run.Id));
+
+        Assert.Empty(store.Moves(run.Id));
+        Assert.Single(store.Moves(other.Id));
+    }
+
+    [Fact]
+    public void Find_AttemptAndStartCommit_SurviveAWriteAndARead()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Fail, "The plan step failed."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Resume, startCommit: "c0ffee2"));
+
+        // A new instance, as if the process had restarted.
+        var found = NewStore().Find(run.Id)!.Steps[1];
+
+        Assert.Equal(2, found.Attempt);
+        Assert.Equal("c0ffee2", found.StartCommit);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutAttemptOrStartCommit_ReadAsAttemptOneWithNone()
+    {
+        // A step list grows a field without a version change, so a list written without these reads
+        // as a first attempt with no starting point.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        RemoveFromStoredSteps(run.Id, "attempt", "startCommit");
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.All(found!.Steps, step => Assert.Equal(1, step.Attempt));
+        Assert.All(found.Steps, step => Assert.Null(step.StartCommit));
+    }
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection($"Data Source={_path}");
+        connection.Open();
+
+        return connection;
+    }
+
+    private static Run MovedRun(MoveResult result) => Assert.IsType<MoveResult.Moved>(result).Run;
+
+    /// <summary>Rewrites a stored row's steps with the named fields stripped out of each one.</summary>
+    private void RemoveFromStoredSteps(string id, params string[] fields)
+    {
+        using var connection = Open();
+
+        var stepsText = connection.QuerySingle<string>(
+            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = id });
+
+        var steps = JsonNode.Parse(stepsText)!.AsArray();
+
+        foreach (var step in steps)
+        {
+            foreach (var field in fields)
+            {
+                Assert.True(step!.AsObject().Remove(field), $"The stored step had no {field}.");
+            }
+        }
+
+        connection.Execute(
+            "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
+            new { Steps = steps.ToJsonString(), Id = id });
     }
 
     private SqliteRunStore NewStore() => new(_path, NullLogger<SqliteRunStore>.Instance);
@@ -417,30 +970,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         using var connection = new SqliteConnection($"Data Source={_path}");
         connection.Open();
         connection.Execute("UPDATE Runs SET Steps = @Steps WHERE Id = @Id", new { Steps = "not json", Id = id });
-    }
-
-    /// <summary>
-    /// Rewrites a stored row's steps with the "stage" field stripped out of each one, standing in
-    /// for a run written before this field existed.
-    /// </summary>
-    private void RemoveStageFromStoredSteps(string id)
-    {
-        using var connection = new SqliteConnection($"Data Source={_path}");
-        connection.Open();
-
-        var stepsText = connection.QuerySingle<string>(
-            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = id });
-
-        var steps = JsonNode.Parse(stepsText)!.AsArray();
-
-        foreach (var step in steps)
-        {
-            step!.AsObject().Remove("stage");
-        }
-
-        connection.Execute(
-            "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
-            new { Steps = steps.ToJsonString(), Id = id });
     }
 
     /// <summary>

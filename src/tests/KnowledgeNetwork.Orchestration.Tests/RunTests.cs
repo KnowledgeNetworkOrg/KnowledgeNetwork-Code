@@ -25,10 +25,39 @@ public sealed class RunTests
     {
         // Asked before every other rule, so a person's decision is never read as a fault — even on
         // a run that also carries a failed step.
-        var cancelled = NewRun().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson).SkipAfter(1);
+        var cancelled = NewRun().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
 
         Assert.Equal(RunState.Cancelled, cancelled.State);
         Assert.Equal(RunState.Cancelled, cancelled.Failed(2, "b").State);
+    }
+
+    [Fact]
+    public void State_StepInterrupted_IsInterrupted()
+    {
+        // The tool stopping is an ending of its own, never read as the run failing.
+        var interrupted = NewRun().Succeeded(0, "a").Interrupted(1, "The tool was stopped before this step finished.");
+
+        Assert.Equal(RunState.Interrupted, interrupted.State);
+    }
+
+    [Fact]
+    public void FinishedAt_StepInterrupted_IsWhenItWasInterrupted()
+    {
+        // An interrupted run has ended, like a failed one.
+        var interrupted = NewRun().Succeeded(0, "a").Interrupted(1, "The tool was stopped before this step finished.");
+
+        Assert.Equal(interrupted.Steps[1].FinishedAt, interrupted.FinishedAt);
+    }
+
+    [Fact]
+    public void State_FixRequestedAndEveryOtherStepSucceeded_IsFinished()
+    {
+        // A Check that asked for a fix is done: the run moved past it, and it never fails the run.
+        var run = NewRun()
+            .Succeeded(0, "a").Succeeded(1, "b").Succeeded(2, "c").Succeeded(3, "d")
+            .FixRequested(4, "e").Succeeded(5, "f");
+
+        Assert.Equal(RunState.Finished, run.State);
     }
 
     [Fact]

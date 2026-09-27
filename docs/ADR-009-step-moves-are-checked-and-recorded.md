@@ -1,8 +1,8 @@
 # ADR-009 — A step's state moves only as a table allows, and every move is recorded
 
 Decided 2026-09-25 by the owner, while reviewing #186 (cancel, #54); the words, the `Interrupted`
-state and the starting point added 2026-09-26. Status: **accepted. #190 builds it, except §6's loop
-marks, which the follow-up card after #190 builds.**
+state and the starting point added 2026-09-26. Status: **accepted. #190 built it on 2026-09-27, except
+§6's loop marks, which #193 builds.**
 
 The table, the words, and every way a step ends are in `STEP_MOVES_SPEC.md`. This record decides
 that they exist, and why.
@@ -139,7 +139,7 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 
 ### 6. A loop's steps carry their loop
 
-Built by the follow-up card after #190, not by #190.
+Built by #193, the loop-marks card that follows #190, not by #190.
 
 - Each step gains two fields:
   - **`Loop`:** `Review`, `Check` or `Land`, the loop that inserted it. Empty for a step on the
@@ -208,19 +208,22 @@ Built by the follow-up card after #190, not by #190.
   ADR-003 keeps it a person's decision until a card changes that.
 - **Running out of allowance is reported as the card failing,** though the code says it must not
   be (`STEP_MOVES_SPEC.md` §4, B5).
-- **A run the tool stopped between two steps stays stuck** (`STEP_MOVES_SPEC.md` §4, C4). Ending it
-  at the next start is unsafe while a loop adds its steps in a later write than the ending that
-  decides them: the step after the gap may not be the one the loop chose. The stuck-run card, after
-  the loop marks, writes both in one move and then extends the startup visit.
+- **A run the tool stopped between two steps stays stuck** (`STEP_MOVES_SPEC.md` §4, C4), when
+  the process ends before the run reaches its next step: a crash, the machine going off, or a
+  shutdown that exits first. Since #190 a stop the run's work outlives is recorded at the next step
+  as C3. Ending a stuck run at the next start is unsafe while a loop adds its steps in a later write
+  than the ending that decides them: the step after the gap may not be the one the loop chose. The
+  stuck-run card, #194, after the loop marks, writes both in one move and then extends the startup
+  visit.
 
 ## The cards, in order
 
 1. **#190** — the table, the recorded moves and their starting points, the new words, the
    attempt number, the fresh start, and the stage rename. Every run takes the same steps and
    makes the same commits and pull requests; only the words for three endings change.
-2. **The loop-marks card** — §6, and switching the guesses to the marks. The one card that
+2. **#193, the loop marks** — §6, and switching the guesses to the marks. The one card that
    changes how loops decide, so it is reviewed on its own.
-3. **The stuck-run card**, to be filed — a loop's added steps written in the same move as the
+3. **#194, the stuck run** — a loop's added steps written in the same move as the
    ending that decides them, and the startup visit extended to a run stopped between two steps.
    Nothing waits on it.
 4. **#74** — resume, going back to the recorded starting point, from `Failed`, `Interrupted` or

@@ -70,14 +70,14 @@ public sealed class LandingStep(
             return Failed("There is no branch to publish, because the working copy was never made.");
         }
 
-        // A run that failed must not open a pull request at all. Nothing above this calls landing
-        // after a failure, and the guard is here anyway: this is the one step that makes work
-        // public, so it states its own condition rather than trusting its caller to have.
+        // A run that ended, or has not finished, must not open a pull request at all. Nothing above
+        // this calls landing in those cases, and the guard is here anyway: this is the one step that
+        // makes work public, so it states its own condition rather than trusting its caller to have.
         // Every step except the last, which is always landing itself.
-        if (run.Steps.SkipLast(1).FirstOrDefault(step => step.State == RunStepState.Failed) is { } broken)
+        if (run.Steps.SkipLast(1).FirstOrDefault(step => !step.State.IsDone()) is { } unfinished)
         {
             return Failed(
-                $"Nothing was published, because the {Name(broken.Name)} step failed. "
+                $"Nothing was published, because the {Name(unfinished.Name)} step {WhatHappened(unfinished.State)}. "
                 + "The branch is on GitHub without a pull request.");
         }
 
@@ -383,6 +383,16 @@ public sealed class LandingStep(
         Path.Combine(directory, StepFiles.FolderOf(run).Replace('/', Path.DirectorySeparatorChar));
 
     private static LandingResult Failed(string detail) => new() { Succeeded = false, Detail = detail };
+
+    /// <summary>What happened to a step that is not done, as the end of a sentence about it.</summary>
+    private static string WhatHappened(RunStepState state) => state switch
+    {
+        RunStepState.Failed => "failed",
+        RunStepState.Interrupted => "was interrupted",
+        RunStepState.Cancelled => "was cancelled",
+        RunStepState.Waiting => "has not run",
+        _ => "has not finished",
+    };
 
     private static string Name(string step) => step.ToLowerInvariant();
 }

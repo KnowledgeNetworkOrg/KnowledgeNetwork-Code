@@ -27,16 +27,21 @@ go.**
 Stop and resume are in. The agent belongs to a step. Until the design run lands in the next
 milestone, cards are designed by hand, as they are today.
 
+## Revised on 2026-09-27
+
+- **#190 is built,** in pull request #203, waiting to merge. The two cards after it are filed:
+  the loop marks are #193, and the stuck run is #194. The order is unchanged.
+
 ## Revised on 2026-09-26
 
-- **The order from here is #190 → the loop-marks card → #74 → #183 and #167.** The owner's
+- **The order from here is #190 → the loop-marks card (#193) → #74 → #183 and #167.** The owner's
   order. #74 comes after the loop marks, not straight after #190, so it resumes runs whose steps
   already carry their loop.
 - **#190 also records where every step started, and three endings get words that say what
   happened** (`STEP_MOVES_SPEC.md`): `RequestFix` and `FixRequested` for a Check that goes round,
   and `Interrupt` and a new state, `Interrupted`, for the tool stopping. #74 resumes from the
   recorded starting point, and from `Interrupted` as well as `Failed` and `Cancelled`.
-- **A stuck-run card follows the loop marks** (to be filed). A run the tool stopped between two
+- **A stuck-run card follows the loop marks** (filed as #194). A run the tool stopped between two
   steps sits stuck, and ending it at the next start is only safe once a loop's added steps are
   written in the same move as the ending that decides them (`STEP_MOVES_SPEC.md` §4, C4). Nothing
   waits on it.
@@ -170,10 +175,10 @@ milestone, cards are designed by hand, as they are today.
 9. **#190 — a step's state moves only as a table allows, and every move is recorded.** ADR-009 and
    `STEP_MOVES_SPEC.md`: the checked moves, their record and each step's starting point, the words
    for three endings, the fresh start, and the Delivery stage. Needs #54.
-10. **The loop-marks card (to be filed) — a loop's steps carry their loop and round,** and the
+10. **#193 — a loop's steps carry their loop and round,** and the
     loops read those instead of guessing (ADR-009 §6). Needs #190.
 11. **#74 — resume from the step's recorded starting point.** This is how a failed, interrupted or cancelled run
-    carries on, from the step's recorded starting point. Needs #190 and the loop marks.
+    carries on, from the step's recorded starting point. Needs #190 and the loop marks (#193).
 12. **#183 — a Decide pause keeps its record, and never strands a run or drops a person's step.**
     Needs #190 and the loop marks.
 13. **#167 — Land catches a merge conflict.** A local trial merge of the base branch; the agent
@@ -237,10 +242,10 @@ and **#147** after #153.
 | #165 | flags, no progress and the upper bound pause the run | #164, #153 |
 | #54 | cancel a running run | #102 (merged); #160 first, or folded in |
 | #166 | three fixes after a failed Check, then the run fails | ADR-008, #164 |
-| #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, loop marks |
+| #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, #193 |
 | #190 | checked, recorded step moves with their starting points, the new words, and the fresh start (ADR-009) | #54 |
-| loop marks (card to be filed) | a loop's steps carry their loop, and the loops read them | #190 |
-| stuck run (card to be filed) | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | loop marks |
-| #74 | resume from the recorded starting point | #54, #190, loop marks |
-| #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #190, loop marks |
+| #193 | a loop's steps carry their loop, and the loops read them | #190 |
+| #194 | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | #193 |
+| #74 | resume from the recorded starting point | #54, #190, #193 |
+| #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #190, #193 |
 | #147 (split) | the person's pull-request comments in the next step | #153 |

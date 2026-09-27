@@ -12,6 +12,13 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// </remarks>
 public interface IRunStore
 {
+    /// <summary>
+    /// Stores a new run, every step of it waiting, and makes its first move: the prepare step starts.
+    /// </summary>
+    /// <returns>The run as stored, with its first step running.</returns>
+    /// <exception cref="ArgumentException">
+    /// The run has no steps, a step that is not waiting, or a first step that a person performs.
+    /// </exception>
     Run Add(Run run);
 
     Run? Find(string id);
@@ -20,10 +27,46 @@ public interface IRunStore
     IReadOnlyList<Run> All();
 
     /// <summary>
-    /// Replaces a run with a changed copy of itself, retrying if something else changed it first.
+    /// Replaces a run with a changed copy of itself, for every change that moves no step: waiting
+    /// steps inserted or dropped directly after the step that just finished, a person's step marked
+    /// reached, a sentence, a commit, a pull request.
     /// </summary>
     /// <returns>The stored run after the change, or null if there is no such run.</returns>
+    /// <exception cref="InvalidOperationException">The change moved a step's state, which only <see cref="Move"/> does.</exception>
     Run? Update(string id, Func<Run, Run> change);
+
+    /// <summary>
+    /// Moves one step by an event, if <see cref="StepMoveTable"/> allows it, and records the move.
+    /// A move that begins a step, or answers one, is refused too while any step before it is not
+    /// done.
+    /// </summary>
+    /// <remarks>
+    /// The one way a step's state changes (ADR-009 §4). The step is read, the move checked, the step
+    /// written and the move appended, in one write transaction.
+    /// </remarks>
+    /// <param name="detail">
+    /// The step's sentence, for a move that ends it; ignored by <see cref="StepEvent.Start"/> and
+    /// <see cref="StepEvent.Resume"/>. Null keeps the sentence the step already has.
+    /// </param>
+    /// <param name="startCommit">
+    /// The commit the working copy stood at, for a move to <see cref="RunStepState.Running"/>; ignored
+    /// for any other.
+    /// </param>
+    /// <param name="otherChanges">
+    /// Anything else to write with the move — the step's commit, the pull request, the branch — which
+    /// must leave every step's state as it is.
+    /// </param>
+    /// <exception cref="InvalidOperationException"><paramref name="otherChanges"/> changed a step's state.</exception>
+    MoveResult Move(
+        string id,
+        int position,
+        StepEvent @event,
+        string? detail = null,
+        string? startCommit = null,
+        Func<Run, Run>? otherChanges = null);
+
+    /// <summary>A run's moves, in the order they happened. Empty for a run with none, or none at all.</summary>
+    IReadOnlyList<StepMove> Moves(string id);
 
     bool Remove(string id);
 }
