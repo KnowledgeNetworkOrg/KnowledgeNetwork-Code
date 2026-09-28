@@ -29,8 +29,14 @@ milestone, cards are designed by hand, as they are today.
 
 ## Revised on 2026-09-27
 
-- **#190 is built,** in pull request #203, waiting to merge. The two cards after it are filed:
-  the loop marks are #193, and the stuck run is #194. The order is unchanged.
+- **#190 is merged** (pull request #203), and its fresh start dropped no runs. The two cards
+  after it are filed: the loop marks are #193, and the stuck run is #194. The order is unchanged.
+  #193's runnable text is written
+  against `main`, with the owner's answers to its four questions; one of them, a round keeps
+  counting across a Continue, amends ADR-009 §6's wording, and #193 records it there.
+- **A started run's list belongs to the tool** (ADR-004, addendum of 2026-09-27). A person no
+  longer edits the steps in a failed or paused run's remaining stages (decision 2 below); to
+  change them, start a new run. The right was never built, so no card changes.
 
 ## Revised on 2026-09-26
 
@@ -73,7 +79,8 @@ milestone, cards are designed by hand, as they are today.
 2. **Two tiers.** A run's stages are a line — Plan, PlanReview, Implementation, Review, Land (renamed
    Delivery by ADR-009) — and
    ADR-004 holds between them: no conditions, and a person may still edit the stages a failed or
-   paused run has not entered. Inside a stage the tool decides what happens, and that is the only
+   paused run has not entered (*withdrawn 2026-09-27: a started run's list is the tool's alone*).
+   Inside a stage the tool decides what happens, and that is the only
    place a loop exists; a person does not author loops. ADR-008 records this, and every
    loop card cites it. It amends ADR-004, and VISION's "the human stands at the two ends of a run,
    never in the middle" (see 4).

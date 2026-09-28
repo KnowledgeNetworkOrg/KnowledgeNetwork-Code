@@ -42,11 +42,13 @@ All four have the same shape: *do this again until it is right, but not forever*
 
 ### 1. Two tiers
 
-- **Tier 1: the stages are a line.** The stages are Plan, PlanReview, Implementation, Review and Land. ADR-004 holds here unchanged:
+- **Tier 1: the stages are a line.** The stages are Plan, PlanReview, Implementation, Review and Land. ADR-004 holds here unchanged (as amended by its addendum of 2026-09-27):
   - the list is authored;
   - no step has a condition;
   - stages never go backwards;
-  - a person may edit only the stages a failed or paused run has not entered.
+  - ~~a person may edit only the stages a failed or paused run has not entered.~~ *Withdrawn
+    2026-09-27: a person changes no step of a started run; only the tool does, by §3's loops
+    (ADR-004, addendum of 2026-09-27).*
 - **Tier 2: inside a stage, the tool decides.** Loops exist only here.
   - Every loop is defined in code and listed in §3.
   - The list in §3 grows only by an ADR. It belongs to the fixed layer of ADR-004's addendum of 2026-09-22.

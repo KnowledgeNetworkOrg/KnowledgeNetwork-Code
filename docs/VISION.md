@@ -381,6 +381,8 @@ The person edits which steps a run has and in what order, between a prepare that
 first and a land that is always last. What does not change: **no step has a condition.** A
 list you can edit is configuration; a step that decides where to go next is a workflow engine,
 and that line holds. The human still stands at the two ends and never in the middle.
+*(Since 2026-09-27 the person edits the workflow a run copies, never a started run's list; only
+the tool changes that — ADR-004's addendum of that date.)*
 
 Why the reversal is safe for the picture: a run copies its list into its own record the moment
 it starts, so every step is still drawn before it runs, and an old run still shows the steps

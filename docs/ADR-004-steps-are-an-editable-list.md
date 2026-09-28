@@ -220,8 +220,9 @@ how a list is *shown*; nothing about how it runs changes.
 - **A stage decides where a run is drawn, never what runs next.** This is why it does not break
   §1's rule that no step has a condition.
 - **Each run takes a snapshot of the configured workflow, and that snapshot is the run's own
-  list to edit; a passed stage is never reopened.** Starting a run copies the workflow's list onto
-  the run. From then on the two are separate: editing the workflow changes runs started later, and
+  list to edit; a passed stage is never reopened.** *(Amended 2026-09-27: the snapshot is the
+  run's own, but only the tool changes it once the run starts; see that addendum.)* Starting a
+  run copies the workflow's list onto the run. From then on the two are separate: editing the workflow changes runs started later, and
   editing a run's list changes that run only — this is how one run's later stages are customised.
   Finished work is addressed by position — each step's commit and transcript carry it, and a
   restart resumes by it — so nothing before the current step may move. A person may change a run's
@@ -231,7 +232,8 @@ how a list is *shown*; nothing about how it runs changes.
   therefore answered by adding steps under review, not by another implementation step. The same
   checks as at start apply to the edited list: land last, stages never backwards. Neither the
   agent nor the tool ever changes the list — that would be a condition in disguise. Not built;
-  recorded so #77 and #78 do not design against it.
+  recorded so #77 and #78 do not design against it. *The person's way of changing a run's list
+  is withdrawn by the addendum of 2026-09-27: a started run's list is the tool's alone.*
 - **A node-based picture is the longer-term intent**, stated by the owner, and not scheduled.
   Kanban columns stay the picture for now; nothing here depends on them being columns.
 
@@ -264,7 +266,7 @@ one.
   default.
 - **One checker enforces the fixed layer** everywhere a list is accepted: when a workflow is
   saved, when a run starts, and when a failed or paused run's remaining steps are edited
-  (addendum of 2026-09-16).
+  (addendum of 2026-09-16). *The third is withdrawn by the addendum of 2026-09-27.*
 - **The editor only offers what the fixed layer allows.** Fixed steps are drawn as fixed. The
   node-based picture intended for later is another picture of the same list, not a wider
   language: steps connect one after another, with no branches and no loops.
@@ -282,3 +284,31 @@ one.
 - **The 2026-09-22 bullets on review rounds, and §7, are replaced.** Rounds are neither a number in
   Settings nor Review entries in a row. The default workflow is Prepare, Plan, Edit, Review,
   Check, Land, and its Review step carries an upper bound of five.
+
+## Addendum, 2026-09-27 — A started run's list belongs to the tool
+
+Decided by the owner. It withdraws the one way the 2026-09-16 addendum let a person change a
+run's list. The rest stands.
+
+- **Once a run starts, a person changes none of its steps**: not while it runs, not at a pause,
+  and not after it fails. What a person authors is the workflow, before a run copies it (#77,
+  #78).
+- **Only the tool changes a started run's list, and only as ADR-008 §2 and ADR-009 §1 allow:** a
+  loop inserts its steps after the current step, in the current stage, and Accept at a pause
+  drops the steps the loop had queued after it.
+- **Why:** a person's edits to a live run meet every loop, pause, resume and restart path, in
+  combinations nobody can foresee or test. With this rule, every change to a started run's list
+  is one the tool made.
+- **Not yet true in one place, until #193.** Today the tool tells its own steps from a person's
+  by guessing from kind and stage, so on a list with two Reviews, Accept at the first one's pause
+  drops the person's second Review (#183 §4). #193 marks every step a loop inserts with its loop
+  and round (ADR-009 §6), and Accept then drops only its own loop's steps. Until the workflow can
+  be edited (#77, #78) every run uses the default list, where the guess is right.
+- **What a person does instead:** to change a run's remaining steps, stop it (a failed run has
+  already stopped) and start a new run from the workflow. This is the answer ADR-008 §4 already
+  gives for changing the card at a pause.
+- **Nothing built is removed.** The right was never built. The one checker of the 2026-09-22
+  addendum is now required in two places: when a workflow is saved (once #77 and #78 make that
+  possible) and when a run starts.
+- Answering a person's step, cancelling, resuming (#74) and ending a stuck run (#194) move a
+  step's state; they do not change the list, and this rule does not touch them.

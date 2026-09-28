@@ -17,7 +17,8 @@ reason to build it.
 ## Rules
 
 - The agent edits files and nothing else. Git and GitHub are deterministic code.
-- A run's steps are a linear list a person edits, from fixed kinds, and no step has a condition.
+- A run's steps are a linear list a person authors, from fixed kinds, and no step has a condition.
+  Once a run starts, only the tool changes its list (ADR-004, addendum of 2026-09-27).
   A loop lives only inside a stage, and the tool runs it (ADR-008). Each step is pushed as it
   finishes and a run resumes in place.
 - The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` stay parked; do not delete them.
