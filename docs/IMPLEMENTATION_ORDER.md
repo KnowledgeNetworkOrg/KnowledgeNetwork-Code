@@ -27,6 +27,13 @@ go.**
 Stop and resume are in. The agent belongs to a step. Until the design run lands in the next
 milestone, cards are designed by hand, as they are today.
 
+## Revised on 2026-09-28
+
+- **#193's loop marks are renamed a step's origin** (ADR-009 §6, addendum of 2026-09-28): every
+  step has an `Origin`, `Workflow` for a step copied from the workflow, and a loop's steps also
+  have a `Round`. The addendum records the round counting on across a Continue, so #193 no longer
+  writes documents. The order is unchanged.
+
 ## Revised on 2026-09-27
 
 - **#190 is merged** (pull request #203), and its fresh start dropped no runs. The two cards
@@ -182,22 +189,22 @@ milestone, cards are designed by hand, as they are today.
 9. **#190 — a step's state moves only as a table allows, and every move is recorded.** ADR-009 and
    `STEP_MOVES_SPEC.md`: the checked moves, their record and each step's starting point, the words
    for three endings, the fresh start, and the Delivery stage. Needs #54.
-10. **#193 — a loop's steps carry their loop and round,** and the
+10. **#193 — each step carries its origin, and a loop's steps their round,** and the
     loops read those instead of guessing (ADR-009 §6). Needs #190.
 11. **#74 — resume from the step's recorded starting point.** This is how a failed, interrupted or cancelled run
-    carries on, from the step's recorded starting point. Needs #190 and the loop marks (#193).
+    carries on, from the step's recorded starting point. Needs #190 and #193.
 12. **#183 — a Decide pause keeps its record, and never strands a run or drops a person's step.**
-    Needs #190 and the loop marks.
+    Needs #190 and #193.
 13. **#167 — Land catches a merge conflict.** A local trial merge of the base branch; the agent
     resolves, the Check runs, at most three times, then a pause. Needs #164, #165, #166, #190 and
-    the loop marks.
+    #193.
 14. **#147, split into cards — pull-request comments into the next step.** Its open questions are
     answered in decision 9 of 2026-09-23. Needs #153.
 15. **The recorded demo.** One real card end to end on the owner's repository: the agent and model
     chosen, the review loop ending on a clean review, a pause answered, the pull request merged.
 
 The critical path is **#162 → #163 → #164 → #153 → #165 → the recorded demo**, with
-**#160 → #54 → #190 → the loop marks → #74** alongside, **#183 and #167** after the loop marks,
+**#160 → #54 → #190 → #193 → #74** alongside, **#183 and #167** after #193,
 and **#147** after #153.
 
 ## Why this order
@@ -251,7 +258,7 @@ and **#147** after #153.
 | #166 | three fixes after a failed Check, then the run fails | ADR-008, #164 |
 | #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, #193 |
 | #190 | checked, recorded step moves with their starting points, the new words, and the fresh start (ADR-009) | #54 |
-| #193 | a loop's steps carry their loop, and the loops read them | #190 |
+| #193 | each step carries its origin and round, and the loops read them | #190 |
 | #194 | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | #193 |
 | #74 | resume from the recorded starting point | #54, #190, #193 |
 | #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #190, #193 |

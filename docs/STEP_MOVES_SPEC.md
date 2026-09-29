@@ -195,7 +195,7 @@ working copy, for #74 to commit before it goes back.
   waits for it to. Ending such a run at the next start is **not** safe today: the step after the
   gap may not be the one the loop decided on. Interrupting it and resuming would, for instance,
   publish a change whose Check said FAIL, or skip a pause a person was owed. A stuck run publishes
-  nothing, so it is left stuck. The stuck-run card, #194 (after the loop marks, #193), first writes
+  nothing, so it is left stuck. The stuck-run card, #194 (after #193, the step origin), first writes
   a loop's added steps in the same move as the ending that decides them, so the gap no longer
   exists, then extends the startup visit to a run stopped between two steps.
 

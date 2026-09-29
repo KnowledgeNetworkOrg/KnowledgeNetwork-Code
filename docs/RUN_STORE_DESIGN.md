@@ -386,13 +386,13 @@ and #182's diagnostics tables, take the version after this one.
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
 every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
-`round` are written and read by #193, the loop-marks card that follows #190, and a step list
+`round` — renamed `origin` and `round` by §13 — are written and read by #193, and a step list
 grows a field without a version change:
 
 | Field | Holds |
 | --- | --- |
-| `loop` | `Review`, `Check` or `Land`: the loop that inserted the step. Null for a step on the person's list |
-| `round` | which pass of that loop, counted from 1 and restarted by a Continue. Null when `loop` is |
+| `loop` | `Review`, `Check` or `Land`: the loop that inserted the step. Null for a step on the person's list. *Renamed `origin`, never null, by §13* |
+| `round` | which pass of that loop, counted from 1 and restarted by a Continue. Null when `loop` is. *Counts on across a Continue, by §13* |
 | `attempt` | how many times the step has been started, 1 until a resume. Planned in §10 and never built until now |
 | `startCommit` | the commit the working copy stood at when the current attempt moved to `Running`: where a resume goes back to (`STEP_MOVES_SPEC.md` §3). Null for Prepare, a person's step, and a step that never started |
 
@@ -472,7 +472,7 @@ never copies.
 | Data | Side | Survives a restart? | How it comes back |
 | --- | --- | --- | --- |
 | run facts: id, repository, card number, title, link, item id, agent, start, branch, folder, base branch and commit, pull-request number and link | database, the run's row | yes | read back; the board rebuilds |
-| steps: name, kind, performer, state, times, sentence, attempt, starting commit, commit, session id, and the loop marks once built | database, the list in the row | yes | the same |
+| steps: name, kind, performer, state, times, sentence, attempt, starting commit, commit, session id, and its origin and round once built (§13) | database, the list in the row | yes | the same |
 | moves: every state change, its event, its order, its time, and the commit where the branch stood | database, `StepMoves` (§11) | yes | the history, a pause's own answer, and every attempt's starting point survive |
 | workflows (#77) | database, its own table | yes | configuration outlives any run |
 | diagnostics (#182) | database, its own tables | yes | measurements outlive any run |
@@ -492,7 +492,7 @@ never copies.
 1. Must the board say it after a restart? — the database.
 2. Is it computable from the steps and the moves? — computed, never stored. A stage's state, a
    loop's state and a round's state are this rule. The marks they are computed from — each step's
-   stage, loop and round — are stored on the step (§11).
+   stage, origin and round — are stored on the step (§11, §13).
 3. Does it only matter while a process is alive — a session, a stream, a handle, a guard? — memory.
 4. Was it produced as work? — disk and GitHub; the database keeps the reference.
 5. Is it the reasoning behind the work? — not kept; the session id points at the agent host's copy.
@@ -513,3 +513,37 @@ transcript.
 restart and cannot be computed from the steps and the moves. Stages and loops fail that test today:
 each is a grouping read off the steps. A fact about a step is a field first — the list grows one
 without a version change — and a table only when it can exist apart from any step.
+
+## 13. Addendum, 2026-09-28 — a step's origin, and when a fact leaves the step
+
+Written while settling #193's names (ADR-009 §6, addendum of 2026-09-28).
+
+**§11's `loop` is renamed `origin` before any row holds it,** and `round` keeps counting:
+
+| Field | Holds |
+| --- | --- |
+| `origin` | `Workflow`, `ReviewLoop`, `CheckLoop` or `LandLoop`: where the step came from. Never null; a step list written without it reads as `Workflow` |
+| `round` | which pass of that loop, counted from 1 and counting on across a Continue. A pause carries the round it paused in, 0 before the loop's first round. Null on a workflow step |
+
+**A step list is cheap to add to and dear to change.** A new field reads as its default from a row
+written before it. A renamed field or a changed meaning does not: every row keeps the name it was
+written with, so a rename rewrites every row or reads both names for good. A field's name is
+settled before the first row holds it.
+
+**When a fact leaves the list for a table of its own.** §12 makes a fact about a step a field
+first. Any one of these moves it out:
+
+1. It is filtered, totalled or sorted across runs, such as cost per model (#202). An index on
+   `json_extract` over the list is a halfway step; a table is the lasting one.
+2. It grows or changes on its own. In the list, every change rewrites the whole list, which is why
+   the moves are a table.
+3. Other rows must refer to it by an identity of its own, not by its step's position.
+4. It is read without its run, and is large enough that reading the whole run for it costs.
+
+A kind of step with fields of its own keeps them in the list until one of these holds; a table per
+kind is not the default. Moving a fact out later is one upgrade that reads each list and inserts
+the rows.
+
+**One run, many rows.** A table holding many rows for one run carries the run's id in each row
+and numbers the rows within the run, as `StepMoves` does. No table sits between them: a joining
+table is for many-to-many, and nothing here belongs to more than one run.

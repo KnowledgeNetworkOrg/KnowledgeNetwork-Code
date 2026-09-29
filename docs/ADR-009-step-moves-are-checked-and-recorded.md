@@ -2,7 +2,7 @@
 
 Decided 2026-09-25 by the owner, while reviewing #186 (cancel, #54); the words, the `Interrupted`
 state and the starting point added 2026-09-26. Status: **accepted. #190 built it on 2026-09-27, except
-§6's loop marks, which #193 builds.**
+§6's step origin, which #193 builds.**
 
 The table, the words, and every way a step ends are in `STEP_MOVES_SPEC.md`. This record decides
 that they exist, and why.
@@ -143,13 +143,30 @@ Built by #193, the loop-marks card that follows #190, not by #190.
 
 - Each step gains two fields:
   - **`Loop`:** `Review`, `Check` or `Land`, the loop that inserted it. Empty for a step on the
-    person's list.
-  - **`Round`:** which pass of that loop, counted from 1, and restarted by a Continue.
+    person's list. *Renamed `Origin`, and never empty, by the addendum below.*
+  - **`Round`:** which pass of that loop, counted from 1, and restarted by a Continue. *Keeps
+    counting across a Continue, by the addendum below.*
 - The loops read these instead of guessing:
   - the upper bound is read off the last round;
   - Accept drops only the steps its loop inserted;
   - a pause is an Approve step with a loop, so a person's own step named Decide is not one.
 - This is a mark on the step, not a new kind, so ADR-008's "no new kind" holds.
+
+**Addendum, 2026-09-28 (owner), before #193 built it.**
+
+- **`Loop` is renamed `Origin`**, of type `RunStepOrigin`: `Workflow`, `ReviewLoop`, `CheckLoop`
+  or `LandLoop`. It says where the step came from, which "loop" did not: it read as the loop a
+  step belongs to. It is never empty. A step copied from the workflow is `Workflow`, the default,
+  so a stored step without the field reads as one.
+- **The words follow:** a *workflow step* and an *added step*, not a person's step and a loop
+  step. "A person's step" clashed with a step a person performs (`RunPerformer.Person`). A pause
+  is an Approve step whose origin is not `Workflow`.
+- **A round keeps counting across a Continue** (the owner's answer of 2026-09-27): after a pause
+  at round 5, the next round is 6. The bound counts the rounds since the loop's last pause, so a
+  Continue still grants a full bound. A pause carries the round it paused in, and 0 when it
+  pauses before the loop's first round.
+- **A loop reads only its own rounds.** A step another loop added is round 0 to it.
+- `LandLoop` is defined now; #167 is the first to set it.
 
 ### 7. `Skipped` is no longer written
 
@@ -213,7 +230,7 @@ Built by #193, the loop-marks card that follows #190, not by #190.
   shutdown that exits first. Since #190 a stop the run's work outlives is recorded at the next step
   as C3. Ending a stuck run at the next start is unsafe while a loop adds its steps in a later write
   than the ending that decides them: the step after the gap may not be the one the loop chose. The
-  stuck-run card, #194, after the loop marks, writes both in one move and then extends the startup
+  stuck-run card, #194, after #193, writes both in one move and then extends the startup
   visit.
 
 ## The cards, in order
@@ -221,7 +238,7 @@ Built by #193, the loop-marks card that follows #190, not by #190.
 1. **#190** — the table, the recorded moves and their starting points, the new words, the
    attempt number, the fresh start, and the stage rename. Every run takes the same steps and
    makes the same commits and pull requests; only the words for three endings change.
-2. **#193, the loop marks** — §6, and switching the guesses to the marks. The one card that
+2. **#193, the step origin** — §6, and switching the guesses to the marks. The one card that
    changes how loops decide, so it is reviewed on its own.
 3. **#194, the stuck run** — a loop's added steps written in the same move as the
    ending that decides them, and the startup visit extended to a run stopped between two steps.
