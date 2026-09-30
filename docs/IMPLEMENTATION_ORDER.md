@@ -1,7 +1,8 @@
 # The implementation order — what to run next, and why
 
 **Written 2026-09-23 from an owner interview that day, and revised on 2026-09-24 from a second
-one.** The order is a recommendation; the shape decisions below are the owner's. The cards and the
+one, and re-ordered on 2026-09-30 after the wave 1 cards were audited (the first dated section
+below).** The order is a recommendation; the shape decisions below are the owner's. The cards and the
 ADRs decide *what* each piece does; this file says *when* to run each one, and why. The decisions
 are answers to questions the cards were waiting on — they are to be written into those cards and
 ADRs, and until they are, this file is their home. Where this file and a card disagree about what a
@@ -26,6 +27,79 @@ go.**
 
 Stop and resume are in. The agent belongs to a step. Until the design run lands in the next
 milestone, cards are designed by hand, as they are today.
+
+## Revised on 2026-09-30
+
+The four cards that run next were audited against `main` at `627f874` — by two independent reviewers,
+then by hand — and rewritten so that an agent working from the text alone cannot deviate from them.
+The order from here is two waves, with #193 as the gate between them.
+
+- **Wave 1, started together: #193, #199, #142 and #86.** #193 (each step carries its origin) is the
+  gate between the waves and is reviewed on its own. The other three share no production file with
+  it, or with each other. The one file two of them share is `RunCoordinatorTests.cs`: #142
+  appends two tests and #193 adds its tests elsewhere in it, so git merges them; if it reports a
+  conflict, keep both sides. Start #193 first, and merge each card when it is clean and reviewed,
+  not as a batch.
+- **Wave 2, after #193 has merged** (items 13 to 17 below; #87, item 12, follows #86 during wave 1).
+  Those cards are read again against `main` first, because #193 changes what several of them
+  describe (the table below).
+- **Four runs at once, and nothing caps them.** #200 is the cap and is not built, and nothing
+  resumes a failed run until #74. On 2026-09-26 five runs failed together when the allowance ran
+  out. Wave 1 has the same shape, so a run that fails that way is run again; #199 and #142 are
+  small, so that costs little. Wave 2 opens with #200 for this reason.
+- **What holds the order together.**
+  - #86 merges before #87, #89, #200 and #201 start: all four also edit `BoardPage.tsx`.
+  - #199 merges before #167, #187 and #188 start: all four edit `AgentPrompts.cs`.
+  - #193 merges before #74, #167, #183, #194, #201, #202 and #204 start: they edit the functions
+    #193 rewrites, or the stored step it adds two fields to.
+  - The Check already builds and tests only "the part of the repository this change touched", so
+    the whole suite may never run in a run. From the moment #199 merges, a writer also runs only the
+    narrowest test, and a card's own "Checking it" no longer makes it run the suite. So review
+    #193's pull request and every wave 2 pull request by running the whole suite by hand; #199's
+    card leaves that to the owner for any pull request whose risk is wide.
+- **Before #193 merges, and before the tool is restarted on its build,** finish or discard every
+  run that is paused or failed partway through a loop. There is no database version change, so such a
+  run's loop steps read as workflow steps afterwards and its pause is no longer recognised. A wave 1
+  run that is paused at a Decide, or has failed inside a loop, is such a run.
+
+What the audit changed in each card, in one line (the cards carry the detail):
+
+- **#193:** a test name that would have failed `TestNamingTests`; `FixAfter` is left alone (setting
+  the origin inside it would mark the Check loop's Fix as the Review loop's); `RemovingLoopStepsAfter`
+  on a workflow step no longer drops every workflow step after it; "nothing else about the prompts
+  changes" was false for an Edit after an Edit, and is now stated and tested; every loop test in
+  `RunCoordinatorTests` has an exact `(Name, Origin, Round)` list.
+- **#142:** the card said a run whose steps name opencode can start without Claude Code. It cannot
+  unless the Run panel's agent is opencode; a start that names no agent is refused, naming `claude`.
+  Decided: reword only. The check still looks for `claude` alone and does not block; #114 owns the
+  rest.
+- **#199:** the Check prompt does not own "the full suite", so the card stops claiming it; the rule
+  beats a card's and a plan's own build and test commands; the Plan step is out of scope, so the
+  card no longer promises to cut all of the 24 build-and-test runs #182 measured.
+- **#86:** a false premise. GitHub already leaves archived items out of the board query (the default
+  is `archivedStates: [NOT_ARCHIVED]`; on the organisation's Thesis project the query returns 46 of
+  67 items, none flagged `isArchived`), so the card's "read `isArchived` and skip" was dead code. The
+  card has the query say `[NOT_ARCHIVED]` outright. #87 is rewritten to count from an aliased
+  `totalCount` (21 on that project) instead of counting what `ReadCard` skipped.
+
+Cards to read again against `main` before they run, because of #193:
+
+| Card | Why | What changes |
+| --- | --- | --- |
+| #74 | its header predates #190's merge, and its comment of 2026-09-26 says "loop marks" | re-check against `main`; resume reads a step's origin and round |
+| #167 | its comment of 2026-09-26 says "#193's marks: loop `Land`" | `Origin = LandLoop`; its pause is an Approve step with that origin, and `PauseAt` must be given the origin; rounds read through `RoundIn(LandLoop)` |
+| #183 | §2 and §4 move into #193 (its comment of 2026-09-26); its body still names `IsDecide`, `FixesSinceLastDecide` and "a mark" | keep §1, §2's last point, §5 and §6; drop the name-based recognisers |
+| #194 | not yet written to run | write it against `main` after #193 |
+| #195 | names `CheckLoop.FixesBefore`, which #193 deletes, and "the loop marks"; a design session | after the owner decides, rewrite against `GoesRound` and the origin |
+| #196 | describes how a Fix finds what it answers, which #193 changes (`AnsweredBy`); a design session | after the owner decides, rewrite against `main` |
+| #201 | copies the agent and model in the three functions and the stored step #193 changes | name the origin and round in the copy |
+| #202 | says the database goes from version 2 to 3; it has been 3 since #190 and #193 keeps it | 3 to 4 |
+| #204 | edits `SqliteRunStore.Update` and the `StoredRuns` test helper | run after #193 |
+
+**The tracker's links win over this file, and among the cards it runs it has one:** #86 blocks #87.
+The other links on these cards point at merged cards (#54, #70) or at #90, which this order does
+not run. Not yet on the tracker, to be added as "blocked by": #74, #167, #183, #194, #201, #202 and
+#204 by #193; #167 by #199; #89, #200 and #201 by #86.
 
 ## Revised on 2026-09-28
 
@@ -189,23 +263,51 @@ milestone, cards are designed by hand, as they are today.
 9. **#190 — a step's state moves only as a table allows, and every move is recorded.** ADR-009 and
    `STEP_MOVES_SPEC.md`: the checked moves, their record and each step's starting point, the words
    for three endings, the fresh start, and the Delivery stage. Needs #54.
-10. **#193 — each step carries its origin, and a loop's steps their round,** and the
-    loops read those instead of guessing (ADR-009 §6). Needs #190.
-11. **#74 — resume from the step's recorded starting point.** This is how a failed, interrupted or cancelled run
-    carries on, from the step's recorded starting point. Needs #190 and #193.
-12. **#183 — a Decide pause keeps its record, and never strands a run or drops a person's step.**
-    Needs #190 and #193.
-13. **#167 — Land catches a merge conflict.** A local trial merge of the base branch; the agent
-    resolves, the Check runs, at most three times, then a pause. Needs #164, #165, #166, #190 and
-    #193.
-14. **#147, split into cards — pull-request comments into the next step.** Its open questions are
+10. **#193 — each step carries its origin, and a loop's steps their round,** and the loops read
+    those instead of guessing (ADR-009 §6). Wave 1, the gate between the waves, reviewed on its
+    own. Needs #190 and #206, both merged.
+11. **#199, #142 and #86 — wave 1, beside #193.** They share no production file with #193 or with
+    each other (see 2026-09-30). #199: the writer runs only the narrowest test that covers its
+    change, once; before #167, #187 and #188. #142: two sentences on screen that stopped being true;
+    the check still looks for `claude` alone. #86: archived cards are not drawn, and a finished card
+    is archived from the board with one button; before #87, #89, #200 and #201.
+12. **#87 — the count of archived cards, linking to GitHub.** As soon as #86 has merged, while #193
+    is under review, and before #200 (same page). Rewritten on 2026-09-30 to count from an aliased
+    `totalCount`.
+13. **#200 — the person limits how many runs run at once, and the rest wait.** The first card after
+    #193, so that #74 and #167 can be run together and queue instead of all starting. After #86 and
+    #87 (same page).
+14. **#74 and #167 — together, after #200; both read against `main` first.**
+    - **#74 — resume from the step's recorded starting point.** This is how a failed, interrupted or
+      cancelled run carries on, from the step's recorded starting point. Needs #190 and #193.
+    - **#167 — Land catches a merge conflict.** A local trial merge of the base branch; the agent
+      resolves, the Check runs, at most three times, then a pause. Needs #164, #165, #166, #190 and
+      #193, and #199 merged first (`AgentPrompts.cs`).
+
+    Both edit `RunCoordinator.cs`, in different functions: merge one, then bring the other up to it.
+15. **#183 — a Decide pause keeps its record, and never strands a run or drops a person's step.**
+    After #74 and #167, because it edits the pause and its resolution in the same functions. Needs
+    #190 and #193; its §2 and §4 moved into #193, so the card is rewritten to what remains.
+16. **#194 — a run the tool stopped between two steps is ended at the next start, not left
+    stuck.** After #183, for the same reason. Its runnable text is written against `main` after #193
+    (`STEP_MOVES_SPEC.md` §4, C4). Nothing waits on it.
+17. **#201, #202 and #89 — the last group of wave 2.** Each read against `main` first, and none
+    before #86 and #193. #201 (effort chosen where the model is) and #89 (Discard removes a run only
+    after it has ended) both edit `BoardPage.tsx`, `RunModels.cs` and `runs.ts`, so not together;
+    #202 (every agent step's cost and tokens in a table) edits the store and the step runner and can
+    run beside either. #204 (a started step's fields change only by a recorded move) belongs here
+    too, after #193.
+18. **#147, split into cards — pull-request comments into the next step.** Its open questions are
     answered in decision 9 of 2026-09-23. Needs #153.
-15. **The recorded demo.** One real card end to end on the owner's repository: the agent and model
+19. **The recorded demo.** One real card end to end on the owner's repository: the agent and model
     chosen, the review loop ending on a clean review, a pause answered, the pull request merged.
 
 The critical path is **#162 → #163 → #164 → #153 → #165 → the recorded demo**, with
 **#160 → #54 → #190 → #193 → #74** alongside, **#183 and #167** after #193,
 and **#147** after #153.
+
+*2026-09-30: of the cards above, #193, #74, #183, #167, #147 and the demo remain; the rest are
+merged. The order among them, and the cards added since, is items 10 to 19.*
 
 ## Why this order
 
@@ -219,6 +321,13 @@ and **#147** after #153.
   are the safest way to keep a worker busy alongside #162 and #163.
 - **#147 is an entrance, not the path.** It makes the pull request a conversation; the milestone's
   story works with it landed last.
+- **#193 is reviewed alone,** because it is the one card that changes how loops decide. The three
+  cards beside it share no production file with it, so they cost its review nothing.
+- **#200 opens wave 2** so the heavy cards after it queue instead of all starting at once, which is
+  what failed on 2026-09-26.
+- **One card at a time where two rewrite the same function.** #183 and #194 both change the pause
+  and its resolution, and #167 adds a third loop to the same code, so #183 and #194 do not run
+  beside #167 or each other.
 
 ## The plan stage, deferred to the next milestone
 
@@ -238,11 +347,24 @@ and **#147** after #153.
 - Any step that has a condition (ADR-004), and any agent that touches GitHub (the agent edits
   files only).
 
+*2026-09-30: #142, #86 and #87 are now in the order above (items 11 and 12), and #89 in item 17; #85
+and #42 are merged.*
+
 ## Ready now, outside the milestone
 
-- #142 (the startup check and Settings say something that stopped being true), #86 then #87
-  (archive), #85 (one copy of the tool uses the database), and #55/#41/#42 (run lifecycle) — all
-  independent of the path above.
+- *Revised 2026-09-30.* #142, #86 and #87 are in the order above (items 11 and 12). #85, #42 and
+  #70 are merged. #55 and #41 (run lifecycle) are as they were.
+- Small cards filed from reviews, independent of the path: #178 (a failed Check's sentence says only
+  FAIL), #179 (a step that names only a model can take an agent that doesn't offer it) and #189 (the
+  instance lock mistakes any error opening its file for another copy). #178 edits the coordinator's
+  Check code and its tests, so run it when no card that edits `RunCoordinator.cs` is running.
+- Design sessions that wait for the owner, and are rewritten to be run afterwards: #195 (a Check that
+  still fails after its last round), #196 (a Fix with nothing to answer) and #197 (running out of
+  allowance reported as the card failing). #195 and #196 also wait for #193 (table above).
+- Not ready for an agent, and out of the milestone: #172 (Claude Code's trust warning on every
+  step), #173 (an incident; evidence only) and #174 (a run stalls while the machine sleeps; a
+  proposal). #198 (a step shows what it would have cost, display only) is the first of the five cost
+  cards of 2026-09-26, of which #199 to #202 are ordered above; it is independent of the path.
 
 ## The links this order rests on
 
@@ -256,10 +378,19 @@ and **#147** after #153.
 | #165 | flags, no progress and the upper bound pause the run | #164, #153 |
 | #54 | cancel a running run | #102 (merged); #160 first, or folded in |
 | #166 | three fixes after a failed Check, then the run fails | ADR-008, #164 |
-| #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, #193 |
+| #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, #193; #199 merged first |
 | #190 | checked, recorded step moves with their starting points, the new words, and the fresh start (ADR-009) | #54 |
-| #193 | each step carries its origin and round, and the loops read them | #190 |
+| #193 | each step carries its origin and round, and the loops read them | #190, #206 (both merged) |
 | #194 | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | #193 |
 | #74 | resume from the recorded starting point | #54, #190, #193 |
 | #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #190, #193 |
 | #147 (split) | the person's pull-request comments in the next step | #153 |
+| #199 | the writer runs only the narrowest test | — (merges before #167, #187, #188) |
+| #142 | the startup sentence and the Settings note say what is true | — |
+| #86 | archived cards hidden; a finished card archived from the board | — (merges before #87, #89, #200, #201) |
+| #87 | the count of archived cards, linking to GitHub | #86 |
+| #200 | a limit on concurrent runs; the rest wait | #86 and #87 (same page); placed after #193 so that #193 is reviewed alone |
+| #201 | effort chosen where the model is | #86, #193 |
+| #202 | each agent step's cost and tokens in a table | #193 (same store; the version goes 3 to 4) |
+| #89 | Discard removes a run only after it has ended | #86 (same page); placed after #193 with the rest of wave 2 |
+| #204 | a started step's attempt, starting point and times change only by a recorded move | #193 (same store) |

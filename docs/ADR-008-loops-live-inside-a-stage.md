@@ -180,7 +180,10 @@ The order they run in is in `IMPLEMENTATION_ORDER.md`.
 - **Every step the tool inserts carries the loop that inserted it, and its round.** The loops
   read those, not the steps' kind, stage and name. A Decide step is an Approve step with a loop,
   so a person's own Approve step named Decide is not a pause. Built by #193, the loop-marks card
-  that follows #190 (ADR-009 §6).
+  that follows #190 (ADR-009 §6). *Noted 2026-09-30, to match ADR-009 §6's addendum of
+  2026-09-28: every step carries an `Origin`, `Workflow` for a step copied from the workflow, and
+  only a step a loop inserted also carries a `Round`. A pause is an Approve step whose origin is
+  not `Workflow`. "Loop marks" was the card's first name.*
 - **§2's "Nothing is ever marked Skipped" now holds for every step,** because `Skipped` is no
   longer written (#190).
 - **§3's `Retried` is renamed `FixRequested`,** and the move to it is `RequestFix` (#190). The step

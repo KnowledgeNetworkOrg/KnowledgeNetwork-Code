@@ -139,7 +139,8 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 
 ### 6. A loop's steps carry their loop
 
-Built by #193, the loop-marks card that follows #190, not by #190.
+Built by #193, the loop-marks card that follows #190, not by #190. *The card's first name was "loop
+marks"; after the rename in the addendum below it is "each step carries its origin".*
 
 - Each step gains two fields:
   - **`Loop`:** `Review`, `Check` or `Land`, the loop that inserted it. Empty for a step on the
@@ -149,7 +150,8 @@ Built by #193, the loop-marks card that follows #190, not by #190.
 - The loops read these instead of guessing:
   - the upper bound is read off the last round;
   - Accept drops only the steps its loop inserted;
-  - a pause is an Approve step with a loop, so a person's own step named Decide is not one.
+  - a pause is an Approve step with a loop, so a person's own step named Decide is not one. *An
+    Approve step whose origin is not `Workflow`, by the addendum below.*
 - This is a mark on the step, not a new kind, so ADR-008's "no new kind" holds.
 
 **Addendum, 2026-09-28 (owner), before #193 built it.**
@@ -166,6 +168,11 @@ Built by #193, the loop-marks card that follows #190, not by #190.
   Continue still grants a full bound. A pause carries the round it paused in, and 0 when it
   pauses before the loop's first round.
 - **A loop reads only its own rounds.** A step another loop added is round 0 to it.
+- **Added 2026-09-30, from the audit of #193: a bound counts within one loop instance.** A loop
+  instance is found by starting at the step and walking back through steps whose origin is that
+  loop, stopping at the first step that is not. A pause met on the walk counts; a pause before the
+  step that stopped the walk belongs to an earlier loop and does not. So a workflow step ends the
+  walk: a second Review the workflow wrote starts its own loop, and its own count from round 1.
 - `LandLoop` is defined now; #167 is the first to set it.
 
 ### 7. `Skipped` is no longer written
@@ -248,3 +255,7 @@ Built by #193, the loop-marks card that follows #190, not by #190.
 5. **#183 and #167**, which build on the marks and the record.
 
 `IMPLEMENTATION_ORDER.md` holds the same order.
+
+*Re-ordered 2026-09-30, after the wave 1 cards were audited: #200, a cap on concurrent runs, runs
+before #74, and #194 follows #183. `IMPLEMENTATION_ORDER.md`, "Revised on 2026-09-30" and items 10
+to 17, holds the order now.*
