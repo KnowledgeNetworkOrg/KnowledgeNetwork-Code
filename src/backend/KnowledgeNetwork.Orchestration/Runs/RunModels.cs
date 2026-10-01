@@ -17,6 +17,29 @@ public enum RunStepKind
     Land,
 }
 
+/// <summary>Where a step came from.</summary>
+/// <remarks>
+/// Decided 2026-09-28 by <c>ADR-009-step-moves-are-checked-and-recorded.md</c> §6 and its addendum:
+/// a step copied from the workflow when the run started is <see cref="Workflow"/>, and one a loop
+/// inserted — the Fix and Review of the review loop, the Fix and Check of the check loop, and the
+/// Decide pause — says which loop. <see cref="LandLoop"/> is defined for #167's merge-conflict loop
+/// and nothing sets it yet.
+/// </remarks>
+public enum RunStepOrigin
+{
+    /// <summary>Copied from the workflow when the run started. The default, and never null.</summary>
+    Workflow,
+
+    /// <summary>Inserted by the review loop: a Fix, a Review, or the Decide pause.</summary>
+    ReviewLoop,
+
+    /// <summary>Inserted by the check loop: a Fix or a Check.</summary>
+    CheckLoop,
+
+    /// <summary>Reserved for #167's merge-conflict loop. Nothing sets it yet.</summary>
+    LandLoop,
+}
+
 /// <summary>Who performs a step. The trust boundary, made visible.</summary>
 /// <remarks>
 /// The tool's steps are deterministic git and GitHub calls. The agent's steps edit files and
@@ -249,6 +272,24 @@ public sealed record RunStep
     /// </summary>
     /// <remarks>Decided by <c>ADR-008-loops-live-inside-a-stage.md</c>, §3 and §7.</remarks>
     public int? MaxFixes { get; init; }
+
+    /// <summary>
+    /// Where this step came from: the workflow's list, or one of the loops. The default, so a step a
+    /// person wrote by hand, and every step stored before this field existed, reads as the workflow's.
+    /// </summary>
+    /// <remarks>
+    /// Decided 2026-09-28 by <c>ADR-009-step-moves-are-checked-and-recorded.md</c> §6 and its
+    /// addendum. Never null.
+    /// </remarks>
+    public RunStepOrigin Origin { get; init; } = RunStepOrigin.Workflow;
+
+    public int? Round { get; init; }
+
+    /// <summary>
+    /// This step's round in a loop: its <see cref="Round"/> when its <see cref="Origin"/> is that
+    /// loop, and 0 otherwise. A loop reads only its own rounds.
+    /// </summary>
+    public int RoundIn(RunStepOrigin loop) => Origin == loop ? Round ?? 0 : 0;
 
     public RunStepState State { get; init; } = RunStepState.Waiting;
 

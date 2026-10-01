@@ -78,21 +78,24 @@ public static class RunEdits
     }
 
     /// <summary>
-    /// Drops the loop steps that sit directly after a Decide pause: the Review (and any Fix) the loop
-    /// had queued to follow the step that raised the pause but that never ran. A pause answered with
-    /// "Accept as it is" ends the loop, so those steps are never going to run, and taking them out
-    /// leaves the run to carry on with whatever came after the loop — the Check, in the default list.
+    /// Only steps the pause's own loop inserted are dropped: from directly after the pause, steps whose
+    /// <see cref="RunStep.Origin"/> equals the pause's are dropped and the first that does not is kept,
+    /// along with everything after it. So a workflow step after the pause — a Review the workflow wrote
+    /// — is kept. The step at <paramref name="position"/> must be the pause itself: a workflow step
+    /// there is no pause, and nothing is dropped, or every workflow step after it would be. Nothing
+    /// recorded points at a dropped step: it had not run, and the steps after it had not run either,
+    /// so their positions moving up is harmless.
     /// </summary>
-    /// <remarks>
-    /// Nothing recorded points at a dropped step: it had not run, and the steps after it — Check and
-    /// Land — had not run either, so their positions moving up is harmless. The loop only ever
-    /// inserts Review and Fix steps inside the Review stage, so a Review, or an Edit in that stage,
-    /// directly after the pause is the whole of what is queued; the first step of any other kind or
-    /// stage ends it and is kept, along with everything after it.
-    /// </remarks>
     public static Run RemovingLoopStepsAfter(this Run run, int position)
     {
         Within(run, position);
+
+        var pause = run.Steps[position];
+
+        if (pause.Origin == RunStepOrigin.Workflow)
+        {
+            return run;
+        }
 
         var kept = new List<RunStep>(run.Steps.Count);
 
@@ -105,7 +108,7 @@ public static class RunEdits
                 continue;
             }
 
-            if (IsLoopStep(step))
+            if (step.Origin == pause.Origin)
             {
                 continue;
             }
@@ -117,11 +120,6 @@ public static class RunEdits
 
         return run with { Steps = kept };
     }
-
-    /// <summary>Whether a step is one the review loop inserts: a Review, or a Fix (an Edit in the Review stage).</summary>
-    private static bool IsLoopStep(RunStep step) =>
-        step.Kind == RunStepKind.Review
-        || (step.Kind == RunStepKind.Edit && step.Stage == RunStage.Review);
 
     /// <summary>
     /// Records the commit a step ended on, the agent's session id and what the agent ran with,

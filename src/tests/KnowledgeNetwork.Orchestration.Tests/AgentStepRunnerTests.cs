@@ -1739,6 +1739,8 @@ public sealed class AgentStepRunnerTests
                 RunStepKind.Land)),
         };
 
+        run = run.WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
         var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
 
@@ -1764,6 +1766,89 @@ public sealed class AgentStepRunnerTests
         Assert.Equal(
             AgentPrompts.Fix(Brief, "1. Buffer the reads.\nAssumptions: none", review, answer),
             Assert.Single(fixer.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_EditAfterAWorkflowEdit_SendsTheEarlierEditsWords()
+    {
+        // A workflow Edit that follows an earlier workflow Edit, with no Review or Check between
+        // them, is handed that earlier Edit's words as its previous rather than walking past it to
+        // the Plan. Only an Edit a loop added is skipped; a workflow Edit is the step before this
+        // one whatever its kind.
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        var first = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Changed the reader once.");
+        var firstEdit = await Runner(repository, first).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var second = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Changed the reader twice.");
+        await Runner(repository, second).RunAsync(After(run, (1, planned), (2, firstEdit)), 3, Brief);
+
+        var prompt = Assert.Single(second.Prompts);
+
+        Assert.Equal(AgentPrompts.Edit(Brief, "Changed the reader once."), prompt);
+        Assert.Contains("Changed the reader once.", prompt);
+        Assert.DoesNotContain("1. Buffer the reads.", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_WorkflowEditAfterAnEdit_SendsTheEditPrompt()
+    {
+        // A workflow Edit directly after a Review answers it. The workflow Edit after that one is an
+        // ordinary Edit again, even when the first is named Fix: the name decides nothing. So it is
+        // handed the first Edit's words and the edit prompt, and judged as an Edit, which must change
+        // something (#183 §4).
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        };
+
+        run = run.WithStep(4, step => step with { Name = "Fix" });
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(
+            After(run, (1, planned), (2, edited)), 3, Brief);
+
+        var fix = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Buffered the reader.");
+        var fixedResult = await Runner(repository, fix).RunAsync(
+            After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+
+        var idle = ScriptedAgent.Saying("Nothing to change.");
+        var result = await Runner(repository, idle).RunAsync(
+            After(run, (1, planned), (2, edited), (3, reviewed), (4, fixedResult)), 5, Brief);
+
+        Assert.Equal(AgentPrompts.Edit(Brief, "Buffered the reader."), Assert.Single(idle.Prompts));
+        Assert.False(result.Succeeded);
+        Assert.Contains("changed no files", result.Detail);
     }
 
     [NeedsGitFact]

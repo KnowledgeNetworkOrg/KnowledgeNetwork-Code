@@ -96,6 +96,122 @@ public sealed class RunEditsTests
         Assert.Throws<ArgumentOutOfRangeException>(() => run.InsertingAfter(position, RunStage.Review, []));
     }
 
+    [Fact]
+    public void InsertingAfter_StepsWithOriginAndRound_KeepsThem()
+    {
+        var run = NewRun();
+
+        var edited = run.InsertingAfter(3, RunStage.Review,
+        [
+            Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 2),
+        ]);
+
+        Assert.Equal(RunStepOrigin.CheckLoop, edited.Steps[4].Origin);
+        Assert.Equal(2, edited.Steps[4].Round);
+    }
+
+    [Fact]
+    public void RemovingLoopStepsAfter_WorkflowReviewAfterThePause_KeepsIt()
+    {
+        // Accept at the first of two workflow Reviews must not drop the second (#183 §4).
+        var run = Paused(Step("Review", RunStepKind.Review, RunStepOrigin.Workflow, null));
+
+        var edited = run.RemovingLoopStepsAfter(4);
+
+        Assert.Equal(run.Steps, edited.Steps);
+    }
+
+    [Fact]
+    public void RemovingLoopStepsAfter_StepsOfThePausesOrigin_DropsThem()
+    {
+        var run = Paused(
+            Step("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 2),
+            Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2));
+
+        var edited = run.RemovingLoopStepsAfter(4);
+
+        Assert.Equal(
+            ["Prepare", "Plan", "Edit", "Review", "Decide", "Check", "Land"],
+            edited.Steps.Select(step => step.Name));
+    }
+
+    [Fact]
+    public void RemovingLoopStepsAfter_FirstStepOfAnotherOrigin_StopsThere()
+    {
+        // Only the loop's steps queued directly behind the pause go; a later one belongs to whatever
+        // comes after the workflow step between them.
+        var run = Paused(
+            Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2),
+            Step("Review", RunStepKind.Review, RunStepOrigin.Workflow, null),
+            Step("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 1));
+
+        var edited = run.RemovingLoopStepsAfter(4);
+
+        Assert.Equal([.. run.Steps.Take(5), .. run.Steps.Skip(6)], edited.Steps);
+    }
+
+    [Fact]
+    public void RemovingLoopStepsAfter_StepOfAnotherLoopAfterThePause_KeepsIt()
+    {
+        var run = Paused(
+            Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 1),
+            Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2));
+
+        var edited = run.RemovingLoopStepsAfter(4);
+
+        Assert.Equal(run.Steps, edited.Steps);
+    }
+
+    [Fact]
+    public void RemovingLoopStepsAfter_PauseIsAWorkflowStep_DropsNothing()
+    {
+        // The step there is not a pause, so nothing after it is dropped — otherwise every workflow
+        // step after that position would go.
+        var run = NewRun();
+
+        var edited = run.RemovingLoopStepsAfter(1);
+
+        Assert.Equal(run.Steps, edited.Steps);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(6)]
+    public void RemovingLoopStepsAfter_PositionOutsideList_Throws(int position)
+    {
+        var run = NewRun();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => run.RemovingLoopStepsAfter(position));
+    }
+
+    /// <summary>
+    /// Prepare, Plan, Edit, Review, a review loop's pause at round 1 (position 4), then the steps
+    /// given, then Check and Land.
+    /// </summary>
+    private static Run Paused(params RunStep[] after) => NewRun() with
+    {
+        Steps =
+        [
+            Step("Prepare", RunStepKind.Prepare, RunStepOrigin.Workflow, null),
+            Step("Plan", RunStepKind.Plan, RunStepOrigin.Workflow, null),
+            Step("Edit", RunStepKind.Edit, RunStepOrigin.Workflow, null),
+            Step("Review", RunStepKind.Review, RunStepOrigin.Workflow, null),
+            Step("Decide", RunStepKind.Approve, RunStepOrigin.ReviewLoop, 1),
+            .. after,
+            Step("Check", RunStepKind.Check, RunStepOrigin.Workflow, null),
+            Step("Land", RunStepKind.Land, RunStepOrigin.Workflow, null),
+        ],
+    };
+
+    private static RunStep Step(string name, RunStepKind kind, RunStepOrigin origin, int? round) => new()
+    {
+        Name = name,
+        Kind = kind,
+        Performer = kind is RunStepKind.Approve ? RunPerformer.Person : RunPerformer.Agent,
+        Origin = origin,
+        Round = round,
+    };
+
     private static Run NewRun() => new()
     {
         Id = "aaaaaaaa",

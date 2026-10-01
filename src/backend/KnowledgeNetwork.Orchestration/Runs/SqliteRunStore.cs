@@ -560,6 +560,8 @@ public sealed class SqliteRunStore : IRunStore
                     Agent = step.Agent,
                     Model = step.Model,
                     MaxFixes = step.MaxFixes,
+                    Origin = step.Origin,
+                    Round = step.Round,
                     RanWith = step.RanWith,
                     AcceptedOpenFindings = step.AcceptedOpenFindings,
                 })
@@ -613,6 +615,18 @@ public sealed class SqliteRunStore : IRunStore
         /// the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public int? MaxFixes { get; init; }
+
+        /// <summary>
+        /// Where the step came from, or <see cref="RunStepOrigin.Workflow"/> in a list written before
+        /// an origin was recorded — the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public RunStepOrigin Origin { get; init; } = RunStepOrigin.Workflow;
+
+        /// <summary>
+        /// The round of the loop that inserted this step, or null — in every row written before a
+        /// round was recorded, and on every workflow step.
+        /// </summary>
+        public int? Round { get; init; }
 
         public RunStepState State { get; init; } = RunStepState.Waiting;
 

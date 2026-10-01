@@ -504,10 +504,10 @@ public sealed class AgentStepRunner(
     /// Normally a fix sits directly after the Review it answers, so the nearest earlier agent step
     /// <em>is</em> the Review. A Fix that raised a flag and was answered with Continue breaks that:
     /// the new Fix is inserted after the flagging Fix, so the nearest earlier agent step is that
-    /// Fix — itself an Edit — while the Review the new Fix must still answer, and whose Must fix
-    /// findings it must still be handed, sits one step further back. The flagging Fix is the only
-    /// Edit the review loop ever places directly before another Edit, so for an Edit the thing it
-    /// answers is the nearest earlier agent step that is not itself an Edit.
+    /// Fix — itself a Fix, an Edit the review loop added — while the Review the new Fix must still
+    /// answer, and whose Must fix findings it must still be handed, sits one step further back. Only
+    /// an added Fix is skipped for that reason: a workflow Edit is never skipped, so a workflow Edit
+    /// directly after a Review still answers that Review.
     /// </remarks>
     private static (int Position, RunStep Step)? AnsweredBy(Run run, int position)
     {
@@ -517,7 +517,7 @@ public sealed class AgentStepRunner(
             run,
             position,
             earlier => earlier.Performer == RunPerformer.Agent
-                && (!answers || earlier.Kind != RunStepKind.Edit));
+                && !(answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow }));
     }
 
     /// <summary>

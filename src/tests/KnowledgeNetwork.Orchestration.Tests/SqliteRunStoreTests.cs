@@ -930,6 +930,91 @@ public sealed class SqliteRunStoreTests : IDisposable
         Assert.All(found.Steps, step => Assert.Null(step.StartCommit));
     }
 
+    [Fact]
+    public void Find_StepsStoredWithOriginAndRound_ReadThemBack()
+    {
+        // A pause carries round 0 when it comes before the loop's first round, and that must come
+        // back as 0, not as no round.
+        var store = NewStore();
+
+        var marks = new (RunStepOrigin Origin, int? Round)[]
+        {
+            (RunStepOrigin.Workflow, null),
+            (RunStepOrigin.ReviewLoop, 3),
+            (RunStepOrigin.CheckLoop, 2),
+            (RunStepOrigin.ReviewLoop, 0),
+        };
+
+        var run = NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Approve))
+                .Select((step, position) => step with { Origin = marks[position].Origin, Round = marks[position].Round })
+                .ToList(),
+        };
+
+        var stored = store.Add(run);
+
+        AssertSameRun(stored, store.Find(run.Id)!);
+
+        using var connection = Open();
+
+        var stepsText = connection.QuerySingle<string>(
+            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
+
+        Assert.Contains("\"origin\":\"ReviewLoop\"", stepsText);
+        Assert.Contains("\"origin\":\"CheckLoop\"", stepsText);
+    }
+
+    [Fact]
+    public void Add_Always_StoresTheOriginByNameAndNeverAsANumber()
+    {
+        // Every stored word is its name (RUN_STORE_DESIGN.md §5). The origin is one more word, and a
+        // round is a plain number.
+        var store = NewStore();
+
+        var run = NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Land))
+                .Select((step, position) => position == 1
+                    ? step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 }
+                    : step)
+                .ToList(),
+        };
+
+        store.Add(run);
+
+        using var connection = Open();
+
+        var stepsText = connection.QuerySingle<string>(
+            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
+
+        Assert.Contains("\"origin\":\"ReviewLoop\"", stepsText);
+        Assert.Contains("\"origin\":\"Workflow\"", stepsText);
+        Assert.Contains("\"round\":1", stepsText);
+
+        // Never the enum's number, which is what Dapper would store if this were a plain column.
+        Assert.DoesNotContain("\"origin\":1", stepsText);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutOriginOrRound_ReadAsWorkflowWithNoRound()
+    {
+        // A step list grows a field without a version change, so a list written before an origin was
+        // recorded reads back as the workflow's, with no round.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        RemoveFromStoredSteps(run.Id, "origin", "round");
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.All(found!.Steps, step => Assert.Equal(RunStepOrigin.Workflow, step.Origin));
+        Assert.All(found.Steps, step => Assert.Null(step.Round));
+    }
+
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection($"Data Source={_path}");

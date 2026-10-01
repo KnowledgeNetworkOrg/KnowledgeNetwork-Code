@@ -31,6 +31,15 @@ export type RunStepName = string
 export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Approve' | 'Land'
 
 /**
+ * Where a step came from.
+ *
+ * Added by ADR-009 §6. `Workflow` is a step copied from the workflow when the run started — the
+ * default; the others are steps a loop inserted. `LandLoop` is reserved for #167's merge-conflict
+ * loop and nothing sets it yet. Never null.
+ */
+export type RunStepOrigin = 'Workflow' | 'ReviewLoop' | 'CheckLoop' | 'LandLoop'
+
+/**
  * Who does a step. The tool's steps are deterministic git and GitHub calls; the agent's edit
  * files; a person's is the gate the run waits at, which only an answer moves.
  */
@@ -105,6 +114,9 @@ export interface RunStep {
    * loop, which is every other step and every run stored before the loop existed.
    */
   maxFixes: number | null
+  /** Where the step came from: the workflow's list, or one of the loops (ADR-009 §6). Never null. */
+  origin: RunStepOrigin
+  round: number | null
   /**
    * What the agent actually ran with, once it has performed this step. Null for a tool step, a
    * step not yet run, and every step stored before this was recorded.
@@ -255,9 +267,9 @@ export const fetchRunWords = (id: string, signal?: AbortSignal) =>
  * page refreshes the run instead of waiting for the answer. A run that is not waiting comes back
  * as an ordinary {@link ApiError} carrying the server's sentence.
  *
- * At a Decide pause (a step named `Decide`) the answer carries which of the three it was —
- * continue, accept, or stop — rather than leaving the server to read the words back. An ordinary
- * approve step is answered with words alone.
+ * At a pause (an approve step a loop inserted, recognised by its origin rather than its name) the
+ * answer carries which of the three it was — continue, accept, or stop — rather than leaving the
+ * server to read the words back. An ordinary approve step is answered with words alone.
  */
 export const answerRun = (
   id: string,

@@ -613,9 +613,10 @@ function AnswerWindow({
   const plan = lastBefore(run, position, 'Plan')
   const review = lastBefore(run, position, 'Review')
 
-  // A Decide pause is a person step named "Decide", the same way a Fix is an Edit named "Fix":
-  // there is no new kind. It is the one gate a person answers with three choices rather than one.
-  const deciding = step.name.toLowerCase() === 'decide'
+  // A pause is an approve step a loop inserted, recognised by its origin and not its name — the
+  // same way a Fix is an Edit named "Fix". It is the one gate a person answers with three choices
+  // rather than one; a workflow's own approve step is answered with words alone.
+  const deciding = step.kind === 'Approve' && step.origin !== 'Workflow'
 
   const saidAt = (at: number) => words?.find((said) => said.position === at)?.words ?? null
 
