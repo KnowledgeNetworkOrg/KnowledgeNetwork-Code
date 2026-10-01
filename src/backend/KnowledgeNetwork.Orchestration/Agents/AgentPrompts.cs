@@ -125,6 +125,7 @@ public static class AgentPrompts
 
         Rules for this step:
         - Edit files. That is the only thing you do.
+        - {NarrowTestInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull
           request; you never do.
         - Follow the conventions of the code you are changing.
@@ -164,6 +165,7 @@ public static class AgentPrompts
 
         Rules for this step:
         - Edit files. That is the only thing you do.
+        - {NarrowTestInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - Change only what the findings need. Anything else belongs on another card.
 
@@ -198,6 +200,7 @@ public static class AgentPrompts
 
         Rules for this step:
         - Edit files. That is the only thing you do.
+        - {NarrowTestAfterCheckInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
 
@@ -371,6 +374,31 @@ public static class AgentPrompts
     private const string ScopeNoticeInstruction =
         "A change outside this card's scope, one that does not block your answer, goes under a heading "
         + "\"Noticed outside this card's scope\" rather than beside the findings.";
+
+    /// <summary>
+    /// For Edit and a Fix after a Review: run the narrowest test or build the change needs, once. A
+    /// writer that builds and tests on its own repeats what the check step does and pays for the
+    /// output on every later turn; the rule asks for the narrow check rather than none, because a
+    /// writer that cannot check itself trades cheap runs for more review rounds, each a fresh session
+    /// (ADR-008 §6). It wins over the card's and the plan's commands, because both list the whole
+    /// build and test.
+    /// </summary>
+    private const string NarrowTestInstruction =
+        "The one exception: after your last edit, run the narrowest test or build that covers what "
+        + "you changed, once. Never the whole repository, even where the card or the plan lists it; "
+        + "the check step builds and tests afterwards.";
+
+    /// <summary>
+    /// For a Fix after a Check: run only the failing test the check named, once. A writer that builds
+    /// and tests on its own repeats what the check step does and pays for the output on every later
+    /// turn; the rule asks for the narrow check rather than none, because a writer that cannot check
+    /// itself trades cheap runs for more review rounds, each a fresh session (ADR-008 §6). It wins
+    /// over the card's commands, which list the whole build and test.
+    /// </summary>
+    private const string NarrowTestAfterCheckInstruction =
+        "The one exception: after your last edit, run only the failing test the check named, once; if "
+        + "it named none, run the narrowest test or build that covers your fix. Never the whole "
+        + "repository, even where the card lists it; the check runs again afterwards.";
 
     private static string Header(TaskBrief brief)
     {

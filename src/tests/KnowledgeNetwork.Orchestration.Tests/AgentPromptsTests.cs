@@ -600,11 +600,89 @@ public sealed class AgentPromptsTests
         Assert.Contains("(again)", prompt);
     }
 
+    [Fact]
+    public void Edit_Always_AsksForTheNarrowestTestOnce()
+    {
+        // A writer that builds and tests the whole repository repeats what the Check step does, and
+        // every later turn pays for the output. Edit still checks itself, but narrowly and once.
+        AssertRuleFollowsEditFiles(
+            AgentPrompts.Edit(Brief, "1. Do the thing."),
+            "The one exception: after your last edit, run the narrowest test or build that covers what you changed, once. Never the whole repository, even where the card or the plan lists it; the check step builds and tests afterwards.");
+    }
+
+    [Fact]
+    public void Fix_Always_AsksForTheNarrowestTestOnce()
+    {
+        // The same rule for the fix that answers a Review: one narrow check after its last edit, not
+        // a whole-repository build and test.
+        AssertRuleFollowsEditFiles(
+            AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered."),
+            "The one exception: after your last edit, run the narrowest test or build that covers what you changed, once. Never the whole repository, even where the card or the plan lists it; the check step builds and tests afterwards.");
+    }
+
+    [Fact]
+    public void FixAfterCheck_Always_AsksForOnlyTheFailingTest()
+    {
+        // This fix is handed the Check's reply, not the plan, so it runs only the failing test the
+        // check named. A build error names no test, so it falls back to the same narrow rule.
+        AssertRuleFollowsEditFiles(
+            AgentPrompts.FixAfterCheck(
+                Brief, "FAIL\nReaderTests.Buffers fails: expected 2 reads, got 1.\ndotnet test src/Reader.Tests"),
+            "The one exception: after your last edit, run only the failing test the check named, once; if it named none, run the narrowest test or build that covers your fix. Never the whole repository, even where the card lists it; the check runs again afterwards.");
+    }
+
+    [Fact]
+    public void Plan_Always_OmitsTheNarrowTestRule()
+    {
+        // The Plan does not edit, so the writer's narrow-check rule does not belong in it.
+        Assert.DoesNotContain(
+            "The one exception: after your last edit", AgentPrompts.Plan(Brief));
+    }
+
+    [Fact]
+    public void Check_Always_OmitsTheNarrowTestRule()
+    {
+        // The Check's job is to build and test the working copy, so it is the step the rule points
+        // at rather than one that carries it.
+        Assert.DoesNotContain(
+            "The one exception: after your last edit", AgentPrompts.Check(Brief, "Did the thing."));
+    }
+
+    [Fact]
+    public void Review_Always_OmitsTheNarrowTestRule()
+    {
+        // A Review reports and never edits, so it carries no rule about running tests.
+        Assert.DoesNotContain(
+            "The one exception: after your last edit",
+            AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
+    }
+
     /// <summary>The card reaches the agent in the card's own words, comments included.</summary>
     private static void AssertCarriesCard(string prompt)
     {
         Assert.Contains("someone/some-repo", prompt);
         Assert.Contains("Make plan, edit, check and review real.", prompt);
         Assert.Contains("Start the brief thin.", prompt);
+    }
+
+    /// <summary>
+    /// The rule is the writer's second rule: directly under the one that says the step edits files,
+    /// and above the git ban. Matching the whole line says no word was added to it.
+    /// </summary>
+    private static void AssertRuleFollowsEditFiles(string prompt, string rule)
+    {
+        var lines = prompt.Split('\n').Select(line => line.Trim()).ToArray();
+
+        var rules = Array.FindIndex(lines, line => line == "Rules for this step:");
+        var editFiles = Array.FindIndex(lines, line => line == "- Edit files. That is the only thing you do.");
+        var stated = Array.FindIndex(lines, line => line == "- " + rule);
+        var git = Array.FindIndex(lines, line => line.StartsWith("- Do not run git", StringComparison.Ordinal));
+        var reply = Array.FindIndex(lines, line => line == "Reply with:");
+
+        Assert.True(stated >= 0, "the rule is missing");
+        Assert.True(
+            rules >= 0 && editFiles >= 0 && git >= 0 && reply >= 0
+                && rules < editFiles && editFiles < stated && stated < git && git < reply,
+            "the rule is out of place");
     }
 }
