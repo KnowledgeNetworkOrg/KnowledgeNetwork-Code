@@ -29,6 +29,7 @@ public sealed class InstanceLock : IDisposable
 
     /// <summary>
     /// Takes the lock at <paramref name="lockPath"/>, or returns null when another process holds it.
+    /// Any other failure to open the file throws.
     /// </summary>
     /// <remarks>The file is left behind on release: the open handle is the lock, not the file.</remarks>
     public static InstanceLock? TryAcquire(string lockPath)
@@ -49,9 +50,13 @@ public sealed class InstanceLock : IDisposable
                 FileAccess.ReadWrite,
                 FileShare.Read);
         }
-        catch (IOException)
+        catch (IOException ex) when (ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021))
         {
-            // Another process is holding the file, which is the whole question this asks.
+            // Sharing and lock violations are the only failures that mean another process is
+            // holding the file, which is the whole question this asks. Every other IOException —
+            // a path the file system rejects, an unreachable share — is this start's own failure;
+            // swallowing it would refuse the start and name the process id a finished start left
+            // in the file, hiding the real reason.
             return null;
         }
 

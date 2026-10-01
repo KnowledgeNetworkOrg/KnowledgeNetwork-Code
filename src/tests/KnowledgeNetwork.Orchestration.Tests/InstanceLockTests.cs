@@ -81,6 +81,16 @@ public sealed class InstanceLockTests
     }
 
     [Fact]
+    public void TryAcquire_FileNameTooLong_Throws()
+    {
+        // 256 characters is past the file system's limit for one name.
+        using var folder = new TempFolder();
+        var path = Path.Combine(folder.Path, new string('a', 256) + ".lock");
+
+        Assert.ThrowsAny<IOException>(() => InstanceLock.TryAcquire(path));
+    }
+
+    [Fact]
     public void HolderOf_WhileHeld_ReturnsProcessId()
     {
         // What the refusal sentence names: the copy that is running.
