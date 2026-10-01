@@ -31,6 +31,16 @@ public static class AgentPrompts
     /// </remarks>
     private const int MaxChangeLength = 60_000;
 
+    /// <summary>
+    /// How much of a review loop's earlier steps a Review or a Fix is handed (#212).
+    /// </summary>
+    /// <remarks>
+    /// Room for nine entries cut at full length, and many more at the length a reply usually runs.
+    /// A loop continued past a pause sheds its oldest entries first. More earlier words than this
+    /// would compete with the change itself for the reviewer's attention (#128).
+    /// </remarks>
+    private const int MaxThreadLength = 200_000;
+
     private const int MaxCommentLength = 2_000;
 
     /// <summary>The last few, because a long thread's conclusion sits at the end.</summary>
@@ -50,9 +60,10 @@ public static class AgentPrompts
     /// tells an Edit step that it is answering a Review or a Check rather than making the first
     /// change.
     /// </param>
-    /// <param name="EarlierReview">
-    /// An earlier Review step's words, handed to a repeat review so it can restate what is still
-    /// open. Empty for the run's first review.
+    /// <param name="Thread">
+    /// The earlier steps of the review loop, oldest first, handed to a Review or a Fix so it reads
+    /// what was raised, answered and decided before it (#212). Null or empty for the loop's first
+    /// round.
     /// </param>
     /// <param name="Answer">
     /// What a person said at the nearest gate before this step, read whole from that step's file.
@@ -63,8 +74,13 @@ public static class AgentPrompts
         string Plan = "",
         string Change = "",
         RunStepKind? AfterAgentStep = null,
-        string EarlierReview = "",
+        IReadOnlyList<ThreadEntry>? Thread = null,
         string Answer = "");
+
+    /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
+    /// <param name="Label">Which step it was, such as "Review, round 2".</param>
+    /// <param name="Words">Its final reply, or one sentence saying why there is none.</param>
+    public sealed record ThreadEntry(string Label, string Words);
 
     /// <summary>The prompt for a step, chosen by its kind.</summary>
     /// <remarks>
@@ -77,13 +93,13 @@ public static class AgentPrompts
         RunStepKind.Plan => Plan(brief, input.Answer),
         RunStepKind.Edit => input.AfterAgentStep switch
         {
-            RunStepKind.Review => Fix(brief, input.Plan, input.Previous, input.Answer),
+            RunStepKind.Review => Fix(brief, input.Plan, input.Previous, input.Answer, input.Thread),
             RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer),
             _ => Edit(brief, input.Previous, input.Answer),
         },
         RunStepKind.Check => Check(brief, input.Previous, input.Answer),
         RunStepKind.Review => Review(
-            brief, input.Plan, input.Previous, input.Change, input.EarlierReview, input.Answer),
+            brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer),
         _ => throw new ArgumentOutOfRangeException(
             nameof(kind), kind, "Only plan, edit, check and review steps run here."),
     };
@@ -144,8 +160,19 @@ public static class AgentPrompts
     /// line, and the working copy is the change. A step that finds no Must fix finding changes
     /// nothing and says so, and that is a success — the review found nothing to fix rather than
     /// the step failing.
+    /// <para>
+    /// A Fix after the loop's first round is also handed the rounds before the review it answers, so
+    /// a finding that comes back after an earlier fix said why it was wrong is answered against
+    /// that reason rather than argued again from nothing. The first round's Fix has no earlier
+    /// round, and its prompt is exactly what it was before the thread existed.
+    /// </para>
     /// </remarks>
-    public static string Fix(TaskBrief brief, string plan, string review, string answer = "") =>
+    public static string Fix(
+        TaskBrief brief,
+        string plan,
+        string review,
+        string answer = "",
+        IReadOnlyList<ThreadEntry>? thread = null) =>
         $"""
         {Header(brief)}
 
@@ -155,7 +182,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerOverPlan)}This is what a fresh reviewer said about the change:
+        {PersonAnswer(answer, AnswerOverPlan)}{ReviewThread(thread, ThreadForFix)}This is what a fresh reviewer said about the change:
 
         <review>
         {Trim(review, MaxBodyLength)}
@@ -246,8 +273,11 @@ public static class AgentPrompts
     /// and edits nothing, so its commit never carries files. A review never stops a run whichever
     /// verdict it gives; only a reply with no verdict at all fails the step.
     /// <para>
-    /// A repeat review is also handed the review before it, so it judges the change as it now
-    /// stands and says what is still open rather than raising everything again.
+    /// A repeat review is also handed the loop's thread — every earlier review, every fix's reply
+    /// and every pause — so it judges the change as it now stands, says what is still open rather
+    /// than raising everything again, and answers a fix's reason for leaving a finding rather than
+    /// overruling a reason it never read (#212). The thread is final replies only: the reviewer
+    /// still reads the change itself, and no earlier session's thinking.
     /// </para>
     /// </remarks>
     public static string Review(
@@ -255,7 +285,7 @@ public static class AgentPrompts
         string plan,
         string previous,
         string change,
-        string earlierReview = "",
+        IReadOnlyList<ThreadEntry>? thread = null,
         string answer = "") =>
         $"""
         {Header(brief)}
@@ -266,7 +296,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerToJudgeBy)}{EarlierReview(earlierReview)}This is what the agent step before this one said:
+        {PersonAnswer(answer, AnswerToJudgeBy)}{ReviewThread(thread, ThreadForReview)}This is what the agent step before this one said:
 
         <previous-step>
         {Trim(previous, MaxBodyLength)}
@@ -278,7 +308,7 @@ public static class AgentPrompts
         {Cut(change, MaxChangeLength, TruncatedChange)}
         </change>
 
-        Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps, not style preferences. If an earlier review is above, treat its findings as already raised: restate each one that is still open, and drop the ones the fixing step resolved or you judge were raised wrongly. If there is no earlier review, this sentence does not apply.
+        Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps, not style preferences. If a review thread is above, treat every finding raised in it as already raised: restate each one that is still open, and drop the ones a fixing step resolved or you judge were raised wrongly. Where a fixing step said a finding was wrong and why, either drop the finding or restate it with why that reason does not hold. If there is no review thread, these sentences do not apply.
 
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
@@ -286,7 +316,7 @@ public static class AgentPrompts
 
         Reply with:
         1. PASS, MINOR or REVISE on the first line, by itself. PASS: no Must fix findings. MINOR: only Optional findings worth reading. REVISE: at least one Must fix finding.
-        2. A heading "Must fix:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If an earlier review is above, mark every Must fix finding that repeats one of its findings with `(again)` at the end of that finding.
+        2. A heading "Must fix:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark every Must fix finding that repeats a finding raised anywhere in it with `(again)` at the end of that finding.
         3. A heading "Optional:" and a numbered list of everything else. A finding that cannot meet the Must fix rule goes here.
         4. {FlagInstruction}
         5. {ScopeNoticeInstruction}
@@ -294,21 +324,74 @@ public static class AgentPrompts
         """;
 
     /// <summary>
-    /// The earlier review as a block for the review prompt, blank-line separated from what follows,
-    /// or nothing at all when this is the run's first review.
+    /// The review loop's earlier steps as a block for a Review or a Fix, blank-line separated from
+    /// what follows, or nothing at all in the loop's first round.
     /// </summary>
-    private static string EarlierReview(string review) =>
-        review.Length == 0
+    /// <remarks>
+    /// Oldest first, each entry labelled with its step and round. When the whole thread is longer
+    /// than <see cref="MaxThreadLength"/>, the oldest entries are left out and the block says how
+    /// many: the newest are kept because each later review restates any older finding that is still
+    /// open. The newest entry is always kept, cut like any other body.
+    /// </remarks>
+    private static string ReviewThread(IReadOnlyList<ThreadEntry>? thread, string rule)
+    {
+        if (thread is not { Count: > 0 })
+        {
+            return "";
+        }
+
+        var kept = new List<string>();
+        var length = 0;
+
+        for (var entry = thread.Count - 1; entry >= 0; entry--)
+        {
+            var text = $"""
+                <entry step="{thread[entry].Label}">
+                {Trim(thread[entry].Words, MaxBodyLength)}
+                </entry>
+                """;
+
+            if (kept.Count > 0 && length + text.Length > MaxThreadLength)
+            {
+                break;
+            }
+
+            kept.Insert(0, text);
+            length += text.Length;
+        }
+
+        var left = thread.Count - kept.Count;
+        var leftOut = left == 0
             ? ""
             : $"""
-              This is what an earlier review of this same run said:
-
-              <previous-review>
-              {Trim(review, MaxBodyLength)}
-              </previous-review>
+              ({(left == 1 ? "The oldest entry is" : $"The {left} oldest entries are")} left out to keep this short. A later review restates any finding in {(left == 1 ? "it" : "them")} that is still open.)
 
 
               """;
+
+        return $"""
+            This is what was said earlier about this change, oldest first: each review's and each fixing step's final reply, and what the person chose at each pause. What the person said at a later pause, or in an answer above, outweighs what they said at an earlier one.
+
+            {leftOut}<review-thread>
+            {string.Join(Environment.NewLine, kept)}
+            </review-thread>
+
+            {rule}
+
+
+            """;
+    }
+
+    /// <summary>For Review: what to do with the thread is in the task itself, which names it.</summary>
+    private const string ThreadForReview =
+        "Read the change itself: the thread says what was raised and answered, not whether it holds now.";
+
+    /// <summary>
+    /// For a Fix: the review below is the work, the thread only its history, and a finding that
+    /// comes back is answered against what was said about it.
+    /// </summary>
+    private const string ThreadForFix =
+        "The thread is background: fix only what the review below lists under \"Must fix\", and number your reply by that review's list. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
 
     /// <summary>
     /// What a person said at the nearest gate before this step, as a block for any agent step's

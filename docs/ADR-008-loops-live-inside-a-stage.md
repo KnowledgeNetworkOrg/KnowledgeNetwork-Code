@@ -102,7 +102,7 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
      - `adr`
      - `risky`
      - `unverifiable`
-  2. **No progress.** The reviewer marks a Must fix that repeats one from the earlier review as `(again)`.
+  2. **No progress.** The reviewer marks a Must fix that repeats one from the earlier review as `(again)`. *Since #212, "the earlier review" is any earlier entry of the loop's thread (addendum of 2026-09-30).*
   3. **The upper bound** is reached.
 - **The Land loop pauses** when its three attempts are used up.
 - **The person gives one of three answers:**
@@ -133,7 +133,7 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 ### 6. Every round is a fresh session
 
 - **Each step starts its own agent process and ends it.** No session is resumed across steps.
-- **The memory is the run's files and commits,** not a conversation. A fixer reads the review cold, and a reviewer reads the change cold. That is the independence a review exists for.
+- **The memory is the run's files and commits,** not a conversation. A fixer reads the review cold, and a reviewer reads the change cold. That is the independence a review exists for. *Since #212, a Fix or Review the loop inserted is also handed the loop's earlier final replies, still as a file and never a session (addendum of 2026-09-30).*
 - **Who reviews.** By default the reviewer is the other agent. When the other agent is not available, it is a fresh session of the same one (ADR-006, #163).
 
 ### 7. Review rounds are neither a setting nor a count of steps
@@ -200,3 +200,41 @@ its name.
 
 The rename rides #190's fresh start (`ADR-009` §8): a step stores its stage as a word, so changing
 the word would leave every stored run unreadable, and the fresh start drops them instead.
+
+## Addendum, 2026-09-30 — a review loop reads as one thread (#212)
+
+§6 stands: every round is a fresh session, and the memory is the run's files. What a round is
+handed of those files grows.
+
+- **Before:** a repeat Review was handed one earlier review, the most recent, beside the step
+  directly before it. A Fix was handed only the review it answers. A reason a fix gave for leaving
+  a finding reached one review and was gone the round after.
+- **Now:** a Review or a Fix the review loop inserted is handed the loop's **thread**: every
+  earlier Review, Fix and pause of the same loop, oldest first, each labelled with its round. The
+  tool assembles it from the steps' sealed files and reads the loop off each step's origin and
+  round (the addendum of 2026-09-25, extended 2026-09-26). A Review the workflow wrote ends the walk back, so a second loop
+  starts a thread of its own.
+- **"Reads the change cold" now means:** a fresh session that reads the change itself, handed the
+  loop's earlier conclusions — final replies only, never an earlier session's reasoning — and no
+  session carried on. The reviewer still judges the diff; the thread says what was raised and
+  answered, not whether it holds now.
+- **§4's "No progress" widens with it.** A Review marks `(again)` on a Must fix that repeats a
+  finding raised anywhere in the thread, not only in the review just before it. So a finding fixed
+  in one round that comes back two rounds later pauses the loop as no progress, which is what it is.
+- **A thread with nothing new is not handed.** The loop's first Fix after a pause on the workflow's
+  own review would get only the pause: its words, if any, it already carries as the person's answer,
+  and that the person continued it knows by running. So it gets no thread and keeps the first
+  round's prompt.
+- **The thread is history, not orders.** A Fix fixes only what the review it answers lists, and
+  numbers its reply by that list. What the person said at a later pause, or in the answer handed
+  beside the plan, outweighs what they said at an earlier one.
+- **§5's "No two agents talk while they work" stands.** They take turns through files; nothing is
+  alive between rounds.
+- **The thread has a ceiling.** When it is longer than the prompt allows, its oldest entries are
+  left out and the prompt says how many, because each later review restates whatever of an older
+  one is still open. A person's words at an older pause can be left out too: nobody restates
+  them, but their latest answer is always handed whole, beside the plan. #128 found that more
+  context can hurt a reviewer; the ceiling is that finding's guard.
+
+A findings ledger — each finding with an ID and a status across rounds — is #213, built only if
+findings still go back and forth with the thread in place.

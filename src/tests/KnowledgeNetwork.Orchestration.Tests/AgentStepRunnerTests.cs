@@ -1560,7 +1560,7 @@ public sealed class AgentStepRunnerTests
 
         var prompt = Assert.Single(secondReviewer.Prompts);
 
-        Assert.Contains("<previous-review>", prompt);
+        Assert.Contains("<review-thread>", prompt);
         Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
     }
 
@@ -1596,7 +1596,7 @@ public sealed class AgentStepRunnerTests
 
         Assert.Contains("<previous-step>", prompt);
         Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
-        Assert.DoesNotContain("<previous-review>", prompt);
+        Assert.DoesNotContain("<review-thread>", prompt);
     }
 
     [NeedsGitFact]
@@ -1612,7 +1612,448 @@ public sealed class AgentStepRunnerTests
         var reviewed = await Runner(repository, reviewer).RunAsync(run, 3, Brief);
 
         Assert.True(reviewed.Succeeded);
-        Assert.DoesNotContain("<previous-review>", Assert.Single(reviewer.Prompts));
+        Assert.DoesNotContain("<review-thread>", Assert.Single(reviewer.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ThirdRound_SendsEveryEarlierRound()
+    {
+        // #212: a review loop reads as one thread. Round 3's Review is handed the workflow's review
+        // and both earlier rounds' fixes and reviews, not only the last review, so a reason the
+        // round-1 fix gave for leaving a finding still reaches it two rounds later. Round 3's Fix is
+        // handed the rounds before the review it answers, and that review only once.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithALoop(
+            repository.Path,
+            baseCommit,
+            (RunStepOrigin.ReviewLoop, 1),
+            (RunStepOrigin.ReviewLoop, 1),
+            (RunStepOrigin.ReviewLoop, 2),
+            (RunStepOrigin.ReviewLoop, 2),
+            (RunStepOrigin.ReviewLoop, 3),
+            (RunStepOrigin.ReviewLoop, 3));
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n2. No test for empty files."));
+        run = await RanAsync(repository, run, 4, ScriptedAgent.Saying(
+            "1. fixed\n2. not fixed: an empty file never reaches the reader."));
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. No test for empty files. (again)"));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Saying("1. not fixed: still unreachable."));
+        run = await RanAsync(repository, run, 7, ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. The reader leaks its handle."));
+
+        var thirdFixer = ScriptedAgent.Saying("1. fixed");
+        run = await RanAsync(repository, run, 8, thirdFixer);
+
+        var thirdReviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        await RanAsync(repository, run, 9, thirdReviewer);
+
+        var review = Assert.Single(thirdReviewer.Prompts);
+
+        Assert.Contains("<entry step=\"Review, round 0 (the workflow's own)\">", review);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", review);
+        Assert.Contains("<entry step=\"Fix, round 1\">", review);
+        Assert.Equal(1, CountOf("an empty file never reaches the reader.", review));
+        Assert.Contains("<entry step=\"Review, round 1\">", review);
+        Assert.Contains("<entry step=\"Fix, round 2\">", review);
+        Assert.Contains("<entry step=\"Review, round 2\">", review);
+        Assert.DoesNotContain("<entry step=\"Fix, round 3\">", review);
+
+        var fix = Assert.Single(thirdFixer.Prompts);
+
+        Assert.Contains("<entry step=\"Review, round 0 (the workflow's own)\">", fix);
+        Assert.Contains("an empty file never reaches the reader.", fix);
+        Assert.Contains("<entry step=\"Fix, round 2\">", fix);
+        Assert.DoesNotContain("<entry step=\"Review, round 2\">", fix);
+        Assert.Equal(1, CountOf("The reader leaks its handle.", fix));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_TwoPauses_SendsTheOlderPausesWordsInTheThread()
+    {
+        // Only the nearest gate's answer travels as the person's answer. An older pause's words are
+        // what the person said then, and reach later rounds inside the thread, once.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 0 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(7, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(8, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 })
+            .WithStep(9, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 });
+
+        run = await BeforeTheFixAsync(repository, run);
+        run = await AnsweredAsync(repository, run, 4, "The first answer: keep the reader.");
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed"));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer. (again)"));
+        run = await AnsweredAsync(repository, run, 7, "The second answer: one more try.");
+        run = await RanAsync(repository, run, 8, ScriptedAgent.Saying("1. fixed"));
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        await RanAsync(repository, run, 9, reviewer);
+
+        var prompt = Assert.Single(reviewer.Prompts);
+        var thread = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
+
+        Assert.Contains("<entry step=\"Pause after round 0: the person chose Continue\">", prompt);
+        Assert.Equal(1, CountOf("The first answer: keep the reader.", prompt));
+        Assert.True(
+            prompt.IndexOf("The first answer", StringComparison.Ordinal) > thread,
+            "the older pause's words are inside the thread");
+
+        Assert.Contains("<entry step=\"Pause after round 1: the person chose Continue\">", prompt);
+        Assert.Equal(1, CountOf("The second answer: one more try.", prompt));
+        Assert.True(
+            prompt.IndexOf("The second answer", StringComparison.Ordinal) < thread,
+            "the nearest pause's words travel as the person's answer, before the thread");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterAFlaggedFix_SendsTheFlaggedFixInItsThread()
+    {
+        // A Fix that raised a flag and was answered with Continue is skipped when the next Fix finds
+        // the review it answers, but what it said is not lost: it is in the thread, beside the pause,
+        // and the review it skipped to is handed once, as the review.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 })
+            .WithStep(7, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 });
+
+        run = await BeforeTheFixAsync(repository, run);
+        run = await RanAsync(repository, run, 4, ScriptedAgent.Saying(
+            "FLAG: test-contract: may I change the promised test?"));
+        run = await AnsweredAsync(repository, run, 5, "Leave the test alone.");
+
+        var fixer = ScriptedAgent.Saying("1. not fixed: the person said to leave it.");
+        await RanAsync(repository, run, 6, fixer);
+
+        var prompt = Assert.Single(fixer.Prompts);
+
+        Assert.Contains("<entry step=\"Fix, round 1\">", prompt);
+        Assert.Contains("may I change the promised test?", prompt);
+        Assert.Contains("<entry step=\"Pause after round 1: the person chose Continue\">", prompt);
+        Assert.DoesNotContain("<entry step=\"Review, round 0 (the workflow's own)\">", prompt);
+        Assert.Equal(1, CountOf("src/Reader.cs:2 does not buffer.", prompt));
+        Assert.True(
+            prompt.IndexOf("<review-thread>", StringComparison.Ordinal)
+                < prompt.IndexOf("<review>", StringComparison.Ordinal),
+            "the thread sits before the review the fix answers");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ThreadEntryWithoutWords_SaysWhyAndLogsALostFile()
+    {
+        // Reading never blocks a step, and an entry is never presented as silence it was not. A
+        // step that sealed no commit left no words; an agent's file missing from its commit is a
+        // lost file, named and logged; a person who answered with nothing gave no words.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 0 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(7, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 })
+            .WithStep(8, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 });
+
+        run = await BeforeTheFixAsync(repository, run);
+        run = await AnsweredAsync(repository, run, 4, "");
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed, said by the lost file"));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. Said by the review that sealed nothing."));
+        run = await RanAsync(repository, run, 7, ScriptedAgent.Saying("1. fixed"));
+        run = run.WithStep(6, step => step with { Commit = null });
+
+        var log = new RecordingLogger<AgentStepRunner>();
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+
+        var reviewed = await new AgentStepRunner(
+            new TestAgentRegistry(reviewer),
+            new CommitsThatLoseAFile(repository.Commits, StepFiles.PathOf(run, 5, run.Steps[5])),
+            Record,
+            new RunEventHub(),
+            log).RunAsync(run, 8, Brief);
+
+        Assert.True(reviewed.Succeeded);
+
+        var prompt = Assert.Single(reviewer.Prompts);
+
+        Assert.Contains("(The person gave no words.)", prompt);
+        Assert.Contains("(Its words could not be read.)", prompt);
+        Assert.DoesNotContain("said by the lost file", prompt);
+        Assert.Contains("(This step left no words.)", prompt);
+        Assert.DoesNotContain("Said by the review that sealed nothing.", prompt);
+
+        Assert.Contains(log.Entries, entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("for the review thread"));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ThreadEntryThatCannotBeRead_SaysSoAndRunsWithoutIt()
+    {
+        // A read that fails outright, not one that comes back empty, still never blocks a step:
+        // the pause's words are named as unreadable, logged, and the review runs on.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 0 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(7, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 })
+            .WithStep(8, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 2 });
+
+        run = await BeforeTheFixAsync(repository, run);
+        run = await AnsweredAsync(repository, run, 4, "Keep the old reader.");
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed"));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:3 still allocates."));
+        run = await RanAsync(repository, run, 7, ScriptedAgent.Saying("1. fixed"));
+
+        var log = new RecordingLogger<AgentStepRunner>();
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+
+        var reviewed = await new AgentStepRunner(
+            new TestAgentRegistry(reviewer),
+            new CommitsThatCannotReadAnswers(repository.Commits),
+            Record,
+            new RunEventHub(),
+            log).RunAsync(run, 8, Brief);
+
+        Assert.True(reviewed.Succeeded);
+
+        var prompt = Assert.Single(reviewer.Prompts);
+
+        Assert.Contains("Pause after round 0: the person chose Continue", prompt);
+        Assert.Contains("(Its words could not be read.)", prompt);
+        Assert.DoesNotContain("Keep the old reader.", prompt);
+        Assert.Contains("src/Reader.cs:3 still allocates.", prompt);
+
+        Assert.Contains(log.Entries, entry =>
+            entry.Level == LogLevel.Warning && entry.Message.Contains("for the review thread"));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FirstRoundFix_SendsNoThread()
+    {
+        // The loop's first Fix answers the only review there is, which it is already handed, so its
+        // prompt is exactly the one it was before the thread existed.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithALoop(repository.Path, baseCommit, (RunStepOrigin.ReviewLoop, 1));
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+
+        var fixer = ScriptedAgent.Saying("1. fixed\nAssumptions: none");
+        await Runner(repository, fixer).RunAsync(reviewed, 4, Brief);
+
+        Assert.Equal(
+            AgentPrompts.Fix(
+                Brief,
+                "1. Buffer the reads.\nAssumptions: none",
+                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."),
+            Assert.Single(fixer.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AfterAPause_SendsThePausesChoice()
+    {
+        // A person's Continue reaches every later round, not only the step directly after it. Its
+        // words are handed once, as the person's answer; the thread says where it fell. The round-1
+        // Fix directly after the pause has nothing else earlier to read, so it is handed no thread
+        // at all: a thread of only that pointer would say nothing new.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 0 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+        var answer = "Keep going; the empty-file test can wait.";
+        var decided = await AnsweredAsync(repository, reviewed, 4, answer);
+
+        var fixer = ScriptedAgent.Saying("1. fixed\nAssumptions: none");
+        var fixedResult = await Runner(repository, fixer).RunAsync(decided, 5, Brief);
+
+        Assert.Equal(
+            AgentPrompts.Fix(
+                Brief,
+                "1. Buffer the reads.\nAssumptions: none",
+                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
+                answer),
+            Assert.Single(fixer.Prompts));
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        await Runner(repository, reviewer).RunAsync(After(decided, (5, fixedResult)), 6, Brief);
+
+        var prompt = Assert.Single(reviewer.Prompts);
+
+        Assert.Contains("<entry step=\"Pause after round 0: the person chose Continue\">", prompt);
+        Assert.Contains("(Handed to you above, as the person's answer.)", prompt);
+        Assert.Equal(1, CountOf(answer, prompt));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AfterAWordlessPause_SendsTheFirstFixNoThread()
+    {
+        // A Continue with no words leaves no answer to hand on, and the pause alone says nothing
+        // the round-1 Fix needs: it is running, so the person continued. It keeps the first
+        // round's prompt rather than a thread of one empty pause.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 0 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+        var decided = await AnsweredAsync(repository, reviewed, 4, "");
+
+        var fixer = ScriptedAgent.Saying("1. fixed\nAssumptions: none");
+        await Runner(repository, fixer).RunAsync(decided, 5, Brief);
+
+        Assert.Equal(
+            AgentPrompts.Fix(
+                Brief,
+                "1. Buffer the reads.\nAssumptions: none",
+                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."),
+            Assert.Single(fixer.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_SecondLoop_StartsAThreadOfItsOwn()
+    {
+        // A Review the workflow wrote ends the walk back, so a second review loop down a list a
+        // person wrote is not handed the first loop's rounds.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+
+        var second = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. The second loop's finding.");
+        var secondReview = await Runner(repository, second).RunAsync(reviewed, 4, Brief);
+
+        var fixer = ScriptedAgent.Saying("1. fixed");
+        var fixedResult = await Runner(repository, fixer).RunAsync(After(reviewed, (4, secondReview)), 5, Brief);
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        await Runner(repository, reviewer).RunAsync(After(reviewed, (4, secondReview), (5, fixedResult)), 6, Brief);
+
+        var prompt = Assert.Single(reviewer.Prompts);
+
+        Assert.Contains("<entry step=\"Review, round 0 (the workflow's own)\">", prompt);
+        Assert.Contains("The second loop's finding.", prompt);
+        Assert.DoesNotContain("src/Reader.cs:2 does not buffer.", prompt);
     }
 
     [NeedsGitFact]
@@ -2062,6 +2503,65 @@ public sealed class AgentStepRunnerTests
                 RunStepKind.Land)),
         };
 
+    /// <summary>
+    /// A run whose workflow Review at 3 is followed by the review loop's steps, alternating Fix and
+    /// Review from 4, each with the origin and round given, then Check and Land.
+    /// </summary>
+    private static Run RunWithALoop(
+        string? directory,
+        string? baseCommit,
+        params (RunStepOrigin Origin, int Round)[] loop)
+    {
+        var kinds = new List<RunStepKind>
+        {
+            RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Review,
+        };
+
+        kinds.AddRange(loop.Select((_, index) => index % 2 == 0 ? RunStepKind.Edit : RunStepKind.Review));
+        kinds.Add(RunStepKind.Check);
+        kinds.Add(RunStepKind.Land);
+
+        var run = NewRun(directory) with { BaseCommit = baseCommit, Steps = Workflow.NewSteps(Kinds([.. kinds])) };
+
+        for (var index = 0; index < loop.Length; index++)
+        {
+            var (origin, round) = loop[index];
+
+            run = run.WithStep(4 + index, step => step with { Origin = origin, Round = round });
+        }
+
+        return run;
+    }
+
+    /// <summary>The run with one more agent step run and recorded; the step must succeed.</summary>
+    private static async Task<Run> RanAsync(
+        TempRepository repository,
+        Run run,
+        int position,
+        IAgentHarness agent)
+    {
+        var result = await Runner(repository, agent).RunAsync(run, position, Brief);
+
+        Assert.True(result.Succeeded, result.Detail);
+
+        return After(run, (position, result));
+    }
+
+    /// <summary>How many times some text appears in a prompt.</summary>
+    private static int CountOf(string text, string prompt)
+    {
+        var count = 0;
+
+        for (var at = prompt.IndexOf(text, StringComparison.Ordinal);
+            at >= 0;
+            at = prompt.IndexOf(text, at + 1, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
     /// <summary>A run whose second Review follows the Fix that answered the first, at position 5.</summary>
     private static Run RunWithTwoRounds(string? directory, string? baseCommit = null) =>
         NewRun(directory) with
@@ -2391,11 +2891,45 @@ public sealed class AgentStepRunnerTests
         }
     }
 
+    /// <summary>
+    /// Real commits, except that one step's file reads as missing from its commit, which is how
+    /// <see cref="IStepCommits.FileAsync"/> answers a lost file: with nothing, not an exception.
+    /// </summary>
+    private sealed class CommitsThatLoseAFile(IStepCommits real, string lost) : IStepCommits
+    {
+        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.HeadAsync(directory, cancellationToken);
+
+        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
+            real.AnythingChangedAsync(directory, cancellationToken);
+
+        public Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            real.MeasureAsync(directory, from, to, cancellationToken);
+
+        public Task<string> DiffAsync(
+            string directory, string from, CancellationToken cancellationToken = default) =>
+            real.DiffAsync(directory, from, cancellationToken);
+
+        public Task<string> FileAsync(
+            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
+            path == lost
+                ? Task.FromResult("")
+                : real.FileAsync(directory, commit, path, cancellationToken);
+
+        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+            real.WriteAsync(request, cancellationToken);
+
+        public Task<bool> PushAsync(
+            string directory, string branch, CancellationToken cancellationToken = default) =>
+            real.PushAsync(directory, branch, cancellationToken);
+    }
+
     /// <summary>Commits that work except when a person's answer is read, where git cannot be started.</summary>
     /// <remarks>
     /// The real reader turns a missing file into an empty answer, so a read that fails outright can
-    /// only be reached by standing in for it. Every other read is delegated, so the plan still
-    /// arrives and the only thing missing from the prompt is the answer.
+    /// only be reached by standing in for it. Every other read is delegated, so the plan and the
+    /// agents' words still arrive and the only thing missing from the prompt is the answer.
     /// </remarks>
     private sealed class CommitsThatCannotReadAnswers(IStepCommits real) : IStepCommits
     {

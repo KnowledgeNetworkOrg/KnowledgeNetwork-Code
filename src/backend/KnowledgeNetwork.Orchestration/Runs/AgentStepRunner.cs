@@ -58,8 +58,8 @@ public sealed record AgentStepResult
 
     /// <summary>
     /// Whether a repeat review marked one of its Must fix findings with <c>(again)</c>, saying it
-    /// repeats a finding from the earlier review it was handed. Another round will not change it,
-    /// so the coordinator pauses there rather than sending the loop round.
+    /// repeats a finding raised anywhere in the review thread it was handed (#212). Another round
+    /// will not change it, so the coordinator pauses there rather than sending the loop round.
     /// </summary>
     public bool HadNoProgress { get; init; }
 }
@@ -343,6 +343,8 @@ public sealed class AgentStepRunner(
     /// previous step's words and the same plan — or, when that review left no words, nothing at
     /// all, which the caller turns into a stopped run rather than a prompt. An Edit step directly
     /// after a Check is handed that check's words, and is stopped the same way when there are none.
+    /// A Review or Fix the review loop inserted is also handed the loop's earlier rounds, and a
+    /// Review the workflow wrote the nearest earlier Review.
     /// Every other step is handed the nearest earlier agent step's file, and nothing when there is
     /// none. Every step, whatever its kind, is also handed what the person said at the nearest
     /// earlier gate, in a slot of its own: the agent step's slot is labelled as the plan for an
@@ -371,13 +373,12 @@ public sealed class AgentStepRunner(
 
         // #99's lookup, one performer over: the nearest earlier step a person performed. The prompt
         // carries an answer only when this finds one, so there is no second rule to disagree with
-        // it. Only that gate's answer is handed on, never an older gate's beside it or in its place:
-        // an answer the person has since followed with another is not their latest word.
-        var answer = await AnswerAsync(
-            run,
-            LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Person),
-            directory,
-            cancellationToken);
+        // it. Only that gate's answer is handed on as the person's answer, never an older gate's
+        // beside it or in its place: an answer the person has since followed with another is not
+        // their latest word. An older pause in the review loop is still in the thread, labelled as
+        // what was said then.
+        var gate = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Person);
+        var answer = await AnswerAsync(run, gate, directory, cancellationToken);
 
         var previous = "";
 
@@ -425,6 +426,17 @@ public sealed class AgentStepRunner(
                 : "";
         }
 
+        // The loop's earlier rounds. The step handed over as the previous step's words, and the
+        // gate's answer, already travel under headings of their own, and carrying the same text
+        // twice would pay for it twice and describe it two contradictory ways.
+        var thread = await ThreadAsync(
+            run,
+            position,
+            handed?.Position,
+            answer.Length > 0 ? gate?.Position : null,
+            directory,
+            cancellationToken);
+
         if (answeringReview)
         {
             return (
@@ -432,23 +444,9 @@ public sealed class AgentStepRunner(
                     handedOver,
                     plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
                     AfterAgentStep: afterAgentStep,
+                    Thread: thread,
                     Answer: answer)),
                 previous.Length == 0);
-        }
-
-        // The most recent earlier Review step's file, which a repeat review is handed so it can
-        // restate what is still open rather than raise everything again. A review directly after
-        // another review is not handed itself: its words already travel as the previous step's,
-        // and carrying the same text twice under two headings would pay for it twice and describe
-        // it two contradictory ways.
-        var earlierReview = "";
-
-        if (LastBefore(run, position, earlier => earlier.Kind == RunStepKind.Review) is { } reviewed
-            && reviewed.Position != handed?.Position)
-        {
-            earlierReview = reviewed.Step.Commit is { Length: > 0 }
-                ? await WordsOfAsync(run, reviewed.Position, reviewed.Step, directory, cancellationToken)
-                : "";
         }
 
         var change = run.BaseCommit is { } started
@@ -467,9 +465,159 @@ public sealed class AgentStepRunner(
                     _ => change,
                 },
                 afterAgentStep,
-                earlierReview,
+                thread,
                 answer)),
             false);
+    }
+
+    /// <summary>
+    /// The earlier steps of the review loop this step belongs to, oldest first, each labelled and
+    /// read out of the commit that sealed it (#212). Empty when there are none.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A step the review loop added walks back through the steps the loop added before it — every
+    /// Fix, Review and pause — and stops at the first step it did not, which is taken too when it is
+    /// the Review that started the loop. A step the workflow wrote is no round of any loop, so the
+    /// walk does not start, and the next loop down a list a person wrote begins a thread of its own.
+    /// </para>
+    /// <para>
+    /// A Review the workflow wrote is handed the nearest earlier Review instead, as it always was,
+    /// so a list a person wrote with two Reviews in it still has its second restate the first. As
+    /// before, a Review that left no commit is not handed at all.
+    /// </para>
+    /// <para>
+    /// A thread of nothing but a pause says nothing new: its answer, if any, is handed above, and
+    /// a step that runs at all was continued. It is handed as no thread at all, so the loop's first
+    /// Fix after a pause on the workflow's own review keeps the first round's prompt.
+    /// </para>
+    /// <para>
+    /// Every step stays a fresh session (ADR-008 §5–6): this is a file the tool assembles from the
+    /// run's sealed files, final replies only, never a session carried on.
+    /// </para>
+    /// </remarks>
+    /// <param name="handed">The step whose words this step is handed as the previous step's; left out.</param>
+    /// <param name="gate">The gate whose answer this step is handed; its words are not repeated.</param>
+    private async Task<IReadOnlyList<AgentPrompts.ThreadEntry>> ThreadAsync(
+        Run run,
+        int position,
+        int? handed,
+        int? gate,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var step = run.Steps[position];
+        var earlier = new List<(int Position, RunStep Step)>();
+
+        if (step.Origin == RunStepOrigin.ReviewLoop)
+        {
+            var walk = position - 1;
+
+            for (; walk >= 0 && run.Steps[walk].Origin == RunStepOrigin.ReviewLoop; walk--)
+            {
+                earlier.Insert(0, (walk, run.Steps[walk]));
+            }
+
+            if (walk >= 0 && run.Steps[walk].Kind == RunStepKind.Review)
+            {
+                earlier.Insert(0, (walk, run.Steps[walk]));
+            }
+        }
+        else if (step.Kind == RunStepKind.Review
+            && LastBefore(run, position, before => before.Kind == RunStepKind.Review) is { } reviewed
+            && reviewed.Step.Commit is { Length: > 0 })
+        {
+            earlier.Add(reviewed);
+        }
+
+        var entries = earlier.Where(entry => entry.Position != handed).ToList();
+
+        if (entries.All(entry => entry.Step.Performer == RunPerformer.Person))
+        {
+            return [];
+        }
+
+        var thread = new List<AgentPrompts.ThreadEntry>();
+
+        foreach (var (at, said) in entries)
+        {
+            thread.Add(new AgentPrompts.ThreadEntry(
+                LabelOf(said),
+                at == gate
+                    ? "(Handed to you above, as the person's answer.)"
+                    : await ThreadWordsAsync(run, at, said, directory, cancellationToken)));
+        }
+
+        return thread;
+    }
+
+    /// <summary>Which step of the loop an entry in the thread was, as the agent reads it.</summary>
+    private static string LabelOf(RunStep step) => step switch
+    {
+        { Kind: RunStepKind.Approve } =>
+            $"Pause after round {step.Round ?? 0}: the person chose {(step.AcceptedOpenFindings ? "Accept" : "Continue")}",
+        { Origin: RunStepOrigin.Workflow, Kind: RunStepKind.Review } => "Review, round 0 (the workflow's own)",
+        { Kind: RunStepKind.Review } => $"Review, round {step.Round ?? 0}",
+        { Kind: RunStepKind.Edit } => $"Fix, round {step.Round ?? 0}",
+        _ => $"{step.Kind}, round {step.Round ?? 0}",
+    };
+
+    /// <summary>
+    /// An earlier step's words for the thread, or one sentence saying why there are none.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws</b>, except when the step is being cancelled: reading never blocks a step
+    /// (#153), and a thread missing one entry's words is still worth handing on.
+    /// <para>
+    /// A file that is not in its commit reads as nothing rather than throwing
+    /// (<see cref="IStepCommits.FileAsync"/>). An agent's file is never empty — a silent agent's
+    /// says so — so nothing from one is a lost file, logged and named as one. A person may answer
+    /// with nothing, so nothing from a pause is their answer.
+    /// </para>
+    /// </remarks>
+    private async Task<string> ThreadWordsAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (step.Commit is not { Length: > 0 })
+        {
+            return "(This step left no words.)";
+        }
+
+        try
+        {
+            var words = await WordsOfAsync(run, position, step, directory, cancellationToken);
+
+            if (words.Length > 0)
+            {
+                return words;
+            }
+
+            if (step.Performer == RunPerformer.Person)
+            {
+                return "(The person gave no words.)";
+            }
+
+            return Unreadable(null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Unreadable(ex);
+        }
+
+        string Unreadable(Exception? ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Run {RunId} could not read {Step}'s words for the review thread; it is handed on without them",
+                run.Id,
+                step.Name);
+
+            return "(Its words could not be read.)";
+        }
     }
 
     /// <summary>
@@ -889,7 +1037,7 @@ public sealed class AgentStepRunner(
 
     /// <summary>
     /// Whether a review marked one of its Must fix findings with <c>(again)</c>, saying it repeats
-    /// a finding the earlier review it was handed already raised. Read off the marker's own text,
+    /// a finding raised anywhere in the review thread it was handed (#212). Read off the marker's own text,
     /// so the exact form is what counts rather than a guess at what the reviewer meant.
     /// </summary>
     private static bool NoProgressIn(string message)

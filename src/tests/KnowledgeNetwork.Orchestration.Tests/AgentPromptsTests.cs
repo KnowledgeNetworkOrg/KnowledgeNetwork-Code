@@ -170,7 +170,7 @@ public sealed class AgentPromptsTests
     public void For_ReviewWithAnAnswer_ReturnsReviewPromptWithIt()
     {
         Assert.Equal(
-            AgentPrompts.Review(Brief, "the plan", "the previous", "the change", "", "the answer"),
+            AgentPrompts.Review(Brief, "the plan", "the previous", "the change", null, "the answer"),
             AgentPrompts.For(
                 RunStepKind.Review,
                 Brief,
@@ -381,35 +381,139 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Review_WithAnEarlierReview_CarriesThePreviousReviewBlock()
+    public void Review_WithAThread_CarriesItBetweenThePlanAndThePreviousStep()
     {
-        // A repeat review judges the change as it now stands, so the review before it is context
-        // for what is still open rather than a verdict to repeat.
+        // A repeat review judges the change as it now stands, so the loop's earlier rounds are
+        // context for what is still open and what a fix pushed back on, oldest first and labelled.
         var prompt = AgentPrompts.Review(
-            Brief, "the plan", "the fixing step's reply", "the change", "REVISE\n\nMust fix:\n1. Not buffered.");
+            Brief,
+            "the plan",
+            "the fixing step's reply",
+            "the change",
+            [
+                new("Review, round 0 (the workflow's own)", "REVISE\n\nMust fix:\n1. Not buffered."),
+                new("Fix, round 1", "1. not fixed: the files are tiny."),
+            ]);
 
-        Assert.Contains("<previous-review>", prompt);
-        Assert.Contains("Not buffered.", prompt);
-        Assert.Contains("treat its findings as already raised", prompt);
+        Assert.Contains("<review-thread>", prompt);
+        Assert.Contains("<entry step=\"Review, round 0 (the workflow's own)\">", prompt);
+        Assert.Contains("1. not fixed: the files are tiny.", prompt);
+        Assert.Contains("treat every finding raised in it as already raised", prompt);
+        Assert.Contains("either drop the finding or restate it with why that reason does not hold", prompt);
 
         var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
-        var earlier = prompt.IndexOf("<previous-review>", StringComparison.Ordinal);
+        var thread = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
+        var first = prompt.IndexOf("Not buffered.", StringComparison.Ordinal);
+        var second = prompt.IndexOf("the files are tiny", StringComparison.Ordinal);
         var previous = prompt.IndexOf("<previous-step>", StringComparison.Ordinal);
 
         Assert.True(
-            plan < earlier && earlier < previous,
-            "the earlier review sits between the plan and the previous step");
+            plan < thread && thread < previous,
+            "the thread sits between the plan and the previous step");
+        Assert.True(first < second, "the thread runs oldest first");
+
+        // An older pause's words in the thread never outweigh the person's latest.
+        Assert.Contains(
+            "What the person said at a later pause, or in an answer above, outweighs what they said at"
+            + " an earlier one.",
+            prompt);
     }
 
     [Fact]
-    public void Review_WithoutAnEarlierReview_OmitsThePreviousReviewBlock()
+    public void Review_WithoutAThread_OmitsTheThreadBlock()
     {
-        // The run's first review has nothing earlier to restate, and is not handed empty tags to
+        // The loop's first review has nothing earlier to restate, and is not handed empty tags to
         // interpret. The rule is still stated, because the prompt is not conditional.
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
-        Assert.DoesNotContain("<previous-review>", prompt);
-        Assert.Contains("If there is no earlier review, this sentence does not apply.", prompt);
+        Assert.DoesNotContain("<review-thread>", prompt);
+        Assert.Contains("If there is no review thread, these sentences do not apply.", prompt);
+        Assert.Contains(
+            "</plan>\n\nThis is what the agent step before this one said:",
+            prompt.Replace("\r\n", "\n"));
+        Assert.Equal(prompt, AgentPrompts.Review(Brief, "the plan", "the previous", "the change", []));
+    }
+
+    [Fact]
+    public void Fix_WithAThread_CarriesItBeforeTheReviewItAnswers()
+    {
+        // A Fix after the first round reads what earlier fixes said, so a finding that comes back
+        // is answered against the reason it was left, not argued again from nothing.
+        var prompt = AgentPrompts.Fix(
+            Brief,
+            "1. Buffer the reads.",
+            "REVISE\n\nMust fix:\n1. Not buffered. (again)",
+            thread: [new("Fix, round 1", "1. not fixed: the files are tiny.")]);
+
+        var thread = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
+        var review = prompt.IndexOf("<review>", StringComparison.Ordinal);
+
+        Assert.True(thread >= 0 && thread < review, "the thread sits before the review it answers");
+        Assert.Contains("1. not fixed: the files are tiny.", prompt);
+        Assert.Contains("say why that reason still holds", prompt);
+
+        // An older review's numbered Must fix list is in the thread too, and is not the work.
+        Assert.Contains(
+            "The thread is background: fix only what the review below lists under \"Must fix\", and"
+            + " number your reply by that review's list.",
+            prompt);
+    }
+
+    [Fact]
+    public void Fix_WithoutAThread_IsTheFirstRoundsPrompt()
+    {
+        // The loop's first Fix has no earlier round, and is told nothing about one: the plan is
+        // followed directly by the review, exactly as before the thread existed.
+        var review = "REVISE\n\nMust fix:\n1. Not buffered.";
+        var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", review);
+
+        Assert.DoesNotContain("<review-thread>", prompt);
+        Assert.DoesNotContain("that reason still holds", prompt);
+        Assert.Contains(
+            "</plan>\n\nThis is what a fresh reviewer said about the change:",
+            prompt.Replace("\r\n", "\n"));
+        Assert.Equal(prompt, AgentPrompts.Fix(Brief, "1. Buffer the reads.", review, thread: []));
+    }
+
+    [Fact]
+    public void Review_ThreadOverTheLimit_LeavesOutTheOldestAndSaysSo()
+    {
+        // A loop continued past a pause can outgrow what a reviewer should read beside the change.
+        // The newest entries are kept, since each later review restates any finding still open.
+        var thread = Enumerable.Range(1, 12)
+            .Select(round => new AgentPrompts.ThreadEntry(
+                $"Review, round {round}", $"round {round} " + new string('x', 19_000)))
+            .ToList();
+
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change", thread);
+
+        Assert.Contains("round 12 ", prompt);
+        Assert.Contains("round 3 ", prompt);
+        Assert.DoesNotContain("round 1 ", prompt);
+        Assert.DoesNotContain("round 2 ", prompt);
+        Assert.Contains(
+            "(The 2 oldest entries are left out to keep this short. A later review restates any finding"
+            + " in them that is still open.)\n\n<review-thread>",
+            prompt.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void Review_ThreadOneEntryOverTheLimit_SaysSoInTheSingular()
+    {
+        // Nine entries cut at full length fit under the ceiling and a tenth does not.
+        var thread = Enumerable.Range(1, 10)
+            .Select(round => new AgentPrompts.ThreadEntry(
+                $"Review, round {round}", $"round {round} " + new string('x', 25_000)))
+            .ToList();
+
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change", thread);
+
+        Assert.DoesNotContain("round 1 ", prompt);
+        Assert.Contains("round 2 ", prompt);
+        Assert.Contains(
+            "(The oldest entry is left out to keep this short. A later review restates any finding in it"
+            + " that is still open.)",
+            prompt);
     }
 
     [Fact]
@@ -478,11 +582,11 @@ public sealed class AgentPromptsTests
         // A reviewer judges the change against the spec, and what the person said at the gate is
         // part of it now: a change that followed the answer rather than the plan is not a gap.
         var prompt = AgentPrompts.Review(
-            Brief, "the plan", "the previous", "the change", "the earlier review", "Use the old reader.");
+            Brief, "the plan", "the previous", "the change", [new("Review, round 1", "the earlier review")], "Use the old reader.");
 
         var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
         var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
-        var earlier = prompt.IndexOf("<previous-review>", StringComparison.Ordinal);
+        var earlier = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
 
         Assert.True(plan >= 0 && said >= 0 && earlier >= 0, "a block is missing");
         Assert.True(plan < said && said < earlier, "the answer sits directly after the plan");
