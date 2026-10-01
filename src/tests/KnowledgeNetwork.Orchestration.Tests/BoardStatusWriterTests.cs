@@ -12,6 +12,10 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// will only move a card if it is handed an identifier nobody has ever looked at. Everything worth
 /// testing is about that gap — that the right identifier is sent, that a name the board does not
 /// offer sends nothing at all, and that the translation is not paid for once per card.
+/// <para>
+/// Archiving needs no translation, only the project's id, so its tests check what is sent and that
+/// the read is shared.
+/// </para>
 /// </remarks>
 public sealed class BoardStatusWriterTests
 {
@@ -114,6 +118,74 @@ public sealed class BoardStatusWriterTests
 
         Assert.False(await writer.MoveAsync(Item, "In review"));
         Assert.Empty(gh.Calls);
+    }
+
+    [Fact]
+    public async Task ArchiveAsync_Card_SendsProjectAndItemIds()
+    {
+        // Archiving is a change to somebody's board, so what it sends has to be exactly right:
+        // the project and the item, and nothing about a column.
+        var gh = new RecordingGh();
+        var writer = Writer(gh, out var boards);
+
+        Assert.True(await writer.ArchiveAsync(Item));
+
+        var sent = Assert.Single(gh.Calls);
+
+        Assert.Contains("project=PVT_board", sent);
+        Assert.Contains($"item={Item}", sent);
+        Assert.Contains(sent, argument => argument.Contains("archiveProjectV2Item"));
+        Assert.DoesNotContain(sent, argument => argument.StartsWith("field=")
+            || argument.StartsWith("option="));
+        Assert.Equal(1, boards.Reads);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task ArchiveAsync_BlankItemId_SendsNothing(string itemId)
+    {
+        // A blank id names no card, so there is nothing to archive and nothing to send.
+        var gh = new RecordingGh();
+        var writer = Writer(gh, out _);
+
+        Assert.False(await writer.ArchiveAsync(itemId));
+        Assert.Empty(gh.Calls);
+    }
+
+    [Fact]
+    public async Task ArchiveAsync_NoStatusField_SendsNothing()
+    {
+        // A project with no Status field is a settings problem this tool cannot draw at all, so
+        // archiving refuses it rather than reading a board it could never show.
+        var gh = new RecordingGh();
+        var writer = Writer(gh, out var boards);
+
+        boards.Board = new ProjectBoard
+        {
+            ProjectId = "PVT_board",
+            Title = "A project with no columns",
+            Columns = [],
+            FetchedAt = DateTimeOffset.UtcNow,
+        };
+
+        Assert.False(await writer.ArchiveAsync(Item));
+        Assert.Empty(gh.Calls);
+    }
+
+    [Fact]
+    public async Task ArchiveAsync_AfterMove_ReadsBoardOnce()
+    {
+        // Archiving needs the project id, which moving's own board read already resolved, so the
+        // two share one read rather than paying for another.
+        var gh = new RecordingGh();
+        var writer = Writer(gh, out var boards);
+
+        await writer.MoveAsync(Item, "In review");
+
+        Assert.True(await writer.ArchiveAsync(Item));
+        Assert.Equal(2, gh.Calls.Count);
+        Assert.Equal(1, boards.Reads);
     }
 
     private static IBoardStatusWriter Writer(IGhCliRunner gh, out PretendBoards boards)

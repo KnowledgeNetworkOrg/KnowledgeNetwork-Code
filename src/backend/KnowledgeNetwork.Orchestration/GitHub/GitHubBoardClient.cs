@@ -12,9 +12,9 @@ public sealed class ProjectBoardNotFoundException(string message, Exception? inn
 /// Reads a GitHub project board.
 /// </summary>
 /// <remarks>
-/// Reading only, and that stays true now that the tool can write: moving a card lives next door in
-/// <see cref="IBoardStatusWriter"/>. Keeping them apart is what makes "what in this tool changes
-/// somebody's board?" a question you can answer by looking rather than by searching.
+/// Reading only, and that stays true now that the tool can write: moving or archiving a card lives
+/// next door in <see cref="IBoardStatusWriter"/>. Keeping them apart is what makes "what in this
+/// tool changes somebody's board?" a question you can answer by looking rather than by searching.
 /// </remarks>
 public interface IGitHubBoardClient
 {
@@ -43,6 +43,10 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
     /// The query asks only for single-select field values. Values of every other field type still
     /// appear in the response, as empty objects, and are skipped when parsing.
     /// </para>
+    /// <para>
+    /// The archived filter is written out rather than left to GitHub's default: the default is the
+    /// same today, but it is GitHub's to change, and an archived card must never reach the board.
+    /// </para>
     /// </summary>
     private const string QueryTemplate = """
         query($login: String!, $number: Int!, $after: String) {
@@ -53,7 +57,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
               field(name: "Status") {
                 ... on ProjectV2SingleSelectField { id name options { id name } }
               }
-              items(first: 100, after: $after) {
+              items(first: 100, after: $after, archivedStates: [NOT_ARCHIVED]) {
                 pageInfo { hasNextPage endCursor }
                 nodes {
                   id

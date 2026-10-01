@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, ExternalLink, Loader2, Play, RefreshCw, User } from 'lucide-react'
+import { AlertTriangle, Archive, ExternalLink, Loader2, Play, RefreshCw, User } from 'lucide-react'
 import clsx from 'clsx'
 import { fetchAgents, type AgentEntry } from '../api/agents'
-import { fetchBoard, type BoardCard, type ProjectBoard } from '../api/board'
+import { archiveCard, fetchBoard, type BoardCard, type ProjectBoard } from '../api/board'
 import { startRun, type Run } from '../api/runs'
 
 /** An agent and the model it runs with. */
@@ -35,21 +35,26 @@ export function BoardPage({
   const [error, setError] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const navigate = useNavigate()
+  // Only the newest read may draw: an older timed refresh landing after the reload that follows an
+  // archive would put the archived card back.
+  const latestLoad = useRef(0)
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    const thisLoad = ++latestLoad.current
+    const isStale = () => signal?.aborted || thisLoad !== latestLoad.current
     setIsRefreshing(true)
 
     try {
       const next = await fetchBoard(signal)
-      if (signal?.aborted) return
+      if (isStale()) return
       setBoard(next)
       setError(null)
     } catch (caught) {
-      if (signal?.aborted) return
+      if (isStale()) return
       // Keep the last good board on screen: a failed refresh should not blank the page.
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally {
-      if (!signal?.aborted) setIsRefreshing(false)
+      if (!isStale()) setIsRefreshing(false)
     }
   }, [])
 
@@ -144,6 +149,7 @@ export function BoardPage({
               showRepository={repositories.length > 1}
               runs={runs}
               onRun={start}
+              onArchived={() => load()}
             />
           ))}
         </div>
@@ -158,12 +164,14 @@ function Column({
   showRepository,
   runs,
   onRun,
+  onArchived,
 }: {
   name: string
   cards: BoardCard[]
   showRepository: boolean
   runs: Run[]
   onRun: (card: BoardCard, choice: RunChoice | null) => Promise<void>
+  onArchived: () => Promise<void>
 }) {
   return (
     <section className="flex w-80 shrink-0 flex-col rounded-xl bg-gray-800/60">
@@ -185,6 +193,7 @@ function Column({
               showRepository={showRepository}
               runs={runsFor(card, runs)}
               onRun={onRun}
+              onArchived={onArchived}
             />
           ))
         )}
@@ -217,14 +226,18 @@ function Card({
   showRepository,
   runs,
   onRun,
+  onArchived,
 }: {
   card: BoardCard
   showRepository: boolean
   runs: Run[]
   onRun: (card: BoardCard, choice: RunChoice | null) => Promise<void>
+  onArchived: () => Promise<void>
 }) {
   const [isStarting, setIsStarting] = useState(false)
   const [failedToStart, setFailedToStart] = useState<string | null>(null)
+  const [isArchiving, setIsArchiving] = useState(false)
+  const [failedToArchive, setFailedToArchive] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(false)
 
   const live = runs.filter((run) => run.state === 'Working' || run.state === 'Idle')
@@ -247,6 +260,21 @@ function Card({
       setFailedToStart(caught instanceof Error ? caught.message : String(caught))
     } finally {
       setIsStarting(false)
+    }
+  }
+
+  // No confirmation step: archiving is undone in one click on GitHub.
+  const archive = async () => {
+    setIsArchiving(true)
+    setFailedToArchive(null)
+
+    try {
+      await archiveCard(card.itemId)
+      await onArchived()
+    } catch (caught) {
+      setFailedToArchive(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setIsArchiving(false)
     }
   }
 
@@ -302,74 +330,92 @@ function Card({
         {failedToStart && (
           <p className="mt-3 text-xs leading-relaxed text-red-300">{failedToStart}</p>
         )}
+
+        {failedToArchive && (
+          <p className="mt-3 text-xs leading-relaxed text-red-300">{failedToArchive}</p>
+        )}
       </div>
 
       {/*
-        A finished card with no runs behind it gets no footer at all. Offering to run an issue
-        GitHub has already closed invites something nobody means to do, and "no runs" next to it is
-        a fact about work that is over.
+        Every card gets a footer. An open card offers Run there; a finished one offers Archive,
+        since offering to run work GitHub has already closed invites something nobody means to do.
+        A finished card with no runs says nothing on the left: "no runs" beside finished work is a
+        fact about work that is over.
       */}
-      {(!isFinished || runs.length > 0) && (
-        <div className="border-t border-gray-800 px-3 py-1.5">
-          {choosing ? (
-            <>
-              {/*
-                A card that already has a run says so above the choices. Starting a second run on
-                purpose stays within reach, but it is never the default click, since that second
-                run is what opened a competing pull request before.
-              */}
-              {runs.length > 0 && (
-                <p className="mb-1.5 text-xs leading-relaxed text-gray-400">
-                  <ConfirmationText runs={runs} />
-                </p>
-              )}
-              <RunPanel
-                isAgain={runs.length > 0}
-                isStarting={isStarting}
-                onCancel={cancel}
-                onStart={(choice) => void run(choice)}
-              />
-            </>
-          ) : (
-            <div className="flex items-center justify-between gap-2">
-              {/* Says a run exists for this card without repeating what the run board already shows. */}
-              {live.length > 0 ? (
-                <span className="flex min-w-0 items-center gap-1.5 text-xs text-blue-300">
-                  <Play size={10} className="shrink-0 fill-current" />
-                  <span className="truncate">
-                    {live.length === 1
-                      ? `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
-                      : `${live.length} runs`}
-                  </span>
+      <div className="border-t border-gray-800 px-3 py-1.5">
+        {choosing ? (
+          <>
+            {/*
+              A card that already has a run says so above the choices. Starting a second run on
+              purpose stays within reach, but it is never the default click, since that second
+              run is what opened a competing pull request before.
+            */}
+            {runs.length > 0 && (
+              <p className="mb-1.5 text-xs leading-relaxed text-gray-400">
+                <ConfirmationText runs={runs} />
+              </p>
+            )}
+            <RunPanel
+              isAgain={runs.length > 0}
+              isStarting={isStarting}
+              onCancel={cancel}
+              onStart={(choice) => void run(choice)}
+            />
+          </>
+        ) : (
+          <div className="flex items-center justify-between gap-2">
+            {/* Says a run exists for this card without repeating what the run board already shows. */}
+            {live.length > 0 ? (
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-blue-300">
+                <Play size={10} className="shrink-0 fill-current" />
+                <span className="truncate">
+                  {live.length === 1
+                    ? `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
+                    : `${live.length} runs`}
                 </span>
-              ) : (
+              </span>
+            ) : (
+              !(isFinished && runs.length === 0) && (
                 <span className="text-xs text-gray-700">
                   {runs.length === 0
                     ? 'no runs'
                     : `${runs.length} run${runs.length === 1 ? '' : 's'}, none live`}
                 </span>
-              )}
+              )
+            )}
 
-              {!isFinished && (
-                <button
-                  type="button"
-                  onClick={() => setChoosing(true)}
-                  disabled={isStarting || !canRun}
-                  title={
-                    canRun
-                      ? 'Choose who writes the change and who reviews it, then start a run'
-                      : 'This card is a draft on the project, so there is no repository to run against'
-                  }
-                  className={RUN_BUTTON_CLASS}
-                >
-                  {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-                  Run
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+            {!isFinished && (
+              <button
+                type="button"
+                onClick={() => setChoosing(true)}
+                disabled={isStarting || !canRun}
+                title={
+                  canRun
+                    ? 'Choose who writes the change and who reviews it, then start a run'
+                    : 'This card is a draft on the project, so there is no repository to run against'
+                }
+                className={RUN_BUTTON_CLASS}
+              >
+                {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+                Run
+              </button>
+            )}
+
+            {isFinished && (
+              <button
+                type="button"
+                onClick={() => void archive()}
+                disabled={isArchiving}
+                title="Take this card off the board. It stays on GitHub and can be restored from the project's archived items."
+                className={clsx(RUN_BUTTON_CLASS, 'ml-auto')}
+              >
+                {isArchiving ? <Loader2 size={12} className="animate-spin" /> : <Archive size={12} />}
+                Archive
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </article>
   )
 }

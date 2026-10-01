@@ -17,6 +17,7 @@ namespace KnowledgeNetwork.Api.Controllers;
 [Route("api/[controller]")]
 public class BoardController(
     IGitHubBoardClient boardClient,
+    IBoardStatusWriter boardWriter,
     // A snapshot rather than IOptions: the board can be repointed from the settings page while
     // the tool is running, and a cached singleton would keep serving the old project.
     IOptionsSnapshot<BoardOptions> options,
@@ -47,6 +48,43 @@ public class BoardController(
             // query — so report it as a gateway failure rather than an internal error.
             return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
         }
+    }
+
+    /// <summary>Archives a card, taking it off the board without touching its issue.</summary>
+    /// <remarks>
+    /// No cancellation token, as with the merge: a caller hanging up must not cancel a change
+    /// GitHub may already have made.
+    /// </remarks>
+    [HttpPost("items/{itemId}/archive")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> Archive(string itemId)
+    {
+        try
+        {
+            if (!await boardWriter.ArchiveAsync(itemId))
+            {
+                return NotFound(new
+                {
+                    error = "Nothing was archived: no card was named, or the configured project has no Status field.",
+                });
+            }
+        }
+        catch (ProjectBoardNotFoundException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not archive card {ItemId} on the project board.", itemId);
+
+            // The failure is upstream of us — an unauthenticated CLI, a network problem, a bad
+            // query — so report it as a gateway failure rather than an internal error.
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+
+        return NoContent();
     }
 
     /// <summary>Which board is configured, without contacting GitHub. Useful when the board fails to load.</summary>

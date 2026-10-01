@@ -11,7 +11,7 @@ namespace KnowledgeNetwork.Orchestration.Board;
 public sealed record BoardCard
 {
     /// <summary>
-    /// The project item's node id. This is the handle needed to write a card's status back to
+    /// The project item's node id. This is the handle needed to move or archive a card on
     /// GitHub, and it is distinct from the issue number — an issue can sit on several projects.
     /// </summary>
     public required string ItemId { get; init; }

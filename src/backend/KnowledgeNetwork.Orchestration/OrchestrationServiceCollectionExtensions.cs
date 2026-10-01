@@ -47,8 +47,8 @@ public static class OrchestrationServiceCollectionExtensions
         // by looking rather than by searching.
         services.AddSingleton<IPullRequestClient, PullRequestClient>();
 
-        // One instance, because it remembers which column is which so that moving several cards
-        // costs one read of the board rather than one each.
+        // One instance, because it remembers which column is which so that moving or archiving
+        // several cards costs one read of the board rather than one each.
         services.AddSingleton<IBoardStatusWriter, BoardStatusWriter>();
 
         // Also one instance, for a different reason: it serialises work per repository, so

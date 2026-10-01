@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 namespace KnowledgeNetwork.Orchestration.GitHub;
 
 /// <summary>
-/// Moves a card into a column on the project board.
+/// Changes a card on the project board: moves it to a column, or archives it.
 /// </summary>
 /// <remarks>
 /// <b>This is the tool writing to somebody's board, which is a different kind of act from
@@ -13,9 +13,14 @@ namespace KnowledgeNetwork.Orchestration.GitHub;
 /// only where it has been told to, by name, and refuses rather than guesses when the name is not
 /// one the board offers.
 /// <para>
-/// A column is chosen by <em>name</em> because a name is the only thing anyone sees. GitHub will
-/// not move a card unless it is given the option's id, so the names are turned into ids here,
-/// against what the project actually offers, rather than anywhere a wrong one could be invented.
+/// A column is chosen by <em>name</em> because a name is the only thing anyone sees; archiving
+/// takes none. GitHub will not move a card unless it is given the option's id, so the names are
+/// turned into ids here, against what the project actually offers, rather than anywhere a wrong
+/// one could be invented.
+/// </para>
+/// <para>
+/// Every change this tool makes to a card on somebody's board is made here;
+/// <see cref="IGitHubBoardClient"/> only reads.
 /// </para>
 /// </remarks>
 public interface IBoardStatusWriter
@@ -30,6 +35,12 @@ public interface IBoardStatusWriter
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
     /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
     Task<bool> MoveAsync(string itemId, string statusName, CancellationToken cancellationToken = default);
+
+    /// <summary>Archives one card; it can be restored from the project's archived items on GitHub.</summary>
+    /// <returns>False when no card was named, or the project has no Status field.</returns>
+    /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
+    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
+    Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default);
 }
 
 public sealed class BoardStatusWriter(
@@ -53,7 +64,15 @@ public sealed class BoardStatusWriter(
         }
         """;
 
-    /// <summary>What it takes to move a card, once, for one project.</summary>
+    private const string ArchiveMutationTemplate = """
+        mutation($project: ID!, $item: ID!) {
+          archiveProjectV2Item(input: { projectId: $project, itemId: $item }) {
+            item { id }
+          }
+        }
+        """;
+
+    /// <summary>What it takes to move or archive a card, once, for one project.</summary>
     private sealed record StatusField(
         string Owner,
         int ProjectNumber,
@@ -62,7 +81,8 @@ public sealed class BoardStatusWriter(
         IReadOnlyList<BoardStatusOption> Options);
 
     /// <summary>
-    /// The last answer, kept so that moving several cards costs one board read rather than several.
+    /// The last answer, kept so that moving or archiving several cards costs one board read rather
+    /// than several.
     /// </summary>
     /// <remarks>
     /// Safe to hold because it is identifiers rather than content: which project, which field,
@@ -121,6 +141,34 @@ public sealed class BoardStatusWriter(
         return true;
     }
 
+    public async Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return false;
+        }
+
+        var field = await ResolveAsync(reread: false, cancellationToken);
+
+        if (field is null)
+        {
+            return false;
+        }
+
+        await gh.RunAsync(
+            [
+                "api", "graphql",
+                "-f", $"project={field.ProjectId}",
+                "-f", $"item={itemId}",
+                "-f", $"query={ArchiveMutationTemplate}",
+            ],
+            cancellationToken);
+
+        logger.LogInformation("Archived card {ItemId}.", itemId);
+
+        return true;
+    }
+
     /// <summary>
     /// The project's Status field, from the last read or from a fresh one.
     /// </summary>
@@ -152,7 +200,7 @@ public sealed class BoardStatusWriter(
             if (read.StatusFieldId is not { Length: > 0 } fieldId || read.StatusChoices.Count == 0)
             {
                 logger.LogWarning(
-                    "Project {ProjectNumber} owned by {Owner} has no Status field, so no card can be moved.",
+                    "Project {ProjectNumber} owned by {Owner} has no Status field, so no card can be moved or archived.",
                     number, owner);
 
                 return null;
