@@ -145,10 +145,14 @@ public sealed class ToolchainCheck(IProcessRunner processes) : IToolchainCheck
         // Deliberately not blocking. Without it, a run that does not name another agent cannot
         // start, but the board still opens and reads, and refusing the whole tool over a
         // capability you were not about to use would be the wrong trade.
+        // Only Claude Code is looked for: it is the agent a run uses unless another is chosen.
+        // Whether opencode can run is asked when a run starts (IAgentModels), and whether the
+        // startup should say so too is #114's question, so this does not guess at it.
         return result is null
             ? new ToolchainFinding(name, false, false,
-                "Not installed, or not on PATH. The board will still open, but no run can be " +
-                "started. Install it from https://claude.com/claude-code.")
+                "Not installed, or not on PATH. The board will still open. A run that uses Claude Code, " +
+                "the default agent, cannot start until it is installed, but a run can still use opencode " +
+                "if it is set up. Install Claude Code from https://claude.com/claude-code.")
             : new ToolchainFinding(name, true, false, result.StandardOutput.Trim());
     }
 

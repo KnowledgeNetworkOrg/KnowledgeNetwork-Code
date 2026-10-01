@@ -881,6 +881,51 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_ClaudeUnavailableAndAgentIsOpencode_EveryAgentStepAsksOpencode()
+    {
+        // The startup check says a run that uses opencode can still start without Claude Code; the
+        // reviewer follows to opencode too, because there is no other available agent to ask.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Agent = "opencode" },
+            agents: BothAgents(),
+            agentModels: new PretendAgentModels(
+                PretendAgentModels.Unavailable(
+                    PretendAgentModels.Claude, "Could not start 'claude'. Is it installed and on PATH?"),
+                PretendAgentModels.Opencode));
+
+        Assert.Equal("opencode", run.Agent);
+
+        foreach (var name in new[] { "Plan", "Edit", "Review", "Check" })
+        {
+            Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, name));
+        }
+    }
+
+    [Fact]
+    public async Task StartAsync_ClaudeUnavailableAndNoAgentNamed_RefusedNamingClaude()
+    {
+        // Claude Code is the default agent, so a start that names none is refused while it is missing.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(
+                store,
+                agents: BothAgents(),
+                agentModels: new PretendAgentModels(
+                    PretendAgentModels.Unavailable(
+                        PretendAgentModels.Claude, "Could not start 'claude'. Is it installed and on PATH?"),
+                    PretendAgentModels.Opencode));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+
+            Assert.Equal(
+                "Agent 'claude' is not available. Could not start 'claude'. Is it installed and on PATH?",
+                refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_ExplicitChoice_StampedAsGiven()
     {
         // What "Done when" asks for: opencode and one of its models write, Claude Code with opus

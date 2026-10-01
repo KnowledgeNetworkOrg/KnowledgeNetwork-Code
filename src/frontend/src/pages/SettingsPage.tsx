@@ -26,7 +26,7 @@ import {
  * slide meaning something.
  *
  * What it exists for: this tool currently assumes one specific GitHub project, whose owner and
- * number ship inside the repository, and it plans to write column names — "In progress", "In
+ * number ship inside the repository, and a run writes column names — "In progress", "In
  * review" — that are true of that project and of nobody else's. Both of those are somebody's
  * answer rather than something code can know.
  */
@@ -87,9 +87,9 @@ export function SettingsPage() {
       </header>
 
       <Note>
-        <b>Nothing here changes anything on GitHub.</b> Writing a card's status back is not built
-        yet. This page decides what the tool would be allowed to say when it is — and until a
-        column is chosen below, the answer is nothing.
+        <b>Saving this page changes nothing on GitHub.</b> A run moves its card when it reaches
+        one of the moments below, and only to the column you choose for that moment here. A moment
+        with no column chosen moves nothing.
       </Note>
 
       {error && (

@@ -82,7 +82,25 @@ public sealed class ToolchainCheckTests
         Assert.True(report.CanStart);
         var warning = Assert.Single(report.Warnings);
         Assert.Equal("Claude Code", warning.Name);
-        Assert.Contains("no run can be started", warning.Detail);
+    }
+
+    [Fact]
+    public async Task RunAsync_AgentMissing_SaysOpencodeCanStillRun()
+    {
+        // The check only looks for claude, but a run that uses opencode can start without it, so a
+        // sentence saying no run can start would send a person with opencode away from a tool that
+        // works for them.
+        var machine = HealthyMachine().Missing("claude");
+
+        var report = await machine.Build().RunAsync();
+
+        var warning = Assert.Single(report.Warnings);
+        Assert.Equal(
+            "Not installed, or not on PATH. The board will still open. A run that uses Claude Code, " +
+            "the default agent, cannot start until it is installed, but a run can still use opencode " +
+            "if it is set up. Install Claude Code from https://claude.com/claude-code.",
+            warning.Detail);
+        Assert.DoesNotContain("no run can be started", warning.Detail);
     }
 
     [Fact]
