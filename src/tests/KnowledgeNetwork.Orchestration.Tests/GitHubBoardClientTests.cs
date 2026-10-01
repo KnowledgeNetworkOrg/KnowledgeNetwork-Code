@@ -28,6 +28,53 @@ public sealed class GitHubBoardClientTests
     }
 
     [Fact]
+    public async Task GetBoardAsync_Always_CarriesTheProjectAddress()
+    {
+        var gh = new PretendGh(BoardResponse());
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Equal("https://github.com/users/someone/projects/1", board.Url);
+        Assert.Equal("https://github.com/users/someone/projects/1/archive", board.ArchivedUrl);
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_ArchivedCardsExist_CountsGithubsTotal()
+    {
+        // 7 beside two cards: counting the cards would answer 2.
+        var gh = new PretendGh(BoardResponse(archivedCount: 7));
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Equal(7, board.ArchivedCount);
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_NoArchivedCards_CountsZero()
+    {
+        var gh = new PretendGh(BoardResponse(archivedCount: 0));
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Equal(0, board.ArchivedCount);
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_Always_AsksForTheArchivedCount()
+    {
+        var gh = new PretendGh(BoardResponse());
+
+        await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Contains(gh.Args, argument => argument.StartsWith("query=")
+            && argument.Contains("archived: items(first: 1, archivedStates: [ARCHIVED]) { totalCount }"));
+    }
+
+    [Fact]
     public async Task GetBoardAsync_ColumnWithNoCards_StaysDrawn()
     {
         // An empty column is information, not something to hide, so the board keeps every option
@@ -43,16 +90,17 @@ public sealed class GitHubBoardClientTests
     }
 
     /// <summary>
-    /// One GitHub answer, under <c>data.user.projectV2</c>. A method rather than a constant because
-    /// #87 will extend it with the project's url.
+    /// One GitHub answer, under <c>data.user.projectV2</c>, carrying two cards and the archived
+    /// count GitHub reports. A method rather than a constant so a test can pick the count.
     /// </summary>
-    private static string BoardResponse() => """
+    private static string BoardResponse(int archivedCount = 7) => $$"""
         {
           "data": {
             "user": {
               "projectV2": {
                 "id": "PVT_board",
                 "title": "A project",
+                "url": "https://github.com/users/someone/projects/1",
                 "field": {
                   "id": "PVTSSF_status",
                   "name": "Status",
@@ -61,6 +109,7 @@ public sealed class GitHubBoardClientTests
                     { "id": "aa11bb22", "name": "Done" }
                   ]
                 },
+                "archived": { "totalCount": {{archivedCount}} },
                 "items": {
                   "pageInfo": { "hasNextPage": false },
                   "nodes": [

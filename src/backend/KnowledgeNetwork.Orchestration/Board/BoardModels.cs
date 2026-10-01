@@ -73,6 +73,15 @@ public sealed record ProjectBoard
 
     public required string Title { get; init; }
 
+    /// <summary>The project's own page on GitHub, as GitHub reports it.</summary>
+    public string? Url { get; init; }
+
+    /// <summary>
+    /// How many items the project has archived. GitHub's own total, not a count of cards this tool
+    /// read — archived cards never reach the board.
+    /// </summary>
+    public int ArchivedCount { get; init; }
+
     public required IReadOnlyList<BoardColumn> Columns { get; init; }
 
     public required DateTimeOffset FetchedAt { get; init; }
@@ -99,6 +108,15 @@ public sealed record ProjectBoard
     /// Just the names of <see cref="StatusChoices"/>, which is all anything drawing the board needs.
     /// </summary>
     public IReadOnlyList<string> StatusOptions => [.. StatusChoices.Select(choice => choice.Name)];
+
+    /// <summary>
+    /// GitHub's archived-items page for this project, or null when the project's address is unknown.
+    /// </summary>
+    /// <remarks>
+    /// A person restores a card there, not here. If GitHub ever moves that page, this line is the
+    /// only thing to change.
+    /// </remarks>
+    public string? ArchivedUrl => Url is { Length: > 0 } ? $"{Url.TrimEnd('/')}/archive" : null;
 
     /// <summary>Column shown for cards that are on the project but have no Status set.</summary>
     public const string NoStatusColumnName = "No Status";

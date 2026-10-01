@@ -763,14 +763,30 @@ const shortName = (repository: string) => repository.split('/').pop() || reposit
 /** The line under the board's title: how much, from where, as of when. */
 const summarise = (board: ProjectBoard, repositories: string[]) => {
   const cards = countCards(board)
+  const parts: React.ReactNode[] = [`${cards} card${cards === 1 ? '' : 's'}`]
 
-  return [
-    `${cards} card${cards === 1 ? '' : 's'}`,
-    repositories.length === 1 ? repositories[0] : null,
-    `updated ${formatTime(board.fetchedAt)}`,
-  ]
-    .filter((part) => part !== null)
-    .join(' · ')
+  // Hidden cards leave no trace on the board, so the count says they exist and the link is where
+  // they are restored.
+  if (board.archivedCount > 0 && board.archivedUrl !== null) {
+    parts.push(
+      <a
+        key="archived"
+        href={board.archivedUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+      >
+        {board.archivedCount} archived
+        <ExternalLink size={14} />
+      </a>,
+    )
+  }
+
+  if (repositories.length === 1) parts.push(repositories[0])
+
+  parts.push(`updated ${formatTime(board.fetchedAt)}`)
+
+  return parts.flatMap((part, index) => (index === 0 ? [part] : [' · ', part]))
 }
 
 const formatTime = (iso: string) =>

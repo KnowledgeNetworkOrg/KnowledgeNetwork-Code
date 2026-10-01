@@ -34,6 +34,12 @@ export interface BoardColumn {
 export interface ProjectBoard {
   projectId: string
   title: string
+  /** The project's own page on GitHub. */
+  url: string | null
+  /** How many items GitHub says the project has archived. */
+  archivedCount: number
+  /** GitHub's archived-items page for the project, or null when its address is unknown. */
+  archivedUrl: string | null
   columns: BoardColumn[]
   fetchedAt: string
 }

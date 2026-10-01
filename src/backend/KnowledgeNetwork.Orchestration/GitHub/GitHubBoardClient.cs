@@ -54,9 +54,11 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
             projectV2(number: $number) {
               id
               title
+              url
               field(name: "Status") {
                 ... on ProjectV2SingleSelectField { id name options { id name } }
               }
+              archived: items(first: 1, archivedStates: [ARCHIVED]) { totalCount }
               items(first: 100, after: $after, archivedStates: [NOT_ARCHIVED]) {
                 pageInfo { hasNextPage endCursor }
                 nodes {
@@ -109,6 +111,8 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
         var cards = new List<BoardCard>();
         string? projectId = null;
         string? title = null;
+        string? url = null;
+        int? archivedCount = null;
         string? statusFieldId = null;
         IReadOnlyList<BoardStatusOption> statusChoices = [];
 
@@ -128,6 +132,17 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
 
                 projectId ??= project.GetProperty("id").GetString();
                 title ??= project.GetProperty("title").GetString();
+                url ??= project.TryGetProperty("url", out var projectUrl) ? projectUrl.GetString() : null;
+
+                // The project's own total, repeated on every page, so only the first page is read.
+                if (archivedCount is null
+                    && project.TryGetProperty("archived", out var archived)
+                    && archived.ValueKind == JsonValueKind.Object
+                    && archived.TryGetProperty("totalCount", out var totalCount)
+                    && totalCount.ValueKind == JsonValueKind.Number)
+                {
+                    archivedCount = totalCount.GetInt32();
+                }
 
                 if (statusChoices.Count == 0)
                 {
@@ -170,6 +185,8 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
         {
             ProjectId = projectId ?? "",
             Title = title ?? "",
+            Url = url,
+            ArchivedCount = archivedCount ?? 0,
             Columns = BuildColumns(cards, [.. statusChoices.Select(choice => choice.Name)]),
             StatusFieldId = statusFieldId,
             StatusChoices = statusChoices,
