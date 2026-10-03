@@ -105,8 +105,8 @@ export function BoardPage({
     <div className="p-6">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold text-gray-100">{board?.title ?? 'Board'}</h2>
-          <p className="text-sm text-gray-400">
+          <h2 className="text-xl font-semibold text-ink-1">{board?.title ?? 'Board'}</h2>
+          <p className="text-sm text-ink-2">
             {board ? summarise(board, repositories) : 'Reading your GitHub project…'}
           </p>
         </div>
@@ -115,7 +115,7 @@ export function BoardPage({
           type="button"
           onClick={() => void load()}
           disabled={isRefreshing}
-          className="flex items-center gap-2 rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-gray-200 transition-colors hover:bg-gray-700 disabled:opacity-50"
+          className="flex items-center gap-2 rounded-lg border border-rule bg-raised px-4 py-2 text-sm font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:opacity-50"
         >
           <RefreshCw size={16} className={clsx(isRefreshing && 'animate-spin')} />
           Refresh
@@ -123,17 +123,17 @@ export function BoardPage({
       </header>
 
       {error && (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-red-800 bg-red-950/50 px-4 py-3">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-400" />
+        <div className="mb-6 flex items-start gap-3 rounded-lg border border-danger/40 bg-danger-wash px-4 py-3">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-danger" />
           <div>
-            <p className="font-medium text-red-200">Could not read the board</p>
-            <p className="mt-1 font-mono text-sm break-words text-red-300">{error}</p>
+            <p className="font-medium text-danger">Could not read the board</p>
+            <p className="mt-1 font-mono text-sm break-words text-ink-2">{error}</p>
           </div>
         </div>
       )}
 
       {isFirstLoad && (
-        <div className="flex items-center gap-3 text-gray-400">
+        <div className="flex items-center gap-3 text-ink-2">
           <Loader2 size={18} className="animate-spin" />
           Loading…
         </div>
@@ -174,17 +174,17 @@ function Column({
   onArchived: () => Promise<void>
 }) {
   return (
-    <section className="flex w-80 shrink-0 flex-col rounded-xl bg-gray-800/60">
-      <header className="flex items-center justify-between border-b border-gray-700 px-4 py-3">
-        <h3 className="font-medium text-gray-200">{name}</h3>
-        <span className="rounded-full bg-gray-700 px-2 py-0.5 text-xs text-gray-300">
+    <section className="flex w-80 shrink-0 flex-col rounded-xl bg-sunken">
+      <header className="flex items-center justify-between border-b border-hair px-4 py-3">
+        <h3 className="font-medium text-ink-1">{name}</h3>
+        <span className="rounded-full bg-sunken-2 px-2 py-0.5 text-xs text-ink-2">
           {cards.length}
         </span>
       </header>
 
       <div className="flex flex-col gap-3 p-3">
         {cards.length === 0 ? (
-          <p className="px-1 py-6 text-center text-sm text-gray-600">Nothing here</p>
+          <p className="px-1 py-6 text-center text-sm text-ink-3">Nothing here</p>
         ) : (
           cards.map((card) => (
             <Card
@@ -219,7 +219,7 @@ const runsFor = (card: BoardCard, runs: Run[]) =>
  * who runs it still looks like one footer rather than a different control bolted on.
  */
 const RUN_BUTTON_CLASS =
-  'flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:cursor-not-allowed disabled:text-gray-700 disabled:hover:bg-transparent'
+  'flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3 disabled:hover:bg-transparent'
 
 function Card({
   card,
@@ -284,9 +284,9 @@ function Card({
   }
 
   return (
-    <article className="rounded-lg border border-gray-700 bg-gray-900 transition-colors hover:border-gray-600">
+    <article className="rounded-lg border border-rule bg-raised transition-colors hover:border-frame">
       <div className="p-3">
-        <div className="mb-2 flex items-center gap-2 text-xs text-gray-500">
+        <div className="mb-2 flex items-center gap-2 text-xs text-ink-3">
           {card.number !== null && <span className="font-mono">#{card.number}</span>}
           {showRepository && card.repository && (
             <span className="truncate" title={card.repository}>
@@ -298,7 +298,7 @@ function Card({
               href={card.url}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto text-gray-500 transition-colors hover:text-blue-400"
+              className="ml-auto text-ink-3 transition-colors hover:text-selected"
               aria-label="Open on GitHub"
             >
               <ExternalLink size={14} />
@@ -306,14 +306,14 @@ function Card({
           )}
         </div>
 
-        <p className="text-sm leading-snug text-gray-100">{card.title}</p>
+        <p className="text-sm leading-snug text-ink-1">{card.title}</p>
 
         {(card.priority || card.size || card.labels.length > 0) && (
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {card.priority && <Chip className="bg-amber-900/50 text-amber-200">{card.priority}</Chip>}
-            {card.size && <Chip className="bg-indigo-900/50 text-indigo-200">{card.size}</Chip>}
+            {card.priority && <Chip className="bg-walk-wash text-ink-walk">{card.priority}</Chip>}
+            {card.size && <Chip className="bg-selected-wash text-ink-2">{card.size}</Chip>}
             {card.labels.map((label) => (
-              <Chip key={label} className="bg-gray-700 text-gray-300">
+              <Chip key={label} className="bg-sunken-2 text-ink-2">
                 {label}
               </Chip>
             ))}
@@ -321,18 +321,18 @@ function Card({
         )}
 
         {card.assignees.length > 0 && (
-          <div className="mt-3 flex items-center gap-1.5 text-xs text-gray-500">
+          <div className="mt-3 flex items-center gap-1.5 text-xs text-ink-3">
             <User size={12} />
             {card.assignees.join(', ')}
           </div>
         )}
 
         {failedToStart && (
-          <p className="mt-3 text-xs leading-relaxed text-red-300">{failedToStart}</p>
+          <p className="mt-3 text-xs leading-relaxed text-danger">{failedToStart}</p>
         )}
 
         {failedToArchive && (
-          <p className="mt-3 text-xs leading-relaxed text-red-300">{failedToArchive}</p>
+          <p className="mt-3 text-xs leading-relaxed text-danger">{failedToArchive}</p>
         )}
       </div>
 
@@ -342,7 +342,7 @@ function Card({
         A finished card with no runs says nothing on the left: "no runs" beside finished work is a
         fact about work that is over.
       */}
-      <div className="border-t border-gray-800 px-3 py-1.5">
+      <div className="border-t border-hair px-3 py-1.5">
         {choosing ? (
           <>
             {/*
@@ -351,7 +351,7 @@ function Card({
               run is what opened a competing pull request before.
             */}
             {runs.length > 0 && (
-              <p className="mb-1.5 text-xs leading-relaxed text-gray-400">
+              <p className="mb-1.5 text-xs leading-relaxed text-ink-2">
                 <ConfirmationText runs={runs} />
               </p>
             )}
@@ -366,7 +366,7 @@ function Card({
           <div className="flex items-center justify-between gap-2">
             {/* Says a run exists for this card without repeating what the run board already shows. */}
             {live.length > 0 ? (
-              <span className="flex min-w-0 items-center gap-1.5 text-xs text-blue-300">
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-selected">
                 <Play size={10} className="shrink-0 fill-current" />
                 <span className="truncate">
                   {live.length === 1
@@ -376,7 +376,7 @@ function Card({
               </span>
             ) : (
               !(isFinished && runs.length === 0) && (
-                <span className="text-xs text-gray-700">
+                <span className="text-xs text-ink-3">
                   {runs.length === 0
                     ? 'no runs'
                     : `${runs.length} run${runs.length === 1 ? '' : 's'}, none live`}
@@ -469,13 +469,13 @@ function RunPanel({
   return (
     <>
       {error === null ? (
-        <p className="flex items-center gap-1.5 text-xs text-gray-400">
+        <p className="flex items-center gap-1.5 text-xs text-ink-2">
           <Loader2 size={12} className="animate-spin" />
           Asking the agents which models they offer…
         </p>
       ) : (
-        <p className="text-xs leading-relaxed text-gray-400">
-          <span className="block break-words text-red-300">{error}</span>
+        <p className="text-xs leading-relaxed text-ink-2">
+          <span className="block break-words text-danger">{error}</span>
           Could not ask the agents, so Start uses the defaults.
         </p>
       )}
@@ -579,8 +579,8 @@ function Role({
 
   return (
     <fieldset className="text-xs">
-      <legend className="mb-1 text-gray-300">
-        {title} <span className="text-gray-500">— {purpose}</span>
+      <legend className="mb-1 text-ink-2">
+        {title} <span className="text-ink-3">— {purpose}</span>
       </legend>
 
       {agents.map((entry) => (
@@ -588,7 +588,7 @@ function Role({
           key={entry.name}
           className={clsx(
             'flex items-start gap-1.5 py-0.5',
-            entry.available ? 'cursor-pointer text-gray-200' : 'cursor-not-allowed text-gray-600',
+            entry.available ? 'cursor-pointer text-ink-1' : 'cursor-not-allowed text-ink-3',
           )}
         >
           <input
@@ -614,7 +614,7 @@ function Role({
           value={choice.model}
           onChange={(event) => onModel(event.target.value)}
           aria-label={`${title} model`}
-          className="mt-1 w-full rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-100 focus:border-blue-500 focus:outline-none"
+          className="mt-1 w-full rounded border border-rule bg-raised px-2 py-1 text-xs text-ink-1 focus:border-selected focus:outline-none"
         >
           {chosen.models.map((model) => (
             <option key={model} value={model}>
@@ -704,7 +704,7 @@ function ConfirmationText({ runs }: { runs: Run[] }) {
           href={withPullRequest.pullRequestUrl}
           target="_blank"
           rel="noreferrer"
-          className="font-medium text-emerald-400 hover:text-emerald-300"
+          className="font-medium text-ink-accent hover:text-primary"
         >
           #{withPullRequest.pullRequestNumber}
         </a>
