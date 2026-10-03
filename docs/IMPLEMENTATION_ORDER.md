@@ -1,8 +1,9 @@
 # The implementation order — what to run next, and why
 
 **Written 2026-09-23 from an owner interview that day, and revised on 2026-09-24 from a second
-one, and re-ordered on 2026-09-30 after the wave 1 cards were audited (the first dated section
-below).** The order is a recommendation; the shape decisions below are the owner's. The cards and the
+one, re-ordered on 2026-09-30 after the wave 1 cards were audited, and re-ordered again on
+2026-10-02 after eleven cards were decided and written to run (the first dated section below).**
+The order is a recommendation; the shape decisions below are the owner's. The cards and the
 ADRs decide *what* each piece does; this file says *when* to run each one, and why. The decisions
 are answers to questions the cards were waiting on — they are to be written into those cards and
 ADRs, and until they are, this file is their home. Where this file and a card disagree about what a
@@ -27,6 +28,57 @@ go.**
 
 Stop and resume are in. The agent belongs to a step. Until the design run lands in the next
 milestone, cards are designed by hand, as they are today.
+
+## Revised on 2026-10-02
+
+**Merged since 2026-09-30:** wave 1 (#193, #199, #142 and #86), #87, then #189,
+#212, #202 and #74 (resume, PR #222). From the order below, #167, #183, #194, #200, #201, #89,
+#204, #147 and the demo remain.
+
+**Eleven cards were decided by the owner and written to run:** #217, #197, #195, #173, #196,
+#183, #194, #200, #94, #174 and #172. Each opens with "Draft awaiting the owner's review" and
+stays in Backlog until the owner has read it. The design sessions this file listed as waiting
+(#195, #196, #197) are held, and so are #172, #173 and #174, which were not ready. Three small
+prompt cards were filed the same day: #218 (the card reaches the agent whole), #219 (the Check runs
+the whole suite and the plan's `Verify:` commands) and #220 (a writer's comments say why). The
+cards were written against `main` at `c145eed`, before #74 merged; #197 and #200 call #74 an open
+pull request, and are read against `main` as every card is.
+
+**What the cards themselves require.**
+
+- #197 before #200 and #94: both build on its `RunOutOfAllowance` event.
+- #200 before #94, and before #194: #94 frees #200's slots, and #194's startup visit must leave a
+  queued run alone.
+- #174 before #94: #94 measures silence in awake time through #174's `IMachinePower`. #174 needs
+  nothing else. Asking Windows to keep the machine awake was tried on the owner's laptop and does
+  not stop Modern Standby, so #174 only notices a sleep and says so.
+- #195 before #173: #173 adds a second way into #195's pause. #195 also gives `PauseAt` the
+  origin #167 needs.
+- #183 before #194 (item 16), as before.
+
+**Where they meet.** Nearly all of them edit `RunCoordinator.cs`, and six edit
+`AgentStepRunner.cs` (#217, #197, #196, #183, #173, #172), so they run one at a time, each read
+against `main` first. #218, #219 and #220 edit only `AgentPrompts.cs` and its tests, so one of them
+can run beside a coordinator card; among themselves, one at a time. #219 also edits the wave 2
+bullet of 2026-09-30 below, which says to run the whole suite by hand.
+
+**The order from here, one coordinator card at a time:**
+
+1. **#217**: a good review is rejected and the run fails. It cost a run on 2026-10-01, and it is
+   small.
+2. **#197**: running out of allowance stops reporting the card as failed.
+3. **#200**: the run limit, so the cards after it can be started together and queue.
+4. **#195, then #173**: a Check that still fails after its last round pauses for a person; then
+   a Check blocked by the machine pauses the same way.
+5. **#167**: Land catches a merge conflict (item 14). It uses #195's `PauseAt` origin.
+6. **#183, then #194** (items 15 and 16).
+7. **#196**: a Fix with nothing to answer.
+8. **#174, then #94**: a sleep is said; then a silent step is checked on, not killed on a timer.
+9. **#172**: the cache folder's trust.
+
+Beside any of them, one at a time: #218, #220, #219. Item 17's #201, #89 and #204 follow as
+item 17 says; #204 and #194 both tighten `SqliteRunStore.Update`, and whichever merges second keeps
+both refusals.
 
 ## Revised on 2026-09-30
 
@@ -276,7 +328,7 @@ not run. Not yet on the tracker, to be added as "blocked by": #74, #167, #183, #
     `totalCount`.
 13. **#200 — the person limits how many runs run at once, and the rest wait.** The first card after
     #193, so that #74 and #167 can be run together and queue instead of all starting. After #86 and
-    #87 (same page).
+    #87 (same page). *2026-10-02: it now needs #197 first (see that day's section).*
 14. **#74 and #167 — together, after #200; both read against `main` first.**
     - **#74 — resume from the step's recorded starting point.** This is how a failed, interrupted or
       cancelled run carries on, from the step's recorded starting point. Needs #190 and #193.
@@ -285,6 +337,7 @@ not run. Not yet on the tracker, to be added as "blocked by": #74, #167, #183, #
       #193, and #199 merged first (`AgentPrompts.cs`).
 
     Both edit `RunCoordinator.cs`, in different functions: merge one, then bring the other up to it.
+    *2026-10-02: #74 is merged; #167 follows #195.*
 15. **#183 — a Decide pause keeps its record, and never strands a run or drops a person's step.**
     After #74 and #167, because it edits the pause and its resolution in the same functions. Needs
     #190 and #193; its §2 and §4 moved into #193, so the card is rewritten to what remains.
@@ -358,12 +411,8 @@ and #42 are merged.*
   FAIL), #179 (a step that names only a model can take an agent that doesn't offer it) and #189 (the
   instance lock mistakes any error opening its file for another copy). #178 edits the coordinator's
   Check code and its tests, so run it when no card that edits `RunCoordinator.cs` is running.
-- Design sessions that wait for the owner, and are rewritten to be run afterwards: #195 (a Check that
-  still fails after its last round), #196 (a Fix with nothing to answer) and #197 (running out of
-  allowance reported as the card failing). #195 and #196 also wait for #193 (table above).
-- Not ready for an agent, and out of the milestone: #172 (Claude Code's trust warning on every
-  step), #173 (an incident; evidence only) and #174 (a run stalls while the machine sleeps; a
-  proposal). #198 (a step shows what it would have cost, display only) is the first of the five cost
+- *Revised 2026-10-02.* The design sessions on #195, #196 and #197 are held, and #172, #173, #174
+  and #94 are decided too; all are written to run and ordered in that day's section. #198 (a step shows what it would have cost, display only) is the first of the five cost
   cards of 2026-09-26, of which #199 to #202 are ordered above; it is independent of the path.
 
 ## The links this order rests on
@@ -381,16 +430,25 @@ and #42 are merged.*
 | #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, #193; #199 merged first |
 | #190 | checked, recorded step moves with their starting points, the new words, and the fresh start (ADR-009) | #54 |
 | #193 | each step carries its origin and round, and the loops read them | #190, #206 (both merged) |
-| #194 | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | #193 |
-| #74 | resume from the recorded starting point | #54, #190, #193 |
+| #194 | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | #193, #183, #200 |
+| #74 | resume from the recorded starting point (merged) | #54, #190, #193 |
 | #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #190, #193 |
 | #147 (split) | the person's pull-request comments in the next step | #153 |
 | #199 | the writer runs only the narrowest test | — (merges before #167, #187, #188) |
 | #142 | the startup sentence and the Settings note say what is true | — |
 | #86 | archived cards hidden; a finished card archived from the board | — (merges before #87, #89, #200, #201) |
 | #87 | the count of archived cards, linking to GitHub | #86 |
-| #200 | a limit on concurrent runs; the rest wait | #86 and #87 (same page); placed after #193 so that #193 is reviewed alone |
+| #200 | a limit on concurrent runs; the rest wait | #197; #86 and #87 (same page); placed after #193 so that #193 is reviewed alone |
 | #201 | effort chosen where the model is | #86, #193 |
 | #202 | each agent step's cost and tokens in a table | #193 (same store; the version goes 3 to 4) |
 | #89 | Discard removes a run only after it has ended | #86 (same page); placed after #193 with the rest of wave 2 |
 | #204 | a started step's attempt, starting point and times change only by a recorded move | #193 (same store) |
+| #217 | a review whose reply opens with a sentence before the verdict is read, not rejected | — |
+| #197 | running out of allowance interrupts the step, to be resumed, instead of failing the card | — |
+| #195 | a Check that still fails after its last round pauses for a person | — (gives #167 the origin `PauseAt` takes) |
+| #173 | a Check the machine blocked pauses the same way | #195 |
+| #196 | a Fix with nothing to answer stops failing on every resume | — |
+| #174 | a step the machine slept through says so | — |
+| #94 | a silent agent step is checked on, then stopped, counting awake time only | #197, #200, #174 |
+| #172 | the person trusts a repository once, in Settings; until then the warning is a quiet note | — |
+| #218, #219, #220 | the card whole; the whole suite and the plan's Verify run; comments say why | — (`AgentPrompts.cs`, one at a time) |
