@@ -1,0 +1,207 @@
+/* BASE — the smallest possible reset. Element defaults, plus exactly ONE opt-in
+   attribute hook (the hover recipe, at the foot of this file). No component
+   classes live in the token closure, and that stays true: the hook styles a
+   recipe that spans controls with nothing else in common, not a component. */
+:root { color-scheme: light; }
+/* Decided 2026-08-21: border-box, to match the app (Tailwind preflight). Before this rule,
+   nothing here set box-sizing, so our cards drew content-box and the app drew border-box —
+   `openHeight()` and `slotInsets()` were calibrated to different hosts (OB-057). This closes
+   that gap from our side: our cards now match the app; `openHeight()`'s app-matching reading
+   is now right HERE too, and `slotInsets()`'s content-box reading (250) is now the one that's
+   6px wrong here — re-derive both against this rule before trusting either. */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+body {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  line-height: var(--lh-snug);
+  color: var(--text-1);
+  background: var(--surface-canopy);
+}
+h1, h2, h3, h4 { font-family: var(--font-display); font-weight: var(--fw-bold); letter-spacing: var(--ls-display); line-height: var(--lh-tight); margin: 0; }
+p { margin: 0; text-wrap: pretty; }
+button { font: inherit; color: inherit; }
+a { color: var(--moss-600); text-decoration-color: var(--moss-200); text-underline-offset: 2px; }
+a:hover { color: var(--moss-700); text-decoration-color: var(--moss-400); }
+::selection { background: var(--pond-100); }
+:focus-visible { outline: none; box-shadow: var(--ring-focus); border-radius: var(--radius-sm); }
+
+/* ── Scrollbars ───────────────────────────────────────────────────────────
+   Three states, driven by assets/scrollbars.js (which sets data-sb):
+
+     rest  bar hidden — the pane is quiet until you are in it
+     on    pointer or focus in the pane — a 4px bar, no wash, no arrows
+     near  pointer in the gutter — 7px, and a wash and arrows appear
+
+   The bar keeps ONE colour throughout. Only its width, the wash behind it, and
+   the arrows change — the bar itself never darkens under the cursor.
+
+   It also keeps ONE edge: the outer inset is 2px in both states, so the bar
+   grows INWARD from a fixed right edge (a fixed bottom edge when horizontal)
+   rather than fattening about its centre. Nothing appears to move sideways.
+
+   The 12px gutter is reserved in ALL states and the arrow buttons always hold
+   their 12px square, so nothing reflows and the bar never jumps as it grows.
+   Only paint changes between states.
+
+   The buttons are pinned to the ends of the GUTTER, not the track — track
+   margins put a gap between the arrow and the wash instead of moving the arrow.
+   So a rounded pane keeps its scroller clear of the corner with a bottom inset
+   on the scrolling element itself (see ui_kits/studio), never with a margin here.
+
+   NOTE: in Chromium, specifying `scrollbar-width`/`scrollbar-color` switches the
+   element to the NATIVE themed scrollbar and makes it ignore every
+   ::-webkit-scrollbar rule below — which is how the arrow buttons come back on
+   Windows. So the standard properties are scoped to engines that have no
+   ::-webkit-scrollbar support... except that stopped being a safe test. Firefox
+   121+ ships a partial, WEB-COMPAT-ONLY ::-webkit-scrollbar shim (real hover/active
+   states, `background-clip`, and the button pseudo-elements are not fully honoured),
+   so `@supports selector(::-webkit-scrollbar)` now reports TRUE in Firefox while the
+   rules below still don't render right there — reported 2026-08-23, live: a plain
+   grey native-ish thumb, never hidden at rest, in a Firefox screenshot. Detect the
+   ENGINE instead of the selector: `-moz-appearance` is a real, longstanding Gecko-only
+   property, true in Firefox regardless of which ::-webkit-scrollbar subset it claims,
+   so this now reads "give me the standard properties in Firefox, and in anything
+   else that lacks ::-webkit-scrollbar too" rather than "give me the standard
+   properties in anything that lacks ::-webkit-scrollbar". Firefox still cannot do the
+   4→7px growth or the end arrows (no CSS for scrollbar THICKNESS beyond the binary
+   `thin`/`auto`/`none`) — that ceiling is the engine's, not a bug to keep chasing. */
+@supports (-moz-appearance: none) or (not selector(::-webkit-scrollbar)) {
+  * { scrollbar-width: thin; scrollbar-color: var(--bark-300) transparent; }
+  [data-sb-js] * { scrollbar-color: transparent transparent; }
+  [data-sb-js] [data-sb="on"] { scrollbar-color: var(--bark-300) transparent; }
+  [data-sb-js] [data-sb="near"] { scrollbar-color: var(--bark-300) var(--surface-hover); }
+}
+::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+::-webkit-scrollbar-track { background: transparent; border: none; box-shadow: none; }
+::-webkit-scrollbar-track-piece { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+/* 2px of visible bar, centred in the gutter by a transparent border.
+   Every rule below must set background-COLOR, never the `background` shorthand:
+   the shorthand resets background-clip to border-box and the bar silently
+   paints its full 12px, making all three states the same width. */
+::-webkit-scrollbar-thumb { background-color: var(--bark-300); background-clip: content-box; border: solid transparent; border-width: 2px 2px 2px 6px; border-radius: 8px 4px 4px 8px / 4px; }
+/* Asymmetric insets: the outer 2px is fixed, the inner one carries the width.
+   The radii MUST be per-corner AND per-axis (the `/` form), because the painted
+   content box rounds by `radius - border-width` computed separately for x and
+   y. Give every corner one number and the fat side's caps stretch into
+   ellipses; give it --radius-pill and they collapse on one side entirely. Each
+   value here is `that edge's border + half the bar`, so all four caps land on
+   the same circle. */
+::-webkit-scrollbar-thumb:horizontal { border-width: 6px 2px 2px; border-radius: 4px / 8px 8px 4px 4px; }
+/* the button square is reserved always — it is simply unpainted until `near` */
+::-webkit-scrollbar-button { display: block; width: 12px; height: 12px; background: transparent no-repeat center / 12px 12px; }
+::-webkit-scrollbar-button:vertical:start:increment, ::-webkit-scrollbar-button:vertical:end:decrement,
+::-webkit-scrollbar-button:horizontal:start:increment, ::-webkit-scrollbar-button:horizontal:end:decrement { display: none; }
+
+/* rest — the script is loaded, so the bar starts hidden */
+[data-sb-js] *::-webkit-scrollbar-thumb { background-color: transparent; }
+
+/* on — the resting bar, unchanged from what it has always looked like */
+[data-sb-js] [data-sb="on"]::-webkit-scrollbar-thumb { background-color: var(--bark-300); }
+
+/* near — the bar grows inward, a soft wash appears behind it, and the arrows
+   arrive. Same thumb colour and same outer edge as `on`: hovering the gutter is
+   an invitation, not a state change on the bar itself. The wash carries no
+   rule — a tint, not a channel. */
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-thumb { background-color: var(--bark-300); border-width: 2px 2px 2px 3px; border-radius: 6.5px 5.5px 5.5px 6.5px / 5.5px; }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-thumb:horizontal { border-width: 3px 2px 2px; border-radius: 5.5px / 6.5px 6.5px 5.5px 5.5px; }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-track:vertical,
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-track:horizontal { background-color: var(--surface-hover); }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-corner { background-color: var(--surface-hover); }
+/* The corner stays plain wash. Do NOT paint the horizontal end arrow into it to
+   line up under the down arrow: ::-webkit-scrollbar-corner is inert, so the
+   glyph would look like a button and do nothing, and three arrowheads converge
+   on the pane's rounded corner. The horizontal bar keeps its own end square,
+   one short of the vertical bar; the wash ties the L together. */
+/* the wash runs the whole gutter, arrows included, so it reads as one channel.
+   The arrowheads are stroked at #c8bfaf — --bark-300 nudged 30% toward --bark-400
+   (hard-coded because a data: URL cannot read a custom property). Bar and arrows
+   are one instrument and should LOOK one weight, but a 1.6px anti-aliased stroke
+   spreads its colour over partial pixels and reads lighter than the solid bar at
+   the identical hex. The fix is a shade of ink, not a thicker line: thickening
+   would make the arrows the heaviest thing in a gutter built to disappear.
+   Re-derive this hex if --bark-300 or --bark-400 ever changes. */
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-button { background-color: var(--surface-hover); }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-button:hover { background-color: var(--surface-press); }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-button:vertical:start:decrement { background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2012%2012'%3E%3Cpath%20d='M2.4%207.8L6%204.2l3.6%203.6'%20fill='none'%20stroke='%23c8bfaf'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-button:vertical:end:increment { background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2012%2012'%3E%3Cpath%20d='M2.4%204.2L6%207.8l3.6-3.6'%20fill='none'%20stroke='%23c8bfaf'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-button:horizontal:start:decrement { background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2012%2012'%3E%3Cpath%20d='M7.8%202.4L4.2%206l3.6%203.6'%20fill='none'%20stroke='%23c8bfaf'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[data-sb-js] [data-sb="near"]::-webkit-scrollbar-button:horizontal:end:increment { background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2012%2012'%3E%3Cpath%20d='M4.2%202.4L7.8%206l-3.6%203.6'%20fill='none'%20stroke='%23c8bfaf'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E"); }
+
+/* ── The hover recipe ─────────────────────────────────────────────────────
+   THE ONE UTILITY SURFACE IN THIS SYSTEM, and a deliberate exception to the
+   note at the top of this file. Everything else here is an element default;
+   this is an opt-in attribute. It exists because the recipe below governs
+   controls with nothing else in common — icon buttons, list rows, pills, node
+   chips, cards, presets — so no single component can own it, and stated as
+   prose it was the most-often-broken rule in the system.
+
+   The recipe: face one step, border to --border-rule, ink to --text-1, and
+   NOTHING ELSE MOVES. No scale, no translate, no shadow step, no hue change.
+
+   THE BORDER IS RESERVED AT REST — 1px transparent with border-box. A border
+   added on hover moves the glyph a pixel and the control twitches under the
+   pointer; that is the failure this hook exists to make impossible.
+
+   Which "one step" depends on what the control sits on, which is the only
+   variable, hence the three values:
+     [data-kn-hover]           on the desk or anything transparent
+     [data-kn-hover="raised"]  on a raised white surface — a wash cannot tint
+                               white, so raised elements get their own token
+     [data-kn-hover="danger"]  destructive. Berry AT REST, hovering within its
+                               own ramp: a warning that arrives on hover
+                               arrives too late, and hover is never a hue change
+
+   Reach for a COMPONENT first where one exists — IconButton owns the round
+   glyph control and adds tone, reveal and tab-order withdrawal on top of this.
+   This is for everything a component does not cover.
+   ───────────────────────────────────────────────────────────────────────── */
+/* ONE FAILURE MODE, AND IT IS SILENT: an inline declaration beats this stylesheet's :hover, so
+   on an element whose background or border comes from a JSX style object the rules below never
+   win and nothing reports it. That is every element in ui_kits/ and templates/, which is why
+   those screens hold hover in state (as TreeRow does) or use the component that owns the recipe
+   (IconButton for a glyph-only control). Reach for the attribute where styling comes from
+   classes or a stylesheet — the app's screens. */
+[data-kn-hover] {
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  transition: var(--transition-wash);
+}
+[data-kn-hover]:hover { background: var(--surface-hover); border-color: var(--border-rule); color: var(--text-1); }
+[data-kn-hover]:active { background: var(--surface-press); }
+/* focus gets the same wash as hover — a control reachable only by pointer is
+   not reachable. The focus RING is :focus-visible's, above, and unaffected. */
+[data-kn-hover]:focus-visible { background: var(--surface-hover); border-color: var(--border-rule); color: var(--text-1); }
+[data-kn-hover="raised"]:hover,
+[data-kn-hover="raised"]:focus-visible { background: var(--surface-hover-raised); }
+[data-kn-hover="danger"] { color: var(--state-danger); }
+[data-kn-hover="danger"]:hover,
+[data-kn-hover="danger"]:focus-visible { background: var(--state-danger-wash); border-color: var(--state-danger); color: var(--berry-600); }
+[data-kn-hover][disabled], [data-kn-hover][aria-disabled="true"] { opacity: var(--opacity-disabled); pointer-events: none; }
+
+/* THE ONE OTHER THING NO INLINE STYLE CAN REACH: the native text-selection highlight.
+   VersionedGroup's in-place editors sit on --state-editing-wash while open, and the
+   browser's default selection blue landed close enough to that wash in hue and
+   lightness to be hard to tell apart mid-drag (owner-reported 2026-08-28). Scoped to
+   one class, applied only to a line that is actually open for editing — not a general
+   styling hook, just the pseudo-elements inline styles cannot express. */
+.kn-inline-edit-selection::selection { background: var(--state-editing); color: var(--surface-raised); }
+
+/* AN EMPTY OPEN LINE STILL HAS A BASELINE (OB-273, 2026-10-01). While editing, `InlineText`
+   renders no children, so an empty field is an inline-block with NO line box. Chromium
+   synthesises a text baseline for an empty editable box anyway; Firefox does not, and
+   aligns the box by its bottom margin edge. Every host lines this field up on a baseline
+   (VersionedGroup's head row is `alignItems: 'baseline'`), so in Firefox the empty box
+   rose a full line above the text and the row grew by the descent: measured on our own
+   card, dpr 1.5, Firefox 157 — card +4.57, the index +5.12, Chrome 0.00. The rest state
+   never had the fault because it draws a zero-width-space strut as real text.
+   This is that strut for the open state, drawn as GENERATED content so it never enters
+   the field: not in `textContent`, not in a commit, not under the caret, zero width.
+   `:empty` lets it go on the first keystroke (and on the `<br>` Firefox inserts into an
+   emptied editable, which carries a line box of its own). Port it with the rule above;
+   a port that keeps `InlineText` and drops this moves every empty field in Firefox. */
+.kn-inline-edit-selection:empty::before { content: '\200b'; }
