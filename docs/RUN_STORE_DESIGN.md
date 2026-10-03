@@ -431,7 +431,10 @@ never as the enum's number.
   is given only a changed copy of the run, and the event cannot be read off the states before and
   after it — `Waiting → Succeeded` is an `Answer`, a `Continue` or an `Accept`. The function checks
   the event against `STEP_MOVES_SPEC.md` §2's table, then writes the step and appends the move in
-  one transaction. `Update` stays for changes that move no step, and refuses one that does.
+  one transaction. `Update` stays for changes that move no step, and refuses one that does. It
+  also refuses a change to the `Attempt`, `StartCommit`, `StartedAt` or `FinishedAt` of any step
+  that is not Waiting, so a started step and its moves cannot disagree. A Waiting step stays free,
+  because a person's step is marked reached by setting its `StartedAt`.
 - **`Add` appends the new run's first move** — the prepare step, already running — in the
   transaction that writes the row. `Remove` deletes the moves with the row.
 - **`IRunStore` gains a way to read a run's moves:** `Moves`, every move of one run in the order

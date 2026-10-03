@@ -931,6 +931,69 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Update_ChangesAStartedStepsAttempt_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForAFinishedStep(
+            current => current.WithStep(1, step => step with { Attempt = step.Attempt + 1 }));
+    }
+
+    [Fact]
+    public void Update_ChangesAStartedStepsStartCommit_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForAFinishedStep(
+            current => current.WithStep(1, step => step with { StartCommit = "deadbee" }));
+    }
+
+    [Fact]
+    public void Update_ChangesAStartedStepsStartedAt_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForAFinishedStep(
+            current => current.WithStep(1, step => step with { StartedAt = step.StartedAt!.Value.AddMinutes(1) }));
+    }
+
+    [Fact]
+    public void Update_ChangesAStartedStepsFinishedAt_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForAFinishedStep(
+            current => current.WithStep(1, step => step with { FinishedAt = step.FinishedAt!.Value.AddMinutes(1) }));
+    }
+
+    [Fact]
+    public void Update_ChangesARunningStepsStartedAt_ThrowsAndWritesNothing()
+    {
+        // Not only a step that has finished: one that has started and not ended is held the same way.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => store.Update(run.Id, current => current.WithStep(0, step => step with { StartedAt = DateTimeOffset.UtcNow.AddMinutes(1) })));
+
+        Assert.Equal("A started step's attempt, starting point and times change only through Move.", exception.Message);
+        AssertSameRun(run, store.Find(run.Id)!);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Update_ChangesAStartedStepsOtherFields_Succeeds()
+    {
+        // The guard covers four fields, not every one: a sentence and a commit are still changed here.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
+
+        var updated = store.Update(
+            run.Id, current => current.WithStep(1, step => step with { Detail = "Planned again.", Commit = "abc1234" }));
+
+        var step = store.Find(run.Id)!.Steps[1];
+
+        Assert.NotNull(updated);
+        Assert.Equal(("Planned again.", "abc1234"), (step.Detail, step.Commit));
+    }
+
+    [Fact]
     public void Remove_Always_RemovesTheRunsMoves()
     {
         var store = NewStore();
@@ -1070,9 +1133,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         // The store's first upgrade that keeps rows, so every run and move must survive it (#202).
         var store = NewStore();
-        var run = NewRun().Succeeded(0, "Copied the repository and cut a branch.");
-
-        StoredRuns.AddWithMoves(store, run);
+        var run = StoredRuns.AddWithMoves(store, NewRun().Succeeded(0, "Copied the repository and cut a branch."));
 
         var moves = store.Moves(run.Id);
 
@@ -1278,6 +1339,29 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     private static Run MovedRun(MoveResult result) => Assert.IsType<MoveResult.Moved>(result).Run;
+
+    /// <summary>
+    /// Stores a run whose step 1 has started and finished, and checks that <paramref name="change"/>
+    /// is refused for it and writes nothing.
+    /// </summary>
+    private void AssertUpdateRefusedForAFinishedStep(Func<Run, Run> change)
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
+
+        var stored = store.Find(run.Id)!;
+        var moves = store.Moves(run.Id);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(run.Id, change));
+
+        Assert.Equal("A started step's attempt, starting point and times change only through Move.", exception.Message);
+        AssertSameRun(stored, store.Find(run.Id)!);
+        Assert.Equal(moves, store.Moves(run.Id));
+    }
 
     /// <summary>Rewrites a stored row's steps with the named fields stripped out of each one.</summary>
     private void RemoveFromStoredSteps(string id, params string[] fields)

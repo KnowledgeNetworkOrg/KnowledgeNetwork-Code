@@ -279,6 +279,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             throw new InvalidOperationException("A step's state changes only through Move.");
         }
 
+        if (!SameStartedSteps(current, next))
+        {
+            throw new InvalidOperationException(
+                "A started step's attempt, starting point and times change only through Move.");
+        }
+
         WriteRow(connection, transaction, next);
 
         transaction.Commit();
@@ -613,6 +619,39 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             }
 
             if (was != now)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether every step that has left waiting keeps the attempt, starting point and times it had.
+    /// </summary>
+    /// <remarks>
+    /// Run after <see cref="SameStates"/>, which has already seen that each such position is in both
+    /// lists. A waiting step is left free, because a person's step is marked reached by setting its
+    /// start time, without a move.
+    /// </remarks>
+    private static bool SameStartedSteps(Run before, Run after)
+    {
+        for (var position = 0; position < before.Steps.Count; position++)
+        {
+            var was = before.Steps[position];
+
+            if (was.State == RunStepState.Waiting)
+            {
+                continue;
+            }
+
+            var now = after.Steps[position];
+
+            if (was.Attempt != now.Attempt
+                || was.StartCommit != now.StartCommit
+                || was.StartedAt != now.StartedAt
+                || was.FinishedAt != now.FinishedAt)
             {
                 return false;
             }

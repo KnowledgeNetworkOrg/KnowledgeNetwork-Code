@@ -9,7 +9,8 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// <remarks>
 /// <see cref="IRunStore.Add"/> takes only a run whose steps are all waiting, and a state changes only
 /// by a move, so a test that wants a run stored at a failed Edit walks it there. The stored run is
-/// the same as the one described, and its moves are real.
+/// the one described, except that a started step's start and finish times are its moves' own, since
+/// only a move changes them. Its moves are real.
 /// </remarks>
 internal static class StoredRuns
 {
@@ -45,8 +46,7 @@ internal static class StoredRuns
             }
         }
 
-        // The moves stamped their own times, so every other field is copied from the run described.
-        return store.Update(run.Id, _ => run)
+        return store.Find(run.Id)
             ?? throw new InvalidOperationException("The run was stored and is gone.");
     }
 

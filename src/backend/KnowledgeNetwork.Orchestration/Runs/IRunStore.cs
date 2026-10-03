@@ -29,10 +29,14 @@ public interface IRunStore
     /// <summary>
     /// Replaces a run with a changed copy of itself, for every change that moves no step: waiting
     /// steps inserted or dropped directly after the step that just finished, a person's step marked
-    /// reached, a sentence, a commit, a pull request.
+    /// reached, a sentence, a commit, a pull request. A step that has left waiting keeps its attempt,
+    /// starting point, start time and finish time: only a move changes those.
     /// </summary>
     /// <returns>The stored run after the change, or null if there is no such run.</returns>
-    /// <exception cref="InvalidOperationException">The change moved a step's state, which only <see cref="Move"/> does.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The change moved a step's state, or changed the attempt, starting point, start time or finish
+    /// time of a step that is not waiting, which only <see cref="Move"/> does.
+    /// </exception>
     Run? Update(string id, Func<Run, Run> change);
 
     /// <summary>
