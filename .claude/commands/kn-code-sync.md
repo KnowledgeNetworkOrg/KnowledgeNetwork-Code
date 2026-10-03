@@ -14,7 +14,8 @@ there is newer than this one, replace this file with it first and say so.
 ## Rules
 
 - Write to the design project ONLY under `receipts-kn-code/`. Never edit any other file there.
-- In this repo, change ONLY the `design-system/` folder. Never touch app code.
+- In this repo, change ONLY the `design-system/` folder, and only through a pull request: `main`
+  is protected, so never push to it. Never touch app code.
 - On GitHub, ONLY create issues, add them to board 5, place a NEW issue in the board's
   **Design system** column, and create the `design-system` label if it is missing. Never close,
   edit, move, comment on or re-title an existing issue: once placed, a card's column is the
@@ -35,13 +36,27 @@ Fetch `kn-code-sync.md` from the design project. Under `## TASKS`, each `### KC-
 block is a task. It is OPEN when its heading is not struck through (`~~`) and it says
 `needs: implementation`.
 
-## 2. Copy the files open tasks need
+## 2. Copy the files open tasks need — through a pull request
 
 For every open task with no issue yet: each path in its `files:` that starts `design-system/`
 names a design-project file (`design-system/tokens/colors.css` is `tokens/colors.css` there).
-Fetch each one and write it verbatim to that path in this repo. If any changed, commit them
-(`Design system files for KC-NNN, KC-MMM`) and push to `main`. Do this BEFORE creating issues,
-so a run that starts at once finds them.
+Fetch each one and compare it with that path on `main`.
+
+If any differ or are missing, `main` is protected, so open a pull request instead of pushing:
+
+```
+git switch -c design-system/sync-<UTC YYYYMMDD-HHMM>
+# write the files verbatim
+git add design-system && git commit -m "Design system files for KC-NNN, KC-MMM"
+git push -u origin HEAD
+gh pr create --base main --title "Design system files for KC-NNN, KC-MMM" --label design-system \
+  --body "Verbatim copies from the design system, needed by KC-NNN (#issue). Merge this before running those cards."
+git switch main
+```
+
+If an open pull request from an earlier run already carries the same files (a branch starting
+`design-system/sync-` that is not merged), reuse it: do not open a second one. Remember the pull
+request's number for step 3.
 
 ## 3. Create the missing issues
 
@@ -61,6 +76,12 @@ If no title starts `[KC-NNN]`, create it:
   > system's own copies: read them, do not edit them. When the work is done, or cannot be done,
   > say so in a comment here. Say whether it is declined (and why), blocked (and on what), or a
   > question for the design system.
+
+  If step 2 opened or reused a pull request for this task's files, put this line FIRST in the
+  body:
+
+  > **Do not run this card until #P is merged.** It adds the design-system files this task
+  > reads; until then they are not on `main`, and a run would not find them.
 
 Then add it to the board and park it in the **Design system** column:
 
@@ -113,6 +134,7 @@ issue: #N <url>
 status: done | declined | blocked | question | in progress | untouched
 column: <board column>
 pull request: #P <url>, merged <sha> (or "none")
+files pull request: #F <url>, open | merged   (only while a task waits on one)
 since last receipt: <one or two sentences on what changed; quote any question or reason>
 needs: answer   (only for a question)
 ```
@@ -121,7 +143,8 @@ One `##` block per task that has an issue, newest KC id first.
 
 ## 6. Print a summary
 
-Issues created (with numbers and the column each was placed in), files copied, the receipt written (or "no changes"), and anything
+Issues created (with numbers and the column each was placed in), the files pull request (number,
+and "merge this first"), files copied, the receipt written (or "no changes"), and anything
 that stopped you.
 
 ## Running it
