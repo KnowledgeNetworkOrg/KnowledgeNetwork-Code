@@ -1,0 +1,117 @@
+---
+description: Send the design system's tasks to GitHub issues on board 5, and report their progress back to the design system.
+---
+
+# /kn-code-sync
+
+You are syncing **Knowledge Network Code** (this repo, `KnowledgeNetworkOrg/KnowledgeNetwork-Code`)
+with its design system, the Claude Design project **"KnowledgeNetwork Design System"**. Two jobs,
+in this order: send new tasks out as issues, then report what happened to earlier ones.
+
+Source of this file: `guidelines/kn-code-sync.command.md` in the design project. If the copy
+there is newer than this one, replace this file with it first and say so.
+
+## Rules
+
+- Write to the design project ONLY under `receipts-kn-code/`. Never edit any other file there.
+- In this repo, change ONLY the `design-system/` folder. Never touch app code.
+- On GitHub, ONLY create issues, add them to board 5, and create the `design-system` label if
+  it is missing. Never close, edit, move, comment on or re-title an issue.
+- Never create an issue twice. A task's issue is the one whose title starts `[KC-NNN]`.
+- If a precondition fails, stop before writing anything and print why.
+
+## 0. Preconditions
+
+- `gh auth status` succeeds, with the `repo` and `project` scopes. If `project` is missing,
+  stop and tell the owner to run `gh auth refresh -s project`.
+- The DesignSync tool is available and can see the project above (`list_projects`).
+- `git status` is clean on `main`, and `git pull` has run.
+
+## 1. Read the tasks
+
+Fetch `kn-code-sync.md` from the design project. Under `## TASKS`, each `### KC-NNN — title`
+block is a task. It is OPEN when its heading is not struck through (`~~`) and it says
+`needs: implementation`.
+
+## 2. Copy the files open tasks need
+
+For every open task with no issue yet: each path in its `files:` that starts `design-system/`
+names a design-project file (`design-system/tokens/colors.css` is `tokens/colors.css` there).
+Fetch each one and write it verbatim to that path in this repo. If any changed, commit them
+(`Design system files for KC-NNN, KC-MMM`) and push to `main`. Do this BEFORE creating issues,
+so a run that starts at once finds them.
+
+## 3. Create the missing issues
+
+For each open task:
+
+```
+gh issue list -R KnowledgeNetworkOrg/KnowledgeNetwork-Code --state all --search "[KC-NNN] in:title" --json number,title,url
+```
+
+If no title starts `[KC-NNN]`, create it:
+
+- title: `[KC-NNN] <task title>`
+- label: `design-system`
+- body: the task block verbatim (everything under its heading), then this footer:
+
+  > Sent by the design system as task KC-NNN. Files under `design-system/` are the design
+  > system's own copies: read them, do not edit them. When the work is done, or cannot be done,
+  > say so in a comment here. Say whether it is declined (and why), blocked (and on what), or a
+  > question for the design system.
+
+Then add it to the board: `gh project item-add 5 --owner KnowledgeNetworkOrg --url <issue url>`.
+
+## 4. Gather each task's progress
+
+For every task that has an issue (open or struck), collect:
+
+- the issue's state and state reason (`gh issue view N --json state,stateReason,closedAt,comments,url`)
+- its board column (`gh project item-list 5 --owner KnowledgeNetworkOrg --format json`, matched
+  by issue url)
+- pull requests that mention it (`gh pr list --state all --search "KC-NNN" --json number,state,mergedAt,mergeCommit,url`,
+  plus any that close `#N`)
+- every comment newer than the last receipt
+
+Then give it ONE status:
+
+- **done** — a pull request for it is merged. Give the merge sha.
+- **declined** — closed as not planned, or a comment declines it. Quote the reason in a sentence.
+- **blocked** — a comment says it is waiting on something. Say on what.
+- **question** — the latest comment asks the design system something. Quote it; add
+  `needs: answer`.
+- **in progress** — a run is working on it, or a pull request is open.
+- **untouched** — none of the above.
+
+## 5. Write a receipt, only if something changed
+
+List `receipts-kn-code/` in the design project and read the newest file. If every task's status
+and its newest comment are the same as there, write nothing and go to step 6.
+
+Otherwise write `receipts-kn-code/<UTC YYYY-MM-DD-HHMM>.md`:
+
+```
+# Knowledge Network Code receipt — <UTC date-time>
+repo: KnowledgeNetworkOrg/KnowledgeNetwork-Code @ <main sha>
+board: KnowledgeNetworkOrg project 5
+
+## KC-NNN — <title>
+issue: #N <url>
+status: done | declined | blocked | question | in progress | untouched
+column: <board column>
+pull request: #P <url>, merged <sha> (or "none")
+since last receipt: <one or two sentences on what changed; quote any question or reason>
+needs: answer   (only for a question)
+```
+
+One `##` block per task that has an issue, newest KC id first.
+
+## 6. Print a summary
+
+Issues created (with numbers), files copied, the receipt written (or "no changes"), and anything
+that stopped you.
+
+## Running it
+
+The owner runs `/kn-code-sync` by hand in Claude Code (decided 2026-10-03: no schedule for now).
+It must finish and print the summary without needing anything else typed.

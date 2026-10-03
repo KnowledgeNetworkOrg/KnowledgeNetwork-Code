@@ -47,6 +47,7 @@ obj/
 .claude/*
 !.claude/settings.json
 !.claude/skills/
+!.claude/commands/
 
 # JetBrains Rider
 .idea/
