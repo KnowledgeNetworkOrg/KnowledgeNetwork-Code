@@ -6,4 +6,5 @@
 @import "./ds/tokens/elevation.css";
 @import "./ds/tokens/motion.css";
 @import "./ds/tokens/fonts.css";
+@import "./ds/tokens/base.css" layer(base);
 @import "./ds/tailwind/kn-theme.css";
