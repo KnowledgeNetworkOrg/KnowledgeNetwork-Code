@@ -815,6 +815,42 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Move_ResumeOfAStepALoopAdded_KeepsItsOriginAndRound()
+    {
+        // A resume carries on the same step, so a step a loop inserted keeps its origin and round
+        // and the run counts exactly as one that never stopped.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Wrote a plan."));
+
+        store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Review,
+        [
+            new RunStep
+            {
+                Name = "Fix",
+                Kind = RunStepKind.Edit,
+                Performer = RunPerformer.Agent,
+                Stage = RunStage.Review,
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 2,
+            },
+        ]));
+
+        MovedRun(store.Move(run.Id, 2, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Fail, "The fix failed."));
+
+        var resumed = MovedRun(store.Move(run.Id, 2, StepEvent.Resume, startCommit: "feed003")).Steps[2];
+
+        Assert.Equal(RunStepOrigin.ReviewLoop, resumed.Origin);
+        Assert.Equal(2, resumed.Round);
+        Assert.Equal(2, resumed.Attempt);
+        Assert.Equal(RunStepState.Running, resumed.State);
+    }
+
+    [Fact]
     public void Moves_RunWithNone_IsEmpty()
     {
         Assert.Empty(NewStore().Moves("deadbeef"));

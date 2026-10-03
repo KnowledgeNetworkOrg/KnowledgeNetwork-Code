@@ -372,4 +372,52 @@ public sealed class StepCommitsTests
 
         Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
     }
+
+    [NeedsGitFact]
+    public async Task RestoreAsync_ChangedAndAddedFiles_MatchesTheCommitAndLeavesHeadAlone()
+    {
+        // A resume moves files only: HEAD stays, so the branch keeps every attempt, and ignored folders survive.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".gitignore", "ignored/\n");
+        await repository.WriteAsync("keep.txt", "keep\n");
+        await repository.WriteAsync("change.txt", "before\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "The starting point",
+            StageEverything = true,
+        });
+
+        var target = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.WriteAsync("ignored/keep.bin", "ignore me\n");
+        await repository.WriteAsync("added.txt", "added\n");
+        await repository.WriteAsync("change.txt", "after\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Add and change",
+            StageEverything = true,
+        });
+
+        var head = await repository.Commits.HeadAsync(repository.Path);
+
+        // Never committed, so only the clean removes it.
+        await repository.WriteAsync("untracked.txt", "left behind\n");
+
+        await repository.Commits.RestoreAsync(repository.Path, target);
+
+        Assert.False(File.Exists(Path.Combine(repository.Path, "added.txt")));
+        Assert.False(File.Exists(Path.Combine(repository.Path, "untracked.txt")));
+
+        // Normalised, because git checks files out with the platform's line ending.
+        var restored = await File.ReadAllTextAsync(Path.Combine(repository.Path, "change.txt"));
+
+        Assert.Equal("before\n", restored.Replace("\r\n", "\n"));
+        Assert.Equal(head, await repository.Commits.HeadAsync(repository.Path));
+        Assert.True(Directory.Exists(Path.Combine(repository.Path, "ignored")));
+    }
 }

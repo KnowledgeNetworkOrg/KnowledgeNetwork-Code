@@ -794,6 +794,62 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_FirstAttempt_WritesAttemptOneAndCauseCard()
+    {
+        // A run started from the board leaves its first attempt and the cause that made it: the card.
+        using var repository = await TempRepository.NewAsync();
+
+        await Run(repository, ScriptedAgent.Saying("1. Read the card.\nAssumptions: none"), RunStepKind.Plan);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("1", trailers["Attempt"]);
+        Assert.Equal("card", trailers["Cause"]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_SecondAttempt_WritesAttemptTwoAndCausePerson()
+    {
+        // A resumed step's commit says which attempt it is and that a person caused it (ADR-003 §4).
+        using var repository = await TempRepository.NewAsync();
+
+        var run = NewRun(repository.Path).WithStep(1, step => step with { Attempt = 2 });
+
+        var runner = new AgentStepRunner(
+            new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
+            repository.Commits,
+            Record,
+            new RunEventHub(),
+            NullLogger<AgentStepRunner>.Instance);
+
+        await runner.RunAsync(run, 1, Brief);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("2", trailers["Attempt"]);
+        Assert.Equal("person", trailers["Cause"]);
+    }
+
+    [NeedsGitFact]
+    public async Task RecordCancelAsync_SecondAttempt_WritesAttemptTwoAndCausePerson()
+    {
+        // A cancel of a resumed step records the attempt it ended and that a person caused it.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("src/Reader.cs", "half written\n");
+
+        var run = NewRun(repository.Path).WithStep(2, step => step with { Attempt = 2 });
+
+        await Runner(repository, ScriptedAgent.Saying("")).RecordCancelAsync(run, 2);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("cancelled", trailers["Outcome"]);
+        Assert.Equal("2", trailers["Attempt"]);
+        Assert.Equal("person", trailers["Cause"]);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_NoWorkingCopy_CouldNotRun()
     {
         // Stops rather than guessing a folder, which could have an agent working somewhere nobody
@@ -2980,6 +3036,9 @@ public sealed class AgentStepRunnerTests
         public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
             throw new GitCommandException("git could not be started", GitFailure.CouldNotRunGit);
 
+        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
+            real.RestoreAsync(directory, commit, cancellationToken);
+
         public Task<bool> PushAsync(
             string directory, string branch, CancellationToken cancellationToken = default) =>
             real.PushAsync(directory, branch, cancellationToken);
@@ -3014,6 +3073,9 @@ public sealed class AgentStepRunnerTests
 
         public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
             real.WriteAsync(request, cancellationToken);
+
+        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
+            real.RestoreAsync(directory, commit, cancellationToken);
 
         public Task<bool> PushAsync(
             string directory, string branch, CancellationToken cancellationToken = default)
@@ -3053,6 +3115,9 @@ public sealed class AgentStepRunnerTests
         public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
             real.WriteAsync(request, cancellationToken);
 
+        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
+            real.RestoreAsync(directory, commit, cancellationToken);
+
         public Task<bool> PushAsync(
             string directory, string branch, CancellationToken cancellationToken = default) =>
             real.PushAsync(directory, branch, cancellationToken);
@@ -3088,6 +3153,9 @@ public sealed class AgentStepRunnerTests
 
         public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
             real.WriteAsync(request, cancellationToken);
+
+        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
+            real.RestoreAsync(directory, commit, cancellationToken);
 
         public Task<bool> PushAsync(
             string directory, string branch, CancellationToken cancellationToken = default) =>

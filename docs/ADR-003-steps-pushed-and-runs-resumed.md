@@ -249,3 +249,20 @@ details in `STEP_MOVES_SPEC.md`. The rest stands.
   the run reaches it (#190). A run whose process ended in the gap between one step's ending and the
   next step's start is still missed by the startup visit, and stays stuck until #194
   (`STEP_MOVES_SPEC.md` §4, C4).
+
+## Addendum, 2026-10-02 — Resume, as built (#74)
+
+#74 built the resume this record decided in rules 2 and 3, against the moves and the starting point
+#190 added and ADR-009 records. Two things are said more exactly; nothing else changes.
+
+- **Rule 3's "without moving the branch" is "never resetting the branch".** Going back restores
+  the working copy's *files* to the resumed step's recorded starting point without touching `HEAD`,
+  and then writes a **Resume commit** whose tree equals that starting point's. So `HEAD` does move,
+  by one ordinary commit on top of what the ended attempt left; what never happens is a reset, a
+  forced push, or a rewrite of history. The branch reads starting point → attempt 1's ending →
+  Resume → attempt 2, which is exactly rule 3's "history is linear and only ever grows".
+- **Rule 4's `Outcome` gains `interrupted`.** The commit that records what an interrupted attempt
+  left carries `Outcome: interrupted`, not `failed`: a machine switching off is no fault in the work.
+  The end-of-attempt words are now `failed`, `interrupted` and `cancelled`.
+- Also from rule 4, now held by the code: an attempt's commit carries `Attempt`, and `Cause` is
+  `card` for the first attempt and `person` for a resume. `retry` stays reserved.

@@ -27,6 +27,9 @@ internal sealed class PretendCommits : IStepCommits
     public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(Head);
 
+    public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
         Task.FromResult(true);
 }

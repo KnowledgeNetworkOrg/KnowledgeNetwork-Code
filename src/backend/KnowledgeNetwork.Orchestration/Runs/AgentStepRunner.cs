@@ -1165,7 +1165,9 @@ public sealed class AgentStepRunner(
                         stepBase,
                         verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
                         description,
-                        watched.SessionId),
+                        watched.SessionId,
+                        step.Attempt,
+                        StepTrailers.CauseOf(step.Attempt)),
                 },
                 cancellationToken);
         }
@@ -1221,7 +1223,14 @@ public sealed class AgentStepRunner(
                     StageEverything = true,
                     AlsoStage = [record.PathOf(run)],
                     Trailers = StepTrailers.For(
-                        run, name, position, stepBase, StepOutcome.Cancelled, description),
+                        run,
+                        name,
+                        position,
+                        stepBase,
+                        StepOutcome.Cancelled,
+                        description,
+                        attempt: step.Attempt,
+                        cause: StepTrailers.CauseOf(step.Attempt)),
                 },
                 cancellationToken);
         }
@@ -1254,8 +1263,14 @@ public sealed class AgentStepRunner(
         return $"{verb} {Card(run)}";
     }
 
-    /// <summary>The card as a subject names it: <c>#31 — The agent steps</c>, or <c>card</c>.</summary>
-    private static string Card(Run run)
+    /// <summary>
+    /// The card as a subject names it: <c>#31 — The agent steps</c>, or <c>card</c>.
+    /// </summary>
+    /// <remarks>
+    /// Shared with the coordinator so a resume's "left behind" and "Resume" commits name the card
+    /// the way a step's own subject does, rather than a second wording that could drift from it.
+    /// </remarks>
+    internal static string Card(Run run)
     {
         var card = run.CardNumber is { } number ? $"#{number}" : "card";
         var title = run.CardTitle.Length > 0 ? $" — {run.CardTitle}" : "";

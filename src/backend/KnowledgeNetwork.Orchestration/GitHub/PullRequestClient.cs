@@ -89,6 +89,13 @@ public interface IPullRequestClient
     Task CloseAsync(string repository, int number, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reopens a run's closed pull request, so a resumed run's work is visible for review again.
+    /// </summary>
+    /// <remarks>It stays a draft: the work is not finished until landing marks it ready.</remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task ReopenAsync(string repository, int number, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Merges the pull request a run opened.
     /// </summary>
     /// <remarks>
@@ -206,6 +213,21 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
             cancellationToken);
 
         logger.LogInformation("Closed pull request #{Number} on {Repository}", number, repository);
+    }
+
+    public async Task ReopenAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        await gh.RunAsync(
+            [
+                "pr", "reopen", number.ToString(CultureInfo.InvariantCulture),
+                "--repo", repository,
+            ],
+            cancellationToken);
+
+        logger.LogInformation("Reopened pull request #{Number} on {Repository}", number, repository);
     }
 
     /// <summary>

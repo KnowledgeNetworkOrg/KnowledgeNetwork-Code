@@ -184,5 +184,31 @@ public sealed class RunEventHubTests
         Assert.Empty(replayed);
     }
 
+    [Fact]
+    public async Task Reopen_ClosedRun_DeliversWhatIsPublishedNext()
+    {
+        // A resumed run's transcript was closed at its ending. Reopening lets the next attempt's
+        // events through again, and the backlog from before the ending is kept.
+        var hub = new RunEventHub();
+        const string runId = "ffffffff";
+
+        hub.Publish(runId, 1, "Plan", new AgentSaid("before"));
+        hub.Close(runId);
+
+        hub.Reopen(runId);
+
+        hub.Publish(runId, 2, "Edit", new AgentSaid("after"));
+        hub.Close(runId);
+
+        var seen = new List<RunPublishedEvent>();
+
+        await foreach (var next in hub.WatchAsync(runId))
+        {
+            seen.Add(next);
+        }
+
+        Assert.Equal(["before", "after"], seen.Select(Text));
+    }
+
     private static string Text(RunPublishedEvent published) => Assert.IsType<AgentSaid>(published.Event).Text;
 }

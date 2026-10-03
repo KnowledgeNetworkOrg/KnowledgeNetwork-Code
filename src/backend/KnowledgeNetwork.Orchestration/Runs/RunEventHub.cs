@@ -66,6 +66,16 @@ public interface IRunEventHub
     /// </remarks>
     void Close(string runId);
 
+    /// <summary>
+    /// Reopens a closed run's stream, so it takes events and live watchers again, keeping its
+    /// backlog. Does nothing on a stream that is still open.
+    /// </summary>
+    /// <remarks>
+    /// For a resumed run (#74), whose transcript was closed at its ending. Watchers the close ended
+    /// stay ended: the page watches again when it sees the new attempt.
+    /// </remarks>
+    void Reopen(string runId);
+
     /// <summary>Drops everything held for a run — its backlog and any watcher still attached.</summary>
     /// <remarks>Called when the run itself is discarded, so nothing here outlives the run record.</remarks>
     void Forget(string runId);
@@ -107,6 +117,8 @@ public sealed class RunEventHub : IRunEventHub
         Stream(runId).WatchAsync(cancellationToken);
 
     public void Close(string runId) => Stream(runId).Close();
+
+    public void Reopen(string runId) => Stream(runId).Reopen();
 
     public void Forget(string runId)
     {
@@ -273,6 +285,14 @@ public sealed class RunEventHub : IRunEventHub
             foreach (var writer in watchers)
             {
                 writer.TryComplete();
+            }
+        }
+
+        public void Reopen()
+        {
+            lock (_gate)
+            {
+                _closed = false;
             }
         }
 

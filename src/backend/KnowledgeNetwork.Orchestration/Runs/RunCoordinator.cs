@@ -92,6 +92,21 @@ public interface IRunCoordinator
     Task<CancelResult?> CancelAsync(string id);
 
     /// <summary>
+    /// Resumes an ended run: the same run, working copy and branch, carrying on from the step that
+    /// ended it, which starts again from its recorded starting point as a fresh agent session.
+    /// </summary>
+    /// <remarks>
+    /// What the ended attempt did is never thrown away: it is already on the branch, or is
+    /// committed and pushed first. A failed, an interrupted and a cancelled run resume the same
+    /// way; a person's step goes back to waiting and is answered again. A run that has not ended,
+    /// a finished run, and a run whose working copy is gone are refused with a sentence. The
+    /// agent's session is not resumed, and nothing is ever reset or force-pushed (<c>ADR-003</c>
+    /// rules 2–4; <c>STEP_MOVES_SPEC.md</c> §5).
+    /// </remarks>
+    /// <returns>Null if there is no such run; otherwise whether the run was resumed.</returns>
+    Task<ResumeResult?> ResumeAsync(string id);
+
+    /// <summary>
     /// Merges the run's pull request, moves its card if that moment is mapped, and forgets the run.
     /// </summary>
     /// <remarks>
@@ -930,6 +945,293 @@ public sealed class RunCoordinator(
     /// <summary>The one sentence a run that cannot be cancelled is told, for the caller to hand on.</summary>
     private static CancelResult CancelRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
+    public async Task<ResumeResult?> ResumeAsync(string id)
+    {
+        // The same one-writer slot an answer and a cancel take, so a resume never races one of
+        // them, or another resume, in the same working copy.
+        if (!_writing.TryAdd(id, 0))
+        {
+            return runs.Find(id) is null
+                ? null
+                : ResumeRefused("This run is already being answered, cancelled or resumed.");
+        }
+
+        try
+        {
+            // Read only with the slot held, so a request that read the run before taking it cannot
+            // resume from a snapshot another answer, cancel or resume has since moved past.
+            if (runs.Find(id) is not { } run)
+            {
+                return null;
+            }
+
+            // A run that is working, waiting at a person's step, or stopped between two steps has
+            // not ended; a finished run has nothing to go back to.
+            if (!run.State.IsEnded())
+            {
+                return ResumeRefused("This run has not ended, so there is nothing to resume.");
+            }
+
+            if (run.State is RunState.Finished)
+            {
+                return ResumeRefused("This run has finished, so there is nothing to resume.");
+            }
+
+            // The ended step is the run's one step that failed, was interrupted or was cancelled.
+            if (run.CurrentPosition is not { } position)
+            {
+                return ResumeRefused("This run has no step to resume.");
+            }
+
+            var step = run.Steps[position];
+
+            // Prepare has no working copy to go back to, and neither has a run that never made one.
+            if (step.Kind == RunStepKind.Prepare || run.Directory is not { Length: > 0 } directory)
+            {
+                return ResumeRefused("This run has no working copy to resume from, so run the card again.");
+            }
+
+            if (!Directory.Exists(directory))
+            {
+                return ResumeRefused("This run's working copy is gone, so run the card again.");
+            }
+
+            if ((_workspaces.TryGetValue(id, out var held) ? held : RebuildWorkspace(run)) is null)
+            {
+                return ResumeRefused("This run's working copy cannot be rebuilt, so run the card again.");
+            }
+
+            // A tool's or an agent's step that started but recorded no starting point cannot be
+            // taken back to the point it began at (#190). A step that ended before it began changed
+            // nothing, and a person's step never started.
+            var wentBack = step.Performer != RunPerformer.Person && step.StartedAt is not null;
+
+            if (wentBack && step.StartCommit is not { Length: > 0 })
+            {
+                return ResumeRefused("This step started but recorded no starting point, so it cannot be resumed.");
+            }
+
+            // The last pass in this process may still be unwinding, and its failure report could
+            // reach the board after this resume reports Started.
+            if (_attempts.TryGetValue(id, out var resting) && !resting.Work.IsCompleted)
+            {
+                return ResumeRefused("This run's last attempt is still coming to rest, so it cannot be resumed yet.");
+            }
+
+            var name = Name(step);
+            var attempt = step.Attempt;
+            string? head;
+
+            try
+            {
+                // What the ended attempt left is committed, never discarded.
+                if (await commits.AnythingChangedAsync(directory, _stopping.Token))
+                {
+                    await CommitLeftBehindAsync(run, position, step, directory, attempt);
+                }
+
+                if (wentBack)
+                {
+                    await GoBackAsync(run, position, step, directory, name, attempt);
+                }
+
+                head = step.Performer == RunPerformer.Person
+                    ? null
+                    : await commits.HeadAsync(directory, _stopping.Token);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Run {RunId} could not record its resume", id);
+
+                return ResumeRefused(
+                    "What the run left could not be committed, so it was not resumed. Its commits "
+                    + "so far are kept, and it can be resumed again.");
+            }
+
+            // The attempt goes up and the step's fields are cleared; a person's step goes back to Waiting.
+            if (Moving(id, position, StepEvent.Resume, startCommit: head) is not { } moved)
+            {
+                return ResumeRefused(
+                    "The run could not be moved back to the step, so it was not resumed. What it "
+                    + "left is committed, and it can be resumed again.");
+            }
+
+            events.Reopen(id);
+
+            if (run.PullRequestNumber is { } number)
+            {
+                try
+                {
+                    await pullRequests.ReopenAsync(run.Repository, number, _stopping.Token);
+                }
+                catch (Exception ex)
+                {
+                    // GitHub may refuse because an interrupt left the draft open, which is not a
+                    // reason to stop a resume that has already made its move.
+                    logger.LogWarning(ex, "Run {RunId} could not reopen its pull request #{Number}", id, number);
+                }
+            }
+            else
+            {
+                // A fresh run stands with only the steps before the ended one behind it, so the
+                // draft is offered at the last step before the boundary, not the ended step itself:
+                // otherwise resuming a step before the boundary would open a draft too early.
+                await KeepPullRequestCurrentAsync(id, position - 1);
+            }
+
+            await reporter.ReportAsync(moved, RunMoment.Started, _stopping.Token);
+
+            if (step.Performer == RunPerformer.Person)
+            {
+                logger.LogInformation("Run {RunId} was resumed and waits again at {Step}.", id, step.Name);
+
+                return new ResumeResult
+                {
+                    Succeeded = true,
+                    Detail = $"The run was resumed at {name}; it waits for an answer.",
+                };
+            }
+
+            var next = _attempts[id] = new Attempt(_stopping.Token);
+
+            Launch(id, next, () => ContinueAsync(id, position, next));
+
+            logger.LogInformation(
+                "Run {RunId} was resumed at {Step} as attempt {Attempt}.", id, step.Name, attempt + 1);
+
+            return new ResumeResult
+            {
+                Succeeded = true,
+                Detail = $"The run was resumed at {name} as attempt {attempt + 1}.",
+            };
+        }
+        finally
+        {
+            _writing.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>
+    /// Restores the starting point's files and marks the go-back with a commit whose tree equals it.
+    /// Nothing is reset and nothing is force-pushed.
+    /// </summary>
+    private async Task GoBackAsync(Run run, int position, RunStep step, string directory, string name, int attempt)
+    {
+        var tip = await commits.HeadAsync(directory, _stopping.Token);
+
+        await commits.RestoreAsync(directory, step.StartCommit!, _stopping.Token);
+
+        try
+        {
+            await commits.WriteAsync(
+                new StepCommitRequest
+                {
+                    Directory = directory,
+                    Subject = $"Resume {name} {AgentStepRunner.Card(run)} — attempt {attempt + 1}",
+                    StageEverything = true,
+                    Trailers = ResumeTrailers(run, position, name, step.StartCommit!, attempt + 1),
+                },
+                _stopping.Token);
+        }
+        catch
+        {
+            // Put the files back as the ended attempt left them, or the next resume would commit
+            // this restore as that attempt's leftovers.
+            await commits.RestoreAsync(directory, tip, CancellationToken.None);
+
+            throw;
+        }
+
+        if (run.Branch is { Length: > 0 } branch)
+        {
+            // A push that fails is logged inside PushAsync and does not stop the resume.
+            await commits.PushAsync(directory, branch, _stopping.Token);
+        }
+    }
+
+    /// <summary>
+    /// Commits what the ended attempt left in the working copy, marked with the step's own ending:
+    /// the outcome word for its state, and this attempt's number and cause.
+    /// </summary>
+    private async Task CommitLeftBehindAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string directory,
+        int attempt)
+    {
+        var outcome = step.State switch
+        {
+            RunStepState.Failed => StepOutcome.Failed,
+            RunStepState.Interrupted => StepOutcome.Interrupted,
+            _ => StepOutcome.Cancelled,
+        };
+
+        var name = Name(step);
+
+        var stepBase = await commits.HeadAsync(directory, _stopping.Token);
+
+        await commits.WriteAsync(
+            new StepCommitRequest
+            {
+                Directory = directory,
+                Subject = $"Left behind by {name} {AgentStepRunner.Card(run)} — attempt {attempt}",
+                StageEverything = true,
+                Trailers = StepTrailers.For(
+                    run,
+                    name,
+                    position,
+                    stepBase,
+                    outcome,
+                    attempt: attempt,
+                    cause: StepTrailers.CauseOf(attempt)),
+            },
+            _stopping.Token);
+
+        if (run.Branch is { Length: > 0 } branch)
+        {
+            await commits.PushAsync(directory, branch, _stopping.Token);
+        }
+    }
+
+    /// <summary>
+    /// The trailers on the commit that marks a resume. Written directly rather than through
+    /// <see cref="StepTrailers.For"/> because it is not the end of a step and has no outcome.
+    /// </summary>
+    private static IReadOnlyList<KeyValuePair<string, string>> ResumeTrailers(
+        Run run,
+        int position,
+        string step,
+        string stepBase,
+        int attempt)
+    {
+        var trailers = new List<KeyValuePair<string, string>>
+        {
+            new("Run-Id", run.Id),
+            new("Step", step),
+            new("Step-Position", position.ToString(CultureInfo.InvariantCulture)),
+            new("Step-Base", stepBase),
+        };
+
+        if (run.CardNumber is { } number)
+        {
+            trailers.Add(new KeyValuePair<string, string>("Card", $"{run.Repository}#{number}"));
+        }
+
+        if (run.ItemId is { Length: > 0 } itemId)
+        {
+            trailers.Add(new KeyValuePair<string, string>("Board-Item", itemId));
+        }
+
+        trailers.Add(new KeyValuePair<string, string>("Attempt", attempt.ToString(CultureInfo.InvariantCulture)));
+        trailers.Add(new KeyValuePair<string, string>("Cause", "person"));
+
+        return trailers;
+    }
+
+    /// <summary>The one sentence a run that cannot be resumed is told, for the caller to hand on.</summary>
+    private static ResumeResult ResumeRefused(string detail) => new() { Succeeded = false, Detail = detail };
+
     /// <summary>Whether a step is a pause a loop inserted, recognised by its origin and not its name.</summary>
     private static bool IsPause(RunStep step) =>
         step.Kind == RunStepKind.Approve
@@ -1296,35 +1598,51 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            var startCommit = await StartingPointAsync(run, attempt);
+            // A step already Running at the position the walk begins from was started by a resume:
+            // its starting point is recorded and it was already moved, so it is run as it stands
+            // rather than read for a starting point and started again. Nothing else reaches a
+            // running step here — a fresh run and an answer both continue from a waiting step.
+            RunStep step;
+            Run current;
 
-            // The read is the one wait between the check above and the start, so a cancel that
-            // arrived during it still lands on this step before it began.
-            if (PersonCancelled(attempt.Token))
+            if (run.Steps[position].State == RunStepState.Running)
             {
-                return;
+                current = run;
+                step = run.Steps[position];
             }
-
-            // So does the tool stopping, which also cut the read short. Starting the step anyway
-            // would record it with no starting point, and nothing could resume it from one.
-            if (_stopping.IsCancellationRequested)
+            else
             {
-                logger.LogInformation(
-                    "Run {RunId} stopped with the tool before {Step} began.", runId, run.Steps[position].Name);
+                var startCommit = await StartingPointAsync(run, attempt);
 
-                await InterruptBeforeAsync(runId, position);
+                // The read is the one wait between the check above and the start, so a cancel that
+                // arrived during it still lands on this step before it began.
+                if (PersonCancelled(attempt.Token))
+                {
+                    return;
+                }
 
-                return;
+                // So does the tool stopping, which also cut the read short. Starting the step anyway
+                // would record it with no starting point, and nothing could resume it from one.
+                if (_stopping.IsCancellationRequested)
+                {
+                    logger.LogInformation(
+                        "Run {RunId} stopped with the tool before {Step} began.", runId, run.Steps[position].Name);
+
+                    await InterruptBeforeAsync(runId, position);
+
+                    return;
+                }
+
+                // Null when the run was discarded mid-run, and there is nothing left to report into,
+                // or when the move was refused, which is logged.
+                if (Moving(runId, position, StepEvent.Start, startCommit: startCommit) is not { } started)
+                {
+                    return;
+                }
+
+                current = started;
+                step = started.Steps[position];
             }
-
-            // Null when the run was discarded mid-run, and there is nothing left to report into, or
-            // when the move was refused, which is logged.
-            if (Moving(runId, position, StepEvent.Start, startCommit: startCommit) is not { } current)
-            {
-                return;
-            }
-
-            var step = current.Steps[position];
 
             if (step.Kind is not (RunStepKind.Plan or RunStepKind.Edit or RunStepKind.Check or RunStepKind.Review))
             {
@@ -1648,11 +1966,15 @@ public sealed class RunCoordinator(
 
         var land = walked.Steps.Count - 1;
 
+        // A Land step already Running was started by a resume: its starting point is recorded and
+        // it was already moved, so landing runs as it stands rather than being started again.
+        var resumed = walked.Steps[land].State == RunStepState.Running;
+
         // Read before the lock, since nothing may be awaited inside one.
-        var startCommit = await StartingPointAsync(walked, attempt);
+        var startCommit = resumed ? null : await StartingPointAsync(walked, attempt);
 
         // The tool stopping cut the read short, and landing is left to begin after the restart.
-        if (_stopping.IsCancellationRequested)
+        if (!resumed && _stopping.IsCancellationRequested)
         {
             logger.LogInformation("Run {RunId} stopped with the tool before it landed.", runId);
 
@@ -1672,12 +1994,18 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            if (Moving(runId, land, StepEvent.Start, startCommit: startCommit) is not { } started)
+            if (resumed)
+            {
+                finished = walked;
+            }
+            else if (Moving(runId, land, StepEvent.Start, startCommit: startCommit) is { } started)
+            {
+                finished = started;
+            }
+            else
             {
                 return;
             }
-
-            finished = started;
         }
 
         LandingResult result;

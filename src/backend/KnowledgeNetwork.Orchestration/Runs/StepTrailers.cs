@@ -12,6 +12,13 @@ public enum StepOutcome
 {
     Succeeded,
     Failed,
+
+    /// <summary>
+    /// The tool stopped before the step finished. Not a fault in the work and not a person's
+    /// decision, so it has a word of its own (ADR-003, addendum of 2026-10-02).
+    /// </summary>
+    Interrupted,
+
     Cancelled,
 }
 
@@ -32,6 +39,8 @@ public static class StepTrailers
 {
     /// <param name="agent">Which agent and version produced the step, or null for a person or the tool.</param>
     /// <param name="sessionId">The agent's own id for the conversation, when it announced one.</param>
+    /// <param name="attempt">Left out for a commit that is no attempt's record: a person's answer, landing's.</param>
+    /// <param name="cause">From <see cref="CauseOf"/>.</param>
     public static IReadOnlyList<KeyValuePair<string, string>> For(
         Run run,
         string step,
@@ -39,7 +48,9 @@ public static class StepTrailers
         string stepBase,
         StepOutcome outcome,
         string? agent = null,
-        string? sessionId = null)
+        string? sessionId = null,
+        int? attempt = null,
+        string? cause = null)
     {
         var trailers = new List<KeyValuePair<string, string>>
         {
@@ -69,10 +80,28 @@ public static class StepTrailers
             trailers.Add(new KeyValuePair<string, string>("Session", sessionId));
         }
 
+        // Attempt and Cause travel together, so an absent pair is never read as a first attempt.
+        if (attempt is { } attemptNumber)
+        {
+            trailers.Add(new KeyValuePair<string, string>(
+                "Attempt", attemptNumber.ToString(CultureInfo.InvariantCulture)));
+
+            if (cause is { Length: > 0 })
+            {
+                trailers.Add(new KeyValuePair<string, string>("Cause", cause));
+            }
+        }
+
         // "needs-input" is the third value ADR-001 reserves. The person's step is deliberately not
         // it: outcome is about the step, and an answered step succeeded, however it was answered.
         trailers.Add(new KeyValuePair<string, string>("Outcome", outcome.ToString().ToLowerInvariant()));
 
         return trailers;
     }
+
+    /// <summary>
+    /// What caused an attempt: the card for the first, and a person for every resume after it
+    /// (<c>ADR-003</c> §4). <c>retry</c> stays reserved for an automatic retry nobody has built.
+    /// </summary>
+    public static string CauseOf(int attempt) => attempt <= 1 ? "card" : "person";
 }

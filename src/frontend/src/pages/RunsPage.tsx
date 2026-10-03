@@ -15,6 +15,7 @@ import {
   Loader2,
   MinusCircle,
   PowerOff,
+  RotateCcw,
   Send,
   Trash2,
   UserRound,
@@ -30,7 +31,9 @@ import {
   drawnState,
   cancelRun,
   discardRun,
+  endedUnfinished,
   mergeRun,
+  resumeRun,
   type DecideAnswer,
   type DrawnStepState,
   type Run,
@@ -285,12 +288,17 @@ function RunCard({
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  // The attempts a resume was pressed at: the button stays off until the refreshed run counts one more.
+  const [resumedAt, setResumedAt] = useState<number | null>(null)
+  const [resumeError, setResumeError] = useState<string | null>(null)
   const acting = run.steps.find((step) => step.state === 'Running')
   const lastSaid = acting ?? [...run.steps].reverse().find((step) => step.detail !== null)
 
   // Tracked by position, not name, because two steps in one run can share a name.
   const [openPosition, setOpenPosition] = useState<number | null>(null)
-  const events = useRunEvents(openPosition !== null ? run.id : null)
+  const attempts = run.steps.reduce((sum, step) => sum + step.attempt, 0)
+  const isResuming = resumedAt === attempts
+  const events = useRunEvents(openPosition !== null ? run.id : null, attempts)
 
   // The gate, as the engine itself decides it (`RunCoordinator.WaitingAt`): the step the run has
   // actually reached, an approve step — which only a person performs — and still waiting. Every
@@ -311,6 +319,22 @@ function RunCard({
   // person's step, whose last step has not started. Publishing is short, and half of it is worse.
   const canCancel =
     (run.state === 'Working' || gate !== null) && run.steps[run.steps.length - 1].state === 'Waiting'
+
+  // The server's rule; the page never works out the starting point itself.
+  const canResume = endedUnfinished(run.state) && run.directory !== null
+
+  const resume = async () => {
+    setResumedAt(attempts)
+    setResumeError(null)
+
+    try {
+      await resumeRun(run.id)
+      onChanged()
+    } catch (caught) {
+      setResumedAt(null)
+      setResumeError(caught instanceof Error ? caught.message : String(caught))
+    }
+  }
 
   const cancel = async () => {
     setIsCancelling(true)
@@ -519,10 +543,23 @@ function RunCard({
               </button>
             )}
 
+            {canResume && (
+              <button
+                type="button"
+                onClick={() => void resume()}
+                disabled={isResuming}
+                title="Continue this run from the step that ended it"
+                className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-200 disabled:opacity-50"
+              >
+                {isResuming ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                Resume
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void discard()}
-              disabled={isDiscarding}
+              disabled={isDiscarding || isResuming}
               title="Forget this run and delete its working copy"
               className="flex items-center gap-1 text-xs text-gray-600 transition-colors hover:text-red-400 disabled:opacity-50"
             >
@@ -531,6 +568,12 @@ function RunCard({
             </button>
           </div>
         </div>
+      )}
+
+      {canResume && resumeError && (
+        <p className="border-t border-gray-800 px-3 py-2 text-xs leading-relaxed break-words text-red-300">
+          {resumeError}
+        </p>
       )}
 
       {isExpanded && (
@@ -780,6 +823,9 @@ function StepRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <span className="text-xs font-medium text-gray-300">{step.name.toLowerCase()}</span>
+            {step.attempt > 1 && (
+              <span className="font-mono text-[11px] text-gray-600">attempt {step.attempt}</span>
+            )}
             {step.performer === 'Tool' && (
               <Wrench size={11} className="shrink-0 text-cyan-500/70" aria-label="the tool" />
             )}

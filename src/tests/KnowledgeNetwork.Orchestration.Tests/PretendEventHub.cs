@@ -15,6 +15,8 @@ internal sealed class PretendEventHub : IRunEventHub
 {
     public List<string> Closed { get; } = [];
 
+    public List<string> Reopened { get; } = [];
+
     public List<string> Forgotten { get; } = [];
 
     public void Publish(string runId, int position, string step, AgentEvent @event)
@@ -30,6 +32,8 @@ internal sealed class PretendEventHub : IRunEventHub
     }
 
     public void Close(string runId) => Closed.Add(runId);
+
+    public void Reopen(string runId) => Reopened.Add(runId);
 
     public void Forget(string runId) => Forgotten.Add(runId);
 }

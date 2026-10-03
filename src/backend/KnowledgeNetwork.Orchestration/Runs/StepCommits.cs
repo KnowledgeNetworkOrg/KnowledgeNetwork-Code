@@ -128,6 +128,22 @@ public interface IStepCommits
     Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Puts the working copy's tracked files back to a commit, and removes what was not tracked.
+    /// </summary>
+    /// <remarks>
+    /// A resume goes back to the resumed step's starting point (<c>ADR-003</c> rule 3,
+    /// <c>STEP_MOVES_SPEC.md</c> §3): the tracked files are read out of the commit, and anything
+    /// the ended attempt left untracked is cleaned away. <b>HEAD does not move</b>: the commit is
+    /// put into the index and the working tree only, so the branch keeps every attempt and the next
+    /// commit's parent is whatever the ended attempt left.
+    /// <para>
+    /// <c>-fd</c> and not <c>-x</c>, so an ignored folder such as <c>node_modules</c> stays and a
+    /// resume does not pay for a fresh install it never asked for.
+    /// </para>
+    /// </remarks>
+    Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Pushes a working copy's branch to <c>origin</c>, so the branch on GitHub is never far
     /// behind what is on disk.
     /// </summary>
@@ -337,6 +353,19 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
                 // A scratch file left in the temporary folder is not worth failing a step over.
             }
         }
+    }
+
+    public async Task RestoreAsync(
+        string directory,
+        string commit,
+        CancellationToken cancellationToken = default)
+    {
+        await git.RunAsync(
+            directory,
+            ["read-tree", "-u", "--reset", commit],
+            cancellationToken: cancellationToken);
+
+        await git.RunAsync(directory, ["clean", "-fd"], cancellationToken: cancellationToken);
     }
 
     public async Task<bool> PushAsync(

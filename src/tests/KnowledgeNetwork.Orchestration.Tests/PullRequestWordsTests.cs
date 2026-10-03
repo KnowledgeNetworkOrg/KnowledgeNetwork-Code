@@ -299,6 +299,10 @@ public sealed class PullRequestWordsTests
             StepCommitRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult("basecafe0");
 
+        public Task RestoreAsync(
+            string directory, string commit, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
         public Task<bool> PushAsync(
             string directory, string branch, CancellationToken cancellationToken = default) =>
             Task.FromResult(true);

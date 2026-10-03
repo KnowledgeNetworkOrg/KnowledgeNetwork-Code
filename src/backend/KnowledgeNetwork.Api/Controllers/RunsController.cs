@@ -232,6 +232,35 @@ public class RunsController(
     }
 
     /// <summary>
+    /// Resumes an ended run from the step that ended it, as its next attempt.
+    /// </summary>
+    /// <remarks>
+    /// Accepted rather than OK, like an answer: the steps it carries on into take minutes. No
+    /// cancellation token, like the cancel: a browser hanging up must not leave it half recorded.
+    /// </remarks>
+    [HttpPost("{id}/resume")]
+    [ProducesResponseType(typeof(Run), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Resume(string id)
+    {
+        var result = await runs.ResumeAsync(id);
+
+        if (result is null)
+        {
+            return NotFound(new { error = $"There is no run called '{id}'." });
+        }
+
+        if (!result.Succeeded)
+        {
+            return Conflict(new { error = result.Detail });
+        }
+
+        // The run itself, so the page can draw it carrying on without waiting for a poll.
+        return Accepted(runs.Find(id));
+    }
+
+    /// <summary>
     /// Merges the run's pull request, then forgets the run.
     /// </summary>
     /// <remarks>

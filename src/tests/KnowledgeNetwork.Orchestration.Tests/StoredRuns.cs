@@ -92,6 +92,10 @@ internal static class StoredRuns
 
             // The Land step cannot be cancelled once it has started, so a cancelled one never started.
             RunStepState.Cancelled when step.Kind == RunStepKind.Land => [StepEvent.Cancel],
+
+            // A step the run cancelled before it began (D2): a described step with no started time
+            // never started, so it is cancelled straight from waiting.
+            RunStepState.Cancelled when step.StartedAt is null => [StepEvent.Cancel],
             RunStepState.Cancelled => [StepEvent.Start, StepEvent.Cancel],
             _ => throw new ArgumentException($"A stored run's step cannot be {step.State}."),
         };

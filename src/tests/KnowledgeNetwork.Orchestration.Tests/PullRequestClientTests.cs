@@ -134,6 +134,19 @@ public sealed class PullRequestClientTests
     }
 
     [Fact]
+    public async Task ReopenAsync_Always_NamesRepositoryAndNumber()
+    {
+        var gh = new PretendGh("");
+
+        await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .ReopenAsync("someone/some-repo", 50);
+
+        // A resumed run's draft is reopened on the same repository and pull request, stated out
+        // loud so no working copy on this machine is consulted.
+        Assert.Equal(["pr", "reopen", "50", "--repo", "someone/some-repo"], gh.Args);
+    }
+
+    [Fact]
     public async Task MergeAsync_Always_NamesRepositoryAndNumber()
     {
         var gh = new PretendGh("");

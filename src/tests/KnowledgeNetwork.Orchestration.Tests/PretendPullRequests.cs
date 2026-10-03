@@ -17,6 +17,9 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>The pull request it was asked to close, or null when it was never asked.</summary>
     public (string Repository, int Number)? Closed { get; private set; }
 
+    /// <summary>The pull request it was asked to reopen, or null when it was never asked.</summary>
+    public (string Repository, int Number)? Reopened { get; private set; }
+
     /// <summary>The pull request it was asked to merge, or null when it was never asked.</summary>
     public (string Repository, int Number)? Merged { get; private set; }
 
@@ -38,6 +41,9 @@ internal sealed class PretendPullRequests : IPullRequestClient
 
     /// <summary>Set to make closing fail, for a draft that will not go away.</summary>
     public string? RefuseClose { get; init; }
+
+    /// <summary>Set to make reopening fail, for a draft an interrupt left open.</summary>
+    public string? RefuseReopen { get; init; }
 
     /// <summary>
     /// Set to make merging fail, for the case where the pull request opened fine and the merge was
@@ -138,6 +144,23 @@ internal sealed class PretendPullRequests : IPullRequestClient
         }
 
         Closed = (repository, number);
+
+        return Task.CompletedTask;
+    }
+
+    public Task ReopenAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("reopen");
+
+        if (RefuseReopen is { } why)
+        {
+            throw new GitHubCliException(why);
+        }
+
+        Reopened = (repository, number);
 
         return Task.CompletedTask;
     }

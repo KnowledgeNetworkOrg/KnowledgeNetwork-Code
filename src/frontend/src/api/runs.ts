@@ -72,7 +72,7 @@ export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished' | 'Cancelled' 
 export type DrawnStepState = RunStepState | 'Skipped'
 
 /** Whether a run has ended without finishing: failed, interrupted or cancelled. */
-const endedUnfinished = (state: RunState) =>
+export const endedUnfinished = (state: RunState) =>
   state === 'Failed' || state === 'Interrupted' || state === 'Cancelled'
 
 export const drawnState = (runState: RunState, step: RunStep): DrawnStepState =>
@@ -123,7 +123,7 @@ export interface RunStep {
    */
   ranWith: StepRanWith | null
   state: RunStepState
-  /** How many times the step has been started: 1 until a resume (#74). Not shown yet. */
+  /** How many times the step has been started: 1 until a resume (#74). */
   attempt: number
   /**
    * The commit the working copy stood at when the current attempt started: where a resume goes
@@ -240,6 +240,13 @@ export const discardRun = (id: string, signal?: AbortSignal) =>
  */
 export const cancelRun = (id: string, signal?: AbortSignal) =>
   request<Run>(`/api/runs/${id}/cancel`, { method: 'POST', signal })
+
+/**
+ * Resumes an ended run from the step that ended it. A refusal is an {@link ApiError} carrying the
+ * server's sentence.
+ */
+export const resumeRun = (id: string, signal?: AbortSignal) =>
+  request<Run>(`/api/runs/${id}/resume`, { method: 'POST', signal })
 
 /**
  * Merges the run's pull request.

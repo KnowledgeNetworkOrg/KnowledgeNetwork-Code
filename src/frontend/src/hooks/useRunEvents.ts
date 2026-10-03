@@ -12,8 +12,11 @@ import { type RunEvent, watchRunEvents } from '../api/runEvents'
  * De-duplicates on the event's own sequence number, because a reconnect always replays the whole
  * backlog rather than resuming precisely where a tab left off — cheap at the sizes a run produces,
  * and simpler than tracking a resume point.
+ *
+ * `attempts` is the run's total step attempts. A resume raises it, so the page watches again
+ * after having stopped when the run ended.
  */
-export function useRunEvents(runId: string | null) {
+export function useRunEvents(runId: string | null, attempts: number) {
   const [events, setEvents] = useState<RunEvent[]>([])
   const seen = useRef<Set<number>>(new Set())
 
@@ -35,7 +38,7 @@ export function useRunEvents(runId: string | null) {
     })
 
     return () => source.close()
-  }, [runId])
+  }, [runId, attempts])
 
   return events
 }

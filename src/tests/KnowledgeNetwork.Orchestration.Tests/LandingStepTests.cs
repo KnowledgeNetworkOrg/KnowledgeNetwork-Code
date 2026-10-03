@@ -827,6 +827,9 @@ public sealed class LandingStepTests
         public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
             real.WriteAsync(request, cancellationToken);
 
+        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
+            real.RestoreAsync(directory, commit, cancellationToken);
+
         public Task<bool> PushAsync(
             string directory, string branch, CancellationToken cancellationToken = default) =>
             real.PushAsync(directory, branch, cancellationToken);
