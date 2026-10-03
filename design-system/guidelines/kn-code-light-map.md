@@ -27,7 +27,7 @@ its own washes, so don't carry the suffix over unless the row says so.
 - divisions inside a card or column (`border-gray-800`, `border-b border-gray-700`) → `border-hair`
 - card and section edges (`border-gray-700`, `border-gray-800` on a section) → `border-rule`
 - card hover `hover:border-gray-600` → `hover:border-frame`
-- input focus `focus:border-blue-500` → `focus:border-selected`; `focus:border-amber-600` → `focus:border-walk`
+- input focus `focus:border-blue-500` → `focus:border-primary` (moss: the field you are in is where you act, the same green as Save; owner, 2026-10-03, option A on `ideas/input-focus-rig.html` — this line said `focus:border-selected` until then); `focus:border-amber-600` → `focus:border-walk`
 - run column's top accent `border-t-gray-500/70` → `border-t-frame`
 
 ## Text
