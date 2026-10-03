@@ -1,1 +1,9 @@
 @import "tailwindcss";
+
+@import "./ds/tokens/colors.css";
+@import "./ds/tokens/spacing.css";
+@import "./ds/tokens/typography.css";
+@import "./ds/tokens/elevation.css";
+@import "./ds/tokens/motion.css";
+@import "./ds/tokens/fonts.css";
+@import "./ds/tailwind/kn-theme.css";
