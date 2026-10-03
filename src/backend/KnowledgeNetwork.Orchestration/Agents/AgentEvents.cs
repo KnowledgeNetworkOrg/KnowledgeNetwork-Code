@@ -113,6 +113,21 @@ public enum AgentOutcome
     CouldNotRun,
 }
 
+/// <summary>
+/// What an agent reported spending: its token counts, and the time it spent in the model.
+/// </summary>
+/// <remarks>
+/// A number the agent did not report is null, never zero. Kept as each agent reports it, so the two
+/// are not comparable one to one (<c>RUN_STORE_DESIGN.md</c> §14).
+/// </remarks>
+public sealed record AgentUsage(
+    long? InputTokens,
+    long? OutputTokens,
+    long? CacheReadTokens,
+    long? CacheWriteTokens,
+    long? ReasoningTokens,
+    TimeSpan? ModelTime);
+
 /// <summary>The agent stopped. Always the last event of a run.</summary>
 /// <param name="Text">The agent's closing message: its plan, its summary, or its reason for failing.</param>
 /// <param name="Turns">How many exchanges the run took.</param>
@@ -121,10 +136,12 @@ public enum AgentOutcome
 /// this is a size measurement wearing a currency symbol — useful for comparing two runs, useless
 /// as an invoice.
 /// </param>
+/// <param name="Usage">What the agent reported spending, or null when it reported none.</param>
 public sealed record AgentRunFinished(
     AgentOutcome Outcome,
     string Text,
     TimeSpan Duration,
     int Turns,
     decimal? SizeInDollars,
-    string? SessionId) : AgentEvent;
+    string? SessionId,
+    AgentUsage? Usage = null) : AgentEvent;

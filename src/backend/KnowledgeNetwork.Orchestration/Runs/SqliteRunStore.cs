@@ -44,18 +44,49 @@ public static class RunsDatabaseFile
 /// sections turned into code. No in-memory mirror: every read opens its own connection and goes
 /// to the file, because a cache in front of a database is a second copy of the same field.
 /// </remarks>
-public sealed class SqliteRunStore : IRunStore
+public sealed class SqliteRunStore : IRunStore, IStepCosts
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter() },
     };
 
-    /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11.</summary>
-    private const long Version = 3;
+    /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
+    private const long Version = 4;
 
     /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
     private const int PreparePosition = 0;
+
+    /// <summary>Held once so the fresh start and the version-3 upgrade make the same table (§14).</summary>
+    private const string StepCostsTable =
+        """
+        CREATE TABLE StepCosts (
+            RunId            TEXT    NOT NULL COLLATE NOCASE,
+            Number           INTEGER NOT NULL,
+            Position         INTEGER NOT NULL,
+            Attempt          INTEGER NOT NULL,
+            Kind             TEXT    NOT NULL,
+            Name             TEXT    NOT NULL,
+            Origin           TEXT    NOT NULL,
+            Round            INTEGER,
+            Agent            TEXT    NOT NULL,
+            Program          TEXT    NOT NULL,
+            Model            TEXT,
+            Effort           TEXT,
+            Outcome          TEXT    NOT NULL,
+            FinishedAt       TEXT    NOT NULL,
+            DurationMs       INTEGER NOT NULL,
+            ModelMs          INTEGER,
+            Turns            INTEGER NOT NULL,
+            SizeInDollars    REAL,
+            InputTokens      INTEGER,
+            OutputTokens     INTEGER,
+            CacheReadTokens  INTEGER,
+            CacheWriteTokens INTEGER,
+            ReasoningTokens  INTEGER,
+            PRIMARY KEY (RunId, Number)
+        );
+        """;
 
     private readonly string _connectionString;
     private readonly ILogger<SqliteRunStore> _logger;
@@ -85,12 +116,65 @@ public sealed class SqliteRunStore : IRunStore
                 "and cannot be opened here.");
         }
 
-        if (version < Version)
+        if (version == 3)
+        {
+            UpgradeToStepCosts(connection);
+        }
+        else if (version < Version)
         {
             StartAfresh(connection);
         }
 
         connection.Execute("PRAGMA journal_mode = 'WAL';");
+    }
+
+    public void Record(StepCost cost)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        connection.Execute(
+            """
+            INSERT INTO StepCosts
+                (RunId, Number, Position, Attempt, Kind, Name, Origin, Round, Agent, Program, Model,
+                 Effort, Outcome, FinishedAt, DurationMs, ModelMs, Turns, SizeInDollars,
+                 InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens, ReasoningTokens)
+            VALUES
+                (@RunId,
+                 (SELECT COALESCE(MAX(Number), 0) + 1 FROM StepCosts WHERE RunId = @RunId),
+                 @Position, @Attempt, @Kind, @Name, @Origin, @Round, @Agent, @Program, @Model,
+                 @Effort, @Outcome, @FinishedAt, @DurationMs, @ModelMs, @Turns, @SizeInDollars,
+                 @InputTokens, @OutputTokens, @CacheReadTokens, @CacheWriteTokens, @ReasoningTokens)
+            """,
+            new
+            {
+                RunId = cost.RunId,
+                cost.Position,
+                cost.Attempt,
+                Kind = cost.Kind.ToString(),
+                cost.Name,
+                Origin = cost.Origin.ToString(),
+                cost.Round,
+                cost.Agent,
+                cost.Program,
+                cost.Model,
+                cost.Effort,
+                Outcome = cost.Outcome.ToString(),
+                FinishedAt = cost.FinishedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                DurationMs = (long)cost.Duration.TotalMilliseconds,
+                ModelMs = cost.Usage?.ModelTime is { } modelTime ? (long)modelTime.TotalMilliseconds : (long?)null,
+                cost.Turns,
+                // The driver binds a decimal as text, which sums and sorts wrongly.
+                SizeInDollars = (double?)cost.SizeInDollars,
+                InputTokens = cost.Usage?.InputTokens,
+                OutputTokens = cost.Usage?.OutputTokens,
+                CacheReadTokens = cost.Usage?.CacheReadTokens,
+                CacheWriteTokens = cost.Usage?.CacheWriteTokens,
+                ReasoningTokens = cost.Usage?.ReasoningTokens,
+            },
+            transaction);
+
+        transaction.Commit();
     }
 
     public Run Add(Run run)
@@ -294,6 +378,7 @@ public sealed class SqliteRunStore : IRunStore
         using var transaction = connection.BeginTransaction(deferred: false);
 
         connection.Execute("DELETE FROM StepMoves WHERE RunId = @Id", new { Id = id }, transaction);
+        connection.Execute("DELETE FROM StepCosts WHERE RunId = @Id", new { Id = id }, transaction);
 
         var affected = connection.Execute("DELETE FROM Runs WHERE Id = @Id", new { Id = id }, transaction);
 
@@ -303,8 +388,8 @@ public sealed class SqliteRunStore : IRunStore
     }
 
     /// <summary>
-    /// Drops every stored run and makes version 3's two tables, in one transaction
-    /// (<c>RUN_STORE_DESIGN.md</c> §11, ADR-009 §8).
+    /// Drops every stored run and makes version 4's three tables, in one transaction
+    /// (<c>RUN_STORE_DESIGN.md</c> §11 and §14, ADR-009 §8).
     /// </summary>
     /// <remarks>
     /// No row is copied: few runs existed, and dropping them makes the renamed and retired words
@@ -326,6 +411,7 @@ public sealed class SqliteRunStore : IRunStore
             """
             DROP TABLE IF EXISTS Runs;
             DROP TABLE IF EXISTS StepMoves;
+            DROP TABLE IF EXISTS StepCosts;
 
             CREATE TABLE Runs (
                 Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
@@ -356,16 +442,30 @@ public sealed class SqliteRunStore : IRunStore
                 BranchCommit TEXT,
                 PRIMARY KEY (RunId, Number)
             );
-
-            PRAGMA user_version = 3;
             """,
             transaction: transaction);
+
+        connection.Execute(StepCostsTable, transaction: transaction);
+        connection.Execute("PRAGMA user_version = 4;", transaction: transaction);
 
         transaction.Commit();
 
         _logger.LogInformation(
             "The runs database was started afresh at version {Version}; {Dropped} stored runs were dropped",
             Version, dropped);
+    }
+
+    /// <summary>
+    /// Adds <c>StepCosts</c> to a version-3 file, keeping every run and move (<c>RUN_STORE_DESIGN.md</c> §14).
+    /// </summary>
+    private static void UpgradeToStepCosts(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        connection.Execute(StepCostsTable, transaction: transaction);
+        connection.Execute("PRAGMA user_version = 4;", transaction: transaction);
+
+        transaction.Commit();
     }
 
     /// <summary>

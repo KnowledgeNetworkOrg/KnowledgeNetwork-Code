@@ -3,6 +3,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs;
 
@@ -160,7 +161,9 @@ public sealed class AgentStepRunner(
     IStepCommits commits,
     IRunRecordFile record,
     IRunEventHub events,
-    ILogger<AgentStepRunner> logger) : IAgentStepRunner
+    ILogger<AgentStepRunner> logger,
+    IStepCosts? costs = null,
+    IOptions<DiagnosticsOptions>? diagnostics = null) : IAgentStepRunner
 {
     public async Task<AgentStepResult> RunAsync(
         Run run,
@@ -230,6 +233,14 @@ public sealed class AgentStepRunner(
             Model = watched.Model ?? step.Model,
             Effort = agent.Effort,
         };
+
+        // A step that failed, timed out or ran out of allowance still spent (#197).
+        if (diagnostics?.Value.RecordRunActivity == true
+            && costs is not null
+            && watched.Outcome != AgentOutcome.CouldNotRun)
+        {
+            RecordCost(run, position, step, ranWith, watched);
+        }
 
         var touchedFiles = await commits.AnythingChangedAsync(directory, stoppingToken);
 
@@ -762,6 +773,12 @@ public sealed class AgentStepRunner(
 
         public TimeSpan Duration { get; init; }
 
+        public int Turns { get; init; }
+
+        public decimal? SizeInDollars { get; init; }
+
+        public AgentUsage? Usage { get; init; }
+
         /// <summary>How many tool calls were denied. Expected, and only interesting in bulk.</summary>
         public int Refusals { get; init; }
 
@@ -790,6 +807,9 @@ public sealed class AgentStepRunner(
         var outcome = AgentOutcome.Failed;
         var message = "";
         var duration = TimeSpan.Zero;
+        var turns = 0;
+        decimal? size = null;
+        AgentUsage? usage = null;
         var refusals = 0;
         double? allowance = null;
         string? sessionId = null;
@@ -825,6 +845,9 @@ public sealed class AgentStepRunner(
                         outcome = finished.Outcome;
                         message = finished.Text;
                         duration = finished.Duration;
+                        turns = finished.Turns;
+                        size = finished.SizeInDollars;
+                        usage = finished.Usage;
                         sessionId ??= finished.SessionId;
                         break;
                 }
@@ -852,11 +875,47 @@ public sealed class AgentStepRunner(
             Outcome = outcome,
             Message = message.Trim(),
             Duration = duration,
+            Turns = turns,
+            SizeInDollars = size,
+            Usage = usage,
             Refusals = refusals,
             AllowanceUsed = allowance,
             SessionId = sessionId,
             Model = ranModel,
         };
+    }
+
+    /// <summary>Never throws but for cancellation: a bookkeeping row must not change what a step did.</summary>
+    private void RecordCost(Run run, int position, RunStep step, StepRanWith ranWith, Watched watched)
+    {
+        try
+        {
+            costs!.Record(new StepCost
+            {
+                RunId = run.Id,
+                Position = position,
+                Attempt = step.Attempt,
+                Kind = step.Kind,
+                Name = step.Name,
+                Origin = step.Origin,
+                Round = step.Round,
+                Agent = step.Agent ?? run.Agent,
+                Program = ranWith.Program,
+                Model = ranWith.Model,
+                Effort = ranWith.Effort,
+                Outcome = watched.Outcome,
+                FinishedAt = DateTimeOffset.UtcNow,
+                Duration = watched.Duration,
+                Turns = watched.Turns,
+                SizeInDollars = watched.SizeInDollars,
+                Usage = watched.Usage,
+            });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(
+                ex, "Run {RunId} could not record the cost of its step at position {Position}", run.Id, position);
+        }
     }
 
     /// <summary>What a step's own rules make of the run.</summary>

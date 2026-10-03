@@ -92,6 +92,35 @@ public sealed class AgentEventReaderTests
     }
 
     [Fact]
+    public void Translate_RealRun_ReadsTokensAndModelTime()
+    {
+        // From the top-level usage, not modelUsage, which also counts the helper model (#202).
+        var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
+
+        var usage = Assert.IsType<AgentUsage>(finished.Usage);
+
+        Assert.Equal(4, usage.InputTokens);
+        Assert.Equal(485, usage.OutputTokens);
+        Assert.Equal(35127, usage.CacheReadTokens);
+        Assert.Equal(35761, usage.CacheWriteTokens);
+        Assert.Equal(94, usage.ReasoningTokens);
+        Assert.Equal(TimeSpan.FromMilliseconds(8122), usage.ModelTime);
+    }
+
+    [Fact]
+    public void Translate_ResultWithoutUsage_LeavesUsageEmpty()
+    {
+        // An object of zeroes would read as a step that spent nothing.
+        var line = """
+            {"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":1,"duration_ms":10}
+            """;
+
+        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(AgentEventReader.Translate(JsonNode.Parse(line))));
+
+        Assert.Null(finished.Usage);
+    }
+
+    [Fact]
     public void Translate_ThinkingHousekeeping_ProducesNothing()
     {
         // The real run contains two "thinking_tokens" lines and an empty thinking block. None of

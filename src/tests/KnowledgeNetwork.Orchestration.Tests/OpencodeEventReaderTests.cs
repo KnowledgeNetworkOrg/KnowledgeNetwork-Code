@@ -84,6 +84,39 @@ public sealed class OpencodeEventReaderTests
         Assert.False(string.IsNullOrWhiteSpace(finished.SessionId));
     }
 
+    [Fact]
+    public void Translate_RealRun_SumsTheTokensOfEveryStep()
+    {
+        // Each opencode step counts its own tokens, so the last step alone is a fraction (#202).
+        var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
+
+        var usage = Assert.IsType<AgentUsage>(finished.Usage);
+
+        Assert.Equal(11846, usage.InputTokens);
+        Assert.Equal(130, usage.OutputTokens);
+        Assert.Equal(11621, usage.CacheReadTokens);
+        Assert.Equal(0, usage.CacheWriteTokens);
+        Assert.Equal(31, usage.ReasoningTokens);
+        Assert.Null(usage.ModelTime);
+    }
+
+    [Fact]
+    public void Translate_StepsWithoutTokens_LeavesUsageEmpty()
+    {
+        // An object of zeroes would read as a step that spent nothing.
+        var reader = new OpencodeEventReader(Model);
+
+        reader.Translate(JsonNode.Parse("""{"type":"step_start","timestamp":1,"sessionID":"ses_a"}"""));
+
+        var line = """
+            {"type":"step_finish","timestamp":2,"sessionID":"ses_a","part":{"type":"step-finish","reason":"stop","cost":0.01}}
+            """;
+
+        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(reader.Translate(JsonNode.Parse(line))));
+
+        Assert.Null(finished.Usage);
+    }
+
     // The next two lines are from a second real run, captured the same day through the same agent
     // definition, and kept verbatim apart from the ids, which were shortened.
 

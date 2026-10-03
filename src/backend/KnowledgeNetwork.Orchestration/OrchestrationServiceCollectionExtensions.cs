@@ -26,6 +26,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<AgentOptions>(configuration.GetSection(AgentOptions.SectionName));
         services.Configure<OpencodeOptions>(configuration.GetSection(OpencodeOptions.SectionName));
         services.Configure<StartupOptions>(configuration.GetSection(StartupOptions.SectionName));
+        services.Configure<DiagnosticsOptions>(configuration.GetSection(DiagnosticsOptions.SectionName));
 
         // Bound from the configuration root rather than a section: where the settings file
         // lives cannot itself be read from the settings file.
@@ -107,9 +108,12 @@ public static class OrchestrationServiceCollectionExtensions
         // Runs are held in a SQLite file rather than in memory, so stopping and starting the tool
         // keeps every run. One instance for the same reason as the run event hub: the coordinator
         // writing to it and everyone reading from it have to be looking at the same store.
-        services.AddSingleton<IRunStore>(provider => new SqliteRunStore(
+        // Both interfaces resolve to that one instance: two stores over one file would be two owners.
+        services.AddSingleton<SqliteRunStore>(provider => new SqliteRunStore(
             RunsDatabaseFile.Resolve(configuration[RunsDatabaseFile.PathKey]),
             provider.GetRequiredService<ILogger<SqliteRunStore>>()));
+        services.AddSingleton<IRunStore>(provider => provider.GetRequiredService<SqliteRunStore>());
+        services.AddSingleton<IStepCosts>(provider => provider.GetRequiredService<SqliteRunStore>());
         // The built-in list. The card that stores the workflow replaces this line.
         services.AddSingleton<IWorkflowSource, DefaultWorkflowSource>();
         services.AddSingleton<IRunCoordinator, RunCoordinator>();

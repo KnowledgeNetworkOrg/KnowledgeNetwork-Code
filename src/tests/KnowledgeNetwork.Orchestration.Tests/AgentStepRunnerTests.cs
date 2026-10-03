@@ -556,6 +556,139 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_SwitchOff_RecordsNoCost()
+    {
+        // Off unless a Development start turns it on (#202).
+        using var repository = await TempRepository.NewAsync();
+
+        var costs = new PretendStepCosts();
+        var runner = CostRunner(repository, ScriptedAgent.Saying("1. Read the card.\nAssumptions: none"), costs, on: false);
+
+        Assert.True((await runner.RunAsync(NewRun(repository.Path), 1, Brief)).Succeeded);
+        Assert.Empty(costs.Recorded);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_SwitchOn_RecordsOneCostWithTheAgentsNumbers()
+    {
+        // Each field is checked against a value that is not its default, so none passes by being left alone.
+        using var repository = await TempRepository.NewAsync();
+
+        var usage = new AgentUsage(11, 12, 13, 14, 15, TimeSpan.FromMilliseconds(1600));
+        var agent = new ScriptedAgent(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
+        [
+            new AgentRunStarted("model-x", "s", 0),
+            new AgentRunFinished(AgentOutcome.Succeeded, "1. Read the card.\nAssumptions: none",
+                TimeSpan.FromSeconds(2), 3, 0.1m, "s", usage),
+        ]))
+        {
+            Effort = "high",
+        };
+
+        var run = NewRun(repository.Path).WithStep(1, step => step with
+        {
+            Origin = RunStepOrigin.ReviewLoop,
+            Round = 2,
+            Attempt = 2,
+        });
+
+        var before = DateTimeOffset.UtcNow;
+        var costs = new PretendStepCosts();
+        var result = await CostRunner(repository, agent, costs, on: true).RunAsync(run, 1, Brief);
+
+        Assert.True(result.Succeeded);
+
+        var cost = Assert.Single(costs.Recorded);
+
+        Assert.Equal("a3f21b9c", cost.RunId);
+        Assert.Equal(1, cost.Position);
+        Assert.Equal(2, cost.Attempt);
+        Assert.Equal(RunStepKind.Plan, cost.Kind);
+        Assert.Equal("Plan", cost.Name);
+        Assert.Equal(RunStepOrigin.ReviewLoop, cost.Origin);
+        Assert.Equal(2, cost.Round);
+        Assert.Equal("claude", cost.Agent);
+        Assert.Equal("claude-code test", cost.Program);
+        Assert.Equal("model-x", cost.Model);
+        Assert.Equal("high", cost.Effort);
+        Assert.Equal(AgentOutcome.Succeeded, cost.Outcome);
+        Assert.Equal(3, cost.Turns);
+        Assert.Equal(0.1m, cost.SizeInDollars);
+        Assert.Equal(usage, cost.Usage);
+        Assert.Equal(TimeSpan.FromSeconds(2), cost.Duration);
+        Assert.InRange(cost.FinishedAt, before, DateTimeOffset.UtcNow);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AgentFailed_StillRecordsItsCost()
+    {
+        // A failed step still spent (#197).
+        using var repository = await TempRepository.NewAsync();
+
+        var costs = new PretendStepCosts();
+        var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.", AgentOutcome.Failed);
+        await CostRunner(repository, agent, costs, on: true).RunAsync(NewRun(repository.Path), 1, Brief);
+
+        Assert.Equal(AgentOutcome.Failed, Assert.Single(costs.Recorded).Outcome);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AgentCouldNotStart_RecordsNoCost()
+    {
+        // No agent ran, and a row of zeroes would read as a step that spent nothing.
+        using var repository = await TempRepository.NewAsync();
+
+        var costs = new PretendStepCosts();
+        var result = await CostRunner(
+            repository, ScriptedAgent.ThatCannotStart("not installed"), costs, on: true)
+            .RunAsync(NewRun(repository.Path), 1, Brief);
+
+        Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
+        Assert.Empty(costs.Recorded);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CostCannotBeWritten_LogsOneWarningAndKeepsTheOutcome()
+    {
+        // Bookkeeping never harms a step.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var run = NewRun(repository.Path);
+
+        var log = new RecordingLogger<AgentStepRunner>();
+        var refused = await CostRunner(repository, agent, new PretendStepCosts { Throws = true }, on: true, log)
+            .RunAsync(run, 1, Brief);
+
+        var plain = await Run(repository, agent, RunStepKind.Plan);
+
+        Assert.Equal(plain.Succeeded, refused.Succeeded);
+        Assert.Equal(plain.Outcome, refused.Outcome);
+
+        // The sentence carries the commit, which two runs never share.
+        Assert.Equal(
+            plain.Detail.Replace(plain.Commit![..7], "C"),
+            refused.Detail.Replace(refused.Commit![..7], "C"));
+
+        Assert.Single(log.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    private static AgentStepRunner CostRunner(
+        TempRepository repository,
+        IAgentHarness agent,
+        IStepCosts costs,
+        bool on,
+        RecordingLogger<AgentStepRunner>? log = null) =>
+        new(
+            new TestAgentRegistry(agent),
+            repository.Commits,
+            Record,
+            new RunEventHub(),
+            log as ILogger<AgentStepRunner> ?? NullLogger<AgentStepRunner>.Instance,
+            costs,
+            Options.Create(new DiagnosticsOptions { RecordRunActivity = on }));
+
+    [NeedsGitFact]
     public async Task RunAsync_AgentAnnouncesSession_ReturnsSessionId()
     {
         using var repository = await TempRepository.NewAsync();

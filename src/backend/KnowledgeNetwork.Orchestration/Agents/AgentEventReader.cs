@@ -155,8 +155,35 @@ public static class AgentEventReader
             TimeSpan.FromMilliseconds(Number(o, "duration_ms") ?? 0),
             (int)(Number(o, "num_turns") ?? 0),
             Number(o, "total_cost_usd") is { } cost ? (decimal)cost : null,
-            Text(o, "session_id"));
+            Text(o, "session_id"),
+            Usage(o));
     }
+
+    /// <summary>
+    /// The top-level <c>usage</c> only: <c>modelUsage</c> also counts the helper model Claude Code
+    /// calls on the side.
+    /// </summary>
+    private static AgentUsage? Usage(JsonObject o)
+    {
+        var usage = o["usage"] as JsonObject;
+        var modelTime = Number(o, "duration_api_ms") is { } ms ? TimeSpan.FromMilliseconds(ms) : (TimeSpan?)null;
+
+        if (usage is null && modelTime is null)
+        {
+            return null;
+        }
+
+        return new AgentUsage(
+            Whole(usage, "input_tokens"),
+            Whole(usage, "output_tokens"),
+            Whole(usage, "cache_read_input_tokens"),
+            Whole(usage, "cache_creation_input_tokens"),
+            Whole(usage?["output_tokens_details"] as JsonObject, "thinking_tokens"),
+            modelTime);
+    }
+
+    private static long? Whole(JsonObject? o, string key) =>
+        o is not null && Number(o, key) is { } number ? (long)number : null;
 
     /// <summary>
     /// Why a failed run failed, in terms that matter to whoever is reading a board.

@@ -302,7 +302,8 @@ knows about, including the two from 2026-09-10, are #41's sweep and stay there.
 - **The agent's outcome** (out of allowance, timed out, could not run), the step's commit, the
   agent's session id, turns, and size in dollars. None is on the `Run` record; the sentence
   carries the outcome, the branch carries the commit. Each is one field in the list when a
-  card needs it, read as null on older rows.
+  card needs it, read as null on older rows. Since #202 they are in `StepCosts` (§14), still not
+  on the record.
 - **Deletion by age or count.** Rows go only by hand, through Discard. ADR-002's open item stays
   open.
 - **Indexes.** Direct to add when a question wants one.
@@ -381,8 +382,8 @@ Everything else stands.
 
 **Version 3 starts afresh.** A file at version 1 or 2 has its `Runs` table dropped and the layout
 below created, in one transaction that ends by setting `user_version = 3`. No row is copied.
-§10's `Workflows` never took version 2: that went to the run's `Agent` column. #77's `Workflows`,
-and #182's diagnostics tables, take the version after this one.
+§10's `Workflows` never took version 2: that went to the run's `Agent` column. #202's `StepCosts`
+took version 4, and #77's `Workflows` and #182's event table take the versions after it.
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
 every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
@@ -547,3 +548,165 @@ the rows.
 **One run, many rows.** A table holding many rows for one run carries the run's id in each row
 and numbers the rows within the run, as `StepMoves` does. No table sits between them: a joining
 table is for many-to-many, and nothing here belongs to more than one run.
+
+## 14. Addendum, 2026-09-30 — what each agent step cost (#202)
+
+Each agent step attempt that ran records one row: what it spent in dollars, tokens and turns, how
+long it took, and what it ran with. A step the agent could not start, a step stopped before its
+agent ran, and a step a person cancelled before its agent reported all write no row — none has
+numbers to write. A failed, timed-out or out-of-allowance step still does: it still spent (#197).
+The table answers the money-and-token half of #182; its per-event timing table is #182's own.
+
+**The columns**, one line each:
+
+| Column | Holds |
+| --- | --- |
+| `RunId` | the run, as `Runs.Id` |
+| `Number` | the row's number within its run, from 1: one per attempt, so a re-run adds a row |
+| `Position` | the step's position in the run's list |
+| `Attempt` | how many times the step had been started when this attempt ran |
+| `Kind` | the step's kind, a word (§5) |
+| `Name` | the step's name: a label, and a name, never prose |
+| `Origin` | `Workflow`, `ReviewLoop`, `CheckLoop` or `LandLoop`, a word |
+| `Round` | the loop's round, or null on a workflow step |
+| `Agent` | the agent that ran it |
+| `Program` | the program and version it ran as |
+| `Model` | the model it ran, or null |
+| `Effort` | the effort it was given, or null |
+| `Outcome` | `Succeeded`, `Failed`, `OutOfAllowance`, `TimedOut` or `CouldNotRun`, a word |
+| `FinishedAt` | UTC text, as every date is (§6) |
+| `DurationMs` | whole milliseconds the step took |
+| `ModelMs` | whole milliseconds the agent reported in the model, or null when it reported none |
+| `Turns` | the exchanges the agent counted |
+| `SizeInDollars` | what it would have cost at list prices, or null; a size measurement, not an invoice |
+| `InputTokens` | input tokens, or null |
+| `OutputTokens` | output tokens, or null |
+| `CacheReadTokens` | cache-read tokens, or null |
+| `CacheWriteTokens` | cache-write tokens, or null |
+| `ReasoningTokens` | reasoning tokens, or null |
+
+```sql
+CREATE TABLE StepCosts (
+    RunId            TEXT    NOT NULL COLLATE NOCASE,
+    Number           INTEGER NOT NULL,
+    Position         INTEGER NOT NULL,
+    Attempt          INTEGER NOT NULL,
+    Kind             TEXT    NOT NULL,
+    Name             TEXT    NOT NULL,
+    Origin           TEXT    NOT NULL,
+    Round            INTEGER,
+    Agent            TEXT    NOT NULL,
+    Program          TEXT    NOT NULL,
+    Model            TEXT,
+    Effort           TEXT,
+    Outcome          TEXT    NOT NULL,
+    FinishedAt       TEXT    NOT NULL,
+    DurationMs       INTEGER NOT NULL,
+    ModelMs          INTEGER,
+    Turns            INTEGER NOT NULL,
+    SizeInDollars    REAL,
+    InputTokens      INTEGER,
+    OutputTokens     INTEGER,
+    CacheReadTokens  INTEGER,
+    CacheWriteTokens INTEGER,
+    ReasoningTokens  INTEGER,
+    PRIMARY KEY (RunId, Number)
+);
+```
+
+**Version 4.** A file at version 3 is upgraded in place: `StepCosts` is created and
+`user_version = 4` set, in one immediate transaction, and every run and every move is kept. This
+is the store's first upgrade that keeps rows, and it is one branch beside `StartAfresh` rather
+than a general upgrade runner. A file at version 0, 1 or 2 still starts afresh, creating all
+three tables and setting version 4. A file above 4 is refused.
+
+**The switch.** `Diagnostics:RecordRunActivity` decides whether rows are written: false in
+`appsettings.json`, true in `appsettings.Development.json`, so the owner's `start.cmd` runs record.
+The table is created whatever the switch says, so the file's version never depends on
+configuration; only the writing is switched. #182's event table reuses the same switch.
+
+**Numbers and names only, never words (ADR-001).** The step's name, the model and the program are
+names. The agent's closing sentence is not here, and neither is anything else it said.
+
+**It meets §13's first rule.** Cost per model is a fact filtered and totalled across runs, so it
+lives in a table rather than in the step list, and the rows are numbered within their run as §13
+asks. `Origin` and `Round` are copied onto the row because the round query groups by them.
+
+**The token counts are as each agent reports them, and are not comparable one to one.** opencode
+counts `reasoning` apart from `output` (`total` = input + output + reasoning + cache). Whether
+Claude Code's `thinking_tokens` is inside its `output_tokens` has not been checked, so nothing is
+added to or taken from either. A number an agent did not report is null, never zero. opencode
+reports no time in the model at all, so its `ModelMs` is always null.
+
+**The five queries.** Each is one `SELECT`, pasteable into any SQLite client.
+
+What each kind of step costs across runs — a Fix (an `Edit` whose origin is a loop) apart from the
+workflow's Edit:
+
+```sql
+SELECT Kind, Origin,
+       COUNT(*)                        AS Steps,
+       ROUND(SUM(SizeInDollars), 4)    AS Dollars,
+       SUM(InputTokens)                AS InputTokens,
+       SUM(OutputTokens)               AS OutputTokens,
+       ROUND(SUM(DurationMs) / 60000.0, 1) AS Minutes
+FROM StepCosts
+GROUP BY Kind, Origin
+ORDER BY Kind, Origin;
+```
+
+What one run cost, and how that moves over time:
+
+```sql
+SELECT Runs.CardNumber,
+       ROUND(SUM(StepCosts.SizeInDollars), 4) AS Dollars,
+       SUM(StepCosts.Turns)                   AS Turns,
+       ROUND(SUM(StepCosts.DurationMs) / 60000.0, 1) AS Minutes
+FROM Runs
+JOIN StepCosts ON Runs.Id = StepCosts.RunId
+GROUP BY Runs.Id
+ORDER BY Runs.StartedAt;
+```
+
+Writer against reviewer — the run stamps the reviewer's agent on Review steps and the writer's on
+every other agent step:
+
+```sql
+SELECT CASE WHEN Kind = 'Review' THEN 'Reviewer' ELSE 'Writer' END AS Side,
+       Agent, Model,
+       COUNT(*)                     AS Steps,
+       ROUND(SUM(SizeInDollars), 4) AS Dollars,
+       SUM(InputTokens)             AS InputTokens,
+       SUM(OutputTokens)            AS OutputTokens
+FROM StepCosts
+GROUP BY Side, Agent, Model
+ORDER BY Side, Agent, Model;
+```
+
+What one review round cost — that round's Fix and Review. A pause is a person's step and has no row:
+
+```sql
+SELECT RunId, Round,
+       ROUND(SUM(SizeInDollars), 4) AS Dollars,
+       SUM(InputTokens)             AS InputTokens,
+       SUM(OutputTokens)            AS OutputTokens,
+       ROUND(SUM(DurationMs) / 60000.0, 1) AS Minutes
+FROM StepCosts
+WHERE Origin = 'ReviewLoop' AND Round > 0
+GROUP BY RunId, Round
+ORDER BY RunId, Round;
+```
+
+The same kind of step under different models and efforts, for one repository:
+
+```sql
+SELECT StepCosts.Kind, StepCosts.Agent, StepCosts.Model, StepCosts.Effort,
+       ROUND(AVG(StepCosts.SizeInDollars), 4) AS AvgDollars,
+       AVG(StepCosts.OutputTokens)            AS AvgOutputTokens,
+       ROUND(AVG(StepCosts.DurationMs) / 60000.0, 1) AS AvgMinutes
+FROM Runs
+JOIN StepCosts ON Runs.Id = StepCosts.RunId
+WHERE Runs.Repository = 'KnowledgeNetworkOrg/KnowledgeNetwork-Code'
+GROUP BY StepCosts.Kind, StepCosts.Agent, StepCosts.Model, StepCosts.Effort
+ORDER BY StepCosts.Kind, StepCosts.Agent, StepCosts.Model, StepCosts.Effort;
+```

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Dapper;
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -237,12 +238,12 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_UserVersionAboveThree_Throws()
+    public void Constructor_UserVersionAboveFour_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 4;");
+            connection.Execute("PRAGMA user_version = 5;");
         }
 
         var exception = Assert.Throws<InvalidOperationException>(NewStore);
@@ -363,29 +364,39 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_NewFile_CreatesVersionThreeWithBothTables()
+    public void Constructor_NewFile_CreatesVersionFourWithThreeTables()
     {
         NewStore();
 
         using var connection = Open();
 
-        Assert.Equal(3, connection.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(4, connection.ExecuteScalar<long>("PRAGMA user_version"));
 
         Assert.Equal(
-            ["Runs", "StepMoves"],
+            ["Runs", "StepCosts", "StepMoves"],
             connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"));
 
         // Exactly RUN_STORE_DESIGN.md §11's columns, in its order.
         Assert.Equal(
             ["RunId", "Number", "Position", "FromState", "Event", "ToState", "MovedAt", "BranchCommit"],
             connection.Query<string>("SELECT name FROM pragma_table_info('StepMoves') ORDER BY cid"));
+
+        // And exactly §14's columns, in its order.
+        Assert.Equal(
+            [
+                "RunId", "Number", "Position", "Attempt", "Kind", "Name", "Origin", "Round", "Agent",
+                "Program", "Model", "Effort", "Outcome", "FinishedAt", "DurationMs", "ModelMs", "Turns",
+                "SizeInDollars", "InputTokens", "OutputTokens", "CacheReadTokens", "CacheWriteTokens",
+                "ReasoningTokens",
+            ],
+            connection.Query<string>("SELECT name FROM pragma_table_info('StepCosts') ORDER BY cid"));
     }
 
     [Fact]
     public void Constructor_VersionTwoFileWithARun_StartsAfreshWithNoRuns()
     {
-        // The layout exactly as version 2 wrote it, with a run in it. Version 3 drops the runs rather
-        // than copying them (ADR-009 §8).
+        // The layout exactly as version 2 wrote it, with a run in it. A version before 3 drops the
+        // runs rather than copying them (ADR-009 §8).
         using (var connection = Open())
         {
             connection.Execute(
@@ -420,12 +431,15 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var after = Open();
 
-        Assert.Equal(3, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(4, after.ExecuteScalar<long>("PRAGMA user_version"));
         Assert.Equal(
             1,
             after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepMoves'"));
+        Assert.Equal(
+            1,
+            after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepCosts'"));
 
-        // And a second start, at version 3 already, keeps what the first one stored.
+        // And a second start, at version 4 already, keeps what the first one stored.
         var run = store.Add(NewRun());
 
         Assert.NotNull(NewStore().Find(run.Id));
@@ -1013,6 +1027,210 @@ public sealed class SqliteRunStoreTests : IDisposable
         Assert.NotNull(found);
         Assert.All(found!.Steps, step => Assert.Equal(RunStepOrigin.Workflow, step.Origin));
         Assert.All(found.Steps, step => Assert.Null(step.Round));
+    }
+
+    [Fact]
+    public void Constructor_VersionThreeFileWithARun_KeepsTheRunAndAddsStepCosts()
+    {
+        // The store's first upgrade that keeps rows, so every run and move must survive it (#202).
+        var store = NewStore();
+        var run = NewRun().Succeeded(0, "Copied the repository and cut a branch.");
+
+        StoredRuns.AddWithMoves(store, run);
+
+        var moves = store.Moves(run.Id);
+
+        using (var connection = Open())
+        {
+            connection.Execute("DROP TABLE StepCosts; PRAGMA user_version = 3;");
+        }
+
+        var upgraded = NewStore();
+
+        using var after = Open();
+
+        Assert.Equal(4, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(
+            1,
+            after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepCosts'"));
+        Assert.Equal(0, after.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts"));
+
+        AssertSameRun(run, upgraded.Find(run.Id)!);
+        Assert.Equal(moves, upgraded.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Record_StepCost_WritesEveryColumn()
+    {
+        var store = NewStore();
+        var finishedAt = new DateTimeOffset(2026, 9, 30, 12, 34, 56, TimeSpan.Zero);
+
+        store.Record(new StepCost
+        {
+            RunId = "a3f21b9c",
+            Position = 3,
+            Attempt = 2,
+            Kind = RunStepKind.Edit,
+            Name = "Fix",
+            Origin = RunStepOrigin.ReviewLoop,
+            Round = 2,
+            Agent = "claude",
+            Program = "claude-code 2.1.269",
+            Model = "claude-sonnet-5",
+            Effort = "xhigh",
+            Outcome = AgentOutcome.Failed,
+            FinishedAt = finishedAt,
+            Duration = TimeSpan.FromMilliseconds(4321),
+            Turns = 7,
+            SizeInDollars = 0.1559284m,
+            Usage = new AgentUsage(4, 485, 35127, 35761, 94, TimeSpan.FromMilliseconds(8122)),
+        });
+
+        using var connection = Open();
+
+        var row = connection.QuerySingle<CostRow>(
+            "SELECT * FROM StepCosts WHERE RunId = @RunId",
+            new { RunId = "a3f21b9c" });
+
+        Assert.Equal(("a3f21b9c", 1L, 3L, 2L, "Edit", "Fix", "ReviewLoop", 2L, "claude",
+            "claude-code 2.1.269", "claude-sonnet-5", "xhigh", "Failed"),
+            (row.RunId, row.Number, row.Position, row.Attempt, row.Kind, row.Name, row.Origin, row.Round,
+                row.Agent, row.Program, row.Model, row.Effort, row.Outcome));
+
+        // Whole milliseconds, and the time is UTC round-trip text (§6, §14).
+        Assert.Equal(4321, row.DurationMs);
+        Assert.Equal(8122, row.ModelMs);
+        Assert.Equal(7, row.Turns);
+        Assert.Equal("2026-09-30T12:34:56.0000000+00:00", row.FinishedAt);
+
+        Assert.Equal(
+            "real",
+            connection.ExecuteScalar<string>("SELECT typeof(SizeInDollars) FROM StepCosts WHERE RunId = @RunId",
+                new { RunId = "a3f21b9c" }));
+        Assert.Equal(0.1559284, row.SizeInDollars!.Value, 1e-9);
+
+        Assert.Equal(4, row.InputTokens);
+        Assert.Equal(485, row.OutputTokens);
+        Assert.Equal(35127, row.CacheReadTokens);
+        Assert.Equal(35761, row.CacheWriteTokens);
+        Assert.Equal(94, row.ReasoningTokens);
+    }
+
+    [Fact]
+    public void Record_CostWithNoUsage_LeavesTheUsageColumnsNull()
+    {
+        var store = NewStore();
+
+        store.Record(Cost("a3f21b9c", usage: null));
+
+        using var connection = Open();
+
+        var row = connection.QuerySingle<CostRow>(
+            "SELECT * FROM StepCosts WHERE RunId = @RunId", new { RunId = "a3f21b9c" });
+
+        Assert.Null(row.ModelMs);
+        Assert.Null(row.InputTokens);
+        Assert.Null(row.OutputTokens);
+        Assert.Null(row.CacheReadTokens);
+        Assert.Null(row.CacheWriteTokens);
+        Assert.Null(row.ReasoningTokens);
+    }
+
+    [Fact]
+    public void Record_TwoRuns_NumbersEachRunsCostsFromOne()
+    {
+        var store = NewStore();
+
+        store.Record(Cost("a3f21b9c"));
+        store.Record(Cost("a3f21b9c"));
+        store.Record(Cost("bbbbbbbb"));
+
+        using var connection = Open();
+
+        Assert.Equal(
+            [1L, 2L],
+            connection.Query<long>(
+                "SELECT Number FROM StepCosts WHERE RunId = @RunId ORDER BY Number",
+                new { RunId = "a3f21b9c" }));
+
+        Assert.Equal(
+            [1L],
+            connection.Query<long>(
+                "SELECT Number FROM StepCosts WHERE RunId = @RunId ORDER BY Number",
+                new { RunId = "bbbbbbbb" }));
+    }
+
+    [Fact]
+    public void Remove_Always_RemovesTheRunsStepCosts()
+    {
+        var store = NewStore();
+        var run = NewRun();
+        var other = NewRun("bbbbbbbb");
+
+        store.Add(run);
+        store.Add(other);
+
+        store.Record(Cost(run.Id));
+        store.Record(Cost(other.Id));
+
+        Assert.True(store.Remove(run.Id));
+
+        using var connection = Open();
+
+        Assert.Equal(
+            0,
+            connection.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts WHERE RunId = @Id", new { Id = run.Id }));
+        Assert.Equal(
+            1,
+            connection.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts WHERE RunId = @Id", new { Id = other.Id }));
+    }
+
+    private static StepCost Cost(string runId, AgentUsage? usage = null) => new()
+    {
+        RunId = runId,
+        Position = 1,
+        Attempt = 1,
+        Kind = RunStepKind.Plan,
+        Name = "Plan",
+        Origin = RunStepOrigin.Workflow,
+        Round = null,
+        Agent = "claude",
+        Program = "claude-code test",
+        Model = null,
+        Effort = null,
+        Outcome = AgentOutcome.Succeeded,
+        FinishedAt = DateTimeOffset.UtcNow,
+        Duration = TimeSpan.FromSeconds(2),
+        Turns = 3,
+        SizeInDollars = 0.1m,
+        Usage = usage,
+    };
+
+    private sealed class CostRow
+    {
+        public required string RunId { get; init; }
+        public required long Number { get; init; }
+        public required long Position { get; init; }
+        public required long Attempt { get; init; }
+        public required string Kind { get; init; }
+        public required string Name { get; init; }
+        public required string Origin { get; init; }
+        public required long? Round { get; init; }
+        public required string Agent { get; init; }
+        public required string Program { get; init; }
+        public string? Model { get; init; }
+        public string? Effort { get; init; }
+        public required string Outcome { get; init; }
+        public required string FinishedAt { get; init; }
+        public required long DurationMs { get; init; }
+        public long? ModelMs { get; init; }
+        public required long Turns { get; init; }
+        public double? SizeInDollars { get; init; }
+        public long? InputTokens { get; init; }
+        public long? OutputTokens { get; init; }
+        public long? CacheReadTokens { get; init; }
+        public long? CacheWriteTokens { get; init; }
+        public long? ReasoningTokens { get; init; }
     }
 
     private SqliteConnection Open()

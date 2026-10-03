@@ -44,6 +44,19 @@ public sealed class OpencodeEventReader(string model)
     /// </summary>
     private decimal? _cost;
 
+    /// <summary>The run's token totals, summed like <see cref="_cost"/>.</summary>
+    private long? _inputTokens;
+
+    private long? _outputTokens;
+
+    private long? _cacheReadTokens;
+
+    private long? _cacheWriteTokens;
+
+    private long? _reasoningTokens;
+
+    private bool _sawTokens;
+
     private bool _sawStop;
 
     /// <summary>
@@ -160,6 +173,18 @@ public sealed class OpencodeEventReader(string model)
             _cost = (_cost ?? 0) + (decimal)cost;
         }
 
+        if (part?["tokens"] is JsonObject tokens)
+        {
+            _sawTokens = true;
+            _inputTokens = Add(_inputTokens, Number(tokens, "input"));
+            _outputTokens = Add(_outputTokens, Number(tokens, "output"));
+            _reasoningTokens = Add(_reasoningTokens, Number(tokens, "reasoning"));
+
+            var cache = tokens["cache"] as JsonObject;
+            _cacheReadTokens = Add(_cacheReadTokens, Number(cache, "read"));
+            _cacheWriteTokens = Add(_cacheWriteTokens, Number(cache, "write"));
+        }
+
         // "stop" is opencode's settled answer; "tool-calls" means it is still going and will open
         // a new step. Anything else is treated as not having finished, so the process exit code is
         // what decides a failed run.
@@ -175,6 +200,12 @@ public sealed class OpencodeEventReader(string model)
             ? Adjust(CurrentTime(o) - started)
             : TimeSpan.Zero;
 
+        // opencode reports no time in the model.
+        var usage = _sawTokens
+            ? new AgentUsage(
+                _inputTokens, _outputTokens, _cacheReadTokens, _cacheWriteTokens, _reasoningTokens, null)
+            : null;
+
         return
         [
             new AgentRunFinished(
@@ -183,7 +214,8 @@ public sealed class OpencodeEventReader(string model)
                 duration,
                 _steps,
                 _cost,
-                _sessionId),
+                _sessionId,
+                usage),
         ];
     }
 
@@ -244,6 +276,10 @@ public sealed class OpencodeEventReader(string model)
 
     private static double? Number(JsonObject? o, string key) =>
         o?[key] is JsonValue value && value.TryGetValue<double>(out var number) ? number : null;
+
+    /// <summary>Null until a step reports the field, so an unreported number never reads as zero.</summary>
+    private static long? Add(long? total, double? value) =>
+        value is { } number ? (total ?? 0) + (long)number : total;
 
     private static string? NotBlank(string? text) =>
         string.IsNullOrWhiteSpace(text) ? null : text.Trim();
