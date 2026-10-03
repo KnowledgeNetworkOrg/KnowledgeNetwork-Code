@@ -11,28 +11,106 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 public sealed class PullRequestWordsTests
 {
     [Fact]
-    public void ReviewerSection_ReviewStepFailed_SaysItGaveNoVerdict()
+    public void ReviewerSection_ReviewStepFailed_ShowsTheStepsOwnSentence()
     {
-        // The section is built whenever the body is written, and after #144 that is after every
-        // step, so a review that failed has to speak for itself rather than quote words nobody
-        // ever gave.
+        // The section is built whenever the body is written, and after #144 that is after every step.
+        // A failed review speaks in the step's own sentence, so the pull request and the board say
+        // the same thing whatever made it fail — no readable verdict, a timeout or a crash (#217).
+        const string sentence =
+            "The review step failed: the reviewer answered, but the tool could not read a verdict "
+            + "from its answer. Recorded as e8577c5.";
+
         var run = BareRun(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
                 RunStepKind.Review,
                 RunStepKind.Land)
-            .Failed(3, "The review step failed: the reviewer did not give a verdict.");
+            .Failed(3, sentence);
 
-        Assert.Equal(
-            "The review step did not give a verdict.",
-            PullRequestWords.ReviewerSection(run, "REVISE\n\nMust fix:\n1. Something."));
+        Assert.Equal(sentence, PullRequestWords.ReviewerSection(run, "MINOR\n\nMust fix: none."));
+    }
+
+    [Fact]
+    public void ReviewerSection_ReviewStepFailedWithNoSentence_SaysItGaveNoVerdict()
+    {
+        // A failed step's sentence can be missing, and the section must still say something true.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Failed(3, "");
+
+        Assert.Equal("The review step did not give a verdict.", PullRequestWords.ReviewerSection(run, ""));
+    }
+
+    [Fact]
+    public void ReviewerSection_FixFailedBeforeTheNextReview_QuotesTheReviewBeforeIt()
+    {
+        // The Review the loop queued never ran, so the findings that asked for the fix are still the
+        // last word, and a closed draft must keep them.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Failed(4, "The edit step failed: the agent said nothing.");
+
+        var section = PullRequestWords.ReviewerSection(run, "REVISE\n\nMust fix:\n1. A gap.");
+
+        Assert.NotNull(section);
+        Assert.StartsWith("**REVISE**", section);
+        Assert.Contains("1. A gap.", section);
+    }
+
+    [Fact]
+    public void ReviewerSection_EarlierReviewFailedBeforeALaterOne_ShowsTheStepsOwnSentence()
+    {
+        // A list may hold a Review before its Edit; when that one fails the later one never runs,
+        // and the section must agree with the board about why.
+        const string sentence = "The agent was stopped after 30 minutes without finishing.";
+
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Failed(2, sentence);
+
+        Assert.Equal(sentence, PullRequestWords.ReviewerSection(run, ""));
+    }
+
+    [Fact]
+    public void ReviewerSection_VerdictInItalicsOrCode_BoldsItWithoutThem()
+    {
+        // Bold around italic or code marks shows the marks themselves on GitHub.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.");
+
+        var code = PullRequestWords.ReviewerSection(run, "`PASS`\n\nMust fix: none.");
+        var italics = PullRequestWords.ReviewerSection(run, "_MINOR_\n\nMust fix: none.");
+
+        Assert.Equal("**PASS**", code?.ReplaceLineEndings("\n").Split('\n')[0]);
+        Assert.Equal("**MINOR**", italics?.ReplaceLineEndings("\n").Split('\n')[0]);
     }
 
     [Fact]
     public void ReviewerSection_SucceededReviewWithNoWords_SaysTheyCouldNotBeRead()
     {
-        // A review only succeeds when its first line is a verdict, so an empty reply cannot mean
+        // A review only succeeds when its reply holds a verdict line, so an empty reply cannot mean
         // the reviewer stayed silent. The words were given and could not be read back — the state
         // #149 leaves behind when the commit that should have sealed them could not be written —
         // and saying "did not give a verdict" would contradict the board.
@@ -108,6 +186,35 @@ public sealed class PullRequestWordsTests
         Assert.NotNull(section);
         Assert.Contains("**REVISE — two gaps**", section);
         Assert.DoesNotContain("REVISE**", section);
+    }
+
+    [Fact]
+    public void ReviewerSection_ReplyOpensWithAPreamble_BoldsTheVerdictLine()
+    {
+        // A reviewer that opens with a sentence of chat still gave its verdict on a line of its own,
+        // and the section must bold that line and keep the preamble rather than quote the chat as the
+        // verdict or drop the reviewer's words (#217).
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: MINOR.");
+
+        var section = PullRequestWords.ReviewerSection(
+            run,
+            "I've finished the checks. Nothing edits the shared empty notebook in place, so that's safe "
+            + "and doesn't need a finding. Here is the review.\n\nMINOR\n\nMust fix: none.\n\n"
+            + "Optional:\n1. A finding.");
+
+        Assert.NotNull(section);
+        Assert.StartsWith("**MINOR**", section);
+        Assert.Contains("I've finished the checks.", section);
+        Assert.DoesNotContain("**I've finished", section);
+        Assert.True(section.IndexOf("I've finished the checks.") < section.IndexOf("Must fix: none."));
+        Assert.Contains("<details><summary>Optional findings</summary>", section);
+        Assert.Contains("1. A finding.", section);
     }
 
     [Fact]

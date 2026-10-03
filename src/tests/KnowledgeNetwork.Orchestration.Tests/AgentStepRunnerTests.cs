@@ -1069,16 +1069,25 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewVerdictBelowTheFirstLine_ReturnsNone()
+    public async Task RunAsync_ReviewVerdictAfterAPreamble_SucceedsWithIt()
     {
-        // Only the first line counts: a REVISE mentioned in passing further down is not the
-        // reviewer asking for another round.
+        // The card's incident: a reviewer that opens with a sentence of chat then gives MINOR on a
+        // line of its own has given a verdict, and reading only the first line failed the run and
+        // closed the pull request over formatting (#217).
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("Looked at it.\nREVISE");
+        var agent = ScriptedAgent.Saying(
+            "I've finished the checks. Nothing edits the shared empty notebook in place, so that's safe "
+            + "and doesn't need a finding. Here is the review.\n\nMINOR\n\nMust fix: none.");
         var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
 
-        Assert.Null(result.Verdict);
+        Assert.True(result.Succeeded);
+        Assert.Equal(ReviewVerdict.Minor, result.Verdict);
+        Assert.Contains("MINOR.", result.Detail);
+
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.StartsWith("Review #31", subject);
     }
 
     [NeedsGitFact]
@@ -1187,18 +1196,72 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_ReviewGivesNoVerdict_Fails()
     {
         // An agent that ignored the one instruction about its reply has not reviewed anything, and
-        // reading its thoughts as a pass is how a gap reaches a pull request.
+        // reading its thoughts as a pass is how a gap reaches a pull request. The sentence says the
+        // reviewer answered and its answer could not be read, not that it stayed silent (#217).
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("I had a look around the repository and it seems fine.");
         var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
 
         Assert.False(result.Succeeded);
-        Assert.Contains("the reviewer did not give a verdict", result.Detail);
+        Assert.Contains(
+            "the reviewer answered, but the tool could not read a verdict from its answer", result.Detail);
 
         var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
 
         Assert.StartsWith("Failed review #31", subject);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewSaysNothing_FailsSayingSo()
+    {
+        // A reviewer that gave no answer must not be described as one whose answer could not be read.
+        using var repository = await TempRepository.NewAsync();
+
+        var result = await Runner(repository, ScriptedAgent.Saying(""))
+            .RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("the reviewer said nothing", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewGivesNoVerdict_RecordCarriesTheReason()
+    {
+        // A failed step has no later commit to fill its sentence in, so the record written before its
+        // own commit has to carry the reason rather than showing "failed" and nothing more (#217).
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("I had a look around the repository and it seems fine.");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.False(result.Succeeded);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains(
+            "The review step failed: the reviewer answered, but the tool could not read a verdict"
+            + " from its answer.",
+            page.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepSucceeds_RecordCarriesNoSentence()
+    {
+        // A succeeded step's sentence is produced by the very commit that carries the record, so the
+        // record inside that commit still has no sentence: the next step's rebuild fills it in.
+        using var repository = await TempRepository.NewAsync();
+
+        var result = await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan);
+
+        Assert.True(result.Succeeded);
+        Assert.Contains("Read the card and wrote a plan", result.Detail);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.DoesNotContain("Read the card and wrote a plan", page.StandardOutput);
     }
 
     [NeedsGitFact]
@@ -1571,6 +1634,22 @@ public sealed class AgentStepRunnerTests
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
         Assert.Contains("### 5. check — agent — fix requested", page.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckGoesRound_RecordCarriesNoSentence()
+    {
+        // A Check the loop sends round has not ended the run, so its sentence is the next rebuild's
+        // to write, not a failure's.
+        using var repository = await TempRepository.NewAsync();
+
+        await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.DoesNotContain("ReaderTests fails", page.StandardOutput);
+        Assert.DoesNotContain("The check step failed", page.StandardOutput);
     }
 
     [NeedsGitFact]

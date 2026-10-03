@@ -341,8 +341,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// <para>
     /// The state decides the sentence for a review that is not quotable: a review that failed
     /// never had a verdict to show, and one that has not finished has none yet. A review that
-    /// succeeded gave one by definition — the step only passes when its first line is a verdict —
-    /// so words that cannot be read back get their own sentence rather than the failed one's.
+    /// succeeded gave one by definition — the step only passes when its reply holds a verdict line
+    /// — so words that cannot be read back get their own sentence rather than the failed one's.
     /// </para>
     /// </remarks>
     /// <returns>
@@ -356,9 +356,10 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             return null;
         }
 
+        // The step's own sentence, so the pull request and the board agree on why it failed (#217).
         if (review.Step.State == RunStepState.Failed)
         {
-            return ReviewGaveNoVerdict;
+            return review.Step.Detail is { Length: > 0 } detail ? detail : ReviewGaveNoVerdict;
         }
 
         if (review.Step.State != RunStepState.Succeeded)
@@ -367,9 +368,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         }
 
         // A review that succeeded gave a verdict by definition — the step only passes when its
-        // first line is one — so an empty reply means the words could not be read back, not that
-        // the reviewer stayed silent. #149's unsealed commit is the likeliest way to arrive here,
-        // and the board already says so on the step; the body must not contradict it.
+        // reply holds a verdict line — so an empty reply means the words could not be read back, not
+        // that the reviewer stayed silent. #149's unsealed commit is the likeliest way to arrive
+        // here, and the board already says so on the step; the body must not contradict it.
         return reply.Trim().Length == 0
             ? ReviewNotReadable
             : Quote(reply, EditRanAfter(run, review.Position));
@@ -559,18 +560,34 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             || bare.Equals(ScopeNoticeHeading, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>The last step of kind Review, with its position, or null when the run has none.</summary>
+    /// <summary>
+    /// The last step of kind Review that has started, or the last one when none has, with its
+    /// position; null when the run has none.
+    /// </summary>
+    /// <remarks>
+    /// A Review the loop has only queued must not hide the findings of the one before it, which is
+    /// what a closed draft would otherwise show after the Fix between them failed.
+    /// </remarks>
     private static (int Position, RunStep Step)? LastReview(Run run)
     {
+        (int Position, RunStep Step)? waiting = null;
+
         for (var position = run.Steps.Count - 1; position >= 0; position--)
         {
-            if (run.Steps[position].Kind == RunStepKind.Review)
+            if (run.Steps[position].Kind != RunStepKind.Review)
+            {
+                continue;
+            }
+
+            if (run.Steps[position].State != RunStepState.Waiting)
             {
                 return (position, run.Steps[position]);
             }
+
+            waiting ??= (position, run.Steps[position]);
         }
 
-        return null;
+        return waiting;
     }
 
     /// <summary>
@@ -601,13 +618,17 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             .Select(line => line.TrimEnd('\r'))
             .ToList();
 
-        var verdictAt = lines.FindIndex(line => line.Trim().Length > 0);
+        var verdictAt = ReviewReply.VerdictLineOf(lines)
+            ?? lines.FindIndex(line => line.Trim().Length > 0);
 
         if (verdictAt < 0)
         {
             return ReviewGaveNoVerdict;
         }
 
+        // Words before the verdict are kept, after the bold line. They hold no open code block: the
+        // verdict is never read inside one.
+        var preamble = Block(lines, 0, verdictAt);
         var after = lines.GetRange(verdictAt + 1, lines.Count - verdictAt - 1);
 
         var optionalAt = after.FindIndex(IsOptionalHeading);
@@ -624,6 +645,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         var section = new StringBuilder();
 
         section.AppendLine(Bold(lines[verdictAt]));
+
+        if (preamble.Count > 0)
+        {
+            section.AppendLine();
+
+            foreach (var line in preamble)
+            {
+                section.AppendLine(line);
+            }
+        }
 
         if (mustFix.Count > 0)
         {
@@ -716,7 +747,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// A line without the decoration an agent puts around a label it was asked for: a bullet, a
     /// markdown heading, bold markers, or a combination.
     /// </summary>
-    private static string Bare(string line) =>
+    /// <remarks>Internal so <see cref="ReviewReply"/> finds the findings headings by the same rule.</remarks>
+    internal static string Bare(string line) =>
         line
             .Replace("**", "")
             .Replace("__", "")
@@ -724,8 +756,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             .Trim();
 
     /// <summary>The verdict as the body shows it, bold and without any decoration it arrived in.</summary>
-    private static string Bold(string line) =>
-        $"**{Bare(line)}**";
+    private static string Bold(string line)
+    {
+        var bare = Bare(line);
+        var markless = ReviewReply.Markless(bare);
+
+        // Only a verdict alone loses its italic or code marks; a longer line keeps its own.
+        return Enum.GetNames<ReviewVerdict>().Contains(markless, StringComparer.OrdinalIgnoreCase)
+            ? $"**{markless}**"
+            : $"**{bare}**";
+    }
 
     private static string Name(string step) => step.ToLowerInvariant();
 }

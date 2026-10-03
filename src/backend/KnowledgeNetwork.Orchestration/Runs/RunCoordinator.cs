@@ -2306,6 +2306,15 @@ public sealed class RunCoordinator(
                 return;
             }
 
+            // The last rebuild came before this step, so the draft would still say it had not run.
+            // Not at landing, as with the close, nor while stopping, when it could only be cancelled.
+            if (stopped.PullRequestNumber is { } number
+                && position < stopped.Steps.Count - 1
+                && !_stopping.IsCancellationRequested)
+            {
+                await RefreshDescriptionAsync(stopped, number);
+            }
+
             // The same reason the draft is left open: a report sent now could only be cancelled on
             // its way to GitHub.
             if (_stopping.IsCancellationRequested)

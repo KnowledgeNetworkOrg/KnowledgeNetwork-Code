@@ -29,7 +29,7 @@ public sealed record AgentStepResult
     public AgentOutcome Outcome { get; init; }
 
     /// <summary>
-    /// What a Review step's reviewer said on its first line. Null for every other kind, and for a
+    /// What a Review step's reviewer gave as its verdict. Null for every other kind, and for a
     /// review that gave no verdict.
     /// </summary>
     /// <remarks>
@@ -258,14 +258,22 @@ public sealed class AgentStepRunner(
         //
         // The run handed over carries this step already marked with its outcome, built here from
         // the verdict rather than read back from the store, so the page shows the step being
-        // committed as succeeded, fix requested or failed rather than still running. It shows no commit
-        // and no sentence for it, because both are produced by the very commit that carries the
-        // file; the next step's rebuild fills them in. That is accepted rather than worked around.
+        // committed as succeeded, fix requested or failed rather than still running.
         var outcome = verdict.Succeeded ? RunStepState.Succeeded
             : CheckLoop.GoesRound(run, position, checkVerdict) ? RunStepState.FixRequested
             : RunStepState.Failed;
 
-        await record.WriteAsync(Marked(run, position, outcome, ranWith), directory, stoppingToken);
+        await record.WriteAsync(
+            Marked(
+                run,
+                position,
+                outcome,
+                ranWith,
+                outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
+                    ? Explain(step, watched, verdict, DiffSize.Nothing, commit: null, changedNothing: false)
+                    : null),
+            directory,
+            stoppingToken);
 
         // The step's own words, written before the commit that seals them and after the question
         // above, for the same reason the record is: written any earlier they would look like a
@@ -316,7 +324,9 @@ public sealed class AgentStepRunner(
                 SessionId = watched.SessionId,
                 RanWith = ranWith,
                 Outcome = watched.Outcome,
-                Verdict = step.Kind == RunStepKind.Review && verdict.Succeeded ? VerdictOf(watched.Message) : null,
+                Verdict = step.Kind == RunStepKind.Review && verdict.Succeeded
+                    ? ReviewReply.VerdictOf(watched.Message)
+                    : null,
                 CheckVerdict = checkVerdict,
                 Flag = (step.Kind == RunStepKind.Review || usesFix) && verdict.Succeeded
                     ? FlagOf(watched.Message)
@@ -331,16 +341,22 @@ public sealed class AgentStepRunner(
     /// outcome the verdict gave it, or fix requested when it is a Check the loop will send round.
     /// </summary>
     /// <remarks>
-    /// Deliberately without the sentence and without the commit. Neither exists yet — the sentence
-    /// needs the size of the commit that has not been written, and the commit is the one about to
-    /// carry this very file — and writing either would mean printing something that is not known.
+    /// Without the commit, which is the one about to carry this very file. Only a step that ends the
+    /// run gets its sentence here, built without the commit; any other step's comes from the next
+    /// step's rebuild.
     /// </remarks>
-    private static Run Marked(Run run, int position, RunStepState outcome, StepRanWith ranWith) =>
+    private static Run Marked(
+        Run run,
+        int position,
+        RunStepState outcome,
+        StepRanWith ranWith,
+        string? detail = null) =>
         run.WithStep(position, step => step with
         {
             State = outcome,
             FinishedAt = DateTimeOffset.UtcNow,
             RanWith = ranWith,
+            Detail = detail ?? step.Detail,
         });
 
     /// <summary>
@@ -967,43 +983,19 @@ public sealed class AgentStepRunner(
                 _ => new Verdict(false, true, "the agent did not say whether the check passed"),
             },
 
-            RunStepKind.Review => VerdictOf(watched.Message) is not null
-                ? new Verdict(true, false, null)
-                : new Verdict(false, false, "the reviewer did not give a verdict"),
+            RunStepKind.Review when ReviewReply.VerdictOf(watched.Message) is not null =>
+                new Verdict(true, false, null),
+
+            RunStepKind.Review when string.IsNullOrWhiteSpace(watched.Message) =>
+                new Verdict(false, false, "the reviewer said nothing"),
+
+            RunStepKind.Review => new Verdict(
+                false,
+                false,
+                "the reviewer answered, but the tool could not read a verdict from its answer"),
 
             _ => new Verdict(false, false, "this step is not the agent's to run"),
         };
-    }
-
-    /// <summary>
-    /// Which of the three answers the reviewer gave, or null when it gave none.
-    /// </summary>
-    /// <remarks>
-    /// Only the first thing the reviewer says counts, which is why this cannot reuse
-    /// <see cref="CheckVerdictOf"/>: a verdict buried below the findings is not a verdict the step
-    /// was promised, and searching for one would read a discussion of PASS as a pass.
-    /// </remarks>
-    private static ReviewVerdict? VerdictOf(string message)
-    {
-        var first = message
-            .Split('\n')
-            .Select(line => line.Trim())
-            .FirstOrDefault(line => line.Length > 0);
-
-        if (first is null)
-        {
-            return null;
-        }
-
-        foreach (var verdict in Enum.GetValues<ReviewVerdict>())
-        {
-            if (first.StartsWith(verdict.ToString(), StringComparison.OrdinalIgnoreCase))
-            {
-                return verdict;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>
@@ -1026,10 +1018,10 @@ public sealed class AgentStepRunner(
     }
 
     /// <summary>
-    /// The flag a reply raised, read off a line on its own the way <see cref="VerdictOf"/> reads a
-    /// verdict: <c>FLAG: scope: one question</c> becomes a flag whose category is <c>scope</c> and
-    /// whose question is the words after it. An unknown category is read as <c>ambiguous</c>, and
-    /// the question is kept.
+    /// The flag a reply raised, read off a line on its own the way
+    /// <see cref="ReviewReply.VerdictOf"/> reads a verdict: <c>FLAG: scope: one question</c> becomes
+    /// a flag whose category is <c>scope</c> and whose question is the words after it. An unknown
+    /// category is read as <c>ambiguous</c>, and the question is kept.
     /// </summary>
     /// <remarks>
     /// The flag sits in a numbered list of what to reply with, so a reply may number it, bullet it
@@ -1332,7 +1324,7 @@ public sealed class AgentStepRunner(
                 $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
 
             RunStepKind.Review =>
-                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {VerdictOf(watched.Message)?.ToString().ToUpperInvariant()}.{recorded}",
+                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {ReviewReply.VerdictOf(watched.Message)?.ToString().ToUpperInvariant()}.{recorded}",
 
             _ => size.IsNothing
                 ? $"The build and tests passed.{recorded}"

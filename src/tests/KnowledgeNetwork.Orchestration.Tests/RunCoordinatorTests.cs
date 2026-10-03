@@ -2952,6 +2952,187 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_ReviewFailsAfterTheDraftOpened_RebuildsTheDescriptionWithItsSentence()
+    {
+        // A run that opened a draft and then failed at its review must rebuild the draft's account,
+        // so the pull request says what happened rather than that the review never ran: the close
+        // leaves the body as the last successful step rebuilt it (#217).
+        const string sentence =
+            "The review step failed: the reviewer answered, but the tool could not read a verdict "
+            + "from its answer. Recorded as e8577c5.";
+
+        var pullRequests = new PretendPullRequests();
+
+        var steps = new PretendSteps(step => step == "Review"
+            ? new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = sentence,
+            }
+            : PretendSteps.Fine(step));
+
+        var run = await RunToCompletion(
+            steps,
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)));
+
+        Assert.Equal(RunState.Failed, run.State);
+
+        // The draft nobody will finish is closed, and its account is rebuilt first or alongside.
+        Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+        Assert.NotEmpty(pullRequests.Updated);
+
+        var reviewerSection = ReviewerSectionOf(pullRequests.Updated[^1].Body);
+
+        Assert.Contains(sentence, reviewerSection);
+        Assert.DoesNotContain("The review step did not run.", reviewerSection);
+    }
+
+    [Fact]
+    public async Task StartAsync_CloseRefusedAfterTheReviewFailed_StillRebuildsTheDescription()
+    {
+        // A draft GitHub would not close is still the run's account, so it must still say what failed.
+        const string sentence = "The review step failed: the reviewer said nothing. Recorded as e8577c5.";
+
+        var pullRequests = new PretendPullRequests { RefuseClose = "GraphQL: Could not close the pull request." };
+
+        var run = await RunToCompletion(
+            new PretendSteps(step => step == "Review"
+                ? new AgentStepResult { Succeeded = false, Detail = sentence }
+                : PretendSteps.Fine(step)),
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)));
+
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.Null(pullRequests.Closed);
+        Assert.NotEmpty(pullRequests.Updated);
+        Assert.Contains(sentence, ReviewerSectionOf(pullRequests.Updated[^1].Body));
+    }
+
+    [Fact]
+    public async Task StartAsync_FixFailsAfterARevise_KeepsTheReviewInTheDescription()
+    {
+        // The Review the loop queued after the fix never ran, and must not stand in for the one whose
+        // findings the fix was working on.
+        var pullRequests = new PretendPullRequests();
+
+        var steps = new PretendSteps(step => step switch
+        {
+            "Review" => PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Revise },
+            "Fix" => new AgentStepResult { Succeeded = false, Detail = "The fix step failed: the agent said nothing." },
+            _ => PretendSteps.Fine(step),
+        });
+
+        var run = await RunToCompletion(steps, pullRequests: pullRequests);
+
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.Equal(RunStepState.Waiting, run.Steps.Last(step => step.Name == "Review").State);
+        Assert.NotEmpty(pullRequests.Updated);
+        Assert.DoesNotContain(
+            "The review step did not run.", ReviewerSectionOf(pullRequests.Updated[^1].Body));
+    }
+
+    [Fact]
+    public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDescriptionAlone()
+    {
+        // Landing's own sentence already says what is and is not published, as with the close.
+        var landing = new PretendLanding(new LandingResult
+        {
+            Succeeded = false,
+            Detail = "The branch could not be pushed to GitHub, so nothing was published.",
+        });
+
+        var updatedAfterLanding = false;
+
+        var pullRequests = new PretendPullRequests
+        {
+            WhenUpdated = () =>
+            {
+                updatedAfterLanding |= landing.WasAsked;
+
+                return Task.CompletedTask;
+            },
+        };
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            landing,
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)));
+
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.NotEmpty(pullRequests.Updated);
+        Assert.False(updatedAfterLanding);
+    }
+
+    [Fact]
+    public async Task StartAsync_StepFailsWhileTheToolStops_LeavesTheDescriptionAlone()
+    {
+        // A rebuild sent while the tool stops could only be cancelled on its way to GitHub.
+        await WithFreshStore(async store =>
+        {
+            RunCoordinator? coordinator = null;
+            var stopping = false;
+            var updatedWhileStopping = false;
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenUpdated = () =>
+                {
+                    updatedWhileStopping |= stopping;
+
+                    return Task.CompletedTask;
+                },
+            };
+
+            var steps = new PretendSteps(step =>
+            {
+                if (step == "Edit")
+                {
+                    stopping = true;
+                    coordinator!.Dispose();
+
+                    return new AgentStepResult { Succeeded = false, Detail = "The edit step failed: it broke." };
+                }
+
+                return PretendSteps.Fine(step);
+            });
+
+            coordinator = Coordinated(
+                store,
+                steps,
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                new ListSource(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Review,
+                    RunStepKind.Edit,
+                    RunStepKind.Land)),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+
+            Assert.NotEmpty(pullRequests.Updated);
+            Assert.False(updatedWhileStopping);
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_ToolStopsAfterTheDraftOpened_SaysItWasLeftOpen()
     {
         await WithFreshStore(async store =>
@@ -6194,6 +6375,14 @@ public sealed class RunCoordinatorTests
         run.Steps.Single(step => step.Name == name);
 
     private static RunStepState State(Run run, string name) => Step(run, name).State;
+
+    /// <summary>A pull request's body from its reviewer section on.</summary>
+    private static string ReviewerSectionOf(string body)
+    {
+        Assert.Contains("## What the reviewer found", body);
+
+        return body[body.IndexOf("## What the reviewer found", StringComparison.Ordinal)..];
+    }
 
     /// <summary>The agent and model the one step called <paramref name="name"/> asked for.</summary>
     private static (string? Agent, string? Model) AskedFor(Run run, string name) =>
