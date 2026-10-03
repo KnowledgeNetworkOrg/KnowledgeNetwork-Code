@@ -670,13 +670,66 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Plan_BodyOver20k_TruncatesUnder30k()
+    public void Plan_BodyOf34k_CarriesItWhole()
     {
-        // Cut down rather than sent whole, so one huge card cannot crowd out the prompt.
-        var huge = Brief with { Body = new string('x', 60_000) };
+        // The card is the spec a Review is told to check every requirement against, so it is sent
+        // whole. A card cut mid-way already cost a run its list of required tests (#218).
+        var body = new string('x', 34_000);
+        var prompt = AgentPrompts.Plan(Brief with { Body = body });
 
-        Assert.Contains("truncated", AgentPrompts.Plan(huge));
-        Assert.True(AgentPrompts.Plan(huge).Length < 30_000);
+        Assert.Contains(body, prompt);
+        Assert.DoesNotContain("truncated", prompt);
+    }
+
+    [Fact]
+    public void Plan_BodyOver100k_SaysHowMuchWasShown()
+    {
+        // A card past the ceiling is rare, so it is sent cut with an honest note giving both counts
+        // rather than refused. The note is what stops a Review believing it saw the whole spec.
+        var body = new string('x', 134_512);
+        var prompt = AgentPrompts.Plan(Brief with { Body = body });
+
+        Assert.Contains(
+            "(...truncated: 100,000 of 134,512 characters shown. The rest is not available to you;"
+            + " say in Assumptions: what you could not see.)",
+            prompt);
+
+        // Both sides pinned: the cut is at 100,000 characters and not one more.
+        Assert.Contains(new string('x', 100_000), prompt);
+        Assert.DoesNotContain(new string('x', 100_001), prompt);
+    }
+
+    [Fact]
+    public void Plan_CommentOf5k_CarriesItWhole()
+    {
+        // A comment can amend the card ("where this conflicts with the card's text, this wins"), so
+        // it is given room to be read whole rather than losing its end to the old small ceiling.
+        var comment = new string('c', 5_000);
+        var prompt = AgentPrompts.Plan(
+            Brief with { Comments = [new IssueComment("someone", DateTimeOffset.Parse("2026-09-07T10:00:00Z"), comment)] });
+
+        Assert.Contains(comment, prompt);
+        Assert.DoesNotContain("truncated", prompt);
+    }
+
+    [Fact]
+    public void Plan_TwelveComments_SaysTwoAreNotShown()
+    {
+        // Only the last ten comments are kept, because a long thread's conclusion sits at the end.
+        // A dropped comment can carry an amendment, so the window stops being silent: the header
+        // says how many are not shown before the first that is.
+        var comments = Enumerable.Range(1, 12)
+            .Select(number => new IssueComment(
+                "someone", DateTimeOffset.Parse("2026-09-07T10:00:00Z"), $"comment {number} of twelve"))
+            .ToList();
+
+        var prompt = AgentPrompts.Plan(Brief with { Comments = comments });
+
+        Assert.Contains("(2 earlier comments are not shown.)", prompt);
+        Assert.Contains("comment 3 of twelve", prompt);
+        Assert.Contains("comment 12 of twelve", prompt);
+        Assert.DoesNotContain("comment 1 of twelve", prompt);
+        Assert.DoesNotContain("comment 2 of twelve", prompt);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using KnowledgeNetwork.Orchestration.Runs;
 
@@ -18,8 +19,22 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// </remarks>
 public static class AgentPrompts
 {
-    /// <summary>Enough of an issue for any real card, without letting one enormous one dominate.</summary>
+    /// <summary>
+    /// How much of a plan, a previous step or a check reply reaches a prompt, without letting one
+    /// enormous one dominate.
+    /// </summary>
     private const int MaxBodyLength = 20_000;
+
+    /// <summary>
+    /// How much of a card's body reaches every prompt.
+    /// </summary>
+    /// <remarks>
+    /// Far larger than the other bodies because the card is the spec, and a Review is told to
+    /// check every requirement and every "Done when" line against it. Cutting the spec mid-way
+    /// cost a run (#218), so a whole card is cheap beside the change and the thread a Review
+    /// already reads. A card past this is rare, and is sent cut with a note saying how much.
+    /// </remarks>
+    private const int MaxCardLength = 100_000;
 
     /// <summary>
     /// How much of the change a review is handed.
@@ -41,7 +56,11 @@ public static class AgentPrompts
     /// </remarks>
     private const int MaxThreadLength = 200_000;
 
-    private const int MaxCommentLength = 2_000;
+    /// <summary>
+    /// How much of a comment reaches every prompt. Comments carry amendments that win over the
+    /// card's text, so a comment is given room to be read whole rather than losing its end.
+    /// </summary>
+    private const int MaxCommentLength = 20_000;
 
     /// <summary>The last few, because a long thread's conclusion sits at the end.</summary>
     private const int MaxComments = 10;
@@ -497,7 +516,7 @@ public static class AgentPrompts
 
         if (brief.Body.Length > 0)
         {
-            text.AppendLine(Trim(brief.Body, MaxBodyLength));
+            text.AppendLine(CutWithCount(brief.Body, MaxCardLength));
         }
         else
         {
@@ -506,12 +525,27 @@ public static class AgentPrompts
 
         text.AppendLine("</card>");
 
-        foreach (var comment in brief.Comments.TakeLast(MaxComments))
+        // The last few comments are kept because a long thread's conclusion sits at the end. The
+        // window only stops being silent here: a dropped comment can carry an amendment, so the
+        // header says how many are not shown before the first that is.
+        var comments = brief.Comments.TakeLast(MaxComments).ToList();
+        var hidden = brief.Comments.Count - comments.Count;
+
+        if (hidden > 0)
+        {
+            text
+                .AppendLine()
+                .AppendLine(hidden == 1
+                    ? "(1 earlier comment is not shown.)"
+                    : $"({hidden} earlier comments are not shown.)");
+        }
+
+        foreach (var comment in comments)
         {
             text
                 .AppendLine()
                 .AppendLine($"<comment from=\"{comment.Author}\" on=\"{comment.WrittenAt:yyyy-MM-dd}\">")
-                .AppendLine(Trim(comment.Body, MaxCommentLength))
+                .AppendLine(CutWithCount(comment.Body, MaxCommentLength))
                 .AppendLine("</comment>");
         }
 
@@ -519,6 +553,19 @@ public static class AgentPrompts
     }
 
     private static string Trim(string text, int limit) => Cut(text, limit, "(...truncated)");
+
+    /// <summary>
+    /// A body cut to <paramref name="limit"/> with a note saying how much of it was shown, for the
+    /// card and its comments: the spec and anything amending it must not be silently half-read.
+    /// </summary>
+    private static string CutWithCount(string text, int limit) =>
+        text.Length <= limit
+            ? text
+            : text[..limit]
+              + $"\n\n(...truncated: {Count(limit)} of {Count(text.Length)} characters shown."
+              + " The rest is not available to you; say in Assumptions: what you could not see.)";
+
+    private static string Count(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
     private static string Cut(string text, int limit, string note) =>
         text.Length <= limit ? text : text[..limit] + "\n\n" + note;
