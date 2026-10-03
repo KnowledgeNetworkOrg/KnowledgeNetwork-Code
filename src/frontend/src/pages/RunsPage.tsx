@@ -77,8 +77,8 @@ export function RunsPage({
   return (
     <div className="p-6">
       <header className="mb-5">
-        <h2 className="text-xl font-semibold text-gray-100">Runs</h2>
-        <p className="text-sm text-gray-400">
+        <h2 className="text-xl font-semibold text-ink-1">Runs</h2>
+        <p className="text-sm text-ink-2">
           {hasLoaded
             ? `${runs.length} run${runs.length === 1 ? '' : 's'} on this machine, kept even if the tool restarts`
             : 'Reading…'}
@@ -86,11 +86,11 @@ export function RunsPage({
       </header>
 
       {error && (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-red-800 bg-red-950/50 px-4 py-3">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-400" />
+        <div className="mb-6 flex items-start gap-3 rounded-lg border border-danger/40 bg-danger-wash px-4 py-3">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-danger" />
           <div>
-            <p className="font-medium text-red-200">Could not read the runs</p>
-            <p className="mt-1 font-mono text-sm break-words text-red-300">{error}</p>
+            <p className="font-medium text-danger">Could not read the runs</p>
+            <p className="mt-1 font-mono text-sm break-words text-ink-2">{error}</p>
           </div>
         </div>
       )}
@@ -111,7 +111,7 @@ export function RunsPage({
       </div>
 
       {hasLoaded && runs.length === 0 && (
-        <p className="mt-2 text-sm text-gray-500">
+        <p className="mt-2 text-sm text-ink-3">
           Nothing has been run yet. Open the project board and press <b>Run</b> on a card.
         </p>
       )}
@@ -181,21 +181,21 @@ const agentsOf = (run: Run): string[] => {
 
 function Legend() {
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-gray-500">
+    <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-3">
       <span className="flex items-center gap-1.5">
-        <Wrench size={13} className="text-cyan-400" />
+        <Wrench size={13} className="text-hue-teal" />
         the tool does this, as deterministic git and GitHub calls
       </span>
       <span className="flex items-center gap-1.5">
-        <Bot size={13} className="text-violet-400" />
+        <Bot size={13} className="text-hue-violet" />
         the agent does this, and it edits files and nothing else
       </span>
       <span className="flex items-center gap-1.5">
-        <UserRound size={13} className="text-amber-400" />
+        <UserRound size={13} className="text-walk" />
         a person does this, and the run waits until they answer
       </span>
       <span className="flex items-center gap-1.5">
-        <span className="h-2 w-6 rounded-full bg-gray-700" />
+        <span className="h-2 w-6 rounded-full bg-sunken-2" />
         not reached yet
       </span>
     </div>
@@ -218,10 +218,10 @@ function RunAgent({ run }: { run: Run }) {
 
   return (
     <span
-      className="flex items-center gap-1 font-mono text-xs text-gray-500"
+      className="flex items-center gap-1 font-mono text-xs text-ink-3"
       title={mixed ? `steps used ${agents.join(', ')}` : undefined}
     >
-      <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
+      <Bot size={11} className="shrink-0 text-hue-violet" aria-label="the agent" />
       {mixed ? 'mixed' : agents[0]}
     </span>
   )
@@ -241,20 +241,20 @@ function StepColumn({
   onChanged: () => void
 }) {
   return (
-    <section className="flex w-80 shrink-0 flex-col rounded-xl bg-gray-800/60">
-      <header className="rounded-t-xl border-t-2 border-b border-gray-700 border-t-gray-500/70 px-4 py-3">
+    <section className="flex w-80 shrink-0 flex-col rounded-xl bg-sunken">
+      <header className="rounded-t-xl border-t-2 border-b border-hair border-t-frame px-4 py-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-medium text-gray-200">{STAGE_LABEL[stage]}</h3>
-          <span className="rounded-full bg-gray-700 px-2 py-0.5 text-xs text-gray-300">
+          <h3 className="font-medium text-ink-1">{STAGE_LABEL[stage]}</h3>
+          <span className="rounded-full bg-sunken-2 px-2 py-0.5 text-xs text-ink-2">
             {runs.length}
           </span>
         </div>
-        <p className="mt-1 text-xs text-gray-500">{STAGE_PURPOSE[stage]}</p>
+        <p className="mt-1 text-xs text-ink-3">{STAGE_PURPOSE[stage]}</p>
       </header>
 
       <div className="flex flex-col gap-3 p-3">
         {runs.length === 0 ? (
-          <p className="px-1 py-6 text-center text-sm text-gray-600">Nothing here</p>
+          <p className="px-1 py-6 text-center text-sm text-ink-3">Nothing here</p>
         ) : (
           runs.map((run) => (
             <RunCard
@@ -387,9 +387,9 @@ function RunCard({
   }
 
   return (
-    <article className="rounded-lg border border-gray-700 bg-gray-900 transition-colors hover:border-gray-600">
+    <article className="rounded-lg border border-rule bg-raised transition-colors hover:border-frame">
       <div className="p-3">
-        <div className="mb-2 flex items-center gap-2 text-xs text-gray-500">
+        <div className="mb-2 flex items-center gap-2 text-xs text-ink-3">
           {run.cardNumber !== null && <span className="font-mono">#{run.cardNumber}</span>}
           <RunStatePill state={run.state} />
           <RunAgent run={run} />
@@ -398,7 +398,7 @@ function RunCard({
               href={run.cardUrl}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto text-gray-500 transition-colors hover:text-blue-400"
+              className="ml-auto text-ink-3 transition-colors hover:text-selected"
               aria-label="Open the card on GitHub"
             >
               <ExternalLink size={14} />
@@ -406,7 +406,7 @@ function RunCard({
           )}
         </div>
 
-        <p className="text-sm leading-snug text-gray-100">{run.cardTitle || run.repository}</p>
+        <p className="text-sm leading-snug text-ink-1">{run.cardTitle || run.repository}</p>
 
         {/* The whole run in one strip: one segment per step, in order, keyed by position because
             two steps can share a name. A wider gap marks where the stage changes, so the strip
@@ -425,11 +425,11 @@ function RunCard({
         </div>
 
         {lastSaid?.detail && (
-          <p className="mt-2.5 text-xs leading-relaxed text-gray-400">{lastSaid.detail}</p>
+          <p className="mt-2.5 text-xs leading-relaxed text-ink-2">{lastSaid.detail}</p>
         )}
 
         {run.branch && (
-          <p className="mt-2 flex items-center gap-1.5 truncate font-mono text-xs text-gray-600">
+          <p className="mt-2 flex items-center gap-1.5 truncate font-mono text-xs text-ink-3">
             <GitBranch size={12} className="shrink-0" />
             {run.branch}
           </p>
@@ -441,7 +441,7 @@ function RunCard({
             href={run.pullRequestUrl}
             target="_blank"
             rel="noreferrer"
-            className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-400 transition-colors hover:text-emerald-300"
+            className="mt-2 flex items-center gap-1.5 text-xs font-medium text-ink-accent transition-colors hover:text-primary"
           >
             <GitPullRequest size={12} className="shrink-0" />
             Pull request #{run.pullRequestNumber}
@@ -469,7 +469,7 @@ function RunCard({
             onClick={() => void merge()}
             disabled={isMerging}
             title="Merge this run's pull request and clear the run away"
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-gray-700 disabled:text-gray-400"
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-ink-inverse transition-colors hover:bg-primary-ink disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
           >
             {isMerging ? <Loader2 size={13} className="animate-spin" /> : <GitMerge size={13} />}
             {isMerging ? 'Merging…' : 'Merge pull request'}
@@ -477,7 +477,7 @@ function RunCard({
         )}
 
         {mergeError && (
-          <p className="mt-2 text-xs leading-relaxed break-words text-red-300">{mergeError}</p>
+          <p className="mt-2 text-xs leading-relaxed break-words text-danger">{mergeError}</p>
         )}
       </div>
 
@@ -485,15 +485,15 @@ function RunCard({
           what cancelling does and two buttons, the way a project card's footer swaps for its Run
           panel. */}
       {isConfirmingCancel ? (
-        <div className="border-t border-gray-800 px-3 py-2">
-          <p className="text-xs leading-relaxed text-gray-400">
+        <div className="border-t border-hair px-3 py-2">
+          <p className="text-xs leading-relaxed text-ink-2">
             {gate !== null
               ? 'Cancel this run? It ends here instead of waiting for an answer.'
               : 'Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.'}
           </p>
 
           {cancelError && (
-            <p className="mt-1.5 text-xs leading-relaxed break-words text-red-300">{cancelError}</p>
+            <p className="mt-1.5 text-xs leading-relaxed break-words text-danger">{cancelError}</p>
           )}
 
           <div className="mt-2 flex items-center justify-end gap-2">
@@ -504,7 +504,7 @@ function RunCard({
                 setCancelError(null)
               }}
               disabled={isCancelling}
-              className="rounded px-2 py-1 text-xs font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-50"
+              className="rounded px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink-1 disabled:opacity-50"
             >
               Go back
             </button>
@@ -512,7 +512,7 @@ function RunCard({
               type="button"
               onClick={() => void cancel()}
               disabled={isCancelling}
-              className="flex items-center gap-1.5 rounded bg-gray-700 px-2 py-1 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-600 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded border border-rule bg-raised px-2 py-1 text-xs font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:opacity-50"
             >
               {isCancelling ? <Loader2 size={12} className="animate-spin" /> : <Ban size={12} />}
               {isCancelling ? 'Cancelling…' : 'Cancel run'}
@@ -520,11 +520,11 @@ function RunCard({
           </div>
         </div>
       ) : (
-        <div className="flex items-center justify-between border-t border-gray-800 px-3 py-1.5">
+        <div className="flex items-center justify-between border-t border-hair px-3 py-1.5">
           <button
             type="button"
             onClick={onToggle}
-            className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-300"
+            className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1"
           >
             {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             {isExpanded ? 'Hide steps' : `All ${run.steps.length} steps`}
@@ -536,7 +536,7 @@ function RunCard({
                 type="button"
                 onClick={() => setIsConfirmingCancel(true)}
                 title="End the agent now and keep what it has done"
-                className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-200"
+                className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1"
               >
                 <Ban size={13} />
                 Cancel
@@ -549,7 +549,7 @@ function RunCard({
                 onClick={() => void resume()}
                 disabled={isResuming}
                 title="Continue this run from the step that ended it"
-                className="flex items-center gap-1 text-xs text-gray-500 transition-colors hover:text-gray-200 disabled:opacity-50"
+                className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1 disabled:opacity-50"
               >
                 {isResuming ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
                 Resume
@@ -561,7 +561,7 @@ function RunCard({
               onClick={() => void discard()}
               disabled={isDiscarding || isResuming}
               title="Forget this run and delete its working copy"
-              className="flex items-center gap-1 text-xs text-gray-600 transition-colors hover:text-red-400 disabled:opacity-50"
+              className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-danger disabled:opacity-50"
             >
               <Trash2 size={13} />
               Discard
@@ -571,20 +571,20 @@ function RunCard({
       )}
 
       {canResume && resumeError && (
-        <p className="border-t border-gray-800 px-3 py-2 text-xs leading-relaxed break-words text-red-300">
+        <p className="border-t border-hair px-3 py-2 text-xs leading-relaxed break-words text-danger">
           {resumeError}
         </p>
       )}
 
       {isExpanded && (
-        <ol className="border-t border-gray-800 px-3 py-2">
+        <ol className="border-t border-hair px-3 py-2">
           {run.steps.map((step, index) => {
             const startsStage = index === 0 || run.steps[index - 1].stage !== step.stage
 
             return (
               <Fragment key={index}>
                 {startsStage && (
-                  <li className="mt-2 mb-1 list-none text-[11px] font-semibold tracking-wide text-gray-600 uppercase first:mt-0">
+                  <li className="mt-2 mb-1 list-none text-[11px] font-semibold tracking-wide text-ink-3 uppercase first:mt-0">
                     {STAGE_LABEL[step.stage]}
                   </li>
                 )}
@@ -688,18 +688,18 @@ function AnswerWindow({
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-amber-900/60 bg-amber-950/20 p-3">
-      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-amber-200">
-        <UserRound size={13} className="shrink-0 text-amber-400" />
+    <div className="mt-3 rounded-lg border border-border-walk bg-walk-wash p-3">
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-ink-walk">
+        <UserRound size={13} className="shrink-0 text-walk" />
         {step.name.toLowerCase()} — waiting for your answer
       </p>
 
       {wordsError && (
-        <p className="mb-2 text-xs leading-relaxed break-words text-red-300">{wordsError}</p>
+        <p className="mb-2 text-xs leading-relaxed break-words text-danger">{wordsError}</p>
       )}
 
       {words === null && !wordsError && (
-        <p className="mb-2 text-xs text-gray-500">Reading what the run has said…</p>
+        <p className="mb-2 text-xs text-ink-3">Reading what the run has said…</p>
       )}
 
       {/* Nothing about the material until it has been read: an unread plan and one the run never
@@ -730,14 +730,14 @@ function AnswerWindow({
         rows={3}
         placeholder={deciding ? 'Answer and continue…' : 'Type your answer…'}
         aria-label="Your answer"
-        className="w-full resize-y rounded-md border border-gray-700 bg-gray-950/60 px-2 py-1.5 text-xs leading-relaxed text-gray-200 transition-colors placeholder:text-gray-600 focus:border-amber-600 focus:outline-none disabled:opacity-60"
+        className="w-full resize-y rounded-md border border-rule bg-sunken px-2 py-1.5 text-xs leading-relaxed text-ink-1 transition-colors placeholder:text-ink-3 focus:border-walk focus:outline-none disabled:opacity-60"
       />
 
       <button
         type="button"
         onClick={() => void send(deciding ? 'Continue' : undefined)}
         disabled={isSending || answer.trim().length === 0}
-        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500 disabled:cursor-not-allowed disabled:bg-gray-700 disabled:text-gray-400"
+        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-walk px-3 py-1.5 text-xs font-medium text-ink-inverse transition-colors hover:bg-ink-walk disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
       >
         {isSending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
         {isSending ? 'Sending…' : deciding ? 'Continue' : 'Send'}
@@ -750,7 +750,7 @@ function AnswerWindow({
             type="button"
             onClick={() => void send('Accept')}
             disabled={isSending}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gray-700 px-3 py-1.5 text-xs font-medium text-gray-100 transition-colors hover:bg-gray-600 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rule bg-raised px-3 py-1.5 text-xs font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:cursor-not-allowed disabled:opacity-60"
           >
             Accept as it is
           </button>
@@ -758,7 +758,7 @@ function AnswerWindow({
             type="button"
             onClick={() => void send('Stop')}
             disabled={isSending}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-red-800/60 px-3 py-1.5 text-xs font-medium text-red-100 transition-colors hover:bg-red-700/60 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-danger/40 bg-danger-wash px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger hover:text-ink-inverse disabled:cursor-not-allowed disabled:opacity-60"
           >
             Stop
           </button>
@@ -766,7 +766,7 @@ function AnswerWindow({
       )}
 
       {refusal && (
-        <p className="mt-2 text-xs leading-relaxed break-words text-red-300">{refusal}</p>
+        <p className="mt-2 text-xs leading-relaxed break-words text-danger">{refusal}</p>
       )}
     </div>
   )
@@ -776,13 +776,13 @@ function AnswerWindow({
 function Material({ title, text, missing }: { title: string; text: string | null; missing: string }) {
   return (
     <div className="mb-2">
-      <p className="mb-1 text-[11px] font-semibold tracking-wide text-gray-500 uppercase">{title}</p>
+      <p className="mb-1 text-[11px] font-semibold tracking-wide text-ink-3 uppercase">{title}</p>
       {text ? (
-        <pre className="max-h-40 overflow-y-auto rounded-md bg-gray-950/60 px-2 py-1.5 font-sans text-xs leading-relaxed break-words whitespace-pre-wrap text-gray-300">
+        <pre className="max-h-40 overflow-y-auto rounded-md bg-sunken px-2 py-1.5 font-sans text-xs leading-relaxed break-words whitespace-pre-wrap text-ink-2">
           {text}
         </pre>
       ) : (
-        <p className="text-xs text-gray-600">{missing}</p>
+        <p className="text-xs text-ink-3">{missing}</p>
       )}
     </div>
   )
@@ -822,29 +822,29 @@ function StepRow({
 
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="text-xs font-medium text-gray-300">{step.name.toLowerCase()}</span>
+            <span className="text-xs font-medium text-ink-2">{step.name.toLowerCase()}</span>
             {step.attempt > 1 && (
-              <span className="font-mono text-[11px] text-gray-600">attempt {step.attempt}</span>
+              <span className="font-mono text-[11px] text-ink-3">attempt {step.attempt}</span>
             )}
             {step.performer === 'Tool' && (
-              <Wrench size={11} className="shrink-0 text-cyan-500/70" aria-label="the tool" />
+              <Wrench size={11} className="shrink-0 text-hue-teal" aria-label="the tool" />
             )}
             {/* A person's step names no agent: there was none. Drawing it as one would say the
                 machine answered its own gate. */}
             {step.performer === 'Person' && (
-              <UserRound size={11} className="shrink-0 text-amber-500/70" aria-label="a person" />
+              <UserRound size={11} className="shrink-0 text-walk" aria-label="a person" />
             )}
             {step.performer === 'Agent' && (
               <>
-                <Bot size={11} className="shrink-0 text-violet-500/70" aria-label="the agent" />
+                <Bot size={11} className="shrink-0 text-hue-violet" aria-label="the agent" />
                 {/* Cut short rather than wrapped on a narrow card; the whole label is on hover. */}
-                <span className="min-w-0 truncate font-mono text-[11px] text-gray-500" title={agent}>
+                <span className="min-w-0 truncate font-mono text-[11px] text-ink-3" title={agent}>
                   {agent}
                 </span>
               </>
             )}
             {step.durationSeconds !== null && (
-              <span className={clsx('font-mono text-xs text-gray-600', !canOpen && 'ml-auto')}>
+              <span className={clsx('font-mono text-xs text-ink-3', !canOpen && 'ml-auto')}>
                 {step.durationSeconds}s
               </span>
             )}
@@ -852,7 +852,7 @@ function StepRow({
               <button
                 type="button"
                 onClick={onToggleOpen}
-                className="ml-auto flex items-center gap-0.5 text-xs text-gray-600 transition-colors hover:text-gray-300"
+                className="ml-auto flex items-center gap-0.5 text-xs text-ink-3 transition-colors hover:text-ink-1"
               >
                 {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 {isOpen ? 'Hide' : 'What happened'}
@@ -861,7 +861,7 @@ function StepRow({
           </div>
 
           {step.detail && (
-            <p className="mt-0.5 text-xs leading-relaxed break-words text-gray-500">{step.detail}</p>
+            <p className="mt-0.5 text-xs leading-relaxed break-words text-ink-3">{step.detail}</p>
           )}
 
           {canOpen && isOpen && (
@@ -882,23 +882,23 @@ function StepIcon({ state }: { state: DrawnStepState }) {
 
   switch (state) {
     case 'Running':
-      return <Loader2 size={13} className="animate-spin text-blue-400" {...named} />
+      return <Loader2 size={13} className="animate-spin text-selected" {...named} />
     case 'Succeeded':
-      return <CheckCircle2 size={13} className="text-emerald-400" {...named} />
+      return <CheckCircle2 size={13} className="text-primary" {...named} />
     case 'FixRequested':
       // A fix was asked for, and follows in a step of its own; this step is not run again. Not the
       // wrench, which the legend gives to the tool's own steps.
-      return <CornerDownRight size={13} className="text-amber-400" {...named} />
+      return <CornerDownRight size={13} className="text-walk" {...named} />
     case 'Failed':
-      return <XCircle size={13} className="text-red-400" {...named} />
+      return <XCircle size={13} className="text-danger" {...named} />
     case 'Interrupted':
-      return <PowerOff size={13} className="text-gray-400" {...named} />
+      return <PowerOff size={13} className="text-ink-3" {...named} />
     case 'Skipped':
-      return <MinusCircle size={13} className="text-gray-700" {...named} />
+      return <MinusCircle size={13} className="text-ink-3" {...named} />
     case 'Cancelled':
-      return <Ban size={13} className="text-gray-400" {...named} />
+      return <Ban size={13} className="text-ink-3" {...named} />
     default:
-      return <Circle size={13} className="text-gray-700" {...named} />
+      return <Circle size={13} className="text-ink-3" {...named} />
   }
 }
 
@@ -919,12 +919,12 @@ function RunStatePill({ state }: { state: RunState }) {
   // person's decision, and never to be mistaken for the red of a failure. Interrupted shares that
   // look: the tool stopping is neither a fault nor a decision, so it is never red either.
   const look = {
-    Idle: { label: 'waiting', className: 'bg-amber-900/50 text-amber-200' },
-    Working: { label: 'working', className: 'bg-blue-900/50 text-blue-200' },
-    Failed: { label: 'failed', className: 'bg-red-900/50 text-red-200' },
-    Finished: { label: 'finished', className: 'bg-emerald-900/50 text-emerald-200' },
-    Cancelled: { label: 'cancelled', className: 'bg-gray-700 text-gray-200' },
-    Interrupted: { label: 'interrupted', className: 'bg-gray-700 text-gray-200' },
+    Idle: { label: 'waiting', className: 'bg-walk-wash text-ink-walk' },
+    Working: { label: 'working', className: 'bg-selected-wash text-ink-1' },
+    Failed: { label: 'failed', className: 'bg-danger-wash text-danger' },
+    Finished: { label: 'finished', className: 'bg-primary-wash text-primary-ink' },
+    Cancelled: { label: 'cancelled', className: 'bg-sunken text-ink-2' },
+    Interrupted: { label: 'interrupted', className: 'bg-sunken text-ink-2' },
   }[state]
 
   return (
@@ -936,12 +936,12 @@ function RunStatePill({ state }: { state: RunState }) {
 
 const segmentColour = (state: DrawnStepState) =>
   ({
-    Waiting: 'bg-gray-700',
-    Running: 'bg-blue-500 animate-pulse',
-    Succeeded: 'bg-emerald-500',
-    FixRequested: 'bg-amber-500',
-    Failed: 'bg-red-500',
-    Interrupted: 'bg-gray-500',
-    Skipped: 'bg-gray-800',
-    Cancelled: 'bg-gray-400',
+    Waiting: 'bg-sunken-2',
+    Running: 'bg-selected animate-pulse',
+    Succeeded: 'bg-primary',
+    FixRequested: 'bg-walk',
+    Failed: 'bg-danger',
+    Interrupted: 'bg-ink-3',
+    Skipped: 'bg-sunken',
+    Cancelled: 'bg-frame',
   })[state]

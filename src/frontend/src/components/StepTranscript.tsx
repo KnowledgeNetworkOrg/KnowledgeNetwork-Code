@@ -20,11 +20,11 @@ import type { DrawnStepState } from '../api/runs'
  */
 export function StepTranscript({ events, state }: { events: RunEvent[]; state: DrawnStepState }) {
   if (events.length === 0) {
-    return <p className="px-1 py-2 text-xs text-gray-600">{emptyMessage(state)}</p>
+    return <p className="px-1 py-2 text-xs text-ink-3">{emptyMessage(state)}</p>
   }
 
   return (
-    <ol className="max-h-64 space-y-1.5 overflow-y-auto rounded-md bg-gray-950/60 px-2 py-2">
+    <ol className="max-h-64 space-y-1.5 overflow-y-auto rounded-md bg-sunken px-2 py-2">
       {events.map((event) => (
         <TranscriptLine key={event.sequence} event={event} />
       ))}
@@ -48,15 +48,15 @@ function emptyMessage(state: DrawnStepState): string {
 function TranscriptLine({ event }: { event: RunEvent }) {
   switch (event.kind) {
     case 'said':
-      return <Line icon={<MessageSquare size={12} className="text-gray-300" />} text={event.text} />
+      return <Line icon={<MessageSquare size={12} className="text-ink-2" />} text={event.text} />
 
     case 'thought':
-      return <Line icon={<MessageSquare size={12} className="text-gray-600" />} text={event.text} muted />
+      return <Line icon={<MessageSquare size={12} className="text-ink-3" />} text={event.text} muted />
 
     case 'usedTool':
       return (
         <Line
-          icon={<Terminal size={12} className="text-blue-400" />}
+          icon={<Terminal size={12} className="text-selected" />}
           text={event.summary ? `${event.tool} — ${event.summary}` : event.tool}
         />
       )
@@ -64,7 +64,7 @@ function TranscriptLine({ event }: { event: RunEvent }) {
     case 'toolReturned':
       return (
         <Line
-          icon={<Undo2 size={12} className={event.failed ? 'text-amber-400' : 'text-gray-500'} />}
+          icon={<Undo2 size={12} className={event.failed ? 'text-walk' : 'text-ink-3'} />}
           text={event.summary}
           muted={!event.failed}
         />
@@ -72,31 +72,31 @@ function TranscriptLine({ event }: { event: RunEvent }) {
 
     case 'refused':
       // Not an error: the central rule working as designed, so this must never read as one.
-      return <Line icon={<ShieldAlert size={12} className="text-violet-400" />} text={event.text} muted />
+      return <Line icon={<ShieldAlert size={12} className="text-hue-violet" />} text={event.text} muted />
 
     case 'allowance':
       return (
         <Line
-          icon={<Gauge size={12} className="text-cyan-400" />}
+          icon={<Gauge size={12} className="text-hue-teal" />}
           text={`Allowance used: ${percent(event.fiveHourUsed)} of 5 hours, ${percent(event.sevenDayUsed)} of 7 days`}
           muted
         />
       )
 
     case 'trouble':
-      return <Line icon={<AlertTriangle size={12} className="text-red-400" />} text={event.text} />
+      return <Line icon={<AlertTriangle size={12} className="text-danger" />} text={event.text} />
 
     case 'started':
       return (
         <Line
-          icon={<Bot size={12} className="text-violet-500/70" />}
+          icon={<Bot size={12} className="text-hue-violet" />}
           text={`Started as ${event.model ?? 'an unknown model'}`}
           muted
         />
       )
 
     case 'finished':
-      return <Line icon={<Bot size={12} className="text-violet-500/70" />} text={event.text} />
+      return <Line icon={<Bot size={12} className="text-hue-violet" />} text={event.text} />
 
     default:
       return null
@@ -119,7 +119,7 @@ function Line({
   return (
     <li className="flex items-start gap-1.5">
       <span className="mt-0.5 shrink-0">{icon}</span>
-      <span className={clsx('text-xs leading-relaxed break-words', muted ? 'text-gray-500' : 'text-gray-300')}>
+      <span className={clsx('text-xs leading-relaxed break-words', muted ? 'text-ink-3' : 'text-ink-2')}>
         {text}
       </span>
     </li>
