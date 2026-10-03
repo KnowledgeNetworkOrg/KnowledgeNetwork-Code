@@ -15,8 +15,10 @@ there is newer than this one, replace this file with it first and say so.
 
 - Write to the design project ONLY under `receipts-kn-code/`. Never edit any other file there.
 - In this repo, change ONLY the `design-system/` folder. Never touch app code.
-- On GitHub, ONLY create issues, add them to board 5, and create the `design-system` label if
-  it is missing. Never close, edit, move, comment on or re-title an issue.
+- On GitHub, ONLY create issues, add them to board 5, place a NEW issue in the board's
+  **Design system** column, and create the `design-system` label if it is missing. Never close,
+  edit, move, comment on or re-title an existing issue: once placed, a card's column is the
+  owner's and the app's.
 - Never create an issue twice. A task's issue is the one whose title starts `[KC-NNN]`.
 - If a precondition fails, stop before writing anything and print why.
 
@@ -60,7 +62,18 @@ If no title starts `[KC-NNN]`, create it:
   > say so in a comment here. Say whether it is declined (and why), blocked (and on what), or a
   > question for the design system.
 
-Then add it to the board: `gh project item-add 5 --owner KnowledgeNetworkOrg --url <issue url>`.
+Then add it to the board and park it in the **Design system** column:
+
+```
+ITEM=$(gh project item-add 5 --owner KnowledgeNetworkOrg --url <issue url> --format json --jq .id)
+gh project field-list 5 --owner KnowledgeNetworkOrg --format json     # find the field named "Status" and its option whose name is "Design system" (match case-insensitively)
+PROJECT_ID=$(gh project view 5 --owner KnowledgeNetworkOrg --format json --jq .id)
+gh project item-edit --id $ITEM --project-id $PROJECT_ID --field-id <Status field id> --single-select-option-id <Design system option id>
+```
+
+Look the ids up once per run, not per issue. If no Status option matches "Design system", still
+add the issue to the board, leave its column unset, and say so in the summary and the receipt.
+Only a NEWLY created issue is placed; never move one that already existed.
 
 ## 4. Gather each task's progress
 
@@ -108,7 +121,7 @@ One `##` block per task that has an issue, newest KC id first.
 
 ## 6. Print a summary
 
-Issues created (with numbers), files copied, the receipt written (or "no changes"), and anything
+Issues created (with numbers and the column each was placed in), files copied, the receipt written (or "no changes"), and anything
 that stopped you.
 
 ## Running it
