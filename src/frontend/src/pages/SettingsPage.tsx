@@ -80,8 +80,8 @@ export function SettingsPage() {
   return (
     <div className="mx-auto max-w-3xl p-6">
       <header className="mb-6">
-        <h2 className="text-xl font-semibold text-gray-100">Settings</h2>
-        <p className="mt-1 text-sm text-gray-400">
+        <h2 className="text-xl font-semibold text-ink-1">Settings</h2>
+        <p className="mt-1 text-sm text-ink-2">
           Which board this tool reads, and what its own steps mean on that board.
         </p>
       </header>
@@ -93,17 +93,17 @@ export function SettingsPage() {
       </Note>
 
       {error && (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-red-800 bg-red-950/50 px-4 py-3">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-400" />
+        <div className="mb-6 flex items-start gap-3 rounded-lg border border-danger/40 bg-danger-wash px-4 py-3">
+          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-danger" />
           <div>
-            <p className="font-medium text-red-200">That did not work</p>
-            <p className="mt-1 text-sm break-words text-red-300">{error}</p>
+            <p className="font-medium text-danger">That did not work</p>
+            <p className="mt-1 text-sm break-words text-ink-2">{error}</p>
           </div>
         </div>
       )}
 
       {draft === null && !error && (
-        <div className="flex items-center gap-3 text-gray-400">
+        <div className="flex items-center gap-3 text-ink-2">
           <Loader2 size={18} className="animate-spin" />
           Loading…
         </div>
@@ -143,7 +143,7 @@ export function SettingsPage() {
             blurb="The tool knows a fixed handful of moments in a run. Which of your columns each one corresponds to is your answer, not something it can work out."
           >
             {view.availableStatuses.length === 0 && (
-              <p className="mb-4 text-sm text-amber-300">
+              <p className="mb-4 text-sm text-ink-walk">
                 Your board's columns cannot be listed until it can be read, so these are shown as
                 plain text. Fix the board above and they become a list to pick from.
               </p>
@@ -167,9 +167,9 @@ export function SettingsPage() {
             </div>
 
             {view.missingStatuses.length > 0 && (
-              <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-amber-800/60 bg-amber-950/30 px-3 py-2.5">
-                <TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber-400" />
-                <p className="text-sm leading-relaxed text-amber-200">
+              <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-border-walk bg-walk-wash px-3 py-2.5">
+                <TriangleAlert size={15} className="mt-0.5 shrink-0 text-walk" />
+                <p className="text-sm leading-relaxed text-ink-walk">
                   {view.missingStatuses.length === 1 ? 'One setting points' : 'Some settings point'}{' '}
                   at a column this board does not have —{' '}
                   {view.missingStatuses.map((missing) => `"${missing.status}"`).join(', ')}. Probably
@@ -184,23 +184,23 @@ export function SettingsPage() {
               type="button"
               onClick={() => void save()}
               disabled={isSaving || !isDirty}
-              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-gray-800 disabled:text-gray-600"
+              className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-ink-inverse transition-colors hover:bg-primary-ink disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
             >
               {isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
               {isDirty ? 'Save' : 'Saved'}
             </button>
 
             {savedAt && !isDirty && (
-              <span className="flex items-center gap-1.5 text-sm text-emerald-400">
+              <span className="flex items-center gap-1.5 text-sm text-ink-accent">
                 <Check size={15} />
                 Saved at {savedAt.toLocaleTimeString(undefined, { timeStyle: 'medium' })}
               </span>
             )}
           </div>
 
-          <p className="mt-6 border-t border-gray-800 pt-4 text-xs leading-relaxed text-gray-600">
+          <p className="mt-6 border-t border-hair pt-4 text-xs leading-relaxed text-ink-3">
             Stored in{' '}
-            <span className="font-mono break-all text-gray-500">{view.filePath}</span>. Deliberately
+            <span className="font-mono break-all text-ink-3">{view.filePath}</span>. Deliberately
             not in the repository: that copy ships with the tool, so editing it would fight the next
             update and risk committing your account name into somebody else's project.
           </p>
@@ -214,18 +214,18 @@ export function SettingsPage() {
 function BoardStatus({ view }: { view: SettingsView }) {
   if (view.boardError) {
     return (
-      <div className="mt-1 flex items-start gap-2.5 rounded-lg border border-red-900/70 bg-red-950/30 px-3 py-2.5">
-        <AlertTriangle size={15} className="mt-0.5 shrink-0 text-red-400" />
+      <div className="mt-1 flex items-start gap-2.5 rounded-lg border border-danger/40 bg-danger-wash px-3 py-2.5">
+        <AlertTriangle size={15} className="mt-0.5 shrink-0 text-danger" />
         <div>
-          <p className="text-sm font-medium text-red-200">This board cannot be read</p>
-          <p className="mt-0.5 text-sm break-words text-red-300/90">{view.boardError}</p>
+          <p className="text-sm font-medium text-danger">This board cannot be read</p>
+          <p className="mt-0.5 text-sm break-words text-ink-2">{view.boardError}</p>
         </div>
       </div>
     )
   }
 
   return (
-    <p className="mt-1 flex items-center gap-2 text-sm text-emerald-400">
+    <p className="mt-1 flex items-center gap-2 text-sm text-ink-accent">
       <Check size={15} className="shrink-0" />
       Read this board — {view.availableStatuses.length} column
       {view.availableStatuses.length === 1 ? '' : 's'}: {view.availableStatuses.join(', ')}
@@ -250,15 +250,15 @@ function MomentRow({
   return (
     <div className="grid gap-3 sm:grid-cols-[1fr_14rem] sm:items-start">
       <div>
-        <p className="text-sm font-medium text-gray-200">{text.label}</p>
-        <p className="mt-0.5 text-xs leading-relaxed text-gray-500">{text.detail}</p>
+        <p className="text-sm font-medium text-ink-1">{text.label}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{text.detail}</p>
       </div>
 
       {options.length > 0 ? (
         <select
           value={value ?? ''}
           onChange={(event) => onChange(toValue(event.target.value))}
-          className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-100 focus:border-blue-500 focus:outline-none"
+          className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 focus:border-selected focus:outline-none"
         >
           {/* First and default, so the tool that arrives touches nobody's board. */}
           <option value="">Leave the card alone</option>
@@ -274,7 +274,7 @@ function MomentRow({
           value={value ?? ''}
           placeholder="Leave the card alone"
           onChange={(event) => onChange(toValue(event.target.value))}
-          className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-100 placeholder:text-gray-600 focus:border-blue-500 focus:outline-none"
+          className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 placeholder:text-ink-3 focus:border-selected focus:outline-none"
         />
       )}
     </div>
@@ -291,9 +291,9 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section className="mb-6 rounded-xl border border-gray-800 bg-gray-800/40 p-5">
-      <h3 className="font-medium text-gray-100">{title}</h3>
-      <p className="mt-1 mb-4 text-sm leading-relaxed text-gray-400">{blurb}</p>
+    <section className="mb-6 rounded-xl border border-rule bg-paper p-5">
+      <h3 className="font-medium text-ink-1">{title}</h3>
+      <p className="mt-1 mb-4 text-sm leading-relaxed text-ink-2">{blurb}</p>
       <div className="flex flex-col gap-4">{children}</div>
     </section>
   )
@@ -314,27 +314,27 @@ function Field({
 }) {
   return (
     <label className="block">
-      <span className="text-sm font-medium text-gray-200">{label}</span>
+      <span className="text-sm font-medium text-ink-1">{label}</span>
       <input
         type="text"
         inputMode={inputMode}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className={clsx(
-          'mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-100',
-          'focus:border-blue-500 focus:outline-none',
+          'mt-1.5 w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1',
+          'focus:border-selected focus:outline-none',
         )}
       />
-      <span className="mt-1 block text-xs text-gray-500">{hint}</span>
+      <span className="mt-1 block text-xs text-ink-3">{hint}</span>
     </label>
   )
 }
 
 function Note({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mb-6 flex items-start gap-3 rounded-lg border border-blue-900/60 bg-blue-950/30 px-4 py-3">
-      <Info size={17} className="mt-0.5 shrink-0 text-blue-400" />
-      <p className="text-sm leading-relaxed text-blue-100/90">{children}</p>
+    <div className="mb-6 flex items-start gap-3 rounded-lg border border-selected/30 bg-selected-wash px-4 py-3">
+      <Info size={17} className="mt-0.5 shrink-0 text-selected" />
+      <p className="text-sm leading-relaxed text-ink-1">{children}</p>
     </div>
   )
 }
