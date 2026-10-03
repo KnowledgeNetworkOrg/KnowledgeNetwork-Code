@@ -1,0 +1,413 @@
+/* COLORS.
+
+   Two families, and they never mix roles:
+   1. CHROME — the forest neutrals + moss/acorn/pond accents. Everything the
+      interface is made of.
+   2. DATA — domain identity and edge kinds. Authored in the corpus
+      (src/corpus/graph.ts) and load-bearing: a colour here is a claim about
+      what a node IS. The raw authored hex is preserved as --*-raw; the
+      --domain-* / --edge-* values are the P.Kt naturalisation of the SAME hues
+      (lower chroma, mid lightness) so they sit on paper instead of shouting.
+      Use --*-raw only when matching the current build pixel for pixel — and never in the
+      same VIEW as its naturalised twin. A legend swatch on --edge-uses above canvas lines
+      on --edge-uses-raw is a key that disagrees with its own drawing, which is worse than
+      either palette used whole; a view converts its swatches and its strokes together or
+      not at all (app, 2026-08-18). */
+:root {
+  /* ── Bark: the warm neutral ramp. Paper, not slate. ─────────────────── */
+  --bark-50:  #faf8f4;
+  --bark-100: #f2eee6;
+  --bark-200: #e6e0d4;
+  --bark-300: #d3cabb;
+  --bark-400: #b0a693;
+  --bark-500: #8a8071;
+  --bark-600: #6b6255;
+  --bark-700: #4e483e;
+  --bark-800: #35312a;
+  --bark-900: #23201b;
+
+  /* ── Moss: the primary. Growth, containment, "yes". ─────────────────── */
+  --moss-50:  #f0f5ee;
+  --moss-100: #dfe9da;
+  --moss-200: #c2d6ba;
+  --moss-300: #9dbd93;
+  --moss-400: #74a068;
+  --moss-500: #558148;
+  --moss-600: #416838;
+  --moss-700: #33512d;
+  --moss-800: #263c22;
+
+  /* ── Acorn: MOVEMENT through the corpus — going somewhere, by any route. A walk,
+     a stop, the arrow between two, the jump that leaves the path, the control that
+     starts a traversal, the count of how far you have come. Reserved for that, and
+     never for a state of something standing still (see pond) or for decoration.
+     Re-worded 2026-08-20: it used to say "on the authored path — and nothing else",
+     which its own examples contradicted (a jump mark leaves the authored path). ── */
+  --acorn-50:  #fbf4e8;
+  --acorn-100: #f5e6cb;
+  --acorn-200: #eccfa0;
+  --acorn-300: #ddb26e;
+  --acorn-400: #cb9441;
+  --acorn-500: #b47a2b;
+  --acorn-600: #94611f;
+
+  /* ── Pond: selection and cross-pane correspondence only. ────────────── */
+  --pond-50:  #eef3f7;
+  --pond-100: #dae7ef;
+  --pond-200: #bcd3e3;
+  --pond-300: #99bcd5;
+  --pond-400: #6f9dbd;
+  --pond-500: #4f80a2;
+  --pond-600: #3d6884;
+  /* ONE VIVID BLUE, FOR ONE JOB. The pond ramp is deliberately muted — it sits behind text and
+     under selection washes, where saturation would shout. An open text editor is the opposite
+     case: it is a transient edge the eye has to find at a glance, and the owner asked for the
+     brightness other apps use for a focused field (2026-08-19). This is that step and nothing
+     else uses it. It stays in pond's hue rather than adopting a system blue from elsewhere —
+     #0078d4 and friends are colder than anything in this palette and read as a foreign control
+     dropped onto warm paper. Do not reach for it as a general accent: moss is the primary. */
+  --pond-vivid: #2e86c8;
+
+  /* ── Berry: the act will not proceed. Destruction, and refusal. ─────────
+     THE SCOPE CHANGED 2026-09-18, at the owner's ask for a green/red drag verdict. This
+     heading read "destructive only" from the day it was written, and a refused drag destroys
+     nothing — so the ramp now covers BOTH things you cannot continue with: an act that will
+     destroy something, and an act the model will not accept. Berry never decorates either way.
+     THE PRICE, said where the next reader will meet it: a red edge no longer promises that
+     something is about to be deleted. The alternative was a second red, which is worse — two
+     reds in one system is a question the reader re-answers every time they meet one. */
+  --berry-50:  #fbf0ee;
+  --berry-100: #f5dcd8;
+  --berry-500: #b4574a;
+  --berry-600: #99453a;
+
+  /* ═══ DATA · THE HUE RING ═══════════════════════════════════════════════
+     SIXTEEN HUES, FIVE ROLES EACH. This is the whole data palette: topics take hues
+     from it, relation kinds take hues from it, and nothing else in the system may.
+     It replaced six CS-subject slots and four CS-relationship slots on 2026-08-21j,
+     when the application became general-purpose — a corpus of recipes or legal cases
+     has no `sec` and no `implemented_with`, and a seventh topic used to get the grey
+     anchor fallback because the palette had no seventh slot.
+
+     WHY SIXTEEN AND NOT MORE. Colour is carried by a 7px dot and a 1.5px border. Past
+     about twelve hues a reader cannot name a mark without the legend, and sixteen is
+     already past that: it is the count the owner chose knowing the last few are told
+     apart by their neighbours, not on sight. Do not add a seventeenth to solve a
+     corpus with forty topics — that is what the arc grading below is for.
+
+     THE ANGLES ARE TUNED, NOT STEPPED. Even 22.5deg steps clump in the blue-green
+     region, where OKLCH hue is least perceptually uniform, and leave a 50deg hole
+     between magenta and red. These sixteen sit 15-30deg apart, tightest through the
+     teals and widest across the purples.
+
+     THE FIVE ROLES, and which surface each is calibrated against:
+       --hue-<n>              MARK.   L 0.55 / C 0.15 — a dot, a 1.5px chip border.
+       --hue-<n>-ink          INK.    L 0.44 / C 0.14 — a label in the hue, AA on white.
+       --hue-<n>-stroke       STROKE. L 0.60 / C 0.14 — a hairline on a canvas. LIGHTER
+                              than the mark on purpose: a connector is drawn at the
+                              border weight of what it connects and never above it,
+                              and the same rule holds for its ink.
+       --hue-<n>-wash         WASH.   L 0.955 — a fill behind text on --surface-paper.
+       --hue-<n>-wash-raised  WASH ON A WHITE FACE. L 0.925, i.e. STRONGER than the
+                              wash above, which looks backwards until you remember
+                              what it sits on: a wash cannot tint white (the same
+                              reason --surface-hover-raised swaps the face instead of
+                              tinting it), so on a card it has to be a step darker to
+                              be seen at all.
+
+     THE ORDER TOKENS ARE DECLARED IN IS NOT THE ORDER THEY ARE HANDED OUT IN. These
+     are listed by hue, which is how a person reads a palette. A host assigns from
+     `TOPIC_WALK` in components/graph/DomainDot.jsx — a bit-reversal permutation, so
+     the first four topics of a corpus land 80deg or more apart instead of walking
+     round the warm end together. Assigning by declaration order gives a three-topic
+     corpus rose, brick and clay, which is the fault this palette exists to fix.
+
+     HOW THE TWO FAMILIES STAY APART, now that both draw from one ring. It used to be
+     done by hand — six domain hues spaced against four edge hues — which stops working
+     the moment either can grow. Two rules do it instead:
+       1. ROLE. A topic is a FILLED mark; a relation is a LINE in the stroke role. A
+          filled dot and a hairline never read as the same object even at one hue, and
+          this is the rule that carries the load: relation kinds are told apart by hue
+          ALONE (the owner's call, 2026-08-21j), so their hues cannot also be reserved
+          away from the topics'.
+       2. WALK DIRECTION. Topics walk the permutation forward and relation kinds walk it
+          backward, so the first EIGHT of each family are hue-disjoint by construction
+          and the two meet in the middle only once both are eight deep. Past that they
+          share hues, and role is the whole of what separates them. (Starting relations
+          four places along the same DIRECTION was tried first and reproduced the topic
+          sequence exactly: relation 1 drew topic 5's clay.)
+
+     HOW THIS SEPARATES FROM CHROME — by CHROMA, not by hue (the owner's call,
+     2026-08-21j). Chrome owns four meanings (moss primary, acorn movement, pond
+     selection, berry danger) and any ring runs straight through all of them, so hue
+     cannot be the separator. Data runs at C 0.14–0.15; chrome sits at or below C 0.09
+     — with two measured exceptions, acorn-500 (~0.098) and berry-500 (~0.11), which
+     makes --hue-amber and --hue-rose / --hue-brick the weakest separations in the
+     system. That is the cost of keeping all sixteen hues, and it was accepted with
+     that cost named. The rule for anyone adding a chrome colour: keep it under 0.09,
+     or it starts making claims about data.
+
+     WHAT A CORPUS DEEPER THAN SIXTEEN TOPICS DOES. The ring names FAMILIES, not
+     topics: the top level of the tree takes hues, and a topic inside a family takes a
+     step within its family's arc (46deg span, 11deg sibling floor — the existing
+     derivation in src/model/color.ts, unchanged). Related topics then read related,
+     which is the distinction a reader makes before "these two differ". A topic's hue
+     therefore depends on where it sits in the tree, and moving it between families
+     changes its colour. */
+
+  --hue-rose: oklch(0.55 0.15 350);
+  --hue-rose-ink: oklch(0.44 0.14 350);
+  --hue-rose-stroke: oklch(0.6 0.14 350);
+  --hue-rose-wash: oklch(0.955 0.038 350);
+  --hue-rose-wash-raised: oklch(0.925 0.055 350);
+
+  --hue-brick: oklch(0.55 0.15 20);
+  --hue-brick-ink: oklch(0.44 0.14 20);
+  --hue-brick-stroke: oklch(0.6 0.14 20);
+  --hue-brick-wash: oklch(0.955 0.038 20);
+  --hue-brick-wash-raised: oklch(0.925 0.055 20);
+
+  --hue-clay: oklch(0.55 0.15 42);
+  --hue-clay-ink: oklch(0.44 0.14 42);
+  --hue-clay-stroke: oklch(0.6 0.14 42);
+  --hue-clay-wash: oklch(0.955 0.038 42);
+  --hue-clay-wash-raised: oklch(0.925 0.055 42);
+
+  --hue-amber: oklch(0.55 0.15 65);
+  --hue-amber-ink: oklch(0.44 0.14 65);
+  --hue-amber-stroke: oklch(0.6 0.14 65);
+  --hue-amber-wash: oklch(0.955 0.038 65);
+  --hue-amber-wash-raised: oklch(0.925 0.055 65);
+
+  --hue-honey: oklch(0.55 0.15 88);
+  --hue-honey-ink: oklch(0.44 0.14 88);
+  --hue-honey-stroke: oklch(0.6 0.14 88);
+  --hue-honey-wash: oklch(0.955 0.038 88);
+  --hue-honey-wash-raised: oklch(0.925 0.055 88);
+
+  --hue-olive: oklch(0.55 0.15 110);
+  --hue-olive-ink: oklch(0.44 0.14 110);
+  --hue-olive-stroke: oklch(0.6 0.14 110);
+  --hue-olive-wash: oklch(0.955 0.038 110);
+  --hue-olive-wash-raised: oklch(0.925 0.055 110);
+
+  --hue-lime: oklch(0.55 0.15 130);
+  --hue-lime-ink: oklch(0.44 0.14 130);
+  --hue-lime-stroke: oklch(0.6 0.14 130);
+  --hue-lime-wash: oklch(0.955 0.038 130);
+  --hue-lime-wash-raised: oklch(0.925 0.055 130);
+
+  --hue-leaf: oklch(0.55 0.15 148);
+  --hue-leaf-ink: oklch(0.44 0.14 148);
+  --hue-leaf-stroke: oklch(0.6 0.14 148);
+  --hue-leaf-wash: oklch(0.955 0.038 148);
+  --hue-leaf-wash-raised: oklch(0.925 0.055 148);
+
+  --hue-fern: oklch(0.55 0.15 166);
+  --hue-fern-ink: oklch(0.44 0.14 166);
+  --hue-fern-stroke: oklch(0.6 0.14 166);
+  --hue-fern-wash: oklch(0.955 0.038 166);
+  --hue-fern-wash-raised: oklch(0.925 0.055 166);
+
+  --hue-jade: oklch(0.55 0.15 183);
+  --hue-jade-ink: oklch(0.44 0.14 183);
+  --hue-jade-stroke: oklch(0.6 0.14 183);
+  --hue-jade-wash: oklch(0.955 0.038 183);
+  --hue-jade-wash-raised: oklch(0.925 0.055 183);
+
+  --hue-teal: oklch(0.55 0.15 198);
+  --hue-teal-ink: oklch(0.44 0.14 198);
+  --hue-teal-stroke: oklch(0.6 0.14 198);
+  --hue-teal-wash: oklch(0.955 0.038 198);
+  --hue-teal-wash-raised: oklch(0.925 0.055 198);
+
+  --hue-river: oklch(0.55 0.15 214);
+  --hue-river-ink: oklch(0.44 0.14 214);
+  --hue-river-stroke: oklch(0.6 0.14 214);
+  --hue-river-wash: oklch(0.955 0.038 214);
+  --hue-river-wash-raised: oklch(0.925 0.055 214);
+
+  --hue-cobalt: oklch(0.55 0.15 236);
+  --hue-cobalt-ink: oklch(0.44 0.14 236);
+  --hue-cobalt-stroke: oklch(0.6 0.14 236);
+  --hue-cobalt-wash: oklch(0.955 0.038 236);
+  --hue-cobalt-wash-raised: oklch(0.925 0.055 236);
+
+  --hue-iris: oklch(0.55 0.15 262);
+  --hue-iris-ink: oklch(0.44 0.14 262);
+  --hue-iris-stroke: oklch(0.6 0.14 262);
+  --hue-iris-wash: oklch(0.955 0.038 262);
+  --hue-iris-wash-raised: oklch(0.925 0.055 262);
+
+  --hue-violet: oklch(0.55 0.15 292);
+  --hue-violet-ink: oklch(0.44 0.14 292);
+  --hue-violet-stroke: oklch(0.6 0.14 292);
+  --hue-violet-wash: oklch(0.955 0.038 292);
+  --hue-violet-wash-raised: oklch(0.925 0.055 292);
+
+  --hue-mallow: oklch(0.55 0.15 322);
+  --hue-mallow-ink: oklch(0.44 0.14 322);
+  --hue-mallow-stroke: oklch(0.6 0.14 322);
+  --hue-mallow-wash: oklch(0.955 0.038 322);
+  --hue-mallow-wash-raised: oklch(0.925 0.055 322);
+
+  /* the ring by index, in HUE order — for code that walks it positionally. This is the
+     reading order, NOT the assignment order: see TOPIC_WALK above. */
+  --hue-slot-1: var(--hue-rose);
+  --hue-slot-2: var(--hue-brick);
+  --hue-slot-3: var(--hue-clay);
+  --hue-slot-4: var(--hue-amber);
+  --hue-slot-5: var(--hue-honey);
+  --hue-slot-6: var(--hue-olive);
+  --hue-slot-7: var(--hue-lime);
+  --hue-slot-8: var(--hue-leaf);
+  --hue-slot-9: var(--hue-fern);
+  --hue-slot-10: var(--hue-jade);
+  --hue-slot-11: var(--hue-teal);
+  --hue-slot-12: var(--hue-river);
+  --hue-slot-13: var(--hue-cobalt);
+  --hue-slot-14: var(--hue-iris);
+  --hue-slot-15: var(--hue-violet);
+  --hue-slot-16: var(--hue-mallow);
+
+
+  /* ── DATA · the shipped EXAMPLE palette ─────────────────────────────────
+     The six CS domains and four CS relationships this system was built for. They are
+     KEPT (the owner's call, 2026-08-21j) as a worked example of the ring in use, and
+     as the palette the current corpus still renders — not as the vocabulary of the
+     product. Every value is now a ring slot rather than its own hex, so the six hues
+     shifted slightly on 2026-08-21j; a view showing these beside --*-raw was already
+     forbidden and still is. Nothing new should reference a --domain-* or --edge-*
+     name: take a ring slot. */
+  --domain-sys:  var(--hue-leaf);
+  --domain-math: var(--hue-violet);
+  --domain-cs:   var(--hue-cobalt);
+  --domain-net:  var(--hue-teal);
+  --domain-sec:  var(--hue-amber);
+  --domain-se:   var(--hue-fern);
+
+  /* authored in src/corpus/graph.ts — do not round, do not derive */
+  --domain-sys-raw:  #008300;
+  --domain-math-raw: #4a3aa7;
+  --domain-cs-raw:   #2a78d6;
+  --domain-net-raw:  #0891b2;
+  --domain-sec-raw:  #eda100;
+  --domain-se-raw:   #1baf7a;
+
+  /* the four example relation kinds, in the STROKE role because a relation is a line.
+     `depends-on` is deliberately NOT a ring hue: the backbone is the common case and
+     recedes, which is a rule about frequency rather than about kind, and it survived
+     the generalisation intact. */
+  --edge-depends-on: #ada291;
+  --edge-uses: var(--hue-clay-stroke);
+  --edge-see-also: var(--hue-mallow-stroke);
+  --edge-implemented-with: var(--hue-brick-stroke);
+  --edge-mixed: oklch(0.52 0.035 255); /* deliberately NOT a 17th ring hue (chroma well
+    below the ring's 0.14-0.15) and NOT bark (bark's undertone is warm; this is cool) —
+    "several types", not "no type" and not "neutral". OB-123, 2026-08-29. */
+
+  --edge-depends-on-raw: #94a3b8;
+  --edge-uses-raw: #eb6834;
+  --edge-see-also-raw: #e87ba4;
+  --edge-implemented-with-raw: #e34948;
+  --edge-mixed-raw: #64748b;
+
+  /* per-node derived swatch roles — recompute in OKLCH with src/model/color.ts
+     (arc span 46deg, sibling floor 11deg, KEEP 0.82). These are the fallbacks. */
+  --swatch-anchor-fallback: #8a8071; /* @kind color */
+  --swatch-fill-fallback: #ece7dd;
+  --swatch-ink-fallback: #4e483e;
+  --swatch-ink-strong-fallback: #23201b;
+
+  /* ── Surfaces ───────────────────────────────────────────────────────── */
+  --surface-canopy: #f2eee6;   /* the desk behind every pane */
+  --surface-paper: #fdfcfa;    /* a pane */
+  --surface-raised: #ffffff;   /* a card / a node: raised, always lightest */
+  --surface-sunken: #eae4d9;   /* a well: a group, recessed */
+  --surface-sunken-2: #e2dbcd;  /* the SECOND well: a group nested in a group. Wells step
+                                   by depth (alternating, counted by the components), or a
+                                   well inside a well of one tint reads as a single well
+                                   with loose furniture in it. */
+  --surface-hover: rgba(53, 49, 42, 0.04);
+  --surface-hover-raised: #faf8f4;  /* the hovered face of a RAISED element — a wash can't tint white */
+  --surface-press: rgba(53, 49, 42, 0.07);
+  --surface-veil: rgba(253, 252, 250, 0.72);  /* the only translucency */
+
+  /* ── Borders ────────────────────────────────────────────────────────── */
+  --border-hair: rgba(53, 49, 42, 0.17);   /* divisions inside a pane */
+  --border-rule: rgba(53, 49, 42, 0.25);   /* pane and card edges */
+  --border-frame: var(--bark-400);         /* a PANE's own frame — visible on purpose */
+  --border-strong: rgba(53, 49, 42, 0.28); /* a thing you can act on */
+  --border-dashed: var(--bark-300);        /* dashed ALWAYS means conditional */
+  /* the border of a walk-tinted CONTROL in its active state — a pressed toggle over
+     `--accent-walk-wash` with `--text-walk` ink. Acorn, because acorn is the hue of
+     MOVEMENT through the corpus and such a control starts or holds a traversal.
+     NOT for an optional anything — an optional node dashes its own border. This token used to
+     be called `--state-optional`, a name that described nothing it did; that alias was deleted
+     on 2026-08-21j when OB-042's receipt landed, and the note where it stood says why. */
+  --border-walk: var(--acorn-300);
+
+  /* ── Ink ────────────────────────────────────────────────────────────── */
+  --text-1: var(--bark-800);
+  --text-2: var(--bark-700);
+  --text-3: var(--bark-500);
+  --text-inverse: #fdfcfa;
+  --text-accent: var(--moss-700);
+  --text-walk: var(--acorn-600);
+
+  /* ── State ──────────────────────────────────────────────────────────── */
+  --accent-primary: var(--moss-500);
+  --accent-primary-ink: var(--moss-700);
+  --accent-primary-wash: var(--moss-50);
+  --accent-walk: var(--acorn-500);
+  --accent-walk-wash: var(--acorn-50);
+  --state-selected: var(--pond-500);
+  --state-selected-wash: var(--pond-50);
+  --state-linked: var(--pond-300);   /* cross-pane hover correspondence only */
+  /* THE LINE YOU ARE TYPING INTO. Pond's third and last meaning, added 2026-08-19 at the owner's
+     ask for "kind of like the windows one, blue" on the in-place text editor — and it belongs in
+     the family rather than beside it: selection is *this is the thing I am acting on*,
+     correspondence is *and here it is again*, editing is *and I am changing it right now*. Pond's
+     HUE, one step brighter than the ramp (`--pond-vivid`), because the owner's follow-up was the
+     right question: an edge you are meant to spot the instant it appears is not the same job as a
+     selection wash you read past. What separates it from selection is both the step and the
+     object. A
+     selection outlines a CHIP or a card at 2px; this outlines a run of TEXT at 1px, and nothing
+     in the system outlines text for any other reason. If a third thing ever wants to outline
+     text, this hue stops being enough and the two need to diverge in weight or dash.
+     Do NOT use it for a keyboard focus ring — that is `--ring-focus`, and an open editor
+     suppresses it so only one edge is ever drawn. */
+  --state-editing: var(--pond-vivid);
+  /* the tint behind a line while it's being typed into — pond's own 50, so the wash and the
+     outline read as one family. Added 2026-08-28 alongside VersionedGroup's edit mode: an
+     outline alone read as "this happens to have a border", not "this is a textbox" once three
+     lines lit up at once instead of one. */
+  --state-editing-wash: var(--pond-50);
+  --state-danger: var(--berry-500);
+  --state-danger-wash: var(--berry-50);
+  /* ── THE DRAG VERDICT — is this drop allowed, answered live while the pointer moves.
+     TWO VERDICTS, AND THEY ARE NOT SYMMETRICAL, which is the whole design (owner, 2026-09-18):
+     a valid drop is SILENT — the operation simply happens — so green is spent on ONE thing, the
+     landing line, and never writes a word. The refusal has a sentence to draw, so red needs its
+     whole four rungs. Do not add `--verdict-yes-wash` or `-ink` to balance the pair: there is no
+     green pill, and a token for one is an invitation to draw it.
+
+     WHY MOSS NEEDS NO NEW MEANING: the ramp's own heading above introduces it as "the primary.
+     Growth, containment, yes." A green landing line is that word, drawn.
+
+     NOT the notice channel's `failed` colour, even though both resolve to berry: this is a live
+     answer to a gesture in progress, that is a report about something that already went wrong.
+     If the two ever need to differ, these aliases are the one place to change. */
+  --verdict-yes: var(--moss-500);
+  --verdict-no: var(--berry-500);
+  --verdict-no-wash: var(--berry-50);
+  --verdict-no-hair: var(--berry-100);
+  --verdict-no-ink: var(--berry-600);
+  /* `--state-optional` was deleted here on 2026-08-21j, the turn OB-042's receipt landed
+     (`aac8764`), exactly as the alias's own note said it would be. The trap it carried is
+     worth keeping without the token: acorn is the hue of MOVEMENT through the corpus, and
+     optionality is a property of a node standing still — an optional node is drawn by DASHING
+     its own border, because a node's hue is its TOPIC and is not available for a state. What
+     the token actually was, read from its two call sites: the border of a walk-tinted TOGGLE in
+     its active state. That is `--border-walk`, above. */
+}

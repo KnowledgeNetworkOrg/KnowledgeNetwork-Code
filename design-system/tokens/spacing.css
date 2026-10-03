@@ -1,0 +1,107 @@
+/* SPACING & GEOMETRY.
+
+   The generic scale is a 4px grid with a 6px half-step (the round shapes need
+   a little more air than a strict 4 gives).
+
+   The --road-* block is different in kind: it is a RECORD of the const-s in
+   src/instruments/walkdesk/AuthorRoad.tsx, which does measure-free layout, so
+   those numbers are the road's real geometry. Recorded verbatim, un-rounded.
+
+   Narrowed 2026-08-18: it is a record, NOT a coupling. Nothing in src/ reads
+   any --road-* token (the app side confirmed this in receipts/4875ea8.md; the
+   only other mentions anywhere are comments in tailwind/kn-theme.css). So a
+   disagreement in this block draws nothing wrong — it is an out-of-date note,
+   not a bug, and the right response is to correct a transcription error when
+   you happen to see one, never to "reconcile" a live value into it.
+
+   Corrected 2026-08-10: --road-head-h was 28px, a stale reading of HEAD. The
+   real head is headH() = HEAD_TITLE(24) + HEAD_COMBO(20) = 44px, and the app
+   had already deviated locally to say so. --road-question-h and --road-tab-h
+   were removed with it: QUESTION_H and TAB_H are absent from every .ts source
+   file, so the tokens named constants that no longer exist. A token that
+   disagrees with the road is a wrong drawing of a right screen.
+
+   Removed 2026-08-18: --road-pad (PAD) and --rail-w (RAIL_W), for the same
+   reason. PAD is gone from AuthorRoad.tsx — the only PADs left in src/ are in
+   LensPane.tsx (44) and WalkColumns.tsx (14), different files and different
+   meanings, so the token invited reconciliation against the wrong one. RAIL_W
+   is gone from src/ entirely. --road-head-h stays 44px; the app deliberately
+   holds 72px since the head grew a description row (#70/#86), and since nothing
+   reads the token that divergence costs nothing. */
+:root {
+  --space-05: 2px;
+  --space-1: 4px;
+  --space-15: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* ── Radii — the brand is ROUND. Nothing in a P.Kt UI is square. ────── */
+  --radius-xs: 6px;    /* inline fields, tiny tags */
+  --radius-sm: 10px;   /* buttons, tabs, rows */
+  --radius-md: 14px;   /* menus, drop zones, inputs */
+  --radius-lg: 20px;   /* cards, panes */
+  --radius-xl: 28px;   /* the app shell, big surfaces */
+  --radius-pill: 999px;/* chips, dots, node stops, counters */
+
+  /* ── Strokes ────────────────────────────────────────────────────────── */
+  /* A CONNECTOR IS DRAWN AT THE BORDER WEIGHT OF WHAT IT CONNECTS, NEVER ABOVE IT. The
+     ladder is a scale, not a menu: the mark at the END of a line fixes the line's weight,
+     because the nodes are the objects and the line is a statement about them. So the thing at
+     the end decides it — NodeChip mark="border" is a --stroke-rule border and takes a 1.5
+     shaft, mark="border-2" is 1px and takes 1.25, and a VersionedGroup card is 1px and takes
+     1.25 too. Anything an arrow can meet declares what its edge weighs (a joinBorder static);
+     NodeChain reads it and settles its own arrows. Run length does not set the weight, it
+     only sets how badly a mismatch reads: the relation shaft was 3px until 2026-08-18,
+     triple the border at its ends, and over a 110px column that is 8× the ink of the same
+     error in a 14px gap.
+     CONNECTORS ARE NOT DRAWN FROM THESE TOKENS — but NOT because an SVG attribute cannot
+     read a custom property. Measured 2026-09-14 (OB-176,
+     guidelines/token-in-svg-attribute-probe.html): it can, and
+     stroke-width="var(--stroke-rule)" computes to 1.5px. What fails is a property that is
+     not DEFINED AND IN SCOPE on the painted element — the declaration is then invalid at
+     computed-value time and the attribute falls back to its INITIAL value, which is `none`
+     for stroke (an invisible line) and BLACK for fill. An SVG drawn into a data: URL or a
+     detached document is always out of scope, which is the case worth guarding.
+     The weights stay JS constants for a reason that does not depend on any of that: a
+     number the caller IMPORTS cannot be retyped, and shaftFor(mark) answers the question
+     outright. NodeArrow.SHAFT_STROKE 1.5, EdgeEntry.EDGE_SHAFT_STROKE 1.25.
+     And 1.25 is off the ladder on purpose: MATCHING THE NUMBER IS NOT MATCHING THE MARK.
+     A 1px CSS border takes the browser's rounding while a 1px crispEdges rect snaps to the
+     device grid, and at dpr 1.5 the steps are ~0.67 / 1.33 / 2.0css — so --stroke-hair puts
+     the shaft a step UNDER the border it should match, and it reads as a divider. */
+  --stroke-hair: 1px;
+  --stroke-rule: 1.5px;
+  --stroke-node: 2px;      /* a node's own border, in its domain colour */
+  --stroke-ring: 2px;      /* selection / correspondence rings */
+  --dash-conditional: 4 4; /* @kind other */
+
+  /* ── Hit targets ────────────────────────────────────────────────────── */
+  --hit-min: 28px;         /* any clickable control in a dense pane */
+  --hit-comfortable: 36px;
+
+  /* ── Pane furniture ─────────────────────────────────────────────────── */
+  --pane-header-h: 34px;
+  --pane-pad-x: 14px;
+  --pane-pad-y: 10px;
+  --sidebar-w: 208px;      /* w-52, as built (StudioView) */
+  --tree-w: 240px;         /* Tree instrument, flex { fixed: 240 } */
+  --walkstack-w: 372px;    /* Walk-Stack instrument, flex { fixed: 372 } */
+  --walk-strip-h: 240px;   /* Walk instrument height */
+  --trail-strip-h: 92px;   /* TrailStrip h-[92px] */
+
+  /* ── Road geometry — AuthorRoad.tsx constants, as built ─────────────── */
+  --road-node-w: 150px;      /* NODEW */
+  --road-node-h: 34px;       /* NODEH */
+  --road-gap: 26px;          /* AGAP — the arrow lives in this gap */
+  --road-head-h: 44px;       /* HEAD — headH() = HEAD_TITLE(24) + HEAD_COMBO(20) */
+  --road-margin: 16px;       /* MARGIN */
+  --road-empty-body-h: 30px; /* EMPTY_BODY_H */
+  --road-slot-h: 18px;       /* SLOTH */
+  --road-sel-pad: 7px;       /* SELPAD */
+}
