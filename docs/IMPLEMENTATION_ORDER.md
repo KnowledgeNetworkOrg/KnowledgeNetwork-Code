@@ -248,7 +248,9 @@ not run. Not yet on the tracker, to be added as "blocked by": #74, #167, #183, #
    runs again, at most three times; after that the run fails as runs fail today, and #74's resume
    continues it. It does not pause. *Noted 2026-09-26: a resume re-runs the failed Check on the
    same files, so it fails again; how such a run continues needs a design session
-   (`STEP_MOVES_SPEC.md` §6, A4).*
+   (`STEP_MOVES_SPEC.md` §6, A4).* *Reversed 2026-10-02 (#195): after the third fix the run pauses
+   at a Decide. Continue runs another round; Accept lands with the failing Check's words in the
+   pull request; Stop cancels.*
 7. **Land has its own small fallback loop.** Before land publishes, the tool tries merging the
    base branch in with git — locally, because GitHub's `mergeable` can still read "unknown" when
    asked. A conflict is resolved by the agent, which edits the files while git stays the tool's,

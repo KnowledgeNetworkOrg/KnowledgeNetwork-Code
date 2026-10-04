@@ -17,8 +17,9 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWords> logger)
 {
     /// <summary>
-    /// How much of the last review's reply the pull request carries. GitHub refuses a body over
-    /// 65,536 characters, and the review is the one section whose length the tool does not control.
+    /// How much of the last review's reply, and of an accepted Check's, the pull request carries.
+    /// GitHub refuses a body over 65,536 characters, and these two quotes are the sections whose
+    /// length the tool does not control; each is cut here, but nothing bounds their sum.
     /// </summary>
     private const int MaxReviewLength = 20_000;
 
@@ -44,6 +45,28 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// </summary>
     private const string AcceptedFindingsHeading = "Accepted with open findings";
 
+    /// <summary>
+    /// The heading the pull request quotes a failing Check under when a person answered a check
+    /// pause with "Accept as it is": the change lands although its last Check did not pass (#195).
+    /// </summary>
+    private const string AcceptedCheckHeading = "Accepted without a passing check";
+
+    /// <summary>
+    /// The sentence the accepted-check section opens with, before the failing Check's own words.
+    /// </summary>
+    private const string AcceptedCheckLead =
+        "A person chose to land this change although its last check did not pass. This is what that check said:";
+
+    /// <summary>
+    /// The opening sentence instead when a Check later in the run passed — a workflow with a second
+    /// Check after the accepted one — so the section does not claim the last check failed.
+    /// </summary>
+    private const string AcceptedCheckLeadLaterPassed =
+        "A person chose to carry on although a check did not pass; a later check in this run passed. This is what the failing check said:";
+
+    private const string AcceptedCheckUnreadable =
+        "(The check's words could not be read back from its commit.)";
+
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
     public static string Title(Run run) =>
         run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
@@ -65,6 +88,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         IReadOnlyList<string> scopeNotices;
         string? reviewerSection;
         string? acceptedFindings;
+        string? acceptedCheck;
 
         try
         {
@@ -77,6 +101,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
             reviewerSection = ReviewerSection(run, reply);
             acceptedFindings = AcceptedFindingsSection(run, reply);
+            acceptedCheck = AcceptedCheckSection(
+                run, await LastAcceptedCheckReplyAsync(run, run.Directory!, cancellationToken));
         }
         catch (GitCommandException ex)
         {
@@ -86,9 +112,10 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             scopeNotices = [];
             reviewerSection = null;
             acceptedFindings = null;
+            acceptedCheck = null;
         }
 
-        return Body(run, size, run.BaseBranch!, assumptions, scopeNotices, reviewerSection, acceptedFindings);
+        return Body(run, size, run.BaseBranch!, assumptions, scopeNotices, reviewerSection, acceptedFindings, acceptedCheck);
     }
 
     /// <summary>
@@ -102,7 +129,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         IReadOnlyList<string> assumptions,
         IReadOnlyList<string> scopeNotices,
         string? reviewerSection,
-        string? acceptedFindings)
+        string? acceptedFindings,
+        string? acceptedCheck)
     {
         var body = new StringBuilder();
 
@@ -166,6 +194,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             body.AppendLine($"## {AcceptedFindingsHeading}");
             body.AppendLine();
             body.AppendLine(acceptedFindings);
+        }
+
+        // A check pause the person ended with "Accept as it is": the change lands without a passing
+        // check, so the failing Check's own words go where the reviewer sees them (#195).
+        if (acceptedCheck is not null)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {AcceptedCheckHeading}");
+            body.AppendLine();
+            body.AppendLine(acceptedCheck);
         }
 
         body.AppendLine();
@@ -468,13 +506,15 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// the loop was not ended by accepting.
     /// </summary>
     /// <remarks>
-    /// Only a Decide step a person answered with "Accept as it is" carries
+    /// A Decide step a person answered with "Accept as it is" carries
     /// <see cref="RunStep.AcceptedOpenFindings"/>, and then only the review's own Must fix findings
-    /// are listed — a clean review has nothing open to accept.
+    /// are listed — a clean review has nothing open to accept. A check pause's Accept carries the
+    /// same flag but has no review findings to list, so it is left to
+    /// <see cref="AcceptedCheckSection"/>.
     /// </remarks>
     public static string? AcceptedFindingsSection(Run run, string reply)
     {
-        if (!run.Steps.Any(step => step.AcceptedOpenFindings))
+        if (!run.Steps.Any(step => step.AcceptedOpenFindings && step.Origin != RunStepOrigin.CheckLoop))
         {
             return null;
         }
@@ -494,6 +534,102 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         }
 
         return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The failing Check's own words, as the pull request shows them when a person answered a check
+    /// pause with "Accept as it is", or null when no check pause was accepted.
+    /// </summary>
+    /// <remarks>
+    /// The change lands without a passing check (#195), so the Check's words go into the
+    /// description for whoever reads the pull request. The reply is read out of the Check's commit
+    /// by the caller, like a review's; empty words — no commit, or a file that could not be read
+    /// back — are said rather than quoted. A workflow may hold a second Check after the accepted
+    /// one; when a later Check passed, the opening sentence says so instead of claiming the last
+    /// check failed.
+    /// </remarks>
+    public static string? AcceptedCheckSection(Run run, string check)
+    {
+        if (LastAcceptedCheckPause(run) is not { } pause)
+        {
+            return null;
+        }
+
+        var laterPassed = run.Steps
+            .Skip(pause + 1)
+            .Any(step => step is { Kind: RunStepKind.Check, State: RunStepState.Succeeded });
+
+        var section = new StringBuilder();
+
+        section.AppendLine(laterPassed ? AcceptedCheckLeadLaterPassed : AcceptedCheckLead);
+        section.AppendLine();
+
+        if (check.Trim().Length == 0)
+        {
+            section.AppendLine(AcceptedCheckUnreadable);
+
+            return section.ToString().TrimEnd();
+        }
+
+        // GitHub refuses a body over 65,536 characters and a Check's reply is not length-bounded, so
+        // it is cut the same way a review is.
+        var text = check.Length <= MaxReviewLength
+            ? check
+            : check[..MaxReviewLength] + "\n\n(...truncated)";
+
+        foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+        {
+            section.AppendLine($"> {line.TrimEnd('\r')}");
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The Check directly before the last check pause a person accepted, with its position, or null
+    /// when there is no such pause or no Check before it.
+    /// </summary>
+    private static (int Position, RunStep Step)? LastAcceptedCheck(Run run) =>
+        LastAcceptedCheckPause(run) is { } pause
+        && pause - 1 >= 0
+        && run.Steps[pause - 1].Kind == RunStepKind.Check
+            ? (pause - 1, run.Steps[pause - 1])
+            : null;
+
+    /// <summary>The position of the last check pause a person accepted, or null when there is none.</summary>
+    private static int? LastAcceptedCheckPause(Run run)
+    {
+        for (var position = run.Steps.Count - 1; position >= 0; position--)
+        {
+            if (run.Steps[position] is
+                { Kind: RunStepKind.Approve, Origin: RunStepOrigin.CheckLoop, AcceptedOpenFindings: true })
+            {
+                return position;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The last accepted Check's reply, read out of the commit that sealed it, or empty when there
+    /// is none or its words could not be read back.
+    /// </summary>
+    private async Task<string> LastAcceptedCheckReplyAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (LastAcceptedCheck(run) is not { } check || check.Step.Commit is not { Length: > 0 } commit)
+        {
+            return "";
+        }
+
+        return await commits.FileAsync(
+            directory,
+            commit,
+            StepFiles.PathOf(run, check.Position, check.Step),
+            cancellationToken);
     }
 
     /// <summary>The open Must fix findings of a review's reply, as they were written.</summary>

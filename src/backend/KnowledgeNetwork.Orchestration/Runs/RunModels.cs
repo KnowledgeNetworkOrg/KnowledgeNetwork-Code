@@ -33,7 +33,7 @@ public enum RunStepOrigin
     /// <summary>Inserted by the review loop: a Fix, a Review, or the Decide pause.</summary>
     ReviewLoop,
 
-    /// <summary>Inserted by the check loop: a Fix or a Check.</summary>
+    /// <summary>Inserted by the check loop: a Fix, a Check, or the Decide pause.</summary>
     CheckLoop,
 
     /// <summary>Reserved for #167's merge-conflict loop. Nothing sets it yet.</summary>
@@ -75,8 +75,8 @@ public enum RunStepState
     Succeeded,
 
     /// <summary>
-    /// A Check said FAIL while its loop had rounds left, so a Fix and a new Check were added directly
-    /// after it. This step is not run again. The run moves past it.
+    /// A Check said FAIL and the run moved past it: a Fix and another Check follow, or, once its
+    /// loop has no rounds left, a Decide pause. This step is not run again.
     /// </summary>
     /// <remarks>
     /// It is done, in that the run moves past it and it never makes the run failed or stops
@@ -122,7 +122,10 @@ public enum StepEvent
     /// <summary>The step did its job.</summary>
     Finish,
 
-    /// <summary>A Check said FAIL, and its loop has rounds left.</summary>
+    /// <summary>
+    /// A Check said FAIL, and the run moved past it: a Fix and another Check follow, or a Decide
+    /// pause.
+    /// </summary>
     RequestFix,
 
     /// <summary>The step went wrong, or something it needed did.</summary>
@@ -192,19 +195,24 @@ public static class RunStates
 }
 
 /// <summary>
-/// The three answers a person may give at a pause (a Decide step), as the run's review loop waits
-/// on them. Carried beside the words so the coordinator knows which it got rather than having to
-/// read the words back.
+/// The three answers a person may give at a pause (a Decide step), as a loop waits on them. Carried
+/// beside the words so the coordinator knows which it got rather than having to read the words back.
 /// </summary>
 /// <remarks>
 /// An ordinary approve step is answered with just words; only a Decide step picks one of these.
 /// </remarks>
 public enum DecideAnswer
 {
-    /// <summary>Carry on: the loop inserts a Fix and a Review after the pause, and the bound restarts.</summary>
+    /// <summary>
+    /// Carry on: the loop inserts its next round after the pause — a Fix and a Review, or a Fix and
+    /// a Check — and the bound restarts.
+    /// </summary>
     Continue,
 
-    /// <summary>End the loop as it is: the run moves on to Check, open findings noted on the pull request.</summary>
+    /// <summary>
+    /// End the loop as it is: the run moves on, the review's open findings or the failing Check
+    /// noted on the pull request.
+    /// </summary>
     Accept,
 
     /// <summary>Cancel the run, as pressing Cancel on it would.</summary>
@@ -328,9 +336,9 @@ public sealed record RunStep
     public string? Commit { get; init; }
 
     /// <summary>
-    /// On a Decide step a person answered with "Accept as it is": true means the loop ended here
-    /// with the review's Must fix findings still open, which the pull request shows under
-    /// "Accepted with open findings". False for every other step, and for a Decide step the person
+    /// On a Decide step a person answered with "Accept as it is": true means the loop ended here as
+    /// it was — the review's Must fix findings still open, or the failing Check not passed — either
+    /// of which the pull request shows. False for every other step, and for a Decide step the person
     /// continued from or stopped.
     /// </summary>
     public bool AcceptedOpenFindings { get; init; }
@@ -649,6 +657,41 @@ public sealed record Run
 
             return null;
         }
+    }
+
+    /// <summary>
+    /// How many of a loop's rounds a step has had since that loop's last pause, so the bound counts
+    /// from the pause rather than from the start.
+    /// </summary>
+    /// <remarks>
+    /// The step's round in the loop minus the round the nearest pause of the same loop instance
+    /// paused in, or minus 0 when there is none. The walk starts at the step itself and goes back
+    /// only while the steps are the loop's own, so a workflow step — one the workflow wrote — stops
+    /// it at once and no pause of an earlier loop is counted.
+    /// </remarks>
+    public int RoundsSinceLastPause(int position, RunStepOrigin loop)
+    {
+        var round = Steps[position].RoundIn(loop);
+        var paused = 0;
+
+        for (var at = position; at >= 0; at--)
+        {
+            var step = Steps[at];
+
+            if (step.Origin != loop)
+            {
+                break;
+            }
+
+            if (step.Kind == RunStepKind.Approve)
+            {
+                paused = step.Round ?? 0;
+
+                break;
+            }
+        }
+
+        return round - paused;
     }
 
     public RunState State

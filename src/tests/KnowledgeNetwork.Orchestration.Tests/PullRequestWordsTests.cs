@@ -297,6 +297,97 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public void AcceptedFindingsSection_WhenOnlyACheckPauseWasAccepted_IsNull()
+    {
+        // A check pause's Accept carries the same flag, but it has no review findings: those are
+        // left to the accepted-check section instead.
+        var run = CheckPauseRun();
+
+        Assert.Null(PullRequestWords.AcceptedFindingsSection(run, "FAIL\nReaderTests fails."));
+    }
+
+    [Fact]
+    public void AcceptedCheckSection_WhenACheckPauseWasAccepted_QuotesTheCheck()
+    {
+        // A person landed the change although the Check did not pass, so the Check's own words are
+        // quoted for whoever reads the pull request.
+        var run = CheckPauseRun();
+
+        var section = PullRequestWords.AcceptedCheckSection(run, "FAIL\nReaderTests fails.");
+
+        Assert.NotNull(section);
+        Assert.Contains("A person chose to land this change although its last check did not pass.", section);
+        Assert.Contains("> FAIL", section);
+        Assert.Contains("> ReaderTests fails.", section);
+    }
+
+    [Fact]
+    public void AcceptedCheckSection_WhenNotAccepted_IsNull()
+    {
+        var run = BareRun(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Check,
+            RunStepKind.Approve,
+            RunStepKind.Land);
+
+        Assert.Null(PullRequestWords.AcceptedCheckSection(run, "FAIL\nReaderTests fails."));
+    }
+
+    [Fact]
+    public void AcceptedCheckSection_LongCheck_IsCutDown()
+    {
+        // A Check's reply is not length-bounded and GitHub refuses a body over 65,536 characters, so
+        // the quote is cut as a review's is.
+        var section = PullRequestWords.AcceptedCheckSection(CheckPauseRun(), "FAIL\n" + new string('x', 25_000));
+
+        Assert.NotNull(section);
+        Assert.Contains("(...truncated)", section);
+        Assert.True(section.Length < 21_000, $"the reply was not cut down: {section.Length} characters");
+    }
+
+    [Fact]
+    public void AcceptedCheckSection_CheckLeftNoWords_SaysSoInsteadOfQuoting()
+    {
+        // No commit, or a file that could not be read back, reaches here as empty words: the section
+        // says the words could not be read rather than quoting nothing.
+        var section = PullRequestWords.AcceptedCheckSection(CheckPauseRun(), "  \n");
+
+        Assert.NotNull(section);
+        Assert.Contains("(The check's words could not be read back from its commit.)", section);
+        Assert.DoesNotContain("> ", section);
+    }
+
+    [Fact]
+    public void AcceptedCheckSection_LaterCheckPassed_DoesNotClaimTheLastCheckFailed()
+    {
+        // A workflow with a second Check after the accepted one: when that later Check passed, the
+        // section still quotes the failing Check but does not say the last check failed.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Check,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)
+            .WithStep(3, step => step with
+            {
+                Origin = RunStepOrigin.CheckLoop,
+                AcceptedOpenFindings = true,
+            })
+            .Succeeded(5, "The check passed.");
+
+        var section = PullRequestWords.AcceptedCheckSection(run, "FAIL\nReaderTests fails.");
+
+        Assert.NotNull(section);
+        Assert.Contains("a later check in this run passed", section);
+        Assert.DoesNotContain("its last check did not pass", section);
+        Assert.Contains("> ReaderTests fails.", section);
+    }
+
+    [Fact]
     public async Task Body_WithAScopeNotice_ShowsTheScopeHeading()
     {
         // The reviewer's or fixer's own words about a change outside the card are carried to the
@@ -340,6 +431,48 @@ public sealed class PullRequestWordsTests
         Assert.DoesNotContain("Accepted with open findings", body);
     }
 
+    [Fact]
+    public async Task Body_WithAnAcceptedCheck_ShowsTheCheckHeading()
+    {
+        // A check pause a person ended with "Accept as it is" quotes the failing Check in the body,
+        // under its own heading, so a reader sees what did not pass (#195).
+        var run = CheckPauseRun()
+            .Succeeded(3, "The build and tests failed.")
+            .Recording(3, "check-commit", null) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var words = new PullRequestWords(
+            new BodyCommits("", "FAIL\nReaderTests fails."), NullLogger<PullRequestWords>.Instance);
+
+        var body = await words.BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Contains("## Accepted without a passing check", body);
+        Assert.Contains("> FAIL", body);
+        Assert.Contains("> ReaderTests fails.", body);
+    }
+
+    /// <summary>
+    /// A run with a Check and a check-loop Decide a person accepted, for the accepted-check
+    /// section's own rules.
+    /// </summary>
+    private static Run CheckPauseRun() =>
+        BareRun(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Check,
+            RunStepKind.Approve,
+            RunStepKind.Land)
+        .WithStep(4, step => step with
+        {
+            Origin = RunStepOrigin.CheckLoop,
+            AcceptedOpenFindings = true,
+        });
+
     /// <summary>
     /// A step whose file is not in its commit has no words — a run stored before files existed, or
     /// one whose file could not be written — and the page must show nothing rather than an empty
@@ -375,17 +508,22 @@ public sealed class PullRequestWordsTests
     }
 
     /// <summary>
-    /// Reads the review's reply for its commit and nothing for every other, so the body's headings
-    /// are exercised without touching a working copy.
+    /// Reads the review's reply for its commit, a Check's for its own, and nothing for every other,
+    /// so the body's headings are exercised without touching a working copy.
     /// </summary>
-    private sealed class BodyCommits(string reviewReply) : IStepCommits
+    private sealed class BodyCommits(string reviewReply, string checkReply = "") : IStepCommits
     {
         public Task<string> FileAsync(
             string directory,
             string commit,
             string path,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(commit == "review-commit" ? reviewReply : "");
+            Task.FromResult(commit switch
+            {
+                "review-commit" => reviewReply,
+                "check-commit" => checkReply,
+                _ => "",
+            });
 
         public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
             Task.FromResult("basecafe0");

@@ -822,6 +822,13 @@ function AnswerWindow({
   // rather than one; a workflow's own approve step is answered with words alone.
   const deciding = step.kind === 'Approve' && step.origin !== 'Workflow'
 
+  // A check pause is answered on the Check directly before it, which did not pass; a review pause
+  // shows the last review instead.
+  const check =
+    deciding && step.origin === 'CheckLoop' && position > 0 && run.steps[position - 1].kind === 'Check'
+      ? position - 1
+      : null
+
   const saidAt = (at: number) => words?.find((said) => said.position === at)?.words ?? null
 
   const send = async (choice?: DecideAnswer) => {
@@ -874,13 +881,22 @@ function AnswerWindow({
         />
       )}
 
-      {/* The reason the review loop paused: the category and question the reviewer or fixer named,
-          or the tool's own reason (no progress, or the bound). Shown above the last review. */}
+      {/* The reason the loop paused: the category and question the reviewer or fixer named, or the
+          tool's own reason (no progress, the review bound, or the check bound). Shown above the
+          material the choice is made on. */}
       {deciding && (
         <Material title="Why the run paused" text={step.detail} missing="The pause left no reason." />
       )}
 
-      {words !== null && review !== null && (
+      {words !== null && deciding && check !== null && (
+        <Material
+          title="The check that did not pass"
+          text={saidAt(check)}
+          missing="This check left no words."
+        />
+      )}
+
+      {words !== null && check === null && review !== null && (
         <Material title="The last review" text={saidAt(review)} missing="This review left no words." />
       )}
 

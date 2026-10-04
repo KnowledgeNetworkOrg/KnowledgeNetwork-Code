@@ -798,8 +798,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         public StepRanWith? RanWith { get; init; }
 
         /// <summary>
-        /// A Decide step's accepted-open-findings flag, or false in every row written before a pause
-        /// could accept, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// A Decide step's accepted-open-findings flag — an accepted review's open findings, or an
+        /// accepted failing Check — or false in every row written before a pause could accept, by
+        /// the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public bool AcceptedOpenFindings { get; init; }
 

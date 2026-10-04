@@ -44,9 +44,9 @@ public sealed record AgentStepResult
     /// said neither, and for an agent that did not finish.
     /// </summary>
     /// <remarks>
-    /// Handed back because the Check loop decides by it (ADR-008): a FAIL is fixed and checked
-    /// again, while a check with no verdict fails the run at once, since running it again would
-    /// not change anything.
+    /// Handed back because the Check loop decides by it (ADR-008): a FAIL goes round, a Fix and
+    /// another Check; once the loop has no rounds left it pauses at a Decide step. A check with no
+    /// verdict fails the run at once, since running it again would not change anything.
     /// </remarks>
     public CheckVerdict? CheckVerdict { get; init; }
 
@@ -260,9 +260,11 @@ public sealed class AgentStepRunner(
         // The run handed over carries this step already marked with its outcome, built here from
         // the verdict rather than read back from the store, so the page shows the step being
         // committed as succeeded, fix requested, failed, or interrupted when the allowance ran out,
-        // rather than still running.
+        // rather than still running. A Check that said FAIL is fix requested whether it goes round
+        // or pauses at the loop's bound (#195): either way the run moves past it.
         var outcome = verdict.Succeeded ? RunStepState.Succeeded
-            : CheckLoop.GoesRound(run, position, checkVerdict) ? RunStepState.FixRequested
+            : CheckLoop.GoesRound(run, position, checkVerdict) || CheckLoop.Pauses(run, position, checkVerdict)
+                ? RunStepState.FixRequested
             : watched.Outcome == AgentOutcome.OutOfAllowance ? RunStepState.Interrupted
             : RunStepState.Failed;
 

@@ -74,12 +74,12 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 | Where | Loop | Ends when | At most | Then |
 | --- | --- | --- | --- | --- |
 | Review | Review → Fix | a review has no Must fix (PASS or MINOR) | 5 Fix steps, set on the Review step | a pause (§4) |
-| wherever the Check sits | a Check that says FAIL → Fix → Check | a Check passes | 3 | the run fails |
+| wherever the Check sits | a Check that says FAIL → Fix → Check | a Check passes | 3 | a pause (§4) |
 | Land | a trial merge that conflicts → Resolve → Check | the merge is clean and the Check passes | 3 | a pause (§4) |
 
 - **A review loop always ends on a Review,** so no Fix goes unreviewed.
 - **Check stays after the review loop,** so the build and tests judge the final code. A fix made by the Check loop is therefore not reviewed, and that cost is accepted. The Check loop runs in whatever stage its Check sits in, which in the default workflow is Review.
-- **Why a failed Check fails the run rather than pausing.** It is a mechanical problem, three tries is enough to say so, and #74's resume continues the run.
+- **Why a failed Check fails the run rather than pausing.** It is a mechanical problem, three tries is enough to say so, and #74's resume continues the run. *(Withdrawn 2026-10-02, #195: #74's resume does not continue a failed Check on its own (A4), so the run pauses at a Decide instead, as the review loop does at its bound.)*
 - **A Check that goes round is recorded as `Retried`,** added by #166. It is not succeeded, since it found a broken change, and not failed, since a failed step fails the run and stops landing. The run moves past it as it does past a succeeded step.
 - **The numbers.**
   - Three is the automatic-retry ceiling `LESSONS_FROM_OTHERS.md` took from Orca.
@@ -91,7 +91,7 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 
 ### 4. A pause is a person step the tool inserts
 
-- **Only the review loop and the Land loop pause.** A pause is an Approve-kind step named **Decide**, inserted like any loop step. There is no new kind, just as a Fix is an Edit named Fix.
+- **Only the review loop, the check loop and the Land loop pause.** A pause is an Approve-kind step named **Decide**, inserted like any loop step. There is no new kind, just as a Fix is an Edit named Fix.
 - **The run waits exactly as at a gate (#145):** the step is waiting, the run is idle, and the project board is unmoved. The window on the run's page (#146) shows why the run paused.
 - **The review loop pauses for three reasons:**
   1. **A flag.** The reviewer or the fixer ends its reply with `FLAG: <category>: <one question>`. The categories are a fixed list, decided now, because the list of things that can happen is the expensive thing to extend (`LESSONS_FROM_OTHERS.md`, Orca's migration 8):
@@ -104,10 +104,11 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
      - `unverifiable`
   2. **No progress.** The reviewer marks a Must fix that repeats one from the earlier review as `(again)`. *Since #212, "the earlier review" is any earlier entry of the loop's thread (addendum of 2026-09-30).*
   3. **The upper bound** is reached.
+- **The check loop pauses** when its three Fixes are used up since its last pause.
 - **The Land loop pauses** when its three attempts are used up.
 - **The person gives one of three answers:**
   - **Continue**, with their words. The words reach every later agent step (#153), and the count toward the upper bound starts again.
-  - **Accept as it is.** The loop ends and the run moves on. The open findings go into the pull request's description.
+  - **Accept as it is.** The loop ends and the run moves on. The review's open findings, or the failing Check's own words, go into the pull request's description.
   - **Stop.** This is #54's cancel.
 - **The machine never answers a Decide step,** the same as every human gate.
 - **The card is never edited at a pause.** To change what the card asks, stop the run, edit the card, and start a new run.
@@ -156,7 +157,7 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 
 - **Editing the card at a pause.** That is a new run.
 - **A loop in Plan or PlanReview, and a Plan step handed a review of its plan.** Whether a card's plan is sound is checked on the card, before the run (#95), which moved to the next milestone.
-- **A pause anywhere other than the review loop and Land.**
+- **A pause anywhere other than the review loop, the check loop and Land.**
 - **Resuming an agent's session across steps.**
 - **A limit on how long a paused run waits.** For now it waits until it is answered or discarded (#151).
 - **The tool filing a new card for something noticed outside a card's scope.**
@@ -238,3 +239,32 @@ handed of those files grows.
 
 A findings ledger — each finding with an ID and a status across rounds — is #213, built only if
 findings still go back and forth with the thread in place.
+
+## Addendum, 2026-10-02 — the check loop pauses at its bound (#195)
+
+§3's check-loop row ends in "the run fails". It now ends in "a pause (§4)".
+
+- **A Check that still fails after its last fix does not fail the run.** It pauses at a Decide
+  step, exactly as the review loop does at its bound. This reverses decision 6 of 2026-09-24 in
+  `IMPLEMENTATION_ORDER.md`.
+- **Why.** Resume does not continue a failed Check on its own (A4 of `STEP_MOVES_SPEC.md` §6): it
+  re-runs the Check on the same files, which fails again, and the rounds still count as spent. So a
+  failed Check was a dead end, and pausing gives the person a way on.
+- **Continue** is another round of fixes, the bound counting from the pause: up to three more
+  Fixes. A pause at round 3 is followed by a Fix and a Check of round 4; a Check of round 6 that
+  still fails pauses again. The person's words reach the next Fix as the nearest gate's answer
+  (#153), as context and not a wider remit.
+- **Accept** lands the change as it is, and the failing Check's words go into the pull request
+  description under "Accepted without a passing check". No new state, event or step kind: the
+  paused Check is `FixRequested`, not `Failed` and not `Succeeded`, and the field that records the
+  Accept is the review pause's own `AcceptedOpenFindings`.
+- **Stop** is the review pause's Stop: the Decide is cancelled and the draft closed, and the board
+  is not moved, as every cancel (`STEP_MOVES_SPEC.md` §4, D).
+- **§4's "Only the review loop and the Land loop pause" now reads "the review loop, the check loop
+  and the Land loop".** One pause mechanism serves all three: the same `PauseAt`, `IsPause`,
+  `AnswerAsync` and `ResolveDecide`.
+- **`STEP_MOVES_SPEC.md` §1's `FixRequested` and `RequestFix` rows.** A Check that said FAIL, when
+  the run moved past it — to a Fix and another Check, or to a Decide pause — is `FixRequested` and
+  its move is `RequestFix`. Their old wording, "while rounds were left", no longer holds.
+- **`STEP_MOVES_SPEC.md`:** §4's A4 is marked no longer reached and a new E3 records the pause; §5's
+  A4 row and §6's A4 entry say the pause settles it.

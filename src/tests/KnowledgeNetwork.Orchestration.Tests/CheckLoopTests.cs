@@ -26,12 +26,48 @@ public sealed class CheckLoopTests
     }
 
     [Fact]
+    public void GoesRound_CheckAfterAPause_CountsFromThePause()
+    {
+        // The bound counts from the loop's last pause: a Check of round 4 after a pause of round 3
+        // has only one round since that pause, so it goes round rather than pausing.
+        var run = CheckAfterAPause(CheckLoop.MaxFixes, CheckLoop.MaxFixes + 1);
+
+        Assert.True(CheckLoop.GoesRound(run, 1, CheckVerdict.Fail));
+    }
+
+    [Fact]
     public void GoesRound_CheckLoopCheckAtItsBound_DoesNotGoRound()
     {
-        // Round 3 is the fourth Check: three Fixes have answered, so its FAIL fails the run.
+        // Round 3 is the fourth Check: three Fixes have answered, so its FAIL pauses rather than
+        // going round.
         var run = Checks((RunStepOrigin.CheckLoop, CheckLoop.MaxFixes));
 
         Assert.False(CheckLoop.GoesRound(run, 0, CheckVerdict.Fail));
+    }
+
+    [Fact]
+    public void Pauses_CheckLoopCheckAtItsBound_Pauses()
+    {
+        var run = Checks((RunStepOrigin.CheckLoop, CheckLoop.MaxFixes));
+
+        Assert.True(CheckLoop.Pauses(run, 0, CheckVerdict.Fail));
+    }
+
+    [Fact]
+    public void Pauses_CheckBelowItsBound_DoesNotPause()
+    {
+        var run = Checks((RunStepOrigin.CheckLoop, CheckLoop.MaxFixes - 1));
+
+        Assert.False(CheckLoop.Pauses(run, 0, CheckVerdict.Fail));
+    }
+
+    [Fact]
+    public void Pauses_CheckSaidNothing_DoesNotPause()
+    {
+        // Only a FAIL pauses; a check that said neither PASS nor FAIL fails the run instead.
+        var run = Checks((RunStepOrigin.Workflow, null));
+
+        Assert.False(CheckLoop.Pauses(run, 0, null));
     }
 
     [Fact]
@@ -88,5 +124,33 @@ public sealed class CheckLoopTests
             Origin = check.Origin,
             Round = check.Round,
         })],
+    };
+
+    /// <summary>A check-loop Decide of one round, then a check-loop Check of a later round.</summary>
+    private static Run CheckAfterAPause(int pauseRound, int checkRound) => new()
+    {
+        Id = "aaaaaaaa",
+        Repository = "someone/some-repo",
+        CardTitle = "The agent steps",
+        StartedAt = DateTimeOffset.UtcNow,
+        Steps =
+        [
+            new RunStep
+            {
+                Name = "Decide",
+                Kind = RunStepKind.Approve,
+                Performer = RunPerformer.Person,
+                Origin = RunStepOrigin.CheckLoop,
+                Round = pauseRound,
+            },
+            new RunStep
+            {
+                Name = "Check",
+                Kind = RunStepKind.Check,
+                Performer = RunPerformer.Agent,
+                Origin = RunStepOrigin.CheckLoop,
+                Round = checkRound,
+            },
+        ],
     };
 }

@@ -250,7 +250,8 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - **Endings no mechanism recovers from.** A Check that still fails after its last round, a Fix with
   nothing to answer, and how running out of allowance is reported each need a design session (`STEP_MOVES_SPEC.md` §6). The recovery each other ending has, where
   its record lives and what it costs, is `STEP_MOVES_SPEC.md` §5. *(The allowance part is settled
-  by the addendum of 2026-10-02, #197.)*
+  by the addendum of 2026-10-02, #197. The A4 part — the failed Check — is settled 2026-10-02 by
+  #195: it no longer fails the run but pauses at a Decide.)*
 - **Resolving an ending without a person.** `STEP_MOVES_SPEC.md` §5 maps which endings could be;
   ADR-003 keeps it a person's decision until a card changes that.
 - **Running out of allowance is reported as the card failing,** though the code says it must not

@@ -1780,6 +1780,50 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_FixAfterACheckPause_SendsTheFixAfterCheckPromptWithTheAnswer()
+    {
+        // A Fix after a check-loop Decide answers the failing Check, handed both that Check's words
+        // and the person's answer at the pause, exactly as a Fix after a Check always is (#195).
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Land)),
+        })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.CheckLoop, Round = CheckLoop.MaxFixes });
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Saying("PASS\n\nMust fix: none."));
+
+        var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+        var checkedResult = await Runner(repository, checker).RunAsync(run, 4, Brief);
+
+        Assert.NotNull(checkedResult.Commit);
+
+        var answer = "Fix the reader; leave the test alone.";
+        var decided = await AnsweredAsync(repository, After(run, (4, checkedResult)), 5, answer);
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        var fixedResult = await Runner(repository, fixer).RunAsync(decided, 6, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+        Assert.Equal(
+            AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.", answer),
+            Assert.Single(fixer.Prompts));
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_FixAfterCheckChangesNoFiles_Fails()
     {
         // Only a fix answering a review may change nothing. A fix after a check that changes
@@ -1878,6 +1922,33 @@ public sealed class AgentStepRunnerTests
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
         Assert.Contains("### 5. check — agent — fix requested", page.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckFailsAtItsBound_CommitsItsRecordAsFixRequested()
+    {
+        // #195: a Check that said FAIL with its loop's bound used up is recorded as fix requested
+        // too, because the run moves past it to a Decide pause rather than failing.
+        using var repository = await TempRepository.NewAsync();
+
+        var run = (NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        })
+            .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, Round = CheckLoop.MaxFixes });
+
+        var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+
+        var result = await Runner(repository, agent).RunAsync(run, 3, Brief);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(CheckVerdict.Fail, result.CheckVerdict);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains("### 4. check — agent — fix requested", page.StandardOutput);
     }
 
     [NeedsGitFact]

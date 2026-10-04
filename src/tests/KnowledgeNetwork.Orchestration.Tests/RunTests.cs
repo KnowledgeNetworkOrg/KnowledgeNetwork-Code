@@ -87,6 +87,42 @@ public sealed class RunTests
         Assert.Equal(cancelled.Steps[1].FinishedAt, cancelled.FinishedAt);
     }
 
+    [Fact]
+    public void RoundsSinceLastPause_OtherLoopsPause_IsNotCounted()
+    {
+        // Only the loop's own pause resets its count: a review-loop pause between two check-loop
+        // checks is not the check loop's, so it is not counted.
+        var run = NewRun() with
+        {
+            Steps =
+            [
+                Check(RunStepOrigin.CheckLoop, 0),
+                Pause(RunStepOrigin.ReviewLoop, 4),
+                Check(RunStepOrigin.CheckLoop, 2),
+            ],
+        };
+
+        Assert.Equal(2, run.RoundsSinceLastPause(2, RunStepOrigin.CheckLoop));
+    }
+
+    private static RunStep Check(RunStepOrigin origin, int round) => new()
+    {
+        Name = "Check",
+        Kind = RunStepKind.Check,
+        Performer = RunPerformer.Agent,
+        Origin = origin,
+        Round = round,
+    };
+
+    private static RunStep Pause(RunStepOrigin origin, int round) => new()
+    {
+        Name = "Decide",
+        Kind = RunStepKind.Approve,
+        Performer = RunPerformer.Person,
+        Origin = origin,
+        Round = round,
+    };
+
     private static Run NewRun() => new()
     {
         Id = "aaaaaaaa",
