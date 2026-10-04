@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Archive, ExternalLink, Loader2, Play, RefreshCw, User } from 'lucide-react'
 import clsx from 'clsx'
 import { fetchAgents, type AgentEntry } from '../api/agents'
@@ -34,7 +33,6 @@ export function BoardPage({
   const [board, setBoard] = useState<ProjectBoard | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const navigate = useNavigate()
   // Only the newest read may draw: an older timed refresh landing after the reload that follows an
   // archive would put the archived card back.
   const latestLoad = useRef(0)
@@ -90,9 +88,6 @@ export function BoardPage({
     })
 
     onRunStarted()
-
-    // Straight to the run board, because the thing worth watching is now over there.
-    void navigate('/runs')
   }
 
   const isFirstLoad = board === null && error === null
