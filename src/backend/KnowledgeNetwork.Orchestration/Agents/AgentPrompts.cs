@@ -161,6 +161,7 @@ public static class AgentPrompts
         Rules for this step:
         - Edit files. That is the only thing you do.
         - {NarrowTestInstruction}
+        - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull
           request; you never do.
         - Follow the conventions of the code you are changing.
@@ -212,6 +213,7 @@ public static class AgentPrompts
         Rules for this step:
         - Edit files. That is the only thing you do.
         - {NarrowTestInstruction}
+        - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - Change only what the findings need. Anything else belongs on another card.
 
@@ -247,6 +249,7 @@ public static class AgentPrompts
         Rules for this step:
         - Edit files. That is the only thing you do.
         - {NarrowTestAfterCheckInstruction}
+        - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
 
@@ -489,6 +492,17 @@ public static class AgentPrompts
         "The one exception: after your last edit, run the narrowest test or build that covers what "
         + "you changed, once. Never the whole repository, even where the card or the plan lists it; "
         + "the check step builds and tests afterwards.";
+
+    /// <summary>
+    /// For Edit, a Fix after a Review and a Fix after a Check: a comment says why, never what. A
+    /// comment that retells the card goes stale as the code moves and costs a cleanup commit on
+    /// almost every pull request; keeping each comment no longer than those around it stops a
+    /// remark from outweighing the code it sits beside.
+    /// </summary>
+    private const string CommentInstruction =
+        "A comment you add says only why the code is shaped this way, never what it does and never "
+        + "how the card or the run came about. Write none where the code is plain, and keep each as "
+        + "short as the comments around it.";
 
     /// <summary>
     /// For a Fix after a Check: run only the failing test the check named, once. A writer that builds

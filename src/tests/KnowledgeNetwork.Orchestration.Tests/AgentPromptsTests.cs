@@ -814,6 +814,66 @@ public sealed class AgentPromptsTests
             AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
     }
 
+    [Fact]
+    public void Edit_Always_CarriesTheCommentRule()
+    {
+        // A writer's comment says why, never what: one that retells the card goes stale and costs a
+        // cleanup commit after almost every run. Edit runs the narrow test, so the rule sits by it.
+        AssertCommentRuleFollowsNarrowTest(
+            AgentPrompts.Edit(Brief, "1. Do the thing."),
+            "The one exception: after your last edit, run the narrowest test or build that covers what you changed, once. Never the whole repository, even where the card or the plan lists it; the check step builds and tests afterwards.");
+    }
+
+    [Fact]
+    public void Fix_Always_CarriesTheCommentRule()
+    {
+        // The same rule for the fix that answers a Review, beside the same narrow-test rule.
+        AssertCommentRuleFollowsNarrowTest(
+            AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered."),
+            "The one exception: after your last edit, run the narrowest test or build that covers what you changed, once. Never the whole repository, even where the card or the plan lists it; the check step builds and tests afterwards.");
+    }
+
+    [Fact]
+    public void FixAfterCheck_Always_CarriesTheCommentRule()
+    {
+        // This fix is handed the Check's reply, so its marker rule is the failing-test one and the
+        // comment rule follows that.
+        AssertCommentRuleFollowsNarrowTest(
+            AgentPrompts.FixAfterCheck(
+                Brief, "FAIL\nReaderTests.Buffers fails: expected 2 reads, got 1.\ndotnet test src/Reader.Tests"),
+            "The one exception: after your last edit, run only the failing test the check named, once; if it named none, run the narrowest test or build that covers your fix. Never the whole repository, even where the card lists it; the check runs again afterwards.");
+    }
+
+    [Fact]
+    public void Plan_Always_LeavesOutTheCommentRule()
+    {
+        // The Plan does not write comments about code, so the writer's comment rule is not in it.
+        Assert.DoesNotContain("- " + CommentRule, AgentPrompts.Plan(Brief));
+    }
+
+    [Fact]
+    public void Check_Always_LeavesOutTheCommentRule()
+    {
+        // The Check fixes a build or a test and is not reviewed, so it carries no comment rule.
+        Assert.DoesNotContain("- " + CommentRule, AgentPrompts.Check(Brief, "Did the thing."));
+    }
+
+    [Fact]
+    public void Review_Always_LeavesOutTheCommentRule()
+    {
+        // A Review reports and never edits, so a rule about the comments a writer adds is not for it.
+        Assert.DoesNotContain(
+            "- " + CommentRule, AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
+    }
+
+    /// <summary>
+    /// The writer's comment rule, whole. Matching it says no word was added to or dropped from it.
+    /// </summary>
+    private const string CommentRule =
+        "A comment you add says only why the code is shaped this way, never what it does and never how "
+        + "the card or the run came about. Write none where the code is plain, and keep each as short as "
+        + "the comments around it.";
+
     /// <summary>The card reaches the agent in the card's own words, comments included.</summary>
     private static void AssertCarriesCard(string prompt)
     {
@@ -841,5 +901,22 @@ public sealed class AgentPromptsTests
             rules >= 0 && editFiles >= 0 && git >= 0 && reply >= 0
                 && rules < editFiles && editFiles < stated && stated < git && git < reply,
             "the rule is out of place");
+    }
+
+    /// <summary>
+    /// The comment rule is the writer's next rule directly after the narrow-test one it accompanies,
+    /// and appears exactly once. Matching the whole line says no word was added to it.
+    /// </summary>
+    private static void AssertCommentRuleFollowsNarrowTest(string prompt, string narrowTestRule)
+    {
+        var lines = prompt.Split('\n').Select(line => line.Trim()).ToArray();
+
+        var narrow = Array.FindIndex(lines, line => line == "- " + narrowTestRule);
+        var stated = Array.FindIndex(lines, line => line == "- " + CommentRule);
+
+        Assert.True(narrow >= 0, "the narrow-test rule is missing");
+        Assert.True(stated >= 0, "the comment rule is missing");
+        Assert.Equal(1, lines.Count(line => line == "- " + CommentRule));
+        Assert.Equal(narrow + 1, stated);
     }
 }
