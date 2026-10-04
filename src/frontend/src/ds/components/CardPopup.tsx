@@ -1,0 +1,218 @@
+/* eslint-disable react-refresh/only-export-components -- the port exports the design system's metrics beside the components, as its module does. */
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
+import { IconButton } from './IconButton'
+import { Caret, CARET_INK } from './TreeRow'
+import { StatusDot } from './IssueCard'
+import { PaneScroller, SCROLLER_INSET } from './Pane'
+
+export interface CardPopupProps {
+  number: number
+  /** the traffic-light dot before the number, the same as the board card's: the run state ('running', 'asks', 'ready', 'failed', 'none'), 'blocked' or 'done'; `StatusDot` maps it */
+  status?: string
+  /** the issue is closed: the title takes the softer ink */
+  done?: boolean
+  /** a `RunChip` */
+  state?: ReactNode
+  title: ReactNode
+  /** priority and size chips. They never wrap */
+  chips?: ReactNode
+  /** the run's total as one fact ("$0.28 cost so far"), not the agents: every step already names its own, and saying it again read as a duplicate. No middle dots */
+  meta?: ReactNode
+  /** a `RunPicker`, from the card's second run, in every state including done */
+  runs?: ReactNode
+  /** the GitHub issue's URL: draws "GitHub ↗" at the footer's left, which stays while an old run hides the buttons */
+  issueUrl?: string
+  /** while an OLDER run is shown: a banner with a ✕ that calls `onLatest`. The footer's buttons are hidden, because an old run is read-only */
+  viewing?: { label: ReactNode; onLatest?: () => void }
+  /** a `Pipeline` */
+  pipeline?: ReactNode
+  /** the selected stop's detail */
+  children?: ReactNode
+  /** the 280px side column */
+  aside?: ReactNode
+  footer?: ReactNode
+  /** a layer over the body, above the footer (the agent and reviewer choice) */
+  sheet?: ReactNode
+  /** back to the grown card: the ✕. Esc and a scrim click should call it too */
+  onShrink?: () => void
+  /** @deprecated pass `onShrink`: there is one way back. If only this is given, the ✕ calls it */
+  onClose?: () => void
+  style?: Record<string, string | number>
+}
+
+/** Where the popup sits over the board, in px from the board area's edges. Chosen so the dimmed
+ *  board still shows a margin on every side and you never feel you have left it. The host applies
+ *  these; the popup fills whatever box it is given. */
+export const CARD_POPUP_INSET = { top: 24, right: 70, bottom: 24, left: 70 }
+
+/** The side column's width. Chosen narrow on purpose: it holds only short things (a one-line
+ *  summary, the done-when list, links, facts). The issue itself is read at full width as the
+ *  pipeline's first stop. */
+export const CARD_POPUP_ASIDE = 280
+
+/** Below this width the popup stacks: the side column moves under the body and both scroll as
+ *  ONE, since two scrollers stacked is a trap. 720 is chosen: under it the body would be narrower
+ *  than about 420px beside a 280px column, too narrow for a log line. */
+export const CARD_POPUP_STACK_AT = 720
+
+/** The ✕'s lift beside the title. The eye centres a line of text between its ascenders and its
+ *  baseline, not on its line box, while the ✕'s ink is centred on its 24px box. For this font at
+ *  the title's 17px and line height 1.3 that is 0.7px, rounded to a whole pixel. Change the
+ *  title's size or line height and derive it again. */
+const CLOSE_LIFT = 1
+
+/** The popup owns its keyboard: on mount focus moves into the dialog's own box (so a screen
+ *  reader starts at its name), Tab and Shift+Tab cycle inside it and never reach the board
+ *  behind, and Esc goes back. On unmount focus returns to whatever had it before. */
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+function usePopupKeys(back?: () => void) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const prev = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+    if (box.current) box.current.focus({ preventScroll: true })
+    return () => { if (prev && document.contains(prev)) prev.focus({ preventScroll: true }) }
+  }, [])
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape' && !e.defaultPrevented) { e.stopPropagation(); back?.(); return }
+    if (e.key !== 'Tab' || !box.current) return
+    const f = Array.from(box.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null || el === document.activeElement)
+    if (!f.length) { e.preventDefault(); return }
+    const first = f[0], last = f[f.length - 1], at = document.activeElement
+    if (e.shiftKey && (at === first || at === box.current)) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus() }
+  }
+  return { ref: box, onKeyDown, tabIndex: -1 }
+}
+
+/** The header's facts, value first so each reads as a phrase ("$0.28 cost so far"), with no dots:
+ *  the label quiet and the value in ink, as `StepDetail`'s facts (which stay label first). */
+export function CardMeta({ facts = [] }: { facts?: Array<{ label: string; value: ReactNode }> }) {
+  return <span style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', fontSize: 12.5, color: 'var(--text-3)' }}>{facts.filter((f) => f && f.value != null && f.value !== '').map((f) => <span key={f.label} style={{ whiteSpace: 'nowrap' }}><b style={{ color: 'var(--text-1)', fontWeight: 500, marginRight: 4 }}>{f.value}</b>{f.label}</span>)}</span>
+}
+
+/** The way out to the issue is a link, not a pill: a wash would make it read as an action in the
+ *  app, and it leaves the app. Underlined on hover and keyboard focus, colour unchanged, as `CardLink`. */
+function IssueLink({ href }: { href: string }) {
+  const [lit, setLit] = useState(false)
+  return <a href={href} target="_blank" rel="noopener noreferrer" title="Open the issue on GitHub, in a new tab" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ marginRight: 'auto', fontSize: 12.5, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}>GitHub ↗</a>
+}
+
+export interface RunPickerProps {
+  /** the card's runs, each `{ n, label, when?, cost? }` ("failed at check", "yesterday", "$0.19"). Nothing is drawn below two */
+  runs?: Array<{ n: number; label: ReactNode; when?: ReactNode; cost?: ReactNode }>
+  /** the `n` of the run being shown. The host keeps which one it is */
+  current?: number
+  onPick?: (n: number) => void
+}
+
+/**
+ * Which run you are looking at: a quiet pill, "run 2 of 2", that opens the card's runs, newest
+ * first, each with its state, when and cost. Esc or a click away closes the list without leaving
+ * the popup. The caret points down while closed and up while open, and sits 1px high closed and 1px
+ * low open: the V's ink is heavy at its point, so a centred box reads low (down) or high (up)
+ * beside text whose eye-centre is above its line box. Chosen by eye at this 12.5px size.
+ */
+export function RunPicker({ runs = [], current, onPick }: RunPickerProps) {
+  const [open, setOpen] = useState(false)
+  const [hot, setHot] = useState(-1)
+  const [lit, setLit] = useState(false)
+  if (runs.length < 2) return null
+  const at = runs.findIndex((r) => r.n === current)
+  const cur = runs[at] || runs[0]
+  return (
+    <span style={{ position: 'relative', flex: 'none' }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
+      onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false) } }}>
+      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)} onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px 4px 11px', border: '1px solid var(--border-rule)', borderRadius: 'var(--radius-pill)', background: open ? 'var(--surface-press)' : lit ? 'var(--surface-hover)' : 'transparent', transition: 'var(--transition-wash)', font: 'inherit', fontSize: 12.5, fontWeight: 500, color: 'var(--text-2)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+        run {cur.n} of {runs.length}<span aria-hidden="true" style={{ display: 'flex', alignItems: 'center', color: 'var(--text-3)', position: 'relative', top: open ? 1 : -1 }}><Caret open style={open ? { transform: 'rotate(225deg) translate(-' + CARET_INK + 'px, -' + CARET_INK + 'px)' } : undefined} /></span>
+      </button>
+      {open ? (
+        <div role="listbox" aria-label="Runs of this card" style={{ position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 5, minWidth: 280, padding: 4, background: 'var(--surface-raised)', border: '1px solid var(--border-rule)', borderRadius: 10, boxShadow: 'var(--lift-3)', display: 'flex', flexDirection: 'column' }}>
+          {runs.slice().sort((a, b) => b.n - a.n).map((r, i) => (
+            <button key={r.n} type="button" role="option" aria-selected={r.n === cur.n} onMouseEnter={() => setHot(i)} onMouseLeave={() => setHot(-1)} onClick={() => { setOpen(false); onPick?.(r.n) }}
+              style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0,1fr) auto', gap: 10, alignItems: 'baseline', padding: '7px 10px', border: 0, borderRadius: 7, background: r.n === cur.n ? 'var(--surface-press)' : hot === i ? 'var(--surface-hover)' : 'transparent', font: 'inherit', textAlign: 'left', cursor: 'pointer', color: 'var(--text-1)' }}>
+              <span style={{ fontSize: 13, fontWeight: r.n === cur.n ? 600 : 500 }}>run {r.n}</span>
+              <span style={{ fontSize: 12.5, color: 'var(--text-2)', minWidth: 0, overflowWrap: 'anywhere' }}>{r.label}{r.when ? <span style={{ color: 'var(--text-3)' }}>, {r.when}</span> : null}</span>
+              <span style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{r.cost}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </span>
+  )
+}
+
+/**
+ * The card, opened (the grown card's maximize square): one popup per card, over the dimmed board.
+ * Its regions never move whatever state the card is in, only their contents:
+ *
+ *   header    row 1 is the title alone, then the run picker (`runs`) and ✕; row 2 is one quiet line
+ *             of number, state, chips and `meta`. `viewing` (an earlier run) adds a banner and hides the footer's buttons
+ *   pipeline  the run's stops, the card first
+ *   body      the selected stop's detail (`children`) beside the side column (`aside`), each
+ *             scrolling on its own in a `PaneScroller` so its inset keeps the bar's end arrows
+ *             clear of the popup's round corners. The first line still starts 16px down: 4px of
+ *             padding plus the scroller's 12 inset
+ *   footer    the buttons for the state, as `PillButton`s
+ *   sheet     an optional layer that rises over the body from the footer
+ *
+ * The ✕, Esc and a scrim click all go back to the GROWN card, not the face, and the popup takes
+ * focus on mount, so mount it when it opens and unmount it when it closes.
+ */
+export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, viewing, pipeline, aside, footer, sheet, onShrink, onClose, children, style }: CardPopupProps) {
+  const back = onShrink || onClose
+  const keys = usePopupKeys(back)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    const el = bodyRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setNarrow(el.getBoundingClientRect().width < CARD_POPUP_STACK_AT))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return (
+    <div {...keys} role="dialog" aria-modal="true" aria-label={'#' + number + ' ' + (typeof title === 'string' ? title : '')} style={{
+      position: 'relative', boxSizing: 'border-box', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      background: 'var(--surface-paper)', border: '1px solid var(--border-rule)', borderRadius: 18, boxShadow: 'var(--lift-3)', outline: 'none', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...(style as CSSProperties),
+    }}>
+      <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', gap: 6, padding: '14px 18px 12px', borderBottom: '1px solid var(--border-hair)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: '1 1 auto', minWidth: 0, fontSize: 17, fontWeight: 600, lineHeight: 1.3, color: done ? 'var(--text-2)' : undefined }}>{title}</span>
+          {runs}
+          <span style={{ display: 'flex', position: 'relative', top: -CLOSE_LIFT }}><IconButton size={24} glyphSize={10} title="close" onClick={back} /></span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', rowGap: 6 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 7, fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{status ? <StatusDot state={status} /> : null}#{number}</span>
+          {state}
+          {chips ? <span style={{ flex: 'none', display: 'flex', gap: 5 }}>{chips}</span> : null}
+          {meta ? <span style={{ marginLeft: 10, minWidth: 0 }}>{meta}</span> : null}
+        </div>
+      </div>
+      {viewing ? (
+        <div role="status" style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 12, padding: '5px 12px 5px 18px', borderBottom: '1px solid var(--border-hair)', background: 'var(--surface-sunken)', fontSize: 13, color: 'var(--text-1)' }}>
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{viewing.label}</span>
+          {viewing.onLatest ? <span style={{ marginLeft: 'auto', display: 'flex', alignSelf: 'center' }}><IconButton size={24} glyphSize={10} title="back to the latest run" onClick={viewing.onLatest} /></span> : null}
+        </div>
+      ) : null}
+      {pipeline ? <div style={{ flex: 'none', padding: '14px 18px', borderBottom: '1px solid var(--border-hair)', background: 'var(--surface-canopy)' }}>{pipeline}</div> : null}
+      <div ref={bodyRef} data-narrow={narrow ? '' : undefined} style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+        {narrow ? <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <PaneScroller style={{ padding: (16 - SCROLLER_INSET) + 'px 16px', paddingRight: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>{children}{aside ? <div style={{ marginTop: 6, padding: '14px 16px', borderRadius: 12, background: 'var(--surface-canopy)', border: '1px solid var(--border-hair)', display: 'flex', flexDirection: 'column', gap: 14 }}>{aside}</div> : null}</PaneScroller>
+        </div> : <>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <PaneScroller style={{ padding: (16 - SCROLLER_INSET) + 'px 20px', paddingRight: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>{children}</PaneScroller>
+        </div>
+        {aside ? <div style={{ width: CARD_POPUP_ASIDE, flex: 'none', boxSizing: 'border-box', borderLeft: '1px solid var(--border-hair)', background: 'var(--surface-canopy)', display: 'flex', flexDirection: 'column' }}>
+          <PaneScroller style={{ padding: (16 - SCROLLER_INSET) + 'px 18px', paddingRight: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>{aside}</PaneScroller>
+        </div> : null}
+        </>}
+      </div>
+      {sheet ? <div style={{ position: 'absolute', left: 18, right: 18, bottom: 60, zIndex: 2, background: 'var(--surface-raised)', border: '1px solid var(--border-rule)', borderRadius: 14, boxShadow: 'var(--lift-3)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>{sheet}</div> : null}
+      {(footer && !viewing) || issueUrl ? <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '10px 18px', borderTop: '1px solid var(--border-hair)' }}>
+        {issueUrl ? <IssueLink href={issueUrl} /> : null}
+        {viewing ? null : footer}
+      </div> : null}
+    </div>
+  )
+}

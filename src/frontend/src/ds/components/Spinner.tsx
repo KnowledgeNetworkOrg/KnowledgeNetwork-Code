@@ -5,7 +5,7 @@ import type { CSSProperties, ReactNode } from 'react'
 /** one turn every 0.8s. CHOSEN: the host's own spinner speed, so the swap is invisible. */
 export const SPINNER_METRICS = { turnMs: 800, stroke: 2 }
 
-function useReducedMotion() {
+export function useReducedMotion() {
   const [reduce, setReduce] = useState(
     () =>
       typeof window !== 'undefined' && window.matchMedia
