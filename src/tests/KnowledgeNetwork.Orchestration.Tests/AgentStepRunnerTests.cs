@@ -349,8 +349,41 @@ public sealed class AgentStepRunnerTests
         var result = await Run(repository, agent, RunStepKind.Edit);
 
         Assert.False(result.Succeeded);
+        Assert.StartsWith("Interrupted because the account's allowance ran out.", result.Detail);
         Assert.Contains("allowance", result.Detail);
         Assert.DoesNotContain("failed", result.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_OutOfAllowance_CommitsItAsInterrupted()
+    {
+        // The commit says interrupted, not failed: the branch, the record and the board all agree
+        // that nothing is wrong with the work (#197).
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("Claude usage limit reached.", AgentOutcome.OutOfAllowance);
+        await Run(repository, agent, RunStepKind.Edit);
+
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.StartsWith("Interrupted edit #31", subject);
+        Assert.Equal("interrupted", (await repository.TrailersOfHeadAsync())["Outcome"]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_OutOfAllowance_RecordsTheStepAsInterrupted()
+    {
+        // The run record sealed on the branch shows the step interrupted, so a resume and a person
+        // reading the branch see the same ending the board does.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("Claude usage limit reached.", AgentOutcome.OutOfAllowance);
+        await Run(repository, agent, RunStepKind.Edit);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains("### 3. edit — agent — interrupted", page.StandardOutput);
     }
 
     [NeedsGitFact]

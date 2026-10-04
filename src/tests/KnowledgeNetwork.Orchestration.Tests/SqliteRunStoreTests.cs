@@ -876,6 +876,25 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Moves_AfterARunOutOfAllowance_ReadsTheEventBack()
+    {
+        // An event is stored by its name, so a fresh store reads an allowance ending back as the
+        // move that made it. #200 tells an allowance interruption apart by this last move alone.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out."));
+
+        var move = NewStore().Moves(run.Id)[^1];
+
+        Assert.Equal(
+            (RunStepState.Running, StepEvent.RunOutOfAllowance, RunStepState.Interrupted),
+            (move.FromState, move.Event, move.ToState));
+    }
+
+    [Fact]
     public void Update_ChangesAState_ThrowsAndWritesNothing()
     {
         // A state changes only through Move, which checks it and records it.

@@ -22,6 +22,7 @@ public sealed class StepMoveTableTests
             [(RunStepState.Running, StepEvent.Finish)] = RunStepState.Succeeded,
             [(RunStepState.Running, StepEvent.Fail)] = RunStepState.Failed,
             [(RunStepState.Running, StepEvent.Interrupt)] = RunStepState.Interrupted,
+            [(RunStepState.Running, StepEvent.RunOutOfAllowance)] = RunStepState.Interrupted,
             [(RunStepState.Running, StepEvent.Cancel)] = RunStepState.Cancelled,
             [(RunStepState.Failed, StepEvent.Resume)] = RunStepState.Running,
             [(RunStepState.Interrupted, StepEvent.Resume)] = RunStepState.Running,
@@ -43,6 +44,7 @@ public sealed class StepMoveTableTests
             [(RunStepState.Running, StepEvent.RequestFix)] = RunStepState.FixRequested,
             [(RunStepState.Running, StepEvent.Fail)] = RunStepState.Failed,
             [(RunStepState.Running, StepEvent.Interrupt)] = RunStepState.Interrupted,
+            [(RunStepState.Running, StepEvent.RunOutOfAllowance)] = RunStepState.Interrupted,
             [(RunStepState.Running, StepEvent.Cancel)] = RunStepState.Cancelled,
             [(RunStepState.Failed, StepEvent.Resume)] = RunStepState.Running,
             [(RunStepState.Interrupted, StepEvent.Resume)] = RunStepState.Running,
@@ -121,6 +123,14 @@ public sealed class StepMoveTableTests
         Assert.Equal(
             RunStepState.Interrupted,
             StepMoveTable.To(LandStep() with { State = RunStepState.Running }, StepEvent.Interrupt));
+    }
+
+    [Fact]
+    public void To_RunningPrepareStepRunOutOfAllowance_Refuses()
+    {
+        // Only an agent's step spends the allowance; the tool's and the person's never do.
+        Assert.Null(StepMoveTable.To(
+            PrepareStep() with { State = RunStepState.Running }, StepEvent.RunOutOfAllowance));
     }
 
     [Theory]

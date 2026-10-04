@@ -89,8 +89,9 @@ public enum RunStepState
     Failed,
 
     /// <summary>
-    /// The tool stopped while the step worked, or before it began. Nothing is known to be wrong with
-    /// the work. The run has ended.
+    /// The work was cut off from outside: the tool stopped while the step worked or before it began,
+    /// or the account's allowance ran out. Nothing is known to be wrong with the work. The run has
+    /// ended.
     /// </summary>
     Interrupted,
 
@@ -129,6 +130,9 @@ public enum StepEvent
 
     /// <summary>The tool stopped: shut down, crashed, or the machine went off.</summary>
     Interrupt,
+
+    /// <summary>The account's usage allowance ran out while an agent's step worked.</summary>
+    RunOutOfAllowance,
 
     /// <summary>A person ended the run: Cancel on the board, or Stop at a pause.</summary>
     Cancel,
@@ -170,7 +174,7 @@ public enum RunState
     /// <summary>A person cancelled the run: an ending, not a fault.</summary>
     Cancelled,
 
-    /// <summary>The tool stopped while a step worked, or before it began: an ending, not a fault.</summary>
+    /// <summary>The work was cut off from outside: the tool stopped, or the allowance ran out. An ending, not a fault.</summary>
     Interrupted,
 }
 

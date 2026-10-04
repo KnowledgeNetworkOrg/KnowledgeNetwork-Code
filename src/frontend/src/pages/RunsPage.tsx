@@ -916,7 +916,8 @@ function RunStatePill({ state }: { state: RunState }) {
   // "Waiting" rather than "idle": nothing is wrong, but nothing will move it either, and that has
   // to be distinguishable from work in progress at a glance. Cancelled is neutral on purpose: a
   // person's decision, and never to be mistaken for the red of a failure. Interrupted shares that
-  // look: the tool stopping is neither a fault nor a decision, so it is never red either.
+  // look: the tool stopping, or the allowance running out, is neither a fault nor a decision, so it
+  // is never red either.
   const look = {
     Idle: { label: 'waiting', className: 'bg-walk-wash text-ink-walk' },
     Working: { label: 'working', className: 'bg-selected-wash text-ink-1' },

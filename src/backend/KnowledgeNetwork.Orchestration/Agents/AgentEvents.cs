@@ -102,7 +102,7 @@ public enum AgentOutcome
 
     /// <summary>
     /// The account's allowance ran out. Nothing to do with the card, and it must not be reported
-    /// as the card failing.
+    /// as the card failing. The step ends <c>Interrupted</c> (#197).
     /// </summary>
     OutOfAllowance,
 

@@ -258,9 +258,11 @@ public sealed class AgentStepRunner(
         //
         // The run handed over carries this step already marked with its outcome, built here from
         // the verdict rather than read back from the store, so the page shows the step being
-        // committed as succeeded, fix requested or failed rather than still running.
+        // committed as succeeded, fix requested, failed, or interrupted when the allowance ran out,
+        // rather than still running.
         var outcome = verdict.Succeeded ? RunStepState.Succeeded
             : CheckLoop.GoesRound(run, position, checkVerdict) ? RunStepState.FixRequested
+            : watched.Outcome == AgentOutcome.OutOfAllowance ? RunStepState.Interrupted
             : RunStepState.Failed;
 
         await record.WriteAsync(
@@ -1138,13 +1140,17 @@ public sealed class AgentStepRunner(
     {
         var name = step.Name.ToLowerInvariant();
 
+        // A run that spent the account's allowance is interrupted, not failed (#197): its commit
+        // says so in its subject and its outcome trailer, exactly as a cancel says cancelled.
+        var ranOutOfAllowance = watched.Outcome == AgentOutcome.OutOfAllowance;
+
         try
         {
             return await commits.WriteAsync(
                 new StepCommitRequest
                 {
                     Directory = directory,
-                    Subject = Subject(run, step.Kind, verdict.Succeeded),
+                    Subject = ranOutOfAllowance ? $"Interrupted {name} {Card(run)}" : Subject(run, step.Kind, verdict.Succeeded),
                     StageEverything = verdict.StageEverything,
 
                     // The step's words file as well as the record: the commit is the seal on both,
@@ -1155,7 +1161,8 @@ public sealed class AgentStepRunner(
                         name,
                         position,
                         stepBase,
-                        verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
+                        ranOutOfAllowance ? StepOutcome.Interrupted
+                            : verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
                         description,
                         watched.SessionId,
                         step.Attempt,
@@ -1283,8 +1290,8 @@ public sealed class AgentStepRunner(
 
         if (watched.Outcome == AgentOutcome.OutOfAllowance)
         {
-            return "Stopped because the account's allowance ran out. Nothing to do with this card;"
-                + " it can be run again once the window resets.";
+            return "Interrupted because the account's allowance ran out. Nothing is wrong with the"
+                + $" work; resume the run once the allowance resets.{recorded}";
         }
 
         if (watched.Outcome == AgentOutcome.CouldNotRun)

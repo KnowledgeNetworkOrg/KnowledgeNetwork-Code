@@ -24,7 +24,7 @@ endings are found (§7).
 | `Succeeded` | the step did its job | yes |
 | `FixRequested` | a Check said FAIL while its loop had rounds left, so a Fix and a new Check were added directly after it. This step is not run again | yes |
 | `Failed` | the step went wrong, or something it needed did | no: the run has ended |
-| `Interrupted` | the tool stopped while the step worked, or before it began. Nothing is known to be wrong with the work | no: the run has ended |
+| `Interrupted` | the work was cut off from outside: the tool stopped while the step worked or before it began, or the account's allowance ran out. Nothing is known to be wrong with the work. The run has ended *(2026-10-02, #197)* | no: the run has ended |
 | `Cancelled` | a person ended it | no: the run has ended |
 
 - **`FixRequested` was `Retried`.** Renamed because the step it marks is never tried again: a new
@@ -44,14 +44,15 @@ endings are found (§7).
 | `RequestFix` | a Check said FAIL, and its loop has rounds left |
 | `Fail` | the step went wrong, or something it needed did |
 | `Interrupt` | the tool stopped: shut down, crashed, or the machine went off |
+| `RunOutOfAllowance` | the account's usage allowance ran out while an agent's step worked *(2026-10-02, #197)* |
 | `Cancel` | a person ended the run: Cancel on the board, or Stop at a pause |
 | `Answer` | a person answered a gate |
 | `Continue`, `Accept` | a person answered a pause (a Decide step) |
 | `Resume` | a person resumed an ended run (#74) |
 
 Every event is a verb, and most lead to the state of the same meaning. The exceptions are plain:
-`Start` leads to `Running`, `Resume` back to `Running` or `Waiting`, and the three answers to
-`Succeeded`.
+`Start` leads to `Running`, `Resume` back to `Running` or `Waiting`, `RunOutOfAllowance` to
+`Interrupted`, and the three answers to `Succeeded`.
 
 ### The run's own state, derived from its steps
 
@@ -78,6 +79,7 @@ while any step before is not done (added 2026-09-27, #190).
 | Running | `RequestFix` | FixRequested | a Check said FAIL, and rounds are left |
 | Running | `Fail` | Failed | the step went wrong, or a Check said FAIL with no rounds left |
 | Running | `Interrupt` | Interrupted | the tool stopped while the step worked |
+| Running | `RunOutOfAllowance` | Interrupted | the allowance ran out while an agent's step worked *(2026-10-02, #197)* |
 | Running, not the Land step | `Cancel` | Cancelled | a person cancels while the step works |
 | Failed, Interrupted, Cancelled — a tool's or an agent's step | `Resume` | Running | #74; the attempt goes up by one |
 | Failed, Interrupted, Cancelled — a person's step | `Resume` | Waiting | #74; the attempt goes up by one |
@@ -90,6 +92,8 @@ Everything else is refused.
 - **Only a person's step is answered, and only a Check asks for a fix.** `Answer`, `Continue` and
   `Accept` move only a person's step, `Start` and `Interrupt` never do, and `RequestFix` moves only
   a Check. The "When" column says so; the table refuses the rest (added 2026-09-27, #190).
+  **Only an agent's step runs out of allowance** (2026-10-02, #197): the tool's and the person's
+  steps do not spend it.
 - **The Land step cannot be cancelled once it has started.** Publishing half of the work is worse
   than finishing it (#186). It can still be interrupted: a machine can switch off mid-publish.
   "The Land step" means that one step, not the Delivery stage; a Resolve or Check a loop inserts
@@ -150,8 +154,10 @@ no move at all (C4), and two cancels that are refused.
 
 ### B. The step could not be done at all
 
-The same draft and board consequences as A. Only B3 and B5 commit anything: the agent was started,
-or reached, and what it left is committed with `Outcome: failed`.
+The same draft and board consequences as A, except B5, which now has C's consequences (2026-10-02,
+#197): the board is not told, and the draft is left open. Only B3 and B5 commit anything: the agent
+was started, or reached, and what it left is committed with `Outcome: failed` — or, for B5,
+`Outcome: interrupted`.
 
 | # | What happened | Moves | The sentence on the board |
 | --- | --- | --- | --- |
@@ -159,7 +165,7 @@ or reached, and what it left is committed with `Outcome: failed`.
 | B2 | Building the brief, when a pass begins, threw something unexpected | Waiting `Fail` Failed — charged to the step the run was about to take, which may be a person's step | "The card could not be read: …" |
 | B3 | The agent program could not be started | Waiting `Start` Running `Fail` Failed | "The agent could not be started: …" |
 | B4 | The list has a kind of step this tool cannot run yet | Waiting `Start` Running `Fail` Failed | "This tool cannot run a step of kind *kind* yet." |
-| B5 | The account's usage allowance ran out | Waiting `Start` Running `Fail` Failed | "Stopped because the account's allowance ran out. Nothing to do with this card; it can be run again once the window resets." |
+| B5 | The account's usage allowance ran out | Waiting `Start` Running `RunOutOfAllowance` Interrupted *(2026-10-02, #197)* | "Interrupted because the account's allowance ran out. Nothing is wrong with the work; resume the run once the allowance resets." |
 | B6 | Anything else the tool did not expect while running the step, or no working copy to run in | Waiting `Start` Running `Fail` Failed | "The *step* step could not be run: …", or "There is no working copy to run in." |
 | B7 | A Fix had nothing to answer: the Review or Check before it left no words | Waiting `Start` Running `Fail` Failed | "The review this step answers left no words, so there was nothing to fix. This step did not run." (or "check") |
 
@@ -168,7 +174,7 @@ or reached, and what it left is committed with `Outcome: failed`.
   read. B2 is left for what nobody expected — until #190, mostly the tool shutting down (C3).
 - **B5 contradicts its own code.** The agent's outcome says running out of allowance "must not be
   reported as the card failing", yet it reaches the board by the same failure report as A. Not
-  decided here.
+  decided here. **Decided 2026-10-02 (#197): it ends `Interrupted`.**
 
 ### C. The tool stopped
 
@@ -276,7 +282,7 @@ remedy is outside anything the tool can do.
 | B2 | Resume, reading the sentence first | can recover | no: the cause was unexpected |
 | B3 | The person fixes the agent's setup outside the tool, then resumes | can recover | no: the setup is wrong |
 | B4 | Not reached today: the only list is the built-in one, and every kind in it runs. Once #77 lets a person write lists, Run again with a corrected list | can recover, once reachable | no |
-| B5 | Resume once the allowance resets | can recover; its report **needs a design session** (§6) | yes: a resume once the window resets |
+| B5 | Resume once the allowance resets | can recover *(2026-10-02, #197; #200 adds that the queue is held)* | yes: a resume once the window resets |
 | B6 | Resume, when the cause was passing | can recover | no |
 | B7 | Resume re-runs the Fix, whose Review or Check still left no words, and it fails the same way | **needs a design session** (§6) | no |
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to resume | can recover | perhaps: a new run at the next start |
@@ -310,6 +316,9 @@ when its turn comes. None is in the current milestone's order.
 - **B5 — running out of allowance, as the board hears it (#197).** The run recovers by Resume, but it is
   reported as the card failing, which the code's own comment forbids. The question: which moment,
   if any, the board is told, and whether the run should wait for the window instead of ending.
+  **Decided 2026-10-02 (#197):** option 1, the step ends `Interrupted` by a `RunOutOfAllowance` move,
+  the board is not told, the draft stays open, and a person resumes it once the allowance resets.
+  Resuming by itself (option 3) is not taken now. Kept here as history (§7).
 - **B4, when #77 is designed (tracked there):** whether saving a list with a step of a kind the tool cannot run is
   refused then, so B4 never happens.
 

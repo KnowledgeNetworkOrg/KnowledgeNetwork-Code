@@ -76,7 +76,8 @@ It **keeps**:
 - **Seven states:** `Waiting`, `Running`, `Succeeded`, `FixRequested`, `Failed`, `Interrupted`,
   `Cancelled`.
 - **Ten events:** `Start`, `Finish`, `RequestFix`, `Fail`, `Interrupt`, `Cancel`, `Answer`,
-  `Continue`, `Accept`, `Resume`.
+  `Continue`, `Accept`, `Resume`. *Eleven, with `RunOutOfAllowance`, by the addendum of
+  2026-10-02 below.*
 - **Resume is the only move backwards.** It returns a tool's or an agent's step to `Running`, and
   a person's step to `Waiting`, since a person's step never runs.
 - **The Land step is the only step that cannot be cancelled once it has started.** Publishing
@@ -193,6 +194,18 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - The dropped runs' working copies stay on disk, for a person or #41's sweep to remove. Their
   branches stay on GitHub.
 
+**Addendum, 2026-10-02 (owner), #197.**
+
+- **`Interrupted` now means the work was cut off from outside**, not only that the tool stopped:
+  both the tool stopping and the account's usage allowance running out end a step this way.
+- **Running out of allowance ends an agent's step `Running → Interrupted` by a new event,
+  `RunOutOfAllowance`.** There are now eleven events.
+- The board is not told, the draft stays open, the step is drawn apart from red, and a person
+  resumes it with #74 once the allowance resets.
+- Resuming without a person is not taken now.
+- The "Still open" bullets about how running out of allowance is reported are settled by this
+  addendum and are marked so below; they are kept as history.
+
 ## Considered, and not taken
 
 - **A steps table.** The fresh start would make it free to adopt. A run is still read whole, and
@@ -227,11 +240,13 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   go, and a restart would then have to end a claimed step.
 - **Endings no mechanism recovers from.** A Check that still fails after its last round, a Fix with
   nothing to answer, and how running out of allowance is reported each need a design session (`STEP_MOVES_SPEC.md` §6). The recovery each other ending has, where
-  its record lives and what it costs, is `STEP_MOVES_SPEC.md` §5.
+  its record lives and what it costs, is `STEP_MOVES_SPEC.md` §5. *(The allowance part is settled
+  by the addendum of 2026-10-02, #197.)*
 - **Resolving an ending without a person.** `STEP_MOVES_SPEC.md` §5 maps which endings could be;
   ADR-003 keeps it a person's decision until a card changes that.
 - **Running out of allowance is reported as the card failing,** though the code says it must not
-  be (`STEP_MOVES_SPEC.md` §4, B5).
+  be (`STEP_MOVES_SPEC.md` §4, B5). *(Settled 2026-10-02 by the addendum above, #197: it ends
+  `Interrupted`, and the board is not told.)*
 - **A run the tool stopped between two steps stays stuck** (`STEP_MOVES_SPEC.md` §4, C4), when
   the process ends before the run reaches its next step: a crash, the machine going off, or a
   shutdown that exits first. Since #190 a stop the run's work outlives is recorded at the next step

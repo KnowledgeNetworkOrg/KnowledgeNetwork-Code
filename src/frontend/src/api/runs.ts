@@ -49,8 +49,9 @@ export type RunPerformer = 'Tool' | 'Agent' | 'Person'
  * How far one step has got (docs/STEP_MOVES_SPEC.md §1). `FixRequested` is a Check that said FAIL
  * while its loop had rounds left: a Fix and another Check follow it. The run has moved past it and
  * it never fails the run, but it found a broken change, so it is not drawn as succeeded.
- * `Interrupted` is a step the tool's stopping cut off, and `Cancelled` one a person ended on
- * purpose: neither says anything is wrong with the work, so neither is drawn as a failure. A
+ * `Interrupted` is a step cut off from outside: the tool stopping, or the account's allowance
+ * running out. `Cancelled` is one a person ended on purpose: neither says anything is wrong with
+ * the work, so neither is drawn as a failure. A
  * `Waiting` step of an ended run is drawn as skipped; nothing stores that.
  */
 export type RunStepState =

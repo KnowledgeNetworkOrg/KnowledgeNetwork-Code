@@ -1689,7 +1689,16 @@ public sealed class RunCoordinator(
             {
                 logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step.Name, result.Detail);
 
-                await StopAsync(runId, position, result.Detail, result.Commit, result.SessionId, result.RanWith);
+                await StopAsync(
+                    runId,
+                    position,
+                    result.Detail,
+                    result.Commit,
+                    result.SessionId,
+                    result.RanWith,
+                    result.Outcome == AgentOutcome.OutOfAllowance
+                        ? StepEvent.RunOutOfAllowance
+                        : StepEvent.Fail);
 
                 return;
             }
@@ -2272,13 +2281,15 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// Ends a run at a step, by <see cref="StepEvent.Fail"/> unless the tool stopping ended it
-    /// (<see cref="StepEvent.Interrupt"/>). The steps after it stay waiting.
+    /// Ends a run at a step, by <see cref="StepEvent.Fail"/>, by <see cref="StepEvent.Interrupt"/>
+    /// when the tool stopping ended it, or by <see cref="StepEvent.RunOutOfAllowance"/> when the
+    /// account's allowance ran out. The steps after it stay waiting.
     /// </summary>
     /// <remarks>
-    /// The project board is told too, but only if somebody asked for that — moving a card backwards
-    /// because a machine had a bad minute is worse than leaving it where its owner put it, so that
-    /// moment is unmapped by default. It is never told while the tool is stopping: a machine
+    /// Only <see cref="StepEvent.Fail"/> closes the draft and tells the project board. The board is
+    /// told only if somebody asked for that — moving a card backwards because a machine had a bad
+    /// minute, or because an allowance ran out, is worse than leaving it where its owner put it, so
+    /// that moment is unmapped by default. It is never told while the tool is stopping: a machine
     /// switching off is not the run failing, as <see cref="EndInterruptedRunsAsync"/> also holds.
     /// </remarks>
     private async Task StopAsync(
@@ -2292,7 +2303,7 @@ public sealed class RunCoordinator(
     {
         try
         {
-            detail = await CloseDraftIfAnyAsync(runId, position, detail);
+            detail = await CloseDraftIfAnyAsync(runId, position, detail, @event);
 
             var stopped = Moving(
                 runId,
@@ -2313,6 +2324,18 @@ public sealed class RunCoordinator(
                 && !_stopping.IsCancellationRequested)
             {
                 await RefreshDescriptionAsync(stopped, number);
+            }
+
+            // An allowance ending is not the card failing: the work is left where it is and the
+            // board is not told, so a person can resume it once the window resets (#197).
+            if (@event == StepEvent.RunOutOfAllowance)
+            {
+                logger.LogInformation(
+                    "Run {RunId} ran out of allowance at {Step}, so the board was not told.",
+                    runId,
+                    stopped.Steps[position].Name);
+
+                return;
             }
 
             // The same reason the draft is left open: a report sent now could only be cancelled on
@@ -2337,21 +2360,29 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// Closes the draft a run opened, when it ends before landing, and says so in the step's own
-    /// sentence.
+    /// Closes the draft a run opened, when a <see cref="StepEvent.Fail"/> ends it before landing;
+    /// any other ending leaves the draft open and says so in the step's own sentence.
     /// </summary>
     /// <remarks>
-    /// A run that opened a draft and then ended early would otherwise leave a pull request nobody
-    /// will finish asking to be reviewed (#144). An ending at landing is the one exception: the draft
-    /// is where the run's work is visible from, and landing's own sentence already says what is
-    /// and is not published, so it is left for the person to look at.
+    /// A run that failed would otherwise leave a pull request nobody will finish asking to be
+    /// reviewed (#144). An ending at landing is the one exception: the draft is where the run's work
+    /// is visible from, and landing's own sentence already says what is and is not published, so it is
+    /// left for the person to look at. An interrupt or an allowance ending leaves the draft open for a
+    /// resume to pick up where it was (#197).
     /// </remarks>
     /// <returns>The detail to record, with a sentence about the draft when there was one.</returns>
-    private async Task<string> CloseDraftIfAnyAsync(string runId, int position, string detail)
+    private async Task<string> CloseDraftIfAnyAsync(string runId, int position, string detail, StepEvent @event)
     {
         if (runs.Find(runId) is not { } run || position >= run.Steps.Count - 1)
         {
             return detail;
+        }
+
+        if (@event != StepEvent.Fail)
+        {
+            return run.PullRequestNumber is not null
+                ? $"{detail} Its draft pull request was left open."
+                : detail;
         }
 
         return await CloseDraftAsync(run, detail);

@@ -20,6 +20,9 @@ public static class StepMoveTable
         (_, StepEvent.Start or StepEvent.Interrupt) when step.Performer == RunPerformer.Person => null,
         (RunStepState.Running, _) when step.Performer == RunPerformer.Person => null,
 
+        // Only an agent's step runs out of allowance: the tool's and the person's steps do not spend it.
+        (_, StepEvent.RunOutOfAllowance) when step.Performer != RunPerformer.Agent => null,
+
         // Only a Check says FAIL and goes round (ADR-008 §3).
         (_, StepEvent.RequestFix) when step.Kind != RunStepKind.Check => null,
 
@@ -33,6 +36,7 @@ public static class StepMoveTable
         (RunStepState.Running, StepEvent.RequestFix) => RunStepState.FixRequested,
         (RunStepState.Running, StepEvent.Fail) => RunStepState.Failed,
         (RunStepState.Running, StepEvent.Interrupt) => RunStepState.Interrupted,
+        (RunStepState.Running, StepEvent.RunOutOfAllowance) => RunStepState.Interrupted,
 
         // Publishing half of the work is worse than finishing it (#186). It can still be interrupted.
         (RunStepState.Running, StepEvent.Cancel) when step.Kind != RunStepKind.Land => RunStepState.Cancelled,
