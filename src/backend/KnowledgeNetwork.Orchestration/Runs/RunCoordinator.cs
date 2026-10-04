@@ -318,12 +318,18 @@ public sealed class RunCoordinator(
         var reviewing = Chosen(
             reviewer ?? OtherThan(writing.Agent, listed), Named(request.ReviewerModel), listed);
 
-        // A step's own model is the workflow's configuration and is not second-guessed, as #162
-        // does not second-guess a configured one; its agent still has to be able to run at all.
+        // A step that names its own agent keeps its model unchecked: that is the workflow's
+        // configuration, and #162 does not second-guess a configured one. Its agent still has to be
+        // able to run at all.
         foreach (var name in stepAgents)
         {
             Available(name, listed);
         }
+
+        // A step that names only a model takes its agent from the choice above, so nobody ever
+        // configured that pairing: it is judged like a model chosen at start, and stored as that
+        // agent spells it. Stamped here, before a run exists, because a refusal comes from it.
+        var steps = list.Select(step => Stamped(step, writing, reviewing, reviewer, listed)).ToList();
 
         var run = new Run
         {
@@ -335,7 +341,7 @@ public sealed class RunCoordinator(
             CardUrl = request.CardUrl,
             ItemId = request.ItemId,
             StartedAt = DateTimeOffset.UtcNow,
-            Steps = Workflow.NewSteps(list.Select(step => Stamped(step, writing, reviewing))),
+            Steps = Workflow.NewSteps(steps),
         };
 
         Run queued;
@@ -687,15 +693,18 @@ public sealed class RunCoordinator(
             return new AgentChoice(entry.Name, Named(entry.DefaultModel));
         }
 
-        // Matched without case so "Opus" finds "opus", and stored as the agent spells it.
-        var offered = entry.Models.FirstOrDefault(
-            name => string.Equals(name, model, StringComparison.OrdinalIgnoreCase));
-
-        return offered is not null
+        return Offered(entry, model) is { } offered
             ? new AgentChoice(entry.Name, offered)
             : throw new ArgumentException(
                 $"Agent '{entry.Name}' does not offer the model '{model}'. Its models: {ModelsOf(entry)}.");
     }
+
+    /// <summary>
+    /// The agent's own spelling of a model it offers, or null when it offers none such. Matched
+    /// without case so "Opus" finds "opus".
+    /// </summary>
+    private static string? Offered(AgentEntry entry, string model) =>
+        entry.Models.FirstOrDefault(name => string.Equals(name, model, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The agent's entry in the listing, when it can be run on this machine.</summary>
     /// <exception cref="ArgumentException">It cannot, said with the listing's own reason.</exception>
@@ -736,20 +745,85 @@ public sealed class RunCoordinator(
     /// </summary>
     /// <remarks>
     /// The step's own name wins. A model belongs to its agent, so a step that names its own agent
-    /// keeps its own model too, and a null one there means that agent's configured default rather
-    /// than a model chosen for a different agent. A step that names only a model keeps that model
-    /// and takes the chosen agent.
+    /// keeps its own model too, unchecked, and a null one there means that agent's configured
+    /// default rather than a model chosen for a different agent. A step that names only a model
+    /// keeps that model and takes the chosen agent, which must offer it; it is stored as that agent
+    /// spells it, as a model chosen at start is, because an agent may not take "OpenCode/Big-Pickle"
+    /// for "opencode/big-pickle".
     /// </remarks>
-    private static WorkflowStep Stamped(WorkflowStep step, AgentChoice writing, AgentChoice reviewing)
+    /// <param name="reviewer">The reviewer the person named, or null when it was picked for them.</param>
+    /// <exception cref="ArgumentException">
+    /// The step names only a model, and the agent it takes does not offer it.
+    /// </exception>
+    private static WorkflowStep Stamped(
+        WorkflowStep step,
+        AgentChoice writing,
+        AgentChoice reviewing,
+        string? reviewer,
+        IReadOnlyList<AgentEntry> listed)
     {
-        if (step.Performer != RunPerformer.Agent || Named(step.Agent) is not null)
+        if (ChoiceFor(step, writing, reviewing) is not { } choice)
         {
             return step;
         }
 
-        var choice = step.Kind == RunStepKind.Review ? reviewing : writing;
+        if (Named(step.Model) is not { } model)
+        {
+            return step with { Agent = choice.Agent, Model = choice.Model };
+        }
 
-        return step with { Agent = choice.Agent, Model = Named(step.Model) ?? choice.Model };
+        var entry = Available(choice.Agent, listed);
+
+        if (Offered(entry, model) is { } offered)
+        {
+            return step with { Agent = choice.Agent, Model = offered };
+        }
+
+        var review = step.Kind == RunStepKind.Review;
+
+        throw new ArgumentException(
+            $"Step '{step.Name}' names the model '{model}' but no agent, so it would run under "
+            + (review ? $"the reviewer, '{entry.Name}'" : $"'{entry.Name}'")
+            + $", which does not offer that model. Its models: {ModelsOf(entry)}."
+            + (review && reviewer is null ? PickedBecause(writing, reviewing, listed) : ""));
+    }
+
+    /// <summary>
+    /// Why a reviewer nobody named is the one it is, said after a refusal that names it, because
+    /// the person never chose that agent and may not know where it came from.
+    /// </summary>
+    private static string PickedBecause(
+        AgentChoice writing, AgentChoice reviewing, IReadOnlyList<AgentEntry> listed)
+    {
+        if (!string.Equals(reviewing.Agent, writing.Agent, StringComparison.OrdinalIgnoreCase))
+        {
+            return " No reviewer was chosen, so the review goes to the agent that is not writing the change.";
+        }
+
+        // The reviewer fell back to the writer, so the agent that would have reviewed is named with
+        // its own reason, in the sentence a refusal of that agent would use.
+        var missing = listed
+            .Where(entry => !entry.Available
+                && !string.Equals(entry.Name, writing.Agent, StringComparison.OrdinalIgnoreCase))
+            .Select(entry => $" Agent '{entry.Name}' is not available."
+                + (Named(entry.UnavailableReason) is { } reason ? $" {reason}" : ""));
+
+        return " No reviewer was chosen and no other agent is available, so the writing agent reviews too."
+            + string.Concat(missing);
+    }
+
+    /// <summary>
+    /// The choice made at start that a step takes: the reviewer's on a Review, the writer's on every
+    /// other agent step. Null for a step that is not an agent's or names its own agent.
+    /// </summary>
+    private static AgentChoice? ChoiceFor(WorkflowStep step, AgentChoice writing, AgentChoice reviewing)
+    {
+        if (step.Performer != RunPerformer.Agent || Named(step.Agent) is not null)
+        {
+            return null;
+        }
+
+        return step.Kind == RunStepKind.Review ? reviewing : writing;
     }
 
     /// <summary>

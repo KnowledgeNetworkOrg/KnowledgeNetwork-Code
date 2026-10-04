@@ -165,3 +165,26 @@ model, and the effort.
   `Opencode:Variant` setting, empty by default. Left empty, the provider's default applies and no
   effort is recorded, rather than a guess.
 - **Steps stored before this** have no `RanWith` and show what they asked for, as before.
+
+## Addendum, 2026-10-04 — a step that names only a model
+
+Settles half of the first "Still open" question (`#179`, pull request `#255`). A step may name a
+model without naming an agent, and it then takes the agent chosen at start: the reviewer on a
+Review, the writer on every other agent step. Nobody configured that pairing, so it is judged
+like a model chosen at start, not like a step's own configuration:
+
+- **Refused at start when that agent does not offer the model**, in one sentence that names the
+  step, before a run exists. On a Review whose reviewer nobody named, the sentence also says where
+  the reviewer came from, because the person never chose it: the agent not writing the change, or
+  the writer again because no other agent was available, with that agent's own reason.
+- **Stored as the agent spells it**, matched without case, as a model chosen at start is. opencode
+  does not take `OpenCode/Big-Pickle` for `opencode/big-pickle`, so keeping the workflow's spelling
+  would only move the failure to the step.
+- **Never dropped or swapped** for one the agent does offer: that would silently change what the
+  workflow asked for.
+- **A step that names its own agent is still not checked**: that pairing is the workflow's own
+  configuration (`#162`).
+
+Whether the interface offers a model on its own is still `#112`'s and `#114`'s question. Claude
+Code's list is four short names, so a full Claude model id is refused here as it is in the Run
+panel; whether that list should count as complete is `#256`.

@@ -1232,7 +1232,7 @@ public sealed class RunCoordinatorTests
             workflows: new ListSource(
             [
                 new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "writer" },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "haiku" },
                 new()
                 {
                     Kind = RunStepKind.Review,
@@ -1246,7 +1246,7 @@ public sealed class RunCoordinatorTests
             ]));
 
         Assert.Equal(
-            new (string?, string?)[] { ("claude", "writer"), ("claude", "reviewer") },
+            new (string?, string?)[] { ("claude", "haiku"), ("claude", "reviewer") },
             run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)));
     }
 
@@ -1426,6 +1426,48 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_StepNamesOnlyAModelInAnotherCase_StoredAsTheAgentSpellsIt()
+    {
+        // Matched without case, like a model chosen at start, and stored the same way: opencode
+        // does not take "OpenCode/Big-Pickle" for "opencode/big-pickle", so the step must not keep
+        // the workflow's spelling.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Agent = "opencode" },
+            agents: BothAgents(),
+            agentModels: BothListed(),
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = " OpenCode/Big-Pickle " },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, Model = "SONNET" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Edit"));
+        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Review"));
+    }
+
+    [Fact]
+    public async Task StartAsync_StepNamesItsOwnAgentAndAModelItLacks_StillStarts()
+    {
+        // The workflow configured that pairing itself, so it is not second-guessed: the step goes
+        // ahead as written and fails at the step if it must.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            agents: BothAgents(),
+            agentModels: BothListed(),
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Agent = "opencode", Model = "opus" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        Assert.Equal(("opencode", "opus"), AskedFor(run, "Edit"));
+    }
+
+    [Fact]
     public async Task StartAsync_ReviewWithoutABound_InsertsNothing()
     {
         // Only a Review that carries a bound starts a loop. Any other lets a REVISE stand, as a
@@ -1543,7 +1585,7 @@ public sealed class RunCoordinatorTests
             workflows: new ListSource(
             [
                 new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "writer" },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "haiku" },
                 new()
                 {
                     Kind = RunStepKind.Check,
@@ -1556,7 +1598,7 @@ public sealed class RunCoordinatorTests
             ]));
 
         Assert.Equal(
-            new (string?, string?)[] { ("claude", "writer"), ("claude", "checker") },
+            new (string?, string?)[] { ("claude", "haiku"), ("claude", "checker") },
             run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)));
 
         // The Check sat in Implementation, with no review before it, and its loop stays there.
@@ -3654,6 +3696,131 @@ public sealed class RunCoordinatorTests
             var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
 
             Assert.StartsWith("Agent 'opencode' is not available.", refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepNamesOnlyAModelTheChosenAgentLacks_RefusedBeforeAnyRunExists()
+    {
+        // The agent came from the choice made at start, so nobody configured this pairing, and the
+        // run would only find out when it reached the step.
+        await WithFreshStore(async store =>
+        {
+            var list = new List<WorkflowStep>
+            {
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "opus" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            };
+
+            using var coordinator = NewCoordinator(
+                store, workflows: new ListSource(list), agents: BothAgents(), agentModels: BothListed());
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Agent = "opencode" }));
+
+            Assert.Equal(
+                "Step 'Edit' names the model 'opus' but no agent, so it would run under 'opencode', "
+                + "which does not offer that model. Its models: opencode/big-pickle, anthropic/claude-sonnet-4-5.",
+                refused.Message);
+            Assert.Null(refused.ParamName);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewNamesOnlyAModelTheDefaultReviewerLacks_RefusedBeforeAnyRunExists()
+    {
+        // A Review takes the reviewer, which is opencode here because Claude writes, so it is the
+        // reviewer's list that the step's model is judged against.
+        await WithFreshStore(async store =>
+        {
+            var list = new List<WorkflowStep>
+            {
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, Model = "opus" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            };
+
+            using var coordinator = NewCoordinator(
+                store, workflows: new ListSource(list), agents: BothAgents(), agentModels: BothListed());
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+
+            // The person never chose opencode, so the sentence says where it came from.
+            Assert.Equal(
+                "Step 'Review' names the model 'opus' but no agent, so it would run under the reviewer, "
+                + "'opencode', which does not offer that model. Its models: opencode/big-pickle, "
+                + "anthropic/claude-sonnet-4-5. No reviewer was chosen, so the review goes to the agent "
+                + "that is not writing the change.",
+                refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewNamesOnlyAModelTheNamedReviewerLacks_RefusedWithoutSayingWhy()
+    {
+        // The person named the reviewer, so the sentence has nothing to explain about where it
+        // came from.
+        await WithFreshStore(async store =>
+        {
+            var list = new List<WorkflowStep>
+            {
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, Model = "opus" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            };
+
+            using var coordinator = NewCoordinator(
+                store, workflows: new ListSource(list), agents: BothAgents(), agentModels: BothListed());
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Reviewer = "opencode" }));
+
+            Assert.Equal(
+                "Step 'Review' names the model 'opus' but no agent, so it would run under the reviewer, "
+                + "'opencode', which does not offer that model. Its models: opencode/big-pickle, "
+                + "anthropic/claude-sonnet-4-5.",
+                refused.Message);
+            Assert.Empty(store.All());
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewNamesOnlyAModelAndTheReviewerFellBack_RefusalSaysTheOtherWasUnavailable()
+    {
+        // The model was written for opencode, which cannot run here, so the review fell back to
+        // Claude. A refusal naming only Claude would leave the person wondering why.
+        await WithFreshStore(async store =>
+        {
+            var list = new List<WorkflowStep>
+            {
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, Model = "anthropic/claude-sonnet-4-5" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            };
+
+            using var coordinator = NewCoordinator(
+                store,
+                workflows: new ListSource(list),
+                agents: BothAgents(),
+                agentModels: new PretendAgentModels(
+                    PretendAgentModels.Claude,
+                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
+
+            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+
+            Assert.Equal(
+                "Step 'Review' names the model 'anthropic/claude-sonnet-4-5' but no agent, so it would run "
+                + "under the reviewer, 'claude', which does not offer that model. Its models: fable, opus, "
+                + "sonnet, haiku. No reviewer was chosen and no other agent is available, so the writing "
+                + "agent reviews too. Agent 'opencode' is not available. 'opencode models' printed no models.",
+                refused.Message);
             Assert.Empty(store.All());
         });
     }
