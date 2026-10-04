@@ -6065,6 +6065,684 @@ public sealed class RunCoordinatorTests
         }
     }
 
+    [Fact]
+    public async Task StartAsync_RoomToStart_StartsAtOnce()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+
+            var started = await coordinator.StartAsync(Request());
+
+            // The store makes Prepare's move in the same write that saves the run, so a run with room
+            // is never seen waiting to start.
+            Assert.Equal(
+                (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                Tuples(store.Moves(started.Id))[0]);
+
+            await EndedAndDiscarded(coordinator, store, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LimitReached_RecordsTheRunAsQueued()
+    {
+        // The second run is saved and shown, but nothing of it starts: no move, no step run, and the
+        // board is not told that a card was taken.
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan");
+            var reporter = new PretendReporter();
+
+            using var coordinator = Limited(store, steps, Limit(1), reporter: reporter);
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+
+            Assert.Equal(RunState.Queued, second.State);
+            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+            Assert.Empty(store.Moves(second.Id));
+            Assert.DoesNotContain(second.Id, steps.RanFor);
+
+            // Started was told once, for the first run.
+            Assert.Equal(new[] { RunMoment.Started }, reporter.Told);
+
+            steps.Release();
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_FirstRunEnds_StartsTheQueuedRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan");
+
+            using var coordinator = Limited(store, steps, Limit(1));
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+
+            steps.Release();
+
+            var finished = await WaitUntil(
+                store, second.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            // Started by the ordinary move, as any run's Prepare is.
+            Assert.Equal(
+                (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                Tuples(store.Moves(second.Id))[0]);
+
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_TwoRunsQueued_StartsTheLongestWaitingFirst()
+    {
+        // Only one run can start when the first ends, and it must be the one asked for first.
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan");
+
+            using var coordinator = Limited(store, steps, Limit(1));
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+            var third = await coordinator.StartAsync(Request());
+
+            steps.Release();
+
+            await WaitUntil(store, third.Id, run => run.State.IsEnded());
+
+            Assert.Equal([first.Id, second.Id, third.Id], steps.RanFor.Distinct().ToArray());
+
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id, third.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_RunWaitsAtAPersonsStep_FreesItsSlot()
+    {
+        // A run waiting for a person is not working, so it must not keep another run from starting.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Limited(
+                store, new PretendSteps(PretendSteps.Fine), Limit(1), workflows: ApproveList());
+
+            var first = await coordinator.StartAsync(Request());
+            await WaitUntil(store, first.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            var second = await coordinator.StartAsync(Request());
+
+            // With the first run's slot still taken, the second would wait in the queue for ever.
+            var waiting = await WaitUntil(store, second.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            Assert.Equal(RunState.Idle, waiting.State);
+            Assert.Equal(RunState.Idle, store.Find(first.Id)!.State);
+
+            await coordinator.DiscardAsync(first.Id);
+            await coordinator.DiscardAsync(second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_LimitReached_CarriesOnAnyway()
+    {
+        // An answer is a person's own action, so it never queues behind another run: here the limit is
+        // one, one run holds the slot, and the answered run still carries on to the end.
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Edit");
+
+            using var coordinator = Limited(store, steps, Limit(1), workflows: ApproveList());
+
+            var first = await coordinator.StartAsync(Request());
+            await WaitUntil(store, first.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            var second = await coordinator.StartAsync(Request());
+            await WaitUntil(store, second.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            // The first run carries on into Edit, where the test holds it, and takes the only slot.
+            var firstAnswer = await coordinator.AnswerAsync(first.Id, "Go ahead.");
+
+            Assert.NotNull(firstAnswer);
+            Assert.True(firstAnswer.Succeeded);
+
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var secondAnswer = await coordinator.AnswerAsync(second.Id, "Go ahead.");
+
+            Assert.NotNull(secondAnswer);
+            Assert.True(secondAnswer.Succeeded);
+
+            var finished = await WaitUntil(
+                store, second.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(RunState.Working, store.Find(first.Id)!.State);
+
+            steps.Release();
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_QueuedRun_NeverStartsIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan");
+            var events = new PretendEventHub();
+
+            using var coordinator = Limited(store, steps, Limit(1), events: events);
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+
+            var result = await coordinator.CancelAsync(second.Id);
+
+            Assert.NotNull(result);
+            Assert.True(result.Succeeded);
+
+            var cancelled = store.Find(second.Id)!;
+
+            // D7: cancelled from waiting, before Prepare began.
+            Assert.Equal(RunState.Cancelled, cancelled.State);
+            Assert.Equal(RunStepState.Cancelled, cancelled.Steps[0].State);
+            Assert.Equal(RunEdits.CancelledBeforeItStarted, cancelled.Steps[0].Detail);
+            Assert.Equal(
+                (0, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
+                Assert.Single(Tuples(store.Moves(second.Id))));
+            Assert.DoesNotContain(second.Id, steps.RanFor);
+
+            steps.Release();
+            await WaitUntil(store, first.Id, run => run.State.IsEnded());
+            await WaitUntilNoneWorking(coordinator);
+
+            // Cancelled, not waiting: the first run ending has nobody to hand its slot to.
+            Assert.Equal(RunState.Cancelled, store.Find(second.Id)!.State);
+            Assert.DoesNotContain(store.Moves(second.Id), move => move.Event == StepEvent.Start);
+            Assert.DoesNotContain(second.Id, steps.RanFor);
+
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepRunsOutOfAllowance_HoldsTheQueue()
+    {
+        // Starting another run now would spend the same allowance, so none starts, even with a free slot.
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan", RanOutOfAllowance());
+
+            using var coordinator = Limited(store, steps, Limit(1));
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+
+            steps.Release();
+
+            await WaitUntil(store, first.Id, run => run.State == RunState.Interrupted);
+            await WaitUntilNoneWorking(coordinator);
+
+            var queue = coordinator.Queue();
+
+            Assert.True(queue.Held);
+            Assert.Equal([second.Id], queue.Waiting.ToArray());
+            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+            Assert.Empty(store.Moves(second.Id));
+
+            await coordinator.DiscardAsync(second.Id);
+            await coordinator.DiscardAsync(first.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepFails_StartsTheQueuedRun()
+    {
+        // A failure frees the slot and holds nothing: only an allowance ending holds the queue.
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps(
+                "Plan",
+                new AgentStepResult { Succeeded = false, Detail = "The plan step failed: the agent said nothing." });
+
+            using var coordinator = Limited(store, steps, Limit(1));
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+
+            steps.Release();
+
+            var finished = await WaitUntil(
+                store, second.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Failed, store.Find(first.Id)!.State);
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.False(coordinator.Queue().Held);
+
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_QueueHeld_QueuesEvenWithRoom()
+    {
+        await WithFreshStore(async store =>
+        {
+            HoldingRun(store);
+
+            var steps = new PretendSteps(PretendSteps.Fine);
+
+            using var coordinator = Limited(store, steps, Limit(5));
+
+            var started = await coordinator.StartAsync(Request());
+
+            Assert.Equal(RunState.Queued, started.State);
+            Assert.Empty(store.Moves(started.Id));
+            Assert.Empty(steps.Ran);
+            Assert.True(coordinator.Queue().Held);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task ReleaseQueue_HeldQueue_StartsTheQueuedRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var holder = HoldingRun(store);
+
+            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+
+            var queued = await coordinator.StartAsync(Request());
+
+            Assert.True(coordinator.ReleaseQueue());
+
+            var finished = await WaitUntil(
+                store, queued.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+
+            // The mark sits on the step that held the queue, so the same run running out again after
+            // a resume holds it again.
+            Assert.NotNull(store.Find(holder.Id)!.Steps[1].QueueReleasedAt);
+            Assert.False(coordinator.Queue().Held);
+
+            await EndedAndDiscarded(coordinator, store, holder.Id, queued.Id);
+        });
+    }
+
+    [Fact]
+    public Task ReleaseQueue_NothingHeld_ReturnsFalse() =>
+        WithFreshStore(store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            Assert.False(coordinator.ReleaseQueue());
+
+            // A run the tool stopping interrupted holds nothing: only the allowance event does.
+            StoredRuns.AddWithMoves(
+                store,
+                NewStoredRun()
+                    .Succeeded(0, "Copied the repository and cut a branch.")
+                    .Interrupted(1, "The tool was stopped before this step finished."));
+
+            Assert.False(coordinator.ReleaseQueue());
+
+            return Task.CompletedTask;
+        });
+
+    [Fact]
+    public async Task StartAsync_LimitRaisedWhileRunsWait_StartsThem()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan");
+            var options = Limit(1);
+
+            using var coordinator = Limited(store, steps, options);
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+
+            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+
+            // The settings file being rewritten, which the coordinator hears without being asked.
+            options.Set(new RunOptions { RunsAtOnce = 2 });
+
+            await WaitUntil(store, second.Id, run => run.State != RunState.Queued);
+
+            // The first run is still held, so the second started beside it rather than after it.
+            Assert.Equal(RunState.Working, store.Find(first.Id)!.State);
+
+            steps.Release();
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task Queue_TwoQueued_ListsThemInOrder()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan");
+
+            using var coordinator = Limited(store, steps, Limit(1));
+
+            var first = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+            var third = await coordinator.StartAsync(Request());
+
+            var queue = coordinator.Queue();
+
+            Assert.Equal(1, queue.RunsAtOnce);
+            Assert.Equal(1, queue.Working);
+            Assert.False(queue.Held);
+            Assert.Equal([second.Id, third.Id], queue.Waiting.ToArray());
+
+            steps.Release();
+            await EndedAndDiscarded(coordinator, store, first.Id, second.Id, third.Id);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_QueuedRunWithRoom_StartsIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Plan");
+            var events = new PretendEventHub();
+
+            var queued = store.Add(NewStoredRun(), start: false);
+
+            using var coordinator = Limited(store, steps, Limit(5), events: events);
+
+            await coordinator.EndInterruptedRunsAsync();
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(RunState.Working, store.Find(queued.Id)!.State);
+
+            // A closed transcript drops every later event, so closing this one would leave the run's
+            // transcript empty for the whole of its life.
+            Assert.DoesNotContain(queued.Id, events.Closed);
+
+            steps.Release();
+            await EndedAndDiscarded(coordinator, store, queued.Id);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_QueuedRunAndHeldQueue_LeavesItQueued()
+    {
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+
+            HoldingRun(store, "bbbbbbbb");
+
+            var queued = store.Add(NewStoredRun("aaaaaaaa"), start: false);
+
+            using var coordinator = NewCoordinator(store, events: events);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            // Starting a waiting run makes its first move before the visit returns, so a run that was
+            // wrongly started would already show it.
+            Assert.Equal(RunState.Queued, store.Find(queued.Id)!.State);
+            Assert.Empty(store.Moves(queued.Id));
+            Assert.DoesNotContain(queued.Id, events.Closed);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ManyAtOnceWithShortSteps_NeverGoesOverTheLimitAndStrandsNone()
+    {
+        // Forty presses of Run at the same moment, two slots: the one lock deciding start or wait is
+        // all that keeps a third run from starting, and every run must still get its turn.
+        await WithFreshStore(async store =>
+        {
+            var steps = new CountingSteps();
+
+            using var coordinator = Limited(store, steps, Limit(2));
+
+            var started = await Task.WhenAll(
+                Enumerable.Range(0, 40).Select(_ => Task.Run(() => coordinator.StartAsync(Request()))));
+
+            foreach (var run in started)
+            {
+                var ended = await WaitUntil(store, run.Id, current => current.State.IsEnded());
+
+                Assert.Equal(RunState.Finished, ended.State);
+            }
+
+            Assert.InRange(steps.MostAtOnce, 1, 2);
+            Assert.Empty(coordinator.Queue().Waiting);
+
+            await EndedAndDiscarded(coordinator, store, [.. started.Select(run => run.Id)]);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ManyAtOnceWithStepsHeld_StartsTheLimitAndQueuesTheRest()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new GatedSteps("Plan");
+
+            using var coordinator = Limited(store, steps, Limit(3));
+
+            var started = await Task.WhenAll(
+                Enumerable.Range(0, 12).Select(_ => Task.Run(() => coordinator.StartAsync(Request()))));
+
+            await steps.Arrived(3);
+
+            var queue = coordinator.Queue();
+            var states = started.Select(run => store.Find(run.Id)!.State).ToList();
+
+            Assert.Equal(3, queue.Working);
+            Assert.Equal(9, queue.Waiting.Count);
+            Assert.Equal(3, states.Count(state => state == RunState.Working));
+            Assert.Equal(9, states.Count(state => state == RunState.Queued));
+
+            steps.Release();
+            await EndedAndDiscarded(coordinator, store, [.. started.Select(run => run.Id)]);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_QueuedRunBesideFreeSlots_StartsBothRatherThanWaitingForARunToEnd()
+    {
+        // A run left waiting beside free slots, as one failed offer of the queue would leave it.
+        // Nothing is working, so no run ending will offer the slots again: the next press must.
+        await WithFreshStore(async store =>
+        {
+            var stranded = store.Add(NewStoredRun(), start: false);
+
+            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+
+            var pressed = await coordinator.StartAsync(Request());
+
+            Assert.Equal(
+                RunState.Finished,
+                (await WaitUntil(store, stranded.Id, run => run.State.IsEnded())).State);
+            Assert.Equal(
+                RunState.Finished,
+                (await WaitUntil(store, pressed.Id, run => run.State.IsEnded())).State);
+
+            await EndedAndDiscarded(coordinator, store, stranded.Id, pressed.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_BeforeTheLastPassHasUnwound_KeepsTheNewPassesSlot()
+    {
+        // The pass that reached the gate is held just after recording it, the answer launches the next
+        // pass, and only then does the old one finish. Its ending must give up only its own slot:
+        // freeing the new pass's would let the waiting run start over the limit of one.
+        await WithFreshStore(async store =>
+        {
+            var pausing = new PausingStore(
+                store, run => run.Steps.Any(step => step.Kind == RunStepKind.Approve && step.StartedAt is not null));
+            var steps = new HeldSteps("Edit");
+
+            using var coordinator = Coordinated(
+                pausing, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+                ApproveList(), runOptions: Limit(1));
+
+            var first = await coordinator.StartAsync(Request());
+            await pausing.Paused.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var second = await coordinator.StartAsync(Request());
+
+            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+
+            var answer = await coordinator.AnswerAsync(first.Id, "Go ahead.");
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded);
+
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            pausing.Carry();
+            await Task.Delay(200);
+
+            Assert.Equal(1, coordinator.Queue().Working);
+            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+
+            steps.Release();
+            await WaitUntil(store, first.Id, run => run.State.IsEnded());
+            await WaitUntil(store, second.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            await coordinator.DiscardAsync(first.Id);
+            await coordinator.DiscardAsync(second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task ReleaseQueue_SameRunRunsOutAgainAfterAResume_HoldsTheQueueAgain()
+    {
+        // The release is marked on the step, and only a release later than the allowance move ends
+        // the hold: a second running out, after the resume, is a new move and holds it again.
+        await WithFreshStore(store =>
+        {
+            var holder = HoldingRun(store);
+
+            using var coordinator = NewCoordinator(store);
+
+            Assert.True(coordinator.Queue().Held);
+            Assert.True(coordinator.ReleaseQueue());
+            Assert.False(coordinator.Queue().Held);
+
+            Assert.IsType<MoveResult.Moved>(store.Move(holder.Id, 1, StepEvent.Resume));
+            Assert.IsType<MoveResult.Moved>(
+                store.Move(holder.Id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out."));
+
+            Assert.True(coordinator.Queue().Held);
+
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public async Task ReleaseQueue_AnotherRunRunsOutAfterIt_HoldsTheQueueAgain()
+    {
+        await WithFreshStore(async store =>
+        {
+            var holder = HoldingRun(store);
+            var steps = new HeldSteps("Plan", RanOutOfAllowance());
+
+            using var coordinator = Limited(store, steps, Limit(5));
+
+            Assert.True(coordinator.ReleaseQueue());
+
+            var second = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            steps.Release();
+            await WaitUntil(store, second.Id, run => run.State == RunState.Interrupted);
+
+            Assert.True(coordinator.Queue().Held);
+
+            var third = await coordinator.StartAsync(Request());
+
+            Assert.Equal(RunState.Queued, third.State);
+
+            await coordinator.DiscardAsync(third.Id);
+            await coordinator.DiscardAsync(second.Id);
+            await coordinator.DiscardAsync(holder.Id);
+        });
+    }
+
+    [Fact]
+    public async Task DiscardAsync_RunHoldingTheQueue_StartsTheQueuedRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var holder = HoldingRun(store);
+
+            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+
+            var queued = await coordinator.StartAsync(Request());
+
+            Assert.Equal(RunState.Queued, queued.State);
+
+            Assert.True(await coordinator.DiscardAsync(holder.Id));
+
+            var finished = await WaitUntil(store, queued.Id, run => run.State.IsEnded());
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.False(coordinator.Queue().Held);
+
+            await EndedAndDiscarded(coordinator, store, queued.Id);
+        });
+    }
+
+    [Fact]
+    public Task Queue_LookedAtAgain_ReadsAnInterruptedRunsMovesOnce() =>
+        WithFreshStore(store =>
+        {
+            // The run board asks every few seconds; an interrupted run's ending cannot change until it
+            // is resumed, so reading its whole history on every ask is work thrown away.
+            var holder = HoldingRun(store);
+            var counting = new CountingStore(store);
+
+            using var coordinator = Coordinated(
+                counting, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            for (var ask = 0; ask < 5; ask++)
+            {
+                Assert.True(coordinator.Queue().Held);
+            }
+
+            Assert.Equal(1, counting.MovesReadFor(holder.Id));
+
+            return Task.CompletedTask;
+        });
+
     /// <summary>A run whose Edit failed, with a real working copy at the repository it was given.</summary>
     private static Run FailedEdit(TempRepository repository, string start, string failed)
     {
@@ -6270,7 +6948,8 @@ public sealed class RunCoordinatorTests
         IStepCommits? commits = null,
         IPullRequestClient? pullRequests = null,
         IAgentHarnessRegistry? agents = null,
-        IAgentModels? agentModels = null) =>
+        IAgentModels? agentModels = null,
+        IOptionsMonitor<RunOptions>? runOptions = null) =>
         Coordinated(
             store,
             new PretendSteps(PretendSteps.Fine),
@@ -6283,7 +6962,8 @@ public sealed class RunCoordinatorTests
             commits,
             pullRequests: pullRequests,
             agents: agents,
-            agentModels: agentModels);
+            agentModels: agentModels,
+            runOptions: runOptions);
 
     /// <summary>
     /// A coordinator with every collaborator supplied, so a test states only the ones it cares
@@ -6303,7 +6983,8 @@ public sealed class RunCoordinatorTests
         ILogger<RunCoordinator>? logger = null,
         IAgentHarnessRegistry? agents = null,
         IAgentModels? agentModels = null,
-        ITaskBriefBuilder? briefs = null)
+        ITaskBriefBuilder? briefs = null,
+        IOptionsMonitor<RunOptions>? runOptions = null)
     {
         var stepCommits = commits ?? new PretendCommits();
 
@@ -6322,6 +7003,7 @@ public sealed class RunCoordinatorTests
             reporter ?? new PretendReporter(),
             events ?? new PretendEventHub(),
             workflows ?? new DefaultWorkflowSource(),
+            runOptions ?? new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 5 }),
             logger ?? NullLogger<RunCoordinator>.Instance);
     }
 
@@ -6491,6 +7173,82 @@ public sealed class RunCoordinatorTests
 
         throw new TimeoutException("The run never settled.");
     }
+
+    /// <summary>The setting a test changes, standing in for the settings file.</summary>
+    private static FixedOptions<RunOptions> Limit(int runsAtOnce) =>
+        new(new RunOptions { RunsAtOnce = runsAtOnce });
+
+    /// <summary>A coordinator for the queue's tests: its own steps, and the limit of runs the test chose.</summary>
+    private static RunCoordinator Limited(
+        SqliteRunStore store,
+        IAgentStepRunner steps,
+        IOptionsMonitor<RunOptions> runOptions,
+        IRunStatusReporter? reporter = null,
+        IRunEventHub? events = null,
+        IWorkflowSource? workflows = null) =>
+        Coordinated(
+            store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+            workflows ?? new DefaultWorkflowSource(), reporter, events, runOptions: runOptions);
+
+    /// <summary>
+    /// Waits for each run to end, then discards it, which also releases its pretend working copy.
+    /// </summary>
+    private static async Task EndedAndDiscarded(
+        RunCoordinator coordinator,
+        SqliteRunStore store,
+        params string[] ids)
+    {
+        foreach (var id in ids)
+        {
+            await WaitUntil(store, id, run => run.State.IsEnded());
+            await coordinator.DiscardAsync(id);
+        }
+    }
+
+    /// <summary>
+    /// Waits until no run holds a slot, then a moment longer: a pass gives its slot up and only then
+    /// offers it to the runs waiting, so a test that expects nothing to start has to let that offer
+    /// be made before it looks.
+    /// </summary>
+    private static async Task WaitUntilNoneWorking(RunCoordinator coordinator)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            if (coordinator.Queue().Working == 0)
+            {
+                await Task.Delay(200);
+
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("A run kept its slot.");
+    }
+
+    /// <summary>
+    /// A run stored as the coordinator leaves one whose Plan ran out of the account's allowance: the
+    /// step is interrupted by that event, which is what holds the queue.
+    /// </summary>
+    private static Run HoldingRun(SqliteRunStore store, string id = "aaaaaaaa")
+    {
+        StoredRuns.AddWithMoves(store, NewStoredRun(id).Succeeded(0, "Copied the repository and cut a branch.").Starting(1));
+
+        Assert.IsType<MoveResult.Moved>(
+            store.Move(id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out."));
+
+        return store.Find(id)!;
+    }
+
+    /// <summary>What an agent step reports when the account's allowance ran out.</summary>
+    private static AgentStepResult RanOutOfAllowance() => new()
+    {
+        Succeeded = false,
+        Detail = "Interrupted because the account's allowance ran out. Nothing is wrong "
+            + "with the work; resume the run once the allowance resets.",
+        Outcome = AgentOutcome.OutOfAllowance,
+    };
 
     private static RunStep Step(Run run, string name) =>
         run.Steps.Single(step => step.Name == name);
@@ -6666,10 +7424,246 @@ public sealed class RunCoordinatorTests
         }
     }
 
+    /// <summary>
+    /// Steps that go fine, except that the first run to reach the named step holds there until the
+    /// test releases it, and then reports what the test chose.
+    /// </summary>
+    /// <remarks>
+    /// Only the first run to arrive is held, so a run that starts later passes the same step: a test
+    /// can hold one run while another walks past it.
+    /// </remarks>
+    private sealed class HeldSteps(string holdAt, AgentStepResult? afterRelease = null) : IAgentStepRunner
+    {
+        private readonly TaskCompletionSource _holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private int _arrivals;
+
+        /// <summary>Finishes once the first run to reach the held step is holding there.</summary>
+        public Task Holding => _holding.Task;
+
+        /// <summary>The id of the run every step was run for, in order.</summary>
+        public ConcurrentQueue<string> RanFor { get; } = new();
+
+        public void Release() => _released.TrySetResult();
+
+        public async Task<AgentStepResult> RunAsync(
+            Run run,
+            int position,
+            TaskBrief brief,
+            CancellationToken cancellationToken = default,
+            CancellationToken stoppingToken = default)
+        {
+            var step = run.Steps[position].Name;
+
+            RanFor.Enqueue(run.Id);
+
+            if (step != holdAt || Interlocked.Increment(ref _arrivals) != 1)
+            {
+                return PretendSteps.Fine(step);
+            }
+
+            _holding.TrySetResult();
+
+            await _released.Task.WaitAsync(cancellationToken);
+
+            return afterRelease ?? PretendSteps.Fine(step);
+        }
+
+        public Task<string?> RecordCancelAsync(
+            Run run, int position, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(PretendSteps.CancelCommit);
+    }
+
+    /// <summary>
+    /// Steps that go fine after a moment, counting how many are under way at once across every run.
+    /// </summary>
+    private sealed class CountingSteps : IAgentStepRunner
+    {
+        private int _underWay;
+
+        private int _mostAtOnce;
+
+        /// <summary>The most steps that were ever under way at the same time.</summary>
+        public int MostAtOnce => Volatile.Read(ref _mostAtOnce);
+
+        public async Task<AgentStepResult> RunAsync(
+            Run run,
+            int position,
+            TaskBrief brief,
+            CancellationToken cancellationToken = default,
+            CancellationToken stoppingToken = default)
+        {
+            var now = Interlocked.Increment(ref _underWay);
+
+            int most;
+
+            while (now > (most = Volatile.Read(ref _mostAtOnce))
+                   && Interlocked.CompareExchange(ref _mostAtOnce, now, most) != most)
+            {
+            }
+
+            try
+            {
+                // Long enough for runs that wrongly started together to be seen together.
+                await Task.Delay(5, cancellationToken);
+
+                return PretendSteps.Fine(run.Steps[position].Name);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _underWay);
+            }
+        }
+
+        public Task<string?> RecordCancelAsync(
+            Run run, int position, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(PretendSteps.CancelCommit);
+    }
+
+    /// <summary>
+    /// Steps that go fine, except that every run reaching the named step holds there until the test
+    /// releases them all.
+    /// </summary>
+    private sealed class GatedSteps(string holdAt) : IAgentStepRunner
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private int _arrivals;
+
+        public void Release() => _released.TrySetResult();
+
+        /// <summary>
+        /// Waits until this many runs are holding, then a moment longer, so a run that should not have
+        /// started has the time to arrive and be counted.
+        /// </summary>
+        public async Task Arrived(int count)
+        {
+            for (var attempt = 0; attempt < 100 && Volatile.Read(ref _arrivals) < count; attempt++)
+            {
+                await Task.Delay(50);
+            }
+
+            await Task.Delay(200);
+        }
+
+        public async Task<AgentStepResult> RunAsync(
+            Run run,
+            int position,
+            TaskBrief brief,
+            CancellationToken cancellationToken = default,
+            CancellationToken stoppingToken = default)
+        {
+            var step = run.Steps[position].Name;
+
+            if (step == holdAt)
+            {
+                Interlocked.Increment(ref _arrivals);
+
+                await _released.Task.WaitAsync(cancellationToken);
+            }
+
+            return PretendSteps.Fine(step);
+        }
+
+        public Task<string?> RecordCancelAsync(
+            Run run, int position, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(PretendSteps.CancelCommit);
+    }
+
+    /// <summary>
+    /// The store, except that the first update leaving a run as the test describes holds the thread
+    /// that made it, after the write, until the test lets it carry on.
+    /// </summary>
+    /// <remarks>
+    /// The write has landed, so everything else sees the run as it now stands while the work that
+    /// wrote it is kept from going any further.
+    /// </remarks>
+    private sealed class PausingStore(IRunStore inner, Func<Run, bool> pauseAfter) : IRunStore
+    {
+        private readonly TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly ManualResetEventSlim _carryOn = new();
+
+        private int _pauses;
+
+        /// <summary>Finishes once a thread is held after the update.</summary>
+        public Task Paused => _paused.Task;
+
+        public void Carry() => _carryOn.Set();
+
+        public Run Add(Run run, bool start = true) => inner.Add(run, start);
+
+        public Run? Find(string id) => inner.Find(id);
+
+        public IReadOnlyList<Run> All() => inner.All();
+
+        public Run? Update(string id, Func<Run, Run> change)
+        {
+            var updated = inner.Update(id, change);
+
+            if (updated is not null && pauseAfter(updated) && Interlocked.Increment(ref _pauses) == 1)
+            {
+                _paused.TrySetResult();
+                _carryOn.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return updated;
+        }
+
+        public MoveResult Move(
+            string id,
+            int at,
+            StepEvent @event,
+            string? detail = null,
+            string? startCommit = null,
+            Func<Run, Run>? otherChanges = null) =>
+            inner.Move(id, at, @event, detail, startCommit, otherChanges);
+
+        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
+
+        public bool Remove(string id) => inner.Remove(id);
+    }
+
+    /// <summary>The store, counting how often each run's moves are read.</summary>
+    private sealed class CountingStore(IRunStore inner) : IRunStore
+    {
+        private readonly ConcurrentDictionary<string, int> _movesRead = new(StringComparer.OrdinalIgnoreCase);
+
+        public int MovesReadFor(string id) => _movesRead.GetValueOrDefault(id);
+
+        public Run Add(Run run, bool start = true) => inner.Add(run, start);
+
+        public Run? Find(string id) => inner.Find(id);
+
+        public IReadOnlyList<Run> All() => inner.All();
+
+        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
+
+        public MoveResult Move(
+            string id,
+            int at,
+            StepEvent @event,
+            string? detail = null,
+            string? startCommit = null,
+            Func<Run, Run>? otherChanges = null) =>
+            inner.Move(id, at, @event, detail, startCommit, otherChanges);
+
+        public IReadOnlyList<StepMove> Moves(string id)
+        {
+            _movesRead.AddOrUpdate(id, 1, (_, count) => count + 1);
+
+            return inner.Moves(id);
+        }
+
+        public bool Remove(string id) => inner.Remove(id);
+    }
+
     /// <summary>The store, except that it refuses one move as if the table did.</summary>
     private sealed class RefusingStore(IRunStore inner, int position, StepEvent refused) : IRunStore
     {
-        public Run Add(Run run) => inner.Add(run);
+        public Run Add(Run run, bool start = true) => inner.Add(run, start);
 
         public Run? Find(string id) => inner.Find(id);
 

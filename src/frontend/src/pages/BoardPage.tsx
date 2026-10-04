@@ -227,7 +227,9 @@ function Card({
   const [failedToArchive, setFailedToArchive] = useState<string | null>(null)
   const [choosing, setChoosing] = useState(false)
 
-  const live = runs.filter((run) => run.state === 'Working' || run.state === 'Idle')
+  const live = runs.filter(
+    (run) => run.state === 'Working' || run.state === 'Idle' || run.state === 'Queued',
+  )
   const canRun = card.repository !== null
 
   // Whether the work is over is GitHub's answer, not the column's. The last column is called
@@ -357,7 +359,9 @@ function Card({
                 <Play size={10} className="shrink-0 fill-current" />
                 <span className="truncate">
                   {live.length === 1
-                    ? `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
+                    ? live[0].state === 'Queued'
+                      ? 'waiting to start'
+                      : `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
                     : `${live.length} runs`}
                 </span>
               </span>
@@ -649,12 +653,17 @@ const isAvailable = (agents: AgentEntry[], agent: string) =>
 
 /**
  * What the Run panel warns of when the card already has runs, in the order the card sets: a run
- * still going beats an earlier pull request beats however the last run simply ended. Only one of
+ * still going beats a run waiting to start beats an earlier pull request beats however the last
+ * run simply ended. Only one of
  * these is ever true at once for a given card, since the branches are checked in that order.
  */
 function ConfirmationText({ runs }: { runs: Run[] }) {
   const live = runs.some((run) => run.state === 'Working' || run.state === 'Idle')
   if (live) return <>A run is already working on this card.</>
+
+  if (runs.some((run) => run.state === 'Queued')) {
+    return <>A run of this card is already waiting to start.</>
+  }
 
   const byRecency = mostRecentFirst(runs)
   const withPullRequest = byRecency.find(

@@ -1,5 +1,6 @@
 using System.Reflection;
 using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -95,6 +96,48 @@ public sealed class SettingsStoreTests
         Assert.DoesNotContain("Rounds", await File.ReadAllTextAsync(path));
     }
 
+    [Fact]
+    public async Task SaveAsync_RunsAtOnceSet_KeepsIt()
+    {
+        // The store copies each section by hand, so a section it forgets is dropped before it
+        // reaches the file, and the page shows the old value again after the next reload.
+        using var folder = new TempFolder();
+
+        var runs = new FixedOptions<RunOptions>(new RunOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            runs);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Runs = new RunOptions { RunsAtOnce = 2 },
+        });
+
+        Assert.Equal(2, stored.Runs.RunsAtOnce);
+
+        // Reading copies it again, separately: lay the saved value over the options the way the
+        // file watcher would, then read it back.
+        runs.CurrentValue = stored.Runs;
+
+        Assert.Equal(2, store.Read().Runs.RunsAtOnce);
+    }
+
+    [Fact]
+    public void Read_NoRunsSection_ReadsFive()
+    {
+        // A settings file written before this setting existed has no Runs section, and a person
+        // who never touched it must get the default rather than no limit or a limit of none.
+        using var folder = new TempFolder();
+
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+
+        Assert.Equal(5, store.Read().Runs.RunsAtOnce);
+    }
+
     /// <summary>
     /// Every moment the model has, as the model declares them rather than as a test writes them.
     /// </summary>
@@ -113,10 +156,12 @@ public sealed class SettingsStoreTests
 
     private static SettingsStore NewStore(
         FixedOptions<SettingsFileOptions> file,
-        FixedOptions<StatusMappingOptions> mapping) =>
+        FixedOptions<StatusMappingOptions> mapping,
+        FixedOptions<RunOptions>? runs = null) =>
         new(
             new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 7 }),
             mapping,
+            runs ?? new FixedOptions<RunOptions>(new RunOptions()),
             file,
             NullLogger<SettingsStore>.Instance);
 

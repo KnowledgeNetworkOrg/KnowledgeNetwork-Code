@@ -6,6 +6,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs;
 
@@ -29,10 +30,15 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 public interface IRunCoordinator
 {
     /// <summary>
-    /// Records a new run and starts its first step. Returns as soon as the run exists, not when
-    /// it finishes — a first clone of a large repository takes minutes, and nothing should wait
-    /// on that to draw a card.
+    /// Records a new run and, when there is room, starts its first step. Returns as soon as the run
+    /// exists, not when it finishes — a first clone of a large repository takes minutes, and nothing
+    /// should wait on that to draw a card.
     /// </summary>
+    /// <remarks>
+    /// With no room — the setting's limit of runs is reached, a run is already waiting, or the queue
+    /// is held — the run is stored with no move made, <see cref="RunState.Queued"/>, and starts by
+    /// itself when its turn comes (#200). The board is not told until it does.
+    /// </remarks>
     /// <exception cref="ArgumentException">
     /// The list of steps cannot be run at all, or it or the request names an agent that is unknown
     /// or not available, or a model its agent does not offer. Its message is a sentence a person
@@ -106,6 +112,21 @@ public interface IRunCoordinator
     /// <returns>Null if there is no such run; otherwise whether the run was resumed.</returns>
     Task<ResumeResult?> ResumeAsync(string id);
 
+    /// <summary>The runs waiting to start, how many are under way, and whether the queue is held.</summary>
+    RunQueue Queue();
+
+    /// <summary>
+    /// Releases a queue that a run's allowance ending is holding, and starts the waiting runs there
+    /// is room for.
+    /// </summary>
+    /// <remarks>
+    /// Only a person does this. The allowance event carries no reset time, so the tool cannot tell
+    /// when starting runs would work again. The step that held the queue is marked, so the same run
+    /// running out again after a resume holds it again.
+    /// </remarks>
+    /// <returns>False when the queue is not held.</returns>
+    bool ReleaseQueue();
+
     /// <summary>
     /// Merges the run's pull request, moves its card if that moment is mapped, and forgets the run.
     /// </summary>
@@ -150,6 +171,7 @@ public sealed class RunCoordinator(
     IRunStatusReporter reporter,
     IRunEventHub events,
     IWorkflowSource workflows,
+    IOptionsMonitor<RunOptions> runOptions,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
     /// <summary>Prepare is always the first step; ADR-004 fixes it there, as it fixes land last.</summary>
@@ -191,6 +213,38 @@ public sealed class RunCoordinator(
     /// <summary>The attempt each run under way in this process is making, by run id.</summary>
     private readonly ConcurrentDictionary<string, Attempt> _attempts =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The runs that hold a slot: a pass of each is under way. A run waiting at a person's step, a
+    /// queued run and an ended run hold none.
+    /// </summary>
+    /// <remarks>
+    /// A set of ids, not a count. A pass is Prepare, the agent steps, the gaps between them and Land
+    /// (#200), so a run holds its slot from <see cref="Launch"/> until that work has come to rest.
+    /// Each slot carries the pass that took it, and only that pass gives it up: an answer can launch
+    /// a new pass while the one that reached the person's step is still unwinding, and the old
+    /// pass ending must not free the new one's slot.
+    /// </remarks>
+    private readonly ConcurrentDictionary<string, object> _slots =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Taken by whatever decides whether a run starts or waits, so two decisions cannot both take
+    /// the last slot and a new run cannot jump one that is waiting. Nothing inside it awaits.
+    /// </summary>
+    private readonly object _queue = new();
+
+    /// <summary>
+    /// Listens for the limit changing, so raising it starts the runs that were waiting. Made on the
+    /// first need, under <see cref="_queue"/>, and disposed with the coordinator.
+    /// </summary>
+    private IDisposable? _limitChanged;
+
+    /// <summary>
+    /// How many runs may be under way at once. A limit below 1 read from the file counts as 1: with
+    /// none, no run would ever start.
+    /// </summary>
+    private int RunsAtOnce => Math.Max(1, runOptions.CurrentValue.RunsAtOnce);
 
     /// <summary>
     /// One attempt at a run while it is under way in this process: its own cancellation source, the
@@ -271,9 +325,7 @@ public sealed class RunCoordinator(
             Available(name, listed);
         }
 
-        // Stored with every step waiting; the store starts Prepare in the same write, so a run is
-        // never briefly shown as idle before its first step is picked up.
-        var run = runs.Add(new Run
+        var run = new Run
         {
             Id = WorkspaceNames.NewId(),
             Repository = request.Repository.Trim(),
@@ -284,17 +336,45 @@ public sealed class RunCoordinator(
             ItemId = request.ItemId,
             StartedAt = DateTimeOffset.UtcNow,
             Steps = Workflow.NewSteps(list.Select(step => Stamped(step, writing, reviewing))),
-        });
+        };
 
-        logger.LogInformation(
-            "Run {RunId} started for {Repository} card {Card}",
-            run.Id, run.Repository, run.CardNumber?.ToString() ?? "(draft)");
+        Run queued;
 
-        var attempt = _attempts[run.Id] = new Attempt(_stopping.Token);
+        lock (_queue)
+        {
+            var stored = runs.All();
 
-        Launch(run.Id, attempt, () => WorkAsync(run.Id, attempt));
+            // A run already waiting counts even when there is room: it asked first, and a new run
+            // never jumps the queue. A held queue starts nothing, whatever room there is.
+            if (HoldingRuns(stored).Count == 0 && !stored.Any(IsQueued) && _slots.Count < RunsAtOnce)
+            {
+                // Stored with every step waiting; the store starts Prepare in the same write, so a
+                // run is never briefly shown as idle before its first step is picked up.
+                var started = runs.Add(run);
 
-        return run;
+                logger.LogInformation(
+                    "Run {RunId} started for {Repository} card {Card}",
+                    started.Id, started.Repository, started.CardNumber?.ToString() ?? "(draft)");
+
+                var attempt = _attempts[started.Id] = new Attempt(_stopping.Token);
+
+                Launch(started.Id, attempt, () => WorkAsync(started.Id, attempt));
+
+                return started;
+            }
+
+            WatchLimit();
+
+            queued = runs.Add(run, start: false);
+
+            logger.LogInformation("Run {RunId} waits to start.", queued.Id);
+        }
+
+        // The queue is offered its room again on every run that joins it, so one earlier offer that
+        // failed or skipped a run cannot leave runs waiting beside free slots until a run ends.
+        StartWaitingRuns();
+
+        return runs.Find(queued.Id) ?? queued;
     }
 
     /// <summary>
@@ -306,9 +386,18 @@ public sealed class RunCoordinator(
     /// the cancelled token itself and records the step it was about to take (STEP_MOVES_SPEC.md §4,
     /// C3), and after an answer it applies a pause's choice before anything else. A task cancelled
     /// before it began would skip both.
+    /// <para>
+    /// The run holds a slot from here until the work is at rest, whatever the limit says: an answer
+    /// and a resume are a person's own action and never queue (#200). When the work ends, the slot
+    /// goes and the next waiting run is offered it.
+    /// </para>
     /// </remarks>
     private void Launch(string runId, Attempt attempt, Func<Task> work)
     {
+        var pass = new object();
+
+        _slots[runId] = pass;
+
         attempt.Work = Task.Run(async () =>
         {
             try
@@ -324,9 +413,207 @@ public sealed class RunCoordinator(
             }
             finally
             {
+                _slots.TryRemove(new KeyValuePair<string, object>(runId, pass));
+
                 SettleIfEnded(runId, attempt);
+
+                StartWaitingRuns();
             }
         });
+    }
+
+    /// <summary>Whether a run is stored and has not been started: its Prepare has not begun.</summary>
+    private static bool IsQueued(Run run) => run.State == RunState.Queued;
+
+    /// <summary>The waiting runs in the order they will start: asked for first, started first.</summary>
+    private static List<Run> QueuedOldestFirst(IReadOnlyList<Run> stored) =>
+        [.. stored.Where(IsQueued).OrderBy(run => run.StartedAt).ThenBy(run => run.Id, StringComparer.Ordinal)];
+
+    /// <summary>A step whose allowance ending is holding the queue.</summary>
+    private sealed record Hold(string RunId, int Position);
+
+    /// <summary>
+    /// The last move of an interrupted run, read once for the step and attempt that ended it.
+    /// </summary>
+    /// <remarks>
+    /// An interrupted run makes no move until it is resumed, which starts a new attempt, so the
+    /// move read for one ending stays true for as long as that ending stands. Without this, every
+    /// look at the queue would read the whole history of every interrupted run again.
+    /// </remarks>
+    private sealed record Ending(int Position, int Attempt, StepMove? Last);
+
+    /// <summary>The interrupted runs' endings already read, by run id.</summary>
+    private readonly ConcurrentDictionary<string, Ending> _endings =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The steps holding the queue: a run is interrupted, its last move says the allowance ran out,
+    /// and no person has released the queue since that move.
+    /// </summary>
+    /// <remarks>
+    /// Read from the run's last move rather than from its step, because the move is the record that
+    /// the allowance, and not the tool stopping, ended it. A run resumed or discarded stops being
+    /// interrupted or stops existing, which is what ends its hold.
+    /// </remarks>
+    private List<Hold> HoldingRuns(IReadOnlyList<Run> stored)
+    {
+        var holds = new List<Hold>();
+        var interrupted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var run in stored)
+        {
+            if (run.State != RunState.Interrupted || run.CurrentPosition is not { } position)
+            {
+                continue;
+            }
+
+            interrupted.Add(run.Id);
+
+            var attempt = run.Steps[position].Attempt;
+
+            if (!_endings.TryGetValue(run.Id, out var ending)
+                || ending.Position != position
+                || ending.Attempt != attempt)
+            {
+                var moves = runs.Moves(run.Id);
+
+                ending = _endings[run.Id] = new Ending(position, attempt, moves.Count == 0 ? null : moves[^1]);
+            }
+
+            if (ending.Last is not { Event: StepEvent.RunOutOfAllowance } last)
+            {
+                continue;
+            }
+
+            if (run.Steps[last.Position].QueueReleasedAt is not { } released || released < last.MovedAt)
+            {
+                holds.Add(new Hold(run.Id, last.Position));
+            }
+        }
+
+        // A run resumed or discarded since is no longer interrupted, and its ending is forgotten.
+        foreach (var id in _endings.Keys)
+        {
+            if (!interrupted.Contains(id))
+            {
+                _endings.TryRemove(id, out _);
+            }
+        }
+
+        return holds;
+    }
+
+    /// <summary>Listens for the limit changing, once. Called with <see cref="_queue"/> held.</summary>
+    private void WatchLimit() => _limitChanged ??= runOptions.OnChange(_ => StartWaitingRuns());
+
+    /// <summary>
+    /// Starts the waiting runs there is room for, the longest-waiting first.
+    /// </summary>
+    /// <remarks>
+    /// Asked whenever room may have appeared or a hold may have ended: a pass ending, a release, a
+    /// discard, the visit after a restart, a resume, and the limit being raised. It never throws,
+    /// because most of those are the tail of other work that must not fail for it. Each run is
+    /// started under its <see cref="_writing"/> slot, so a cancel cannot land between the start and
+    /// the launch; a run a person is cancelling is skipped, and the cancel decides its fate.
+    /// </remarks>
+    private void StartWaitingRuns()
+    {
+        try
+        {
+            lock (_queue)
+            {
+                if (_stopping.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                WatchLimit();
+
+                var stored = runs.All();
+
+                if (HoldingRuns(stored).Count > 0)
+                {
+                    return;
+                }
+
+                foreach (var waiting in QueuedOldestFirst(stored))
+                {
+                    if (_slots.Count >= RunsAtOnce)
+                    {
+                        break;
+                    }
+
+                    if (!_writing.TryAdd(waiting.Id, 0))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        // Null when the run was discarded or cancelled since it was read.
+                        if (Moving(waiting.Id, PreparePosition, StepEvent.Start) is null)
+                        {
+                            continue;
+                        }
+
+                        var attempt = _attempts[waiting.Id] = new Attempt(_stopping.Token);
+
+                        Launch(waiting.Id, attempt, () => WorkAsync(waiting.Id, attempt));
+
+                        logger.LogInformation("Run {RunId} leaves the queue.", waiting.Id);
+                    }
+                    finally
+                    {
+                        _writing.TryRemove(waiting.Id, out _);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Runs waiting to start could not be looked at");
+        }
+    }
+
+    public RunQueue Queue()
+    {
+        var stored = runs.All();
+
+        return new RunQueue
+        {
+            RunsAtOnce = RunsAtOnce,
+            Working = _slots.Count,
+            Held = HoldingRuns(stored).Count > 0,
+            Waiting = [.. QueuedOldestFirst(stored).Select(run => run.Id)],
+        };
+    }
+
+    public bool ReleaseQueue()
+    {
+        lock (_queue)
+        {
+            var holds = HoldingRuns(runs.All());
+
+            if (holds.Count == 0)
+            {
+                return false;
+            }
+
+            var releasedAt = DateTimeOffset.UtcNow;
+
+            foreach (var hold in holds)
+            {
+                runs.Update(
+                    hold.RunId,
+                    current => current.WithStep(hold.Position, step => step with { QueueReleasedAt = releasedAt }));
+            }
+        }
+
+        logger.LogInformation("The queue was released by a person.");
+
+        StartWaitingRuns();
+
+        return true;
     }
 
     /// <summary>
@@ -653,6 +940,9 @@ public sealed class RunCoordinator(
             }
         }
 
+        // The run may have been the one holding the queue.
+        StartWaitingRuns();
+
         return true;
     }
 
@@ -791,6 +1081,10 @@ public sealed class RunCoordinator(
         finally
         {
             _writing.TryRemove(id, out _);
+
+            // A waiting run is skipped by the queue while it is being cancelled. When the cancel was
+            // refused, nothing else would offer it its slot again until a run ends.
+            StartWaitingRuns();
         }
     }
 
@@ -1085,6 +1379,9 @@ public sealed class RunCoordinator(
             {
                 logger.LogInformation("Run {RunId} was resumed and waits again at {Step}.", id, step.Name);
 
+                // No pass of this run will end to say so, and the resume may have ended a hold.
+                StartWaitingRuns();
+
                 return new ResumeResult
                 {
                     Succeeded = true,
@@ -1095,6 +1392,10 @@ public sealed class RunCoordinator(
             var next = _attempts[id] = new Attempt(_stopping.Token);
 
             Launch(id, next, () => ContinueAsync(id, position, next));
+
+            // Resuming the run that held the queue ends the hold, and the resumed run itself may
+            // take the last slot or go over the limit: a resume never queues.
+            StartWaitingRuns();
 
             logger.LogInformation(
                 "Run {RunId} was resumed at {Step} as attempt {Attempt}.", id, step.Name, attempt + 1);
@@ -1435,11 +1736,21 @@ public sealed class RunCoordinator(
     /// switched off is worse than leaving it where its owner put it. Every stored run's
     /// transcript is closed regardless, or a tab that opens a finished run's transcript after a
     /// restart waits forever for an end that will now never arrive.
+    /// <para>
+    /// A queued run is left alone, and its transcript is not closed: a closed stream drops every
+    /// later event, so the run's transcript would stay empty once it starts. It still waits after
+    /// the restart, and starts here if there is room and nothing holds the queue (#200).
+    /// </para>
     /// </remarks>
     public Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default)
     {
         foreach (var run in runs.All())
         {
+            if (IsQueued(run))
+            {
+                continue;
+            }
+
             var interrupted = run.Steps.ToList().FindIndex(step =>
                 step.State == RunStepState.Running
                 && step.Performer is RunPerformer.Tool or RunPerformer.Agent);
@@ -1451,6 +1762,8 @@ public sealed class RunCoordinator(
 
             events.Close(run.Id);
         }
+
+        StartWaitingRuns();
 
         return Task.CompletedTask;
     }
@@ -2548,6 +2861,7 @@ public sealed class RunCoordinator(
         // still reads _stopping.Token on its way out, which throws on a disposed source (#160). A
         // source with no timer and no linked tokens holds nothing that needs freeing. No run's own
         // source is disposed here either, for the same reason: each goes once its work is at rest.
+        _limitChanged?.Dispose();
         _stopping.Cancel();
     }
 }

@@ -206,6 +206,15 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - The "Still open" bullets about how running out of allowance is reported are settled by this
   addendum and are marked so below; they are kept as history.
 
+**Addendum, 2026-10-02 (owner), #200.**
+
+- **§4's "saved with its first step already running" holds only when there is room.** A run asked
+  for when the limit of runs at once is reached, when another run is already waiting, or when the
+  queue is held is saved with no move at all, and the prepare step's ordinary `Start` begins it
+  later. `Add` takes a flag to say so.
+- **The table is unchanged.** Only the derived run state gains a word: `Queued`, a run whose prepare
+  step has not begun.
+
 ## Considered, and not taken
 
 - **A steps table.** The fresh start would make it free to adopt. A run is still read whole, and

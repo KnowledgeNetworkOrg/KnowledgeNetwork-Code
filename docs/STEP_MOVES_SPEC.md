@@ -56,10 +56,11 @@ Every event is a verb, and most lead to the state of the same meaning. The excep
 
 ### The run's own state, derived from its steps
 
-`Working`, `Idle`, `Finished`, `Failed`, `Interrupted` and `Cancelled`. A run is **ended** when it
-is `Finished`, `Failed`, `Interrupted` or `Cancelled`. At most one step of a run is ever `Failed`,
-`Interrupted` or `Cancelled`, because the steps after it stay `Waiting`, and the run's state is that
-step's.
+`Working`, `Idle`, `Finished`, `Failed`, `Interrupted`, `Cancelled` and `Queued` *(`Queued` added
+2026-10-02, #200)*. `Queued` is a run stored with no move made, its prepare step not begun; it is
+not ended. A run is **ended** when it is `Finished`, `Failed`, `Interrupted` or `Cancelled`. At most
+one step of a run is ever `Failed`, `Interrupted` or `Cancelled`, because the steps after it stay
+`Waiting`, and the run's state is that step's.
 
 ## 2. The table
 
@@ -161,7 +162,7 @@ was started, or reached, and what it left is committed with `Outcome: failed` �
 
 | # | What happened | Moves | The sentence on the board |
 | --- | --- | --- | --- |
-| B1 | The working copy could not be made | Running `Fail` Failed — Prepare is already running when a run is created | git's own explanation, or "Preparing the working copy failed: …" |
+| B1 | The working copy could not be made | Running `Fail` Failed — Prepare is already running when a run is created with room to start; a queued run's Prepare is started from Waiting when its turn comes *(2026-10-03, #200)* | git's own explanation, or "Preparing the working copy failed: …" |
 | B2 | Building the brief, when a pass begins, threw something unexpected | Waiting `Fail` Failed — charged to the step the run was about to take, which may be a person's step | "The card could not be read: …" |
 | B3 | The agent program could not be started | Waiting `Start` Running `Fail` Failed | "The agent could not be started: …" |
 | B4 | The list has a kind of step this tool cannot run yet | Waiting `Start` Running `Fail` Failed | "This tool cannot run a step of kind *kind* yet." |
@@ -217,6 +218,7 @@ The card is not moved (#186). The draft pull request is closed.
 | D4 | Stop at a pause | Waiting `Cancel` Cancelled | the same as D3: Stop is a cancel, not an answer |
 | D5 | Cancel while Land publishes | refused; no move | "This run has started publishing its work, which is short, so it is left to finish: publishing half of the work would be worse." |
 | D6 | Cancel arriving just after the run ended by itself | refused; no move | "This run ended by itself before it could be cancelled." |
+| D7 | Cancel while the run waits to start *(2026-10-02, #200)* | Waiting `Cancel` Cancelled, on Prepare | "Cancelled by a person before this step started." |
 
 - Prepare cannot be cancelled mid-copy: it works on the tool's own stop signal, so a cancel waits
   for the copy and lands on the next step, as D2.
@@ -241,6 +243,7 @@ or an interrupt, and is logged quietly.
 | --- | --- | --- |
 | E1 | A Check said FAIL, and its loop has rounds left | Running `RequestFix` FixRequested; a Fix and a new Check are added directly after it |
 | E2 | A Review asked for fixes | Running `Finish` Succeeded; the review loop adds a Fix and a new Review after it |
+| E5 | The tool stopped while a run waited to start *(2026-10-02, #200)* | none: no step is running, so nothing is interrupted. The run still waits after the restart, or starts at once if nothing else is working and the queue is not held |
 
 ## 5. Recovery: what brings a run back, what it leaves behind, what it costs
 
@@ -282,7 +285,7 @@ remedy is outside anything the tool can do.
 | B2 | Resume, reading the sentence first | can recover | no: the cause was unexpected |
 | B3 | The person fixes the agent's setup outside the tool, then resumes | can recover | no: the setup is wrong |
 | B4 | Not reached today: the only list is the built-in one, and every kind in it runs. Once #77 lets a person write lists, Run again with a corrected list | can recover, once reachable | no |
-| B5 | Resume once the allowance resets | can recover *(2026-10-02, #197; #200 adds that the queue is held)* | yes: a resume once the window resets |
+| B5 | Resume once the allowance resets; while the queue is held, no other run starts until a person releases it | can recover *(2026-10-02, #197; #200 adds that the queue is held)* | yes: a resume once the window resets |
 | B6 | Resume, when the cause was passing | can recover | no |
 | B7 | Resume re-runs the Fix, whose Review or Check still left no words, and it fails the same way | **needs a design session** (§6) | no |
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to resume | can recover | perhaps: a new run at the next start |
@@ -291,6 +294,7 @@ remedy is outside anything the tool can do.
 | C4 | None: the run is stuck, and only Discard is offered | **designed, not built:** #194 (§4) | once C4 ends like C3, the same as C3 |
 | A refused move on a run still going | As C2 or C4, whichever it left (§4) | a bug to fix, not an ending to recover | as C2 or C4 |
 | D1–D4 | Resume, or leave it | can recover | **never:** a person decided |
+| D7 *(2026-10-02, #200)* | Run again: a run that never started has no working copy to resume | can recover | **never:** a person decided |
 
 **An edge at Land.** Land records the pull request's number in the move that ends it, once landing
 returns; since 2026-09-27 (#190) a stop after that is recorded too, pull request and all. A run with

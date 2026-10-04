@@ -39,14 +39,9 @@ public class SettingsController(
         [FromBody] ToolSettings settings,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(settings.Board.Owner))
+        if (settings.WhyRefused() is { } refusal)
         {
-            return BadRequest(new { error = "A board owner is needed — the GitHub user or organisation that owns the project." });
-        }
-
-        if (settings.Board.ProjectNumber <= 0)
-        {
-            return BadRequest(new { error = "A project number is needed. It is the number in the project's own URL, not its id." });
+            return BadRequest(new { error = refusal });
         }
 
         try

@@ -224,6 +224,9 @@ The run's own state (`Working`, `Idle`, `Failed`, `Finished`) is derived and not
 **2026-09-25, #54:** `Cancelled` has arrived, as a step state and as the run state derived from
 it.
 
+**2026-10-02, #200:** the derived run state gains `Queued`: a run stored with no move made, its
+prepare step not begun. It is derived and not stored, like the rest.
+
 Every addition above is a new word in a text field: an enum value and nothing else. That is
 the whole reason for the next three rules.
 
@@ -436,7 +439,9 @@ never as the enum's number.
   that is not Waiting, so a started step and its moves cannot disagree. A Waiting step stays free,
   because a person's step is marked reached by setting its `StartedAt`.
 - **`Add` appends the new run's first move** — the prepare step, already running — in the
-  transaction that writes the row. `Remove` deletes the moves with the row.
+  transaction that writes the row. `Remove` deletes the moves with the row. *2026-10-03, #200: unless
+  told not to — a run that has to wait in the queue is added with no move at all, and its first
+  move is prepare's `Start`, made when its turn comes.*
 - **`IRunStore` gains a way to read a run's moves:** `Moves`, every move of one run in the order
   it happened, by `Number`. Built by #190 on 2026-09-27.
 
@@ -551,6 +556,10 @@ the rows.
 **One run, many rows.** A table holding many rows for one run carries the run's id in each row
 and numbers the rows within the run, as `StepMoves` does. No table sits between them: a joining
 table is for many-to-many, and nothing here belongs to more than one run.
+
+**2026-10-02, #200:** the stored step gains `QueueReleasedAt`: when a person released the queue
+this step's allowance interruption held. It is one more field in the step list, so a row written
+before it reads it as null, and the layout version does not change (§11).
 
 ## 14. Addendum, 2026-09-30 — what each agent step cost (#202)
 

@@ -61,6 +61,7 @@ function Shell() {
             <div className="w-1/2 shrink-0" aria-hidden={!showingRuns}>
               <RunsPage
                 runs={runs.runs}
+                queue={runs.queue}
                 error={runs.error}
                 hasLoaded={runs.hasLoaded}
                 onChanged={runs.refresh}

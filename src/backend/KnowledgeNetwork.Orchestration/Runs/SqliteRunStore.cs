@@ -177,7 +177,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         transaction.Commit();
     }
 
-    public Run Add(Run run)
+    public Run Add(Run run, bool start = true)
     {
         if (run.Steps.Count == 0)
         {
@@ -192,7 +192,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 nameof(run));
         }
 
-        // Saved with it running, below, so a run whose first step never runs could not be saved.
+        // A queued run starts later by the same move, so the same runs are refused either way.
         if (StepMoveTable.To(run.Steps[PreparePosition], StepEvent.Start) is null)
         {
             throw new ArgumentException(
@@ -215,10 +215,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             RunRow.From(run),
             transaction);
 
-        // Saved with its first step already running, so a run is never briefly shown as idle
-        // between being created and its prepare step being picked up (ADR-009 §4). Prepare has no
-        // starting point: there is no working copy yet.
-        var stored = MoveWithin(connection, transaction, run, PreparePosition, StepEvent.Start, null, null, null);
+        // Unless told not to, saved with its first step already running, so a run is never briefly
+        // shown as idle between being created and its prepare step being picked up (ADR-009 §4).
+        // Prepare has no starting point: there is no working copy yet.
+        var stored = start
+            ? MoveWithin(connection, transaction, run, PreparePosition, StepEvent.Start, null, null, null)
+            : run;
 
         transaction.Commit();
 
@@ -703,6 +705,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                     Round = step.Round,
                     RanWith = step.RanWith,
                     AcceptedOpenFindings = step.AcceptedOpenFindings,
+                    QueueReleasedAt = step.QueueReleasedAt,
                 })
                 .ToList();
 
@@ -799,6 +802,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         /// could accept, by the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public bool AcceptedOpenFindings { get; init; }
+
+        /// <summary>
+        /// When a person released the queue this step's allowance interruption held, or null in every
+        /// row written before a queue could be held — the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public DateTimeOffset? QueueReleasedAt { get; init; }
     }
 
     /// <summary>

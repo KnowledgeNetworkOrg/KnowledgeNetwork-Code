@@ -13,13 +13,19 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 public interface IRunStore
 {
     /// <summary>
-    /// Stores a new run, every step of it waiting, and makes its first move: the prepare step starts.
+    /// Stores a new run, every step of it waiting, and, unless told not to, makes its first move: the
+    /// prepare step starts.
     /// </summary>
-    /// <returns>The run as stored, with its first step running.</returns>
+    /// <param name="start">
+    /// False stores the run with no move, so every step stays waiting and the run is queued
+    /// (<c>ADR-009</c>, addendum of 2026-10-02): its prepare starts later by an ordinary
+    /// <see cref="StepEvent.Start"/>.
+    /// </param>
+    /// <returns>The run as stored, with its first step running unless <paramref name="start"/> is false.</returns>
     /// <exception cref="ArgumentException">
     /// The run has no steps, a step that is not waiting, or a first step that a person performs.
     /// </exception>
-    Run Add(Run run);
+    Run Add(Run run, bool start = true);
 
     Run? Find(string id);
 

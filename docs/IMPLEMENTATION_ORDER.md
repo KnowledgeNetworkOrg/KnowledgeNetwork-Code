@@ -98,7 +98,8 @@ The order from here is two waves, with #193 as the gate between them.
 - **Four runs at once, and nothing caps them.** #200 is the cap and is not built, and nothing
   resumes a failed run until #74. On 2026-09-26 five runs failed together when the allowance ran
   out. Wave 1 has the same shape, so a run that fails that way is run again; #199 and #142 are
-  small, so that costs little. Wave 2 opens with #200 for this reason.
+  small, so that costs little. Wave 2 opens with #200 for this reason. *#200 was built on
+  2026-10-03, PR #253.*
 - **What holds the order together.**
   - #86 merges before #87, #89, #200 and #201 start: all four also edit `BoardPage.tsx`.
   - #199 merges before #167, #187 and #188 start: all four edit `AgentPrompts.cs`.

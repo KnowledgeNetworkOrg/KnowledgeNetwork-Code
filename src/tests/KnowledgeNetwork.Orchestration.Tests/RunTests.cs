@@ -61,6 +61,24 @@ public sealed class RunTests
     }
 
     [Fact]
+    public void State_PrepareWaiting_IsQueued()
+    {
+        // A run stored and not started has made no move, so every step waits. Idle is a run between
+        // steps, which has begun; this one has not.
+        Assert.Equal(RunState.Queued, NewRun().State);
+    }
+
+    [Fact]
+    public void State_PrepareCancelledBeforeItStarted_IsCancelled()
+    {
+        // A queued run that a person cancels keeps every step after Prepare waiting, so the rule for
+        // a run not begun must not be asked before the cancel is.
+        var cancelled = NewRun().Cancelled(0, RunEdits.CancelledBeforeItStarted);
+
+        Assert.Equal(RunState.Cancelled, cancelled.State);
+    }
+
+    [Fact]
     public void FinishedAt_StepCancelled_IsWhenItWasCancelled()
     {
         // A cancel is an ending like any other, so a cancelled run has finished.

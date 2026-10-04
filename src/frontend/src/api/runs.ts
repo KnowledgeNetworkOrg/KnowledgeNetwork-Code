@@ -63,7 +63,18 @@ export type RunStepState =
   | 'Interrupted'
   | 'Cancelled'
 
-export type RunState = 'Working' | 'Idle' | 'Failed' | 'Finished' | 'Cancelled' | 'Interrupted'
+/**
+ * What a whole run amounts to. `Queued` is a run that is stored and whose Prepare has not begun:
+ * it waits for a slot (#200), and the board draws it under "Waiting to start", not in a column.
+ */
+export type RunState =
+  | 'Working'
+  | 'Idle'
+  | 'Failed'
+  | 'Finished'
+  | 'Cancelled'
+  | 'Interrupted'
+  | 'Queued'
 
 /**
  * A step's state as the page draws it: its own, except that a `Waiting` step of a run that has
@@ -139,6 +150,8 @@ export interface RunStep {
   commit: string | null
   /** The agent's own id for this conversation, when an agent performed this step. */
   sessionId: string | null
+  /** When a person released the queue this step's allowance interruption held. Not shown yet. */
+  queueReleasedAt: string | null
   durationSeconds: number | null
 }
 
@@ -288,3 +301,28 @@ export const answerRun = (
 
 /** The three answers a person may give at a Decide pause. Mirrors the backend's `DecideAnswer`. */
 export type DecideAnswer = 'Continue' | 'Accept' | 'Stop'
+
+/** The runs waiting to start, and why they wait. Mirrors the backend's `RunQueue`. */
+export interface RunQueue {
+  /** How many runs may be under way at once. */
+  runsAtOnce: number
+  /** How many runs are under way now. */
+  working: number
+  /**
+   * A run ran out of allowance and no person has released the queue since: no waiting run starts,
+   * whatever room there is.
+   */
+  held: boolean
+  /** The waiting runs' ids, in the order they will start. */
+  waiting: string[]
+}
+
+export const fetchRunQueue = (signal?: AbortSignal) =>
+  request<RunQueue>('/api/runs/queue', { signal })
+
+/**
+ * Releases a held queue, so the waiting runs start. A queue that is not held comes back as an
+ * ordinary {@link ApiError} carrying the server's sentence.
+ */
+export const releaseRunQueue = (signal?: AbortSignal) =>
+  request<void>('/api/runs/queue/release', { method: 'POST', signal })

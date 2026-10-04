@@ -1,5 +1,6 @@
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -37,6 +38,7 @@ public interface ISettingsStore
 public sealed class SettingsStore(
     IOptionsMonitor<BoardOptions> board,
     IOptionsMonitor<StatusMappingOptions> statusMapping,
+    IOptionsMonitor<RunOptions> runs,
     IOptionsMonitor<SettingsFileOptions> file,
     ILogger<SettingsStore> logger) : ISettingsStore
 {
@@ -55,6 +57,7 @@ public sealed class SettingsStore(
             ProjectNumber = board.CurrentValue.ProjectNumber,
         },
         StatusMapping = statusMapping.CurrentValue.Clean(),
+        Runs = new RunOptions { RunsAtOnce = runs.CurrentValue.RunsAtOnce },
     };
 
     public async Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default)
@@ -95,6 +98,7 @@ public sealed class SettingsStore(
             ProjectNumber = settings.Board.ProjectNumber,
         },
         StatusMapping = settings.StatusMapping.Clean(),
+        Runs = new RunOptions { RunsAtOnce = settings.Runs.RunsAtOnce },
     };
 }
 

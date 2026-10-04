@@ -27,6 +27,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<OpencodeOptions>(configuration.GetSection(OpencodeOptions.SectionName));
         services.Configure<StartupOptions>(configuration.GetSection(StartupOptions.SectionName));
         services.Configure<DiagnosticsOptions>(configuration.GetSection(DiagnosticsOptions.SectionName));
+        services.Configure<RunOptions>(configuration.GetSection(RunOptions.SectionName));
 
         // Bound from the configuration root rather than a section: where the settings file
         // lives cannot itself be read from the settings file.

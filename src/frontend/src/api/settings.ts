@@ -46,9 +46,15 @@ export interface BoardSettings {
 
 export type StatusMapping = Record<Moment, string | null>
 
+export interface RunSettings {
+  /** How many runs may be under way at once; the server refuses anything below 1. */
+  runsAtOnce: number
+}
+
 export interface ToolSettings {
   board: BoardSettings
   statusMapping: StatusMapping
+  runs: RunSettings
 }
 
 /** A mapping pointing at a column the board no longer has. */

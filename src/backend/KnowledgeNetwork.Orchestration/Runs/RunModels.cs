@@ -176,6 +176,9 @@ public enum RunState
 
     /// <summary>The work was cut off from outside: the tool stopped, or the allowance ran out. An ending, not a fault.</summary>
     Interrupted,
+
+    /// <summary>Waiting to start: the run is stored and its Prepare has not begun.</summary>
+    Queued,
 }
 
 public static class RunStates
@@ -346,6 +349,9 @@ public sealed record RunStep
     /// is what a person comparing two runs needs to see.
     /// </remarks>
     public StepRanWith? RanWith { get; init; }
+
+    /// <summary>When a person released the queue this step's allowance interruption held.</summary>
+    public DateTimeOffset? QueueReleasedAt { get; init; }
 
     /// <summary>Whole seconds this step took, once it has finished.</summary>
     public double? DurationSeconds =>
@@ -655,6 +661,7 @@ public sealed record Run
             if (Steps.Any(step => step.State == RunStepState.Failed)) return RunState.Failed;
             if (Steps.Any(step => step.State == RunStepState.Running)) return RunState.Working;
             if (Steps.All(step => step.State.IsDone())) return RunState.Finished;
+            if (Steps[0].State == RunStepState.Waiting) return RunState.Queued;
 
             return RunState.Idle;
         }

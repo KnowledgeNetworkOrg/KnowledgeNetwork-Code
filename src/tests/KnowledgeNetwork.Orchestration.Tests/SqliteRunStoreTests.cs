@@ -511,6 +511,36 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_NotStarted_LeavesEveryStepWaitingAndRecordsNoMove()
+    {
+        // A queued run is stored with no move at all; its Prepare begins later by the ordinary Start.
+        var store = NewStore();
+
+        var stored = store.Add(NewRun(), start: false);
+
+        Assert.All(stored.Steps, step => Assert.Equal(RunStepState.Waiting, step.State));
+        Assert.All(store.Find(stored.Id)!.Steps, step => Assert.Equal(RunStepState.Waiting, step.State));
+        Assert.Empty(store.Moves(stored.Id));
+    }
+
+    [Fact]
+    public void Find_StepWithQueueReleasedAt_ReadsItBack()
+    {
+        // The mark is in the step's JSON, so a hold released before a restart is still released after.
+        var store = NewStore();
+
+        var releasedAt = new DateTimeOffset(2026, 10, 2, 9, 30, 0, TimeSpan.Zero);
+        var run = NewRun().WithStep(1, step => step with { QueueReleasedAt = releasedAt });
+
+        store.Add(run);
+
+        var found = store.Find(run.Id)!;
+
+        Assert.Equal(releasedAt, found.Steps[1].QueueReleasedAt);
+        Assert.Null(found.Steps[0].QueueReleasedAt);
+    }
+
+    [Fact]
     public void Move_AllowedMove_WritesTheStateAndTheNextMove()
     {
         var store = NewStore();

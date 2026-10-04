@@ -32,11 +32,13 @@ import {
   discardRun,
   endedUnfinished,
   mergeRun,
+  releaseRunQueue,
   resumeRun,
   type DecideAnswer,
   type DrawnStepState,
   type Run,
   type RunColumn,
+  type RunQueue,
   type RunState,
   type RunStep,
   type RunStepKind,
@@ -61,17 +63,27 @@ import { StepTranscript } from '../components/StepTranscript'
 
 export function RunsPage({
   runs,
+  queue,
   error,
   hasLoaded,
   onChanged,
 }: {
   runs: Run[]
+  /** The runs waiting to start, or null until the first poll has answered. */
+  queue: RunQueue | null
   error: string | null
   hasLoaded: boolean
   /** Called after a run changes on this machine — discarded, merged, answered, cancelled — so the list catches up. */
   onChanged: () => void
 }) {
   const [expanded, setExpanded] = useState<string | null>(null)
+
+  // In the order they will start, which is the server's to say. A run the list has not caught up
+  // with yet is left out rather than drawn from half the facts.
+  const byId = new Map(runs.map((run) => [run.id, run]))
+  const waiting = (queue?.waiting ?? [])
+    .map((id) => byId.get(id))
+    .filter((run): run is Run => run !== undefined)
 
   return (
     <div className="p-6">
@@ -90,6 +102,10 @@ export function RunsPage({
         </Notice>
       )}
 
+      {queue && (queue.held || waiting.length > 0) && (
+        <WaitingToStart queue={queue} waiting={waiting} onChanged={onChanged} />
+      )}
+
       <Legend />
 
       <div className="flex gap-4 overflow-x-auto pb-4">
@@ -97,7 +113,8 @@ export function RunsPage({
           <StepColumn
             key={stage}
             stage={stage}
-            runs={runs.filter((run) => columnOf(run) === stage)}
+            // A waiting run has not reached any stage, so no column is where it is.
+            runs={runs.filter((run) => run.state !== 'Queued' && columnOf(run) === stage)}
             expanded={expanded}
             onToggle={(id) => setExpanded((current) => (current === id ? null : id))}
             onChanged={onChanged}
@@ -172,6 +189,155 @@ const agentsOf = (run: Run): string[] => {
   }
 
   return [...seen.values()]
+}
+
+/** The suffix after a last digit of 0, 1, 2 or 3; every other last digit takes `th`. */
+const SUFFIXES = ['th', 'st', 'nd', 'rd']
+
+/** 1 as `1st`, 2 as `2nd`, 11 as `11th`: where a waiting run stands in the line. */
+const ordinal = (place: number) => {
+  const teen = place % 100 >= 11 && place % 100 <= 13
+  const last = place % 10
+
+  return `${place}${teen || last > 3 ? 'th' : SUFFIXES[last]}`
+}
+
+/**
+ * The runs waiting to start, in the order they will start, and — when a run running out of
+ * allowance is holding them — the one thing a person does about it.
+ *
+ * Drawn above the columns rather than in one, because a column says where a run is and a waiting
+ * run has not got anywhere yet. It is the board's answer to "why has my run not started?".
+ */
+function WaitingToStart({
+  queue,
+  waiting,
+  onChanged,
+}: {
+  queue: RunQueue
+  waiting: Run[]
+  onChanged: () => void
+}) {
+  const [isReleasing, setIsReleasing] = useState(false)
+  const [releaseError, setReleaseError] = useState<string | null>(null)
+
+  const release = async () => {
+    setIsReleasing(true)
+    setReleaseError(null)
+
+    try {
+      await releaseRunQueue()
+      onChanged()
+    } catch (caught) {
+      // The server's sentence, kept where the person is looking: it says the queue was already released.
+      setReleaseError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setIsReleasing(false)
+    }
+  }
+
+  return (
+    <section className="mb-5 rounded-xl bg-sunken p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="font-medium text-ink-1">Waiting to start</h3>
+        <p className="text-xs text-ink-3">
+          Runs under way: {queue.working} of {queue.runsAtOnce}.
+        </p>
+      </div>
+
+      {queue.held && (
+        <Notice
+          tone="caution"
+          size="sm"
+          title="Queue held: the allowance ran out."
+          style={{ marginTop: 12 }}
+        >
+          No waiting run starts until you release it. Release it once the allowance has reset.
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={() => void release()}
+              disabled={isReleasing}
+              className="flex items-center gap-1.5 rounded border border-rule bg-raised px-2 py-1 text-xs font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:opacity-50"
+            >
+              {isReleasing && <Spinner size={12} />}
+              Release the queue
+            </button>
+          </div>
+
+          {releaseError && (
+            <p className="mt-2 text-xs leading-relaxed break-words text-danger">{releaseError}</p>
+          )}
+        </Notice>
+      )}
+
+      <ol className="mt-3 flex flex-col gap-2">
+        {waiting.map((run, index) => (
+          <WaitingRun key={run.id} run={run} place={index + 1} onChanged={onChanged} />
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+function WaitingRun({
+  run,
+  place,
+  onChanged,
+}: {
+  run: Run
+  place: number
+  onChanged: () => void
+}) {
+  const [isCancelling, setIsCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
+
+  const cancel = async () => {
+    // Asks first, as Merge does: a cancelled run is gone for good, and this one has no working
+    // copy to resume from, so running the card again is the only way back.
+    if (!window.confirm('Cancel this run? It never starts.')) {
+      return
+    }
+
+    setIsCancelling(true)
+    setCancelError(null)
+
+    try {
+      await cancelRun(run.id)
+      onChanged()
+    } catch (caught) {
+      // The server's sentence says whether the run started in the meantime.
+      setCancelError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setIsCancelling(false)
+    }
+  }
+
+  return (
+    <li className="rounded-lg border border-rule bg-raised px-3 py-2">
+      <div className="flex items-center gap-3 text-sm">
+        <span className="shrink-0 text-xs text-ink-3">{ordinal(place)} in line</span>
+        {run.cardNumber !== null && (
+          <span className="shrink-0 font-mono text-xs text-ink-3">#{run.cardNumber}</span>
+        )}
+        <span className="min-w-0 flex-1 truncate text-ink-1">{run.cardTitle || run.repository}</span>
+        <button
+          type="button"
+          onClick={() => void cancel()}
+          disabled={isCancelling}
+          title="Never start this run"
+          className="flex shrink-0 items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1 disabled:opacity-50"
+        >
+          {isCancelling ? <Spinner size={13} /> : <Ban size={13} />}
+          Cancel
+        </button>
+      </div>
+
+      {cancelError && (
+        <p className="mt-1.5 text-xs leading-relaxed break-words text-danger">{cancelError}</p>
+      )}
+    </li>
+  )
 }
 
 function Legend() {
@@ -925,6 +1091,7 @@ function RunStatePill({ state }: { state: RunState }) {
     Finished: { label: 'finished', className: 'bg-primary-wash text-primary-ink' },
     Cancelled: { label: 'cancelled', className: 'bg-sunken text-ink-2' },
     Interrupted: { label: 'interrupted', className: 'bg-sunken text-ink-2' },
+    Queued: { label: 'waiting to start', className: 'bg-sunken text-ink-2' },
   }[state]
 
   return (

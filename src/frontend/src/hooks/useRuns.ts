@@ -1,23 +1,27 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchRuns, type Run } from '../api/runs'
+import { fetchRunQueue, fetchRuns, type Run, type RunQueue } from '../api/runs'
 
 /**
- * Keeps the list of runs current.
+ * Keeps the list of runs current, and the queue of runs waiting to start beside it.
  *
  * Polling rather than a live connection, on purpose and only for now: streaming a run's output is
  * a separate piece of work, and until it exists a run changes a handful of times in its life.
- * Every field here comes from memory in the API process, so a poll costs nothing.
+ * Every field here comes from memory in the API process, so a poll costs nothing. The queue is
+ * asked for on the same beat, so the page never draws a waiting run that the list has not caught
+ * up with.
  */
 export function useRuns(intervalMs: number, active = true) {
   const [runs, setRuns] = useState<Run[]>([])
+  const [queue, setQueue] = useState<RunQueue | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hasLoaded, setHasLoaded] = useState(false)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const next = await fetchRuns(signal)
+      const [nextRuns, nextQueue] = await Promise.all([fetchRuns(signal), fetchRunQueue(signal)])
       if (signal?.aborted) return
-      setRuns(next)
+      setRuns(nextRuns)
+      setQueue(nextQueue)
       setError(null)
     } catch (caught) {
       if (signal?.aborted) return
@@ -43,5 +47,5 @@ export function useRuns(intervalMs: number, active = true) {
     }
   }, [load, intervalMs, active])
 
-  return { runs, error, hasLoaded, refresh: () => void load() }
+  return { runs, queue, error, hasLoaded, refresh: () => void load() }
 }

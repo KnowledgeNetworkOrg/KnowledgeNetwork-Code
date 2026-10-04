@@ -36,6 +36,26 @@ public class RunsController(
     [ProducesResponseType(typeof(IReadOnlyList<Run>), StatusCodes.Status200OK)]
     public ActionResult<IReadOnlyList<Run>> GetAll() => Ok(runs.All());
 
+    /// <summary>The runs waiting to start, how many are under way, and whether the queue is held.</summary>
+    [HttpGet("queue")]
+    [ProducesResponseType(typeof(RunQueue), StatusCodes.Status200OK)]
+    public ActionResult<RunQueue> GetQueue() => Ok(runs.Queue());
+
+    /// <summary>
+    /// Releases a queue that a run running out of allowance is holding, so the waiting runs start.
+    /// </summary>
+    /// <remarks>
+    /// Only a person releases it: the tool is never told when the allowance resets. A queue that is
+    /// not held is a request that does not apply, and it comes back as a sentence.
+    /// </remarks>
+    [HttpPost("queue/release")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public IActionResult ReleaseQueue() =>
+        runs.ReleaseQueue()
+            ? NoContent()
+            : Conflict(new { error = "The queue is not held." });
+
     /// <summary>One run in full.</summary>
     [HttpGet("{id}")]
     [ProducesResponseType(typeof(Run), StatusCodes.Status200OK)]
@@ -124,9 +144,10 @@ public class RunsController(
 
     /// <summary>Starts a run against a card.</summary>
     /// <remarks>
-    /// Returns as soon as the run exists, with every step drawn and the first one under way. It
-    /// does not wait for the work, because the first copy of a large repository takes minutes and
-    /// the board should show that happening rather than a blank page.
+    /// Returns as soon as the run exists, with every step drawn and the first one under way, or
+    /// with none begun when the run waits to start (#200). It does not wait for the work, because
+    /// the first copy of a large repository takes minutes and the board should show that happening
+    /// rather than a blank page.
     /// </remarks>
     [HttpPost]
     [ProducesResponseType(typeof(Run), StatusCodes.Status202Accepted)]

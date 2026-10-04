@@ -161,6 +161,21 @@ export function SettingsPage() {
             )}
           </Section>
 
+          <Section title="Runs" blurb="How the tool shares this machine between runs.">
+            <Field
+              label="Runs at once"
+              hint="How many runs may be under way at the same time. The rest wait to start, in the order they were asked for. A run waiting for a person's answer does not count, and an answer always carries on."
+              value={draft.runs.runsAtOnce === 0 ? '' : String(draft.runs.runsAtOnce)}
+              inputMode="numeric"
+              onChange={(text) =>
+                setDraft({
+                  ...draft,
+                  runs: { ...draft.runs, runsAtOnce: Number(text.replace(/\D/g, '')) || 0 },
+                })
+              }
+            />
+          </Section>
+
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"

@@ -14,7 +14,9 @@ import type { Run } from '../api/runs'
  */
 export function Navigation({ runs }: { runs: Run[] }) {
   // Anything not finished and not failed is still somebody's problem, so it is worth a number.
-  const live = runs.filter((run) => run.state === 'Working' || run.state === 'Idle').length
+  const live = runs.filter(
+    (run) => run.state === 'Working' || run.state === 'Idle' || run.state === 'Queued',
+  ).length
 
   return (
     <nav className="flex items-center gap-6 border-b border-rule bg-paper px-6 py-3">

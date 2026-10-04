@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Runs;
 
 namespace KnowledgeNetwork.Orchestration.Settings;
 
@@ -91,6 +92,28 @@ public sealed class ToolSettings
     public BoardOptions Board { get; set; } = new();
 
     public StatusMappingOptions StatusMapping { get; set; } = new();
+
+    public RunOptions Runs { get; set; } = new();
+
+    /// <summary>
+    /// Why these settings cannot be saved, in a sentence a person reads, or null when they can.
+    /// </summary>
+    /// <remarks>
+    /// A section sent as null is refused rather than read: the page always sends all three, so a
+    /// null one is a broken request, and reading it would fail as a server error instead.
+    /// </remarks>
+    public string? WhyRefused() => this switch
+    {
+        { Board: null } => "The board section is missing.",
+        { StatusMapping: null } => "The status mapping section is missing.",
+        { Runs: null } => "The runs section is missing.",
+        _ when string.IsNullOrWhiteSpace(Board.Owner) =>
+            "A board owner is needed — the GitHub user or organisation that owns the project.",
+        _ when Board.ProjectNumber <= 0 =>
+            "A project number is needed. It is the number in the project's own URL, not its id.",
+        _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
+        _ => null,
+    };
 }
 
 /// <summary>Where the writable settings file lives.</summary>
