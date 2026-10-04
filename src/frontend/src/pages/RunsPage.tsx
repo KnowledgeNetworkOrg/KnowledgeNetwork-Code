@@ -425,7 +425,7 @@ function RunCard({
         </div>
 
         {lastSaid?.detail && (
-          <p className="mt-2.5 text-xs leading-relaxed text-ink-2">{lastSaid.detail}</p>
+          <p className="mt-2.5 text-xs leading-relaxed break-words text-ink-2">{lastSaid.detail}</p>
         )}
 
         {run.branch && (
