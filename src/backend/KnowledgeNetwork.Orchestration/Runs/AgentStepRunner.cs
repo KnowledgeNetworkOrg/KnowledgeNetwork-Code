@@ -1029,7 +1029,7 @@ public sealed class AgentStepRunner(
             RunStepKind.Check => CheckVerdictOf(watched.Message) switch
             {
                 CheckVerdict.Pass => new Verdict(true, true, null),
-                CheckVerdict.Fail => new Verdict(false, true, FirstLine(watched.Message)),
+                CheckVerdict.Fail => new Verdict(false, true, FailBecause(watched.Message)),
                 CheckVerdict.Blocked => new Verdict(false, true, BlockedBecause(watched.Message)),
                 _ => new Verdict(false, true, "the agent did not say whether the check passed"),
             },
@@ -1073,7 +1073,7 @@ public sealed class AgentStepRunner(
     /// The reason a check's BLOCKED line gives, read after the word, or <c>it gave no reason</c>
     /// when the line names none.
     /// </summary>
-    /// <remarks>Cut at 200 characters, as <see cref="FirstLine"/> cuts a FAIL's line.</remarks>
+    /// <remarks>Cut at 200 characters, as <see cref="FailBecause"/> cuts a FAIL's reason.</remarks>
     private static string BlockedBecause(string message)
     {
         var line = message
@@ -1086,6 +1086,91 @@ public sealed class AgentStepRunner(
         return why.Length == 0 ? "it gave no reason"
             : why.Length <= 200 ? why
             : why[..200] + "...";
+    }
+
+    /// <summary>
+    /// What a check's FAIL names as the failure: the words after <c>FAIL</c> on the verdict line,
+    /// or the line after it, or the reply's first line when the FAIL line is all it wrote.
+    /// </summary>
+    /// <remarks>
+    /// The prompt puts the failing thing on the line after the verdict, but a reply may name it on
+    /// the verdict line itself instead. When it does not, the next line may be item 3 or 4 rather
+    /// than the missing item 2, so a line that is those items is not read as the reason. Nor is a
+    /// line with no words in it, such as a code fence or a rule, which would leave the board
+    /// reading a lone period.
+    /// </remarks>
+    private static string FailBecause(string message)
+    {
+        var lines = message
+            .Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0)
+            .ToList();
+
+        var verdict = lines.FindIndex(l => l.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase));
+        if (verdict < 0) return FirstLine(message);
+
+        if (NamesTheFailure(lines[verdict], out var onVerdictLine))
+        {
+            return onVerdictLine.Length <= 200 ? onVerdictLine : onVerdictLine[..200] + "...";
+        }
+
+        if (verdict + 1 < lines.Count && !NamesALaterItem(lines[verdict + 1]))
+        {
+            var why = Unmarked(lines[verdict + 1]);
+            if (why.Any(char.IsLetterOrDigit))
+            {
+                return why.Length <= 200 ? why : why[..200] + "...";
+            }
+        }
+
+        return FirstLine(message);
+    }
+
+    /// <summary>
+    /// Whether a FAIL line names the failure itself, and the words it names.
+    /// </summary>
+    /// <remarks>
+    /// A line is a FAIL when it starts with <c>FAIL</c>, so it may be <c>FAILED</c> or <c>FAIL.</c>
+    /// whose tail is the rest of the verdict word rather than a failure. Only the end of the word
+    /// or a separator after it, followed by real words, makes the rest the failure.
+    /// </remarks>
+    private static bool NamesTheFailure(string line, out string why)
+    {
+        var rest = line["FAIL".Length..];
+        why = "";
+
+        if (rest.Length > 0 && rest[0] is not (':' or ' ' or '-' or '—' or '–'))
+        {
+            return false;
+        }
+
+        why = rest.TrimStart(':', ' ', '-', '—', '–').Trim();
+        return why.Any(char.IsLetterOrDigit);
+    }
+
+    /// <summary>
+    /// Whether a reply line is one of the Check reply's later items — a numbered command line, the
+    /// <c>Left out:</c> line or the <c>Verify:</c> line — rather than a missing item 2.
+    /// </summary>
+    /// <remarks>
+    /// The numbered line and the Verify line are read the way <see cref="VerifyOf"/> reads them, so
+    /// a dressed <c>**Verify**:</c> or a <c>(3)</c> counts here too, and a reason that opens with a
+    /// version such as "10.0.100" is not taken for item 10.
+    /// </remarks>
+    private static bool NamesALaterItem(string raw)
+    {
+        var line = raw.Trim();
+
+        if (NumberedItem.IsMatch(line)
+            && int.TryParse(string.Concat(line.TrimStart('(').TakeWhile(char.IsAsciiDigit)), out var item)
+            && item >= 3)
+        {
+            return true;
+        }
+
+        return VerifyLine.IsMatch(line)
+            || Unmarked(line).StartsWith("Left out:", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

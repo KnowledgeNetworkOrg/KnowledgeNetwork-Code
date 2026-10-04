@@ -7602,8 +7602,9 @@ public sealed class RunCoordinatorTests
     /// last one again once the script runs out. A null script is a check that gave no verdict.
     /// </summary>
     /// <remarks>
-    /// A FAIL fails the step the way the step runner does, with the check's first line in its
-    /// sentence, numbered so a test can tell which Check a sentence came from.
+    /// A FAIL fails the step the way the step runner does, with a line naming what failed in its
+    /// sentence, numbered so a test can tell which Check a sentence came from. The real step runner
+    /// reads that line from the check's reply; this one makes it up.
     /// </remarks>
     private static PretendSteps Checking(params CheckVerdict[]? verdicts)
     {

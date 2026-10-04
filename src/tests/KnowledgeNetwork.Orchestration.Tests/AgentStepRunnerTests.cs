@@ -316,13 +316,21 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_CheckSaysFail_FailsInAgentsWords()
     {
+        // A bare FAIL names nothing, so the sentence a person reads carries the item 2 line the
+        // check wrote rather than the verdict word, and the commands and Verify line below it are
+        // not mistaken for the failure.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("FAIL\nTwo tests in the reader suite broke.");
+        var agent = ScriptedAgent.Saying(
+            "FAIL\nTwo tests in the reader suite broke.\n" +
+            "dotnet build src/KnowledgeNetwork.sln\nLeft out: nothing\n" +
+            "Verify: not run — the build failed");
         var result = await Run(repository, agent, RunStepKind.Check);
 
         Assert.False(result.Succeeded);
-        Assert.Contains("FAIL", result.Detail);
+        Assert.Contains("Two tests in the reader suite broke.", result.Detail);
+        Assert.DoesNotContain("dotnet build", result.Detail);
+        Assert.DoesNotContain("FAIL", result.Detail);
     }
 
     [NeedsGitFact]
@@ -2108,16 +2116,104 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_CheckFailsInWords_SaysWhatItSaid()
     {
-        // A failing check's reason is the agent's own first line, which usually ends in a period.
-        // The board's sentence carries exactly one before the commit it is recorded as, the same
-        // as the sentence a fixer's own line goes into.
+        // A check may name the failure on the verdict line itself and then go on to the commands
+        // and Verify items. That verdict line is the reason, and the sentence carries exactly one
+        // period before the commit rather than the first command.
         using var repository = await TempRepository.NewAsync();
 
-        var checker = ScriptedAgent.Saying("FAIL: the build broke.");
+        var checker = ScriptedAgent.Saying(
+            "FAIL: the build broke.\ndotnet build src/KnowledgeNetwork.sln\n" +
+            "Left out: nothing\nVerify: not run — the build failed");
         var result = await Run(repository, checker, RunStepKind.Check);
 
         Assert.False(result.Succeeded);
         Assert.Contains("the build broke. Recorded as", result.Detail);
+        Assert.DoesNotContain("dotnet build", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysFailAndSkipsItemTwo_FallsBackToTheVerdictLine()
+    {
+        // A bare FAIL whose next line is item 3 has no line naming the failure, so the reply's first
+        // line is the reason and a command is never shown as what failed.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying(
+            "FAIL\n3. dotnet build src/KnowledgeNetwork.sln\nLeft out: nothing\n" +
+            "Verify: not run — the build failed");
+        var result = await Run(repository, checker, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("The check step failed: FAIL.", result.Detail);
+        Assert.DoesNotContain("dotnet build", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysFailedAndNamesItOnTheNextLine_SaysThatLine()
+    {
+        // The verdict is any line starting with FAIL, so the word may carry a tail of its own.
+        // That tail is not the failure; the line naming it below is, and the board must not read
+        // "ED" or a bare period as what went wrong.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying(
+            "FAILED\nTwo tests in the reader suite broke.\n" +
+            "Left out: nothing\nVerify: not run — the build failed");
+        var result = await Run(repository, checker, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Two tests in the reader suite broke.", result.Detail);
+        Assert.DoesNotContain("FAIL", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysFailPeriodAndNamesItOnTheNextLine_SaysThatLine()
+    {
+        // A verdict word ending on a period leaves a stray dot after FAIL. It names nothing, so the
+        // line below is the reason and the sentence carries a word rather than a lone period.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying(
+            "FAIL.\nTwo tests in the reader suite broke.\n" +
+            "Left out: nothing\nVerify: not run — the build failed");
+        var result = await Run(repository, checker, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Two tests in the reader suite broke.", result.Detail);
+        Assert.DoesNotContain("FAIL.", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysFailThenACodeFence_FallsBackToTheVerdictLine()
+    {
+        // A bare FAIL that skips item 2 and wraps its commands in a fence leaves a next line with
+        // no words in it. That names nothing, so the board reads the verdict rather than a lone
+        // period.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying(
+            "FAIL\n```\ndotnet build src/KnowledgeNetwork.sln\n```\n" +
+            "Left out: nothing\nVerify: not run — the build failed");
+        var result = await Run(repository, checker, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("The check step failed: FAIL.", result.Detail);
+        Assert.DoesNotContain("failed: .", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysFailThenADressedVerifyLine_FallsBackToTheVerdictLine()
+    {
+        // The Verify line is read the same dressed or plain, so a bare FAIL followed straight by
+        // "**Verify**:" has no line naming the failure, and the Verify line is not shown as one.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying("FAIL\n**Verify**: not run — the build failed");
+        var result = await Run(repository, checker, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("The check step failed: FAIL.", result.Detail);
+        Assert.DoesNotContain("Verify**", result.Detail);
     }
 
     [NeedsGitFact]
