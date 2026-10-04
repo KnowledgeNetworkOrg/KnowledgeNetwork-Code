@@ -1,0 +1,186 @@
+# ADR-010 — An agent's decision arrives as a button it presses, never as a word in its reply
+
+Decided 2026-10-03 by the owner, after #217's run failed a good review and #241 made the reader
+forgiving. Status: **accepted. #251 builds the first button, the Review verdict, and the isolation
+in §6.**
+
+This record **narrows**:
+
+- the Review prompt's reply contract (`AgentPrompts.Review`, item 1): the verdict is no longer
+  written on the first line;
+- #217 and PR #241's `ReviewReply`: its verdict reading is retired;
+- the remarks on `ClaudeCodeHarness.IsolatedSettingsAsync` and on `OpencodeConfig`, which say a run
+  does not inherit the person's setup. It does today (§6).
+
+It **keeps**:
+
+- the agent edits files and nothing else (`CLAUDE.md`, Rules). A press is an answer to the tool,
+  not an action on the repository, GitHub or the machine;
+- everything a person reads stays prose: the review's findings, the pull request's reviewer
+  section, the step's words file;
+- no step has a condition (ADR-004, ADR-008). A press decides only what a loop already decides by
+  today: a REVISE goes round, anything else moves on.
+
+## The problem
+
+- **The tool learns an agent's decision by searching its reply for a word.**
+  - Review: `ReviewReply.VerdictOf` looks for `PASS`, `MINOR` or `REVISE` on the first line, or on
+    a line of its own before the findings.
+  - Check: `AgentStepRunner.CheckVerdictOf` takes any line that starts with the letters `PASS` or
+    `FAIL`, so "Passing locally, but two tests fail" reads as a pass.
+  - Stuck: `AgentStepRunner.FlagOf` looks for a `FLAG:` line.
+- **Every way a model formats its reply is another edge case.** Run `aa6da262` failed a good
+  review because its verdict sat on line 3 (#217). Making the reader forgiving took a 132-line
+  reader (PR #241), and that PR's own reviewer still found three holes: a verdict in backticks, an
+  unclosed code block, and the board and the pull request disagreeing in one step order.
+- **A mistake is found only after the agent has exited,** when it can no longer correct it.
+
+## The decision
+
+### 1. Decisions are buttons; words stay words
+
+An agent step is handed a small set of tools of the tool's own, over MCP, the standard way an
+agent is given tools. Each is a **button**: a name, a sentence saying when to press it, and a fixed
+list of allowed values. A press with a value outside the list is refused while the agent is still
+running, and the refusal says what is allowed, so the agent can press again.
+
+The first button is the Review's verdict, `submit_verdict`, with the values `PASS`, `MINOR` and
+`REVISE`. Their meanings do not change.
+
+### 2. The tool's own web server serves the buttons
+
+- At a private address for each step: the engine's own address, then `/buttons/<token>/mcp`, where
+  the token is random and made when the step starts.
+- The address stops answering when the step ends, so a press can only land on the step it belongs
+  to, and a late press is refused.
+- No helper program and no file. The engine is always running while a run is.
+
+### 3. Each agent is told on its command line or in its environment, and nothing is written
+
+- **Claude Code:** `--mcp-config` given as inline JSON text. The tool already runs it with
+  `--strict-mcp-config`, so this is the only server it loads.
+- **opencode:** an `mcp` entry in the configuration the tool already hands over in
+  `OPENCODE_CONFIG_CONTENT`.
+- The agent learns the button from its own description; the step's prompt says when to press it.
+
+### 4. No press, no verdict: the step fails
+
+Decided by the owner (decision A of #251).
+
+- A reviewer that finishes without a valid press fails its step, as a review with no readable
+  verdict fails today, and Resume (#74) is the recovery.
+- A press counts only when the agent finished. One that crashed or timed out after pressing fails
+  as it does today, as a Check's verdict already counts only when its agent finished.
+- Asking the agent again is not built now. With buttons, a missed press is rare and easy to count;
+  if the numbers say so, a later card adds it.
+
+### 5. No fallback to reading the reply
+
+Decided by the owner (decision B of #251).
+
+- When there is no press, the tool does **not** search the reply for a verdict word. A fallback
+  would keep all of #241's guesswork alive and make the result depend on two mechanisms.
+- `ReviewReply`'s verdict reading is deleted, not kept in reserve.
+
+### 6. A run neither inherits the person's setup nor leaves anything in it
+
+The owner's requirement (2026-10-03): the tool's button server stays isolated. It holds both
+ways, for buttons and for everything else a run loads.
+
+- **Nothing left behind.** No file is written into the person's own settings or into the working
+  copy. The tool keeps what it needs in its own folder (`%LocalAppData%\KnowledgeNetwork-Code`).
+  Each agent's own session history, which it keeps for every run, is run history, not preferences.
+- **Nothing leaking in, Claude Code.** `--settings` adds to the person's settings; it does not
+  replace them. Today the person's reply style and plugins load into every run, and so does their
+  personal `CLAUDE.md`. A run is launched with:
+  - `--setting-sources project`, so the person's own settings file is not read, while the
+    repository's is;
+  - `--settings` as inline JSON, `claudeMdExcludes` naming the person's own `CLAUDE.md`, and
+    `autoMemoryEnabled: false`;
+  - `ENABLE_TOOL_SEARCH=false`, so the buttons are listed whole from the start rather than found
+    by a search the agent might skip.
+- **Nothing leaking in, opencode.** opencode reads its global configuration folder whatever it is
+  told, and with it the person's instructions, skills, commands and plugins. A run is launched
+  with:
+  - `XDG_CONFIG_HOME` pointed at a folder of the tool's own, which holds one empty `AGENTS.md`.
+    opencode reads the first personal instruction file it finds, so the person's own, and the
+    person's `CLAUDE.md` behind it, are never reached;
+  - `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1` and `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`;
+  - only the `provider`, `enabled_providers` and `disabled_providers` parts of the person's own
+    opencode configuration copied into `OPENCODE_CONFIG_CONTENT`, so the model providers they set
+    up stay reachable and nothing else of theirs loads. Their sign-ins live in opencode's data
+    folder, which does not move.
+- **The repository's own instructions still load,** for both agents: they are part of the work.
+
+### 7. The last press counts, and the press beats the prose
+
+- An agent may press again to change its mind. The last valid press before it exits is the verdict.
+- When the prose disagrees with the press — PASS pressed, a Must fix listed — the press wins.
+  Noticing the disagreement can come later.
+- The verdict is stored on the step, so the pull request and the board read the same value after
+  a restart, rather than reading the reply again.
+
+### 8. One button first
+
+Decided by the owner (decision C of #251).
+
+- #251 builds the Review verdict alone.
+- The Check's PASS or FAIL and the stuck question (`FLAG:`) become buttons in later cards, under
+  this record. #101 (the tool runs the build itself) may make a Check button unnecessary. #213's
+  findings ledger is the natural next button, "report a finding".
+
+## The trial it rests on
+
+On 2026-10-03, outside the repository, a throwaway button server offered `submit_verdict` and
+refused the first press on purpose.
+
+- **Both agents pressed and recovered.** Claude Code 2.1.289 (Sonnet 5.5) and opencode 1.18.34
+  (`opencode-go/deepseek-v4.1-flash`) each reviewed a file with a planted bug, pressed REVISE, read
+  the refusal, pressed again, and wrote their findings as prose.
+- **Isolation, measured by asking the agent** whether its instructions held the person's heading
+  ("Personal Agent Defaults") and a stand-in repository's ("Project Marker Rules"):
+
+  | Launched | Person's style and plugins | Person's instructions | Repository's instructions | Button |
+  | --- | --- | --- | --- | --- |
+  | Claude Code, as today | loaded (10 plugins) | loaded | loaded | found by search |
+  | Claude Code, §6 | not loaded (3 built-in plugins) | not loaded | loaded | listed, pressed |
+  | opencode, as today | — | loaded, and 16 of the person's skills | loaded | pressed |
+  | opencode, §6 | — | not loaded, 1 built-in skill | loaded | pressed |
+
+- **Nothing was left behind:** the person's five settings and instruction files had the same
+  SHA-256 fingerprints before and after, and no trace of the server or its address was found in
+  their configuration.
+- One run of each, with the person's empty opencode configuration. Copying a real `provider`
+  section was not exercised.
+
+## Considered, and not taken
+
+- **A more forgiving reader.** #241 is that, and its review found three more holes. Each new model
+  is another round.
+- **A structured reply,** the whole reply as JSON. Claude Code can ask for one; opencode cannot,
+  and the findings are prose a person reads.
+- **A helper program serving the buttons** over standard input, as most MCP servers are. It is a
+  file to ship and a channel back into the engine; the engine's own server is already running.
+- **Asking again when there is no press,** and **reading the reply when there is none.** Decisions
+  A and B (§4, §5).
+- **Loading the person's whole opencode configuration underneath,** as today. It loads their
+  instructions, skills and any MCP server they add later.
+- **`--bare` or `--safe-mode` for Claude Code.** `--bare` never reads the sign-in, so a run could
+  not start; `--safe-mode` turns off every MCP server, the buttons with them.
+
+## What it costs, honestly
+
+- **A review depends on the agent supporting MCP tools.** Both supported agents do; a third must too.
+- **The engine's address must be reachable from the agent.** It is local, and already reachable.
+- **opencode's child processes see the tool's configuration folder,** not the person's. A program
+  the agent runs that reads its own settings from there — git's global ignore file, on the owner's
+  machine — does not find them. The agent is denied git; the tool's own git calls are unaffected.
+- **The person's other opencode settings no longer apply to a run,** a default model or a
+  permission among them. The tool sets its own of both.
+- **The verdict is a new stored word** on a step (`RUN_STORE_DESIGN.md` §5).
+
+## Still open
+
+- Whether to count missed presses, and at what rate to add asking again.
+- The Check and stuck buttons, and #213's finding button, each a card of its own.
+- Whether the person's `~/.claude/rules` folder needs excluding too. The owner has none.
