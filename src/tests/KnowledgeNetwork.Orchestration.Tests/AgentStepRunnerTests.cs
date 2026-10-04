@@ -272,11 +272,12 @@ public sealed class AgentStepRunnerTests
         // step's own words; walking further back would be a regression it never had.
         using var repository = await TempRepository.NewAsync();
 
-        // A check straight after the edit, because a review is handed the plan by design.
+        // An ordinary Edit straight after the edit, because a Review and a Check are both handed
+        // the plan by design.
         var run = NewRun(repository.Path) with
         {
             Steps = Workflow.NewSteps(Kinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Edit, RunStepKind.Land)),
         };
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
@@ -290,12 +291,12 @@ public sealed class AgentStepRunnerTests
             .Recording(1, planned.Commit, planned.SessionId)
             .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 4s.");
 
-        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
-        var checkedResult = await Runner(repository, checker).RunAsync(afterEdit, 3, Brief);
+        var editor = ScriptedAgent.Editing("src/Other.cs", "one\n", "Done.");
+        var editedResult = await Runner(repository, editor).RunAsync(afterEdit, 3, Brief);
 
-        Assert.True(checkedResult.Succeeded);
+        Assert.True(editedResult.Succeeded);
 
-        var prompt = Assert.Single(checker.Prompts);
+        var prompt = Assert.Single(editor.Prompts);
 
         Assert.DoesNotContain("1. Buffer the reads.", prompt);
     }
@@ -1381,6 +1382,216 @@ public sealed class AgentStepRunnerTests
 
         Assert.Contains("1. Only the reader.", prompt);
         Assert.Contains("<plan>", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckWithAPlan_SendsThePlansText()
+    {
+        // The Check is the step that runs the plan's own proof, so the plan has to reach it, read
+        // back out of the plan step's commit the way a Review's plan is (#219).
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        };
+
+        var planner = ScriptedAgent.Saying(
+            "1. Buffer the reads.\nVerify: node tools/parity.mjs\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        Assert.True(planned.Succeeded);
+
+        var checker = ScriptedAgent.Saying("PASS\nVerify: ran — passed\ndotnet build");
+        var checkedResult = await Runner(repository, checker).RunAsync(After(run, (1, planned)), 3, Brief);
+
+        Assert.True(checkedResult.Succeeded);
+
+        var prompt = Assert.Single(checker.Prompts);
+
+        Assert.Contains("<plan>", prompt);
+        Assert.Contains("1. Buffer the reads.", prompt);
+        Assert.Contains("Verify: node tools/parity.mjs", prompt);
+        Assert.Contains("Build the whole repository", prompt);
+        Assert.Contains("whole test suite", prompt);
+        Assert.Contains("\"Verify:\"", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckWithoutAPlan_SaysThereWasNone()
+    {
+        // A Check placed with no Plan step at all still runs: it is told no plan was recorded, so
+        // there is no proof to run, and the reply says so rather than being handed empty tags (#219).
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        };
+
+        var agent = ScriptedAgent.Saying("PASS\nVerify: not run — no plan\ndotnet build");
+        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+
+        Assert.True(result.Succeeded);
+
+        var prompt = Assert.Single(agent.Prompts);
+
+        Assert.Contains("(No plan was recorded for this run.)", prompt);
+        Assert.Contains("\"not run — no plan\"", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckInTheLoopsNextRound_SendsThePlanToo()
+    {
+        // A Check the check loop inserts after a Fix runs the same proof as the first one, so it
+        // finds the plan by the same lookup, past the Fix and the failed Check before it (#219).
+        using var repository = await TempRepository.NewAsync();
+        var run = (NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.CheckLoop, Round = 1 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.CheckLoop, Round = 1 });
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying(
+            "1. Buffer the reads.\nVerify: node tools/parity.mjs\nAssumptions: none"));
+        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
+
+        var firstCheck = await Runner(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."))
+            .RunAsync(run, 3, Brief);
+
+        Assert.NotNull(firstCheck.Commit);
+
+        run = After(run, (3, firstCheck));
+        run = await RanAsync(repository, run, 4, ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Fixed."));
+
+        var secondChecker = ScriptedAgent.Saying("PASS\ndotnet build\nLeft out: nothing\nVerify: ran — passed");
+        var secondCheck = await Runner(repository, secondChecker).RunAsync(run, 5, Brief);
+
+        Assert.True(secondCheck.Succeeded, secondCheck.Detail);
+
+        var prompt = Assert.Single(secondChecker.Prompts);
+
+        Assert.Contains("<plan>", prompt);
+        Assert.Contains("1. Buffer the reads.", prompt);
+        Assert.Contains("Verify: node tools/parity.mjs", prompt);
+        Assert.DoesNotContain("(No plan was recorded for this run.)", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPassesWithAVerifyLine_SaysItBesideThePass()
+    {
+        // The board's sentence, and the pull request's line for the step, carry the Check's own
+        // Verify line, so "passed" is never read over a plan's check that was not run.
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        };
+
+        var agent = ScriptedAgent.Saying(
+            "PASS\ndotnet build\nLeft out: nothing\nVerify: not run — needs a browser");
+        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.StartsWith(
+            "The build and tests passed. Verify: not run — needs a browser. Recorded as ",
+            result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPassesWithAVerifyLineInAList_StillSaysIt()
+    {
+        // The reply is asked for as a numbered list, and an agent that keeps the number or bolds
+        // the word has still given its Verify line.
+        foreach (var verifyLine in new[]
+        {
+            "4. Verify: not run — needs a browser",
+            "10) Verify: not run — needs a browser",
+            "(4) Verify: not run — needs a browser",
+            "- **Verify:** not run — needs a browser",
+            "* **Verify:** not run — needs a browser",
+            "• Verify: not run — needs a browser",
+            "**Verify**: not run — needs a browser",
+            "*Verify:* not run — needs a browser",
+            "`Verify:` not run — needs a browser",
+            "### Verify: not run — needs a browser",
+            "4. Verify:\n   not run — needs a browser",
+        })
+        {
+            using var repository = await TempRepository.NewAsync();
+            var run = NewRun(repository.Path) with
+            {
+                Steps = Workflow.NewSteps(Kinds(
+                    RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+            };
+
+            var agent = ScriptedAgent.Saying($"PASS\n3. dotnet build\nLeft out: nothing\n{verifyLine}");
+            var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+
+            Assert.True(result.Succeeded);
+            Assert.StartsWith(
+                "The build and tests passed. Verify: not run — needs a browser. Recorded as ",
+                result.Detail);
+        }
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPassesWithVerifyLineTwice_SaysTheLastOne()
+    {
+        // The reply puts Verify last, so a Verify line quoted earlier, say from the plan, is not
+        // taken for the check's own.
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        };
+
+        var agent = ScriptedAgent.Saying(
+            "PASS\nVerify: npm run build\nLeft out: nothing\n4. Verify: ran — passed");
+        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.StartsWith("The build and tests passed. Verify: ran — passed. Recorded as ", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPassesWithNoReadableVerifyLine_SaysItWasNotReported()
+    {
+        // A reply that leaves the Verify line out, leaves it empty, or only mentions it midway
+        // through a sentence has not said how the plan's check went, and the pass says so rather
+        // than reading as a bare "passed".
+        foreach (var reply in new[]
+        {
+            "PASS\ndotnet build",
+            "PASS\ndotnet build\nLeft out: nothing\n4. Verify:",
+            "PASS\ndotnet build\nThe plan had a Verify: line I skipped",
+            "PASS\nTook 4.5 seconds",
+        })
+        {
+            using var repository = await TempRepository.NewAsync();
+            var run = NewRun(repository.Path) with
+            {
+                Steps = Workflow.NewSteps(Kinds(
+                    RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+            };
+
+            var agent = ScriptedAgent.Saying(reply);
+            var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+
+            Assert.True(result.Succeeded);
+            Assert.StartsWith(
+                "The build and tests passed. Verify: not reported. Recorded as ", result.Detail);
+        }
     }
 
     [NeedsGitFact]

@@ -98,9 +98,14 @@ public sealed class AgentPromptsTests
     [Fact]
     public void For_Check_ReturnsCheckPrompt()
     {
+        // A Check is handed the plan as well as the change's summary, so it can run the plan's own
+        // proof rather than only the build and the suite (#219).
         Assert.Equal(
-            AgentPrompts.Check(Brief, "the summary"),
-            AgentPrompts.For(RunStepKind.Check, Brief, new AgentPrompts.PromptInput("the summary")));
+            AgentPrompts.Check(Brief, "the plan", "the summary"),
+            AgentPrompts.For(
+                RunStepKind.Check,
+                Brief,
+                new AgentPrompts.PromptInput("the summary", "the plan")));
     }
 
     [Fact]
@@ -161,9 +166,11 @@ public sealed class AgentPromptsTests
     public void For_CheckWithAnAnswer_ReturnsCheckPromptWithIt()
     {
         Assert.Equal(
-            AgentPrompts.Check(Brief, "the summary", "the answer"),
+            AgentPrompts.Check(Brief, "the plan", "the summary", "the answer"),
             AgentPrompts.For(
-                RunStepKind.Check, Brief, new AgentPrompts.PromptInput("the summary", Answer: "the answer")));
+                RunStepKind.Check,
+                Brief,
+                new AgentPrompts.PromptInput("the summary", "the plan", Answer: "the answer")));
     }
 
     [Fact]
@@ -201,7 +208,7 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Check_Always_IncludesCardInItsOwnWords()
     {
-        AssertCarriesCard(AgentPrompts.Check(Brief, "Did the thing."));
+        AssertCarriesCard(AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
     }
 
     [Fact]
@@ -225,7 +232,7 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Check_Always_ForbidsGit()
     {
-        Assert.Contains("Do not run git", AgentPrompts.Check(Brief, "Did the thing."));
+        Assert.Contains("Do not run git", AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
     }
 
     [Fact]
@@ -374,7 +381,7 @@ public sealed class AgentPromptsTests
         Assert.Contains("<check>", prompt);
         Assert.Contains("ReaderTests.Buffers fails: expected 2 reads, got 1.", prompt);
         Assert.Contains("dotnet test src/Reader.Tests", prompt);
-        Assert.Contains("Fix what the build or the tests found, and nothing else.", prompt);
+        Assert.Contains("Fix what the build, the tests or the plan's Verify check found, and nothing else.", prompt);
         Assert.DoesNotContain("<plan>", prompt);
         Assert.Contains("Assumptions:", prompt);
         Assert.Contains("Do not run git", prompt);
@@ -602,7 +609,7 @@ public sealed class AgentPromptsTests
     {
         // Nobody reviews what a Check changes (ADR-008 §3), so an answer such as "also rename the
         // reader" reaches it as context and never as an instruction to follow.
-        var prompt = AgentPrompts.Check(Brief, "Added a reader.", "Only run the reader's tests.");
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.", "Only run the reader's tests.");
 
         Assert.Contains("<person-answer>", prompt);
         Assert.Contains("Only run the reader's tests.", prompt);
@@ -651,11 +658,107 @@ public sealed class AgentPromptsTests
         // This is the project's answer to an open question in ADR-001: what "check" runs in a
         // repository that does not say. The repository is asked, rather than a build command
         // being configured somewhere that would then be wrong for every other repository.
-        var prompt = AgentPrompts.Check(Brief, "Added a reader.");
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
         Assert.Contains("PASS or FAIL on the first line", prompt);
         Assert.Contains("README or CONTRIBUTING", prompt);
         Assert.Contains("Added a reader.", prompt);
+    }
+
+    [Fact]
+    public void Check_Always_CarriesThePlan()
+    {
+        // The plan restates the card and ends with the one end-to-end check the change was made
+        // for. The Check runs that proof, so the plan has to reach it (#219).
+        var prompt = AgentPrompts.Check(
+            Brief, "1. Buffer the reads.\nVerify: node tools/parity.mjs", "Added a reader.");
+
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var summary = prompt.IndexOf("<summary>", StringComparison.Ordinal);
+
+        Assert.True(plan >= 0 && summary >= 0, "a block is missing");
+        Assert.True(plan < summary, "the plan block comes before the change's summary");
+        Assert.Contains("1. Buffer the reads.", prompt);
+        Assert.Contains("Verify: node tools/parity.mjs", prompt);
+    }
+
+    [Fact]
+    public void Check_Always_AsksForTheWholeSuite()
+    {
+        // Since #199 a writer runs only the narrowest test, so the Check is the one step that runs
+        // the whole repository. A suite that needs an opt-in flag or a credential is named as left
+        // out rather than silently skipped, and the reply has a line of its own for it.
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        Assert.Contains("Build the whole repository", prompt);
+        Assert.Contains("whole test suite", prompt);
+        Assert.Contains("which you left out", prompt);
+        Assert.Contains("\"Left out:\"", prompt);
+        Assert.Contains("\"Left out: nothing\"", prompt);
+    }
+
+    [Fact]
+    public void Check_Always_NamesNoOneRepositorysFlag()
+    {
+        // The same prompt goes to every repository the tool works on, so it names no one
+        // repository's opt-in flag (ADR-001: the repository is asked, not hard-wired). This
+        // repository's own flag would be a false sentence anywhere else.
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        Assert.DoesNotContain("KN_RUN_AGENT_TESTS", prompt);
+        Assert.DoesNotContain("this repository's", prompt);
+    }
+
+    [Fact]
+    public void Check_Always_KeepsTheLockfileOrNamesIt()
+    {
+        // Building the whole repository installs its dependencies on nearly every run, and an
+        // install that rewrites a lockfile would land in the pull request as a change nobody made.
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        Assert.Contains("Where the repository has a lockfile, install dependencies from it without changing it", prompt);
+        Assert.Contains("npm ci", prompt);
+        Assert.Contains("If a lockfile changed anyway, name it in your reply.", prompt);
+    }
+
+    [Fact]
+    public void Check_Always_RunsTheLinesUnderVerifyToo()
+    {
+        // The Plan prompt asks for the Verify line followed by the exact commands on the next
+        // lines, so the Check is pointed at both rather than at the Verify line alone.
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        Assert.Contains("the commands on its \"Verify:\" line and on the lines under", prompt);
+    }
+
+    [Fact]
+    public void Check_Always_AsksForAVerifyLine()
+    {
+        // The plan's own proof is run, and the reply says for it whether it ran and how it went. A
+        // check that could not be run is reported, not passed over in silence.
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        Assert.Contains("\"Verify:\"", prompt);
+        Assert.Contains("\"ran — passed\"", prompt);
+        Assert.Contains("\"ran — failed: <what>\"", prompt);
+        Assert.Contains("\"not run — <why>\"", prompt);
+        Assert.Contains("does not on its own make this FAIL", prompt);
+    }
+
+    [Fact]
+    public void Check_NoPlan_CarriesTheNoticeWhereThePlanWouldBe()
+    {
+        // A run with no Plan step is still checked. The runner hands over a notice in the plan's
+        // place, and it has to sit inside the plan block, where the reply's "not run — no plan"
+        // instruction points the agent, with no plan's words beside it.
+        const string NoPlan = "(No plan was recorded for this run.)";
+
+        var prompt = AgentPrompts.Check(Brief, NoPlan, "Added a reader.").Replace("\r\n", "\n");
+        var withPlan = AgentPrompts.Check(Brief, "1. Buffer the reads.", "Added a reader.");
+
+        Assert.Contains($"<plan>\n{NoPlan}\n</plan>", prompt);
+        Assert.Contains("\"not run — no plan\"", prompt);
+        Assert.DoesNotContain(NoPlan, withPlan);
     }
 
     [Fact]
@@ -802,7 +905,7 @@ public sealed class AgentPromptsTests
         // The Check's job is to build and test the working copy, so it is the step the rule points
         // at rather than one that carries it.
         Assert.DoesNotContain(
-            "The one exception: after your last edit", AgentPrompts.Check(Brief, "Did the thing."));
+            "The one exception: after your last edit", AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
     }
 
     [Fact]
@@ -855,7 +958,7 @@ public sealed class AgentPromptsTests
     public void Check_Always_LeavesOutTheCommentRule()
     {
         // The Check fixes a build or a test and is not reviewed, so it carries no comment rule.
-        Assert.DoesNotContain("- " + CommentRule, AgentPrompts.Check(Brief, "Did the thing."));
+        Assert.DoesNotContain("- " + CommentRule, AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
     }
 
     [Fact]

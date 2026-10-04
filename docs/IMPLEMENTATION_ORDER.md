@@ -58,9 +58,11 @@ pull request, and are read against `main` as every card is.
 
 **Where they meet.** Nearly all of them edit `RunCoordinator.cs`, and six edit
 `AgentStepRunner.cs` (#217, #197, #196, #183, #173, #172), so they run one at a time, each read
-against `main` first. #218, #219 and #220 edit only `AgentPrompts.cs` and its tests, so one of them
-can run beside a coordinator card; among themselves, one at a time. #219 also edits the wave 2
-bullet of 2026-09-30 below, which says to run the whole suite by hand.
+against `main` first. #218 and #220 edit only `AgentPrompts.cs` and its tests, so one of them
+can run beside a coordinator card; among themselves, one at a time. #219 edits `AgentPrompts.cs`
+too, and also the prompt builder in `AgentStepRunner.cs`, which hands the Check the plan, so it runs
+beside a coordinator card only when that card leaves `AgentStepRunner.cs` alone. #219 also edits the
+wave 2 bullet of 2026-09-30 below, which says to run the whole suite by hand.
 
 **The order from here, one coordinator card at a time:**
 
@@ -76,7 +78,8 @@ bullet of 2026-09-30 below, which says to run the whole suite by hand.
 8. **#174, then #94**: a sleep is said; then a silent step is checked on, not killed on a timer.
 9. **#172**: the cache folder's trust.
 
-Beside any of them, one at a time: #218, #220, #219. Item 17's #201, #89 and #204 follow as
+Beside any of them, one at a time: #218, #220; #219 only beside one that leaves
+`AgentStepRunner.cs` alone. Item 17's #201, #89 and #204 follow as
 item 17 says; #204 and #194 both tighten `SqliteRunStore.Update`, and whichever merges second keeps
 both refusals.
 
@@ -95,10 +98,10 @@ The order from here is two waves, with #193 as the gate between them.
 - **Wave 2, after #193 has merged** (items 13 to 17 below; #87, item 12, follows #86 during wave 1).
   Those cards are read again against `main` first, because #193 changes what several of them
   describe (the table below).
-- **Four runs at once, and nothing caps them.** #200 is the cap and is not built, and nothing
-  resumes a failed run until #74. On 2026-09-26 five runs failed together when the allowance ran
-  out. Wave 1 has the same shape, so a run that fails that way is run again; #199 and #142 are
-  small, so that costs little. Wave 2 opens with #200 for this reason. *#200 was built on
+- **Four runs at once, and nothing capped them.** #200 is the cap and was not yet built when this
+  order was written, and nothing resumes a failed run until #74. On 2026-09-26 five runs failed
+  together when the allowance ran out. Wave 1 has the same shape, so a run that fails that way is
+  run again; #199 and #142 are small, so that costs little. Wave 2 opens with #200 for this reason. *#200 was built on
   2026-10-03, PR #253.*
 - **What holds the order together.**
   - #86 merges before #87, #89, #200 and #201 start: all four also edit `BoardPage.tsx`.
@@ -109,7 +112,8 @@ The order from here is two waves, with #193 as the gate between them.
     the whole suite may never run in a run. From the moment #199 merges, a writer also runs only the
     narrowest test, and a card's own "Checking it" no longer makes it run the suite. So review
     #193's pull request and every wave 2 pull request by running the whole suite by hand; #199's
-    card leaves that to the owner for any pull request whose risk is wide.
+    card leaves that to the owner for any pull request whose risk is wide. Not needed once the
+    Check runs the whole suite (#219).
 - **Before #193 merges, and before the tool is restarted on its build,** finish or discard every
   run that is paused or failed partway through a loop. There is no database version change, so such a
   run's loop steps read as workflow steps afterwards and its pause is no longer recognised. A wave 1
@@ -452,4 +456,5 @@ and #42 are merged.*
 | #174 | a step the machine slept through says so | — |
 | #94 | a silent agent step is checked on, then stopped, counting awake time only | #197, #200, #174 |
 | #172 | the person trusts a repository once, in Settings; until then the warning is a quiet note | — |
-| #218, #219, #220 | the card whole; the whole suite and the plan's Verify run; comments say why | — (`AgentPrompts.cs`, one at a time) |
+| #218, #220 | the card whole; comments say why | — (`AgentPrompts.cs`, one at a time) |
+| #219 | the whole suite and the plan's Verify run | — (`AgentPrompts.cs` and `AgentStepRunner.cs`'s prompt builder, one at a time) |

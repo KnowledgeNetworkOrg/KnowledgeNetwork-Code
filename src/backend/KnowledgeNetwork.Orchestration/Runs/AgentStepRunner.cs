@@ -1,4 +1,5 @@
 using System.Security;
+using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
@@ -368,7 +369,8 @@ public sealed class AgentStepRunner(
     /// Everything a step is handed came from a file out of a commit, so a run restarted between two
     /// steps reads the same words as one that never stopped. A Review step is handed the plan — the
     /// most recent earlier Plan step's file — and the whole change as a diff from the commit the run
-    /// started on. An Edit step directly after a Review answers it, handed the review as the
+    /// started on. A Check step is handed the same plan, so it can run the plan's own proof (#219).
+    /// An Edit step directly after a Review answers it, handed the review as the
     /// previous step's words and the same plan — or, when that review left no words, nothing at
     /// all, which the caller turns into a stopped run rather than a prompt. An Edit step directly
     /// after a Check is handed that check's words, and is stopped the same way when there are none.
@@ -434,6 +436,25 @@ public sealed class AgentStepRunner(
                 previous.Length == 0);
         }
 
+        // A Check is handed the plan so it can run the plan's own proof, not only the build and
+        // suite (#219). It is still an ordinary lookup, so a run restarted before it reads the same
+        // words.
+        if (step.Kind == RunStepKind.Check)
+        {
+            var checkPlan = await PlanAsync(run, position, directory, cancellationToken);
+
+            return (
+                AgentPrompts.For(
+                    step.Kind,
+                    brief,
+                    new AgentPrompts.PromptInput(
+                        previous,
+                        checkPlan.Length > 0 ? checkPlan : "(No plan was recorded for this run.)",
+                        AfterAgentStep: afterAgentStep,
+                        Answer: answer)),
+                false);
+        }
+
         if (step.Kind != RunStepKind.Review && !answeringReview)
         {
             return (
@@ -444,16 +465,7 @@ public sealed class AgentStepRunner(
                 false);
         }
 
-        // The most recent earlier Plan step, whether or not it left a file: an older plan is not
-        // this run's plan, and its words would be presented as though it were.
-        var plan = "";
-
-        if (LastBefore(run, position, earlier => earlier.Kind == RunStepKind.Plan) is { } planned)
-        {
-            plan = planned.Step.Commit is { Length: > 0 }
-                ? await WordsOfAsync(run, planned.Position, planned.Step, directory, cancellationToken)
-                : "";
-        }
+        var plan = await PlanAsync(run, position, directory, cancellationToken);
 
         // The loop's earlier rounds. The step handed over as the previous step's words, and the
         // gate's answer, already travel under headings of their own, and carrying the same text
@@ -671,6 +683,32 @@ public sealed class AgentStepRunner(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The most recent earlier Plan step's words, read out of the commit that sealed its file, or
+    /// nothing when there is no such plan or its commit could not be written. An older plan is not
+    /// this run's plan, and its words would be presented as though it were.
+    /// </summary>
+    /// <remarks>
+    /// Shared by a Review, a Fix and a Check: all three judge or run the change against the plan,
+    /// and all three must read the same one. A Check is handed it so it can run the plan's own
+    /// proof (#219); a Review and a Fix always were.
+    /// </remarks>
+    private async Task<string> PlanAsync(
+        Run run,
+        int position,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (LastBefore(run, position, earlier => earlier.Kind == RunStepKind.Plan) is not { } planned)
+        {
+            return "";
+        }
+
+        return planned.Step.Commit is { Length: > 0 }
+            ? await WordsOfAsync(run, planned.Position, planned.Step, directory, cancellationToken)
+            : "";
     }
 
     /// <summary>
@@ -1333,11 +1371,83 @@ public sealed class AgentStepRunner(
             RunStepKind.Review =>
                 $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {ReviewReply.VerdictOf(watched.Message)?.ToString().ToUpperInvariant()}.{recorded}",
 
+            // A passing Check carries its own Verify line, so the pull request never reads "passed"
+            // over a plan's check that was not run.
             _ => size.IsNothing
-                ? $"The build and tests passed.{recorded}"
-                : $"The build and tests passed, after also changing {size.Describe()}.{recorded}",
+                ? $"The build and tests passed.{VerifyOf(watched.Message)}{recorded}"
+                : $"The build and tests passed, after also changing {size.Describe()}."
+                    + $"{VerifyOf(watched.Message)}{recorded}",
         };
     }
+
+    /// <summary>
+    /// The Check reply's "Verify:" line as a sentence with a leading space, or " Verify: not
+    /// reported." when the reply has no readable one.
+    /// </summary>
+    /// <remarks>
+    /// The reply is asked for as a numbered list, and agents dress the line up, so it is read past a
+    /// list number, bullet, heading mark, and bold or code marks around the word: "4. Verify:",
+    /// "- **Verify:**", "**Verify**:" and "### Verify:" all count. When the line comes more than
+    /// once the last one wins, because the reply puts Verify last. A Verify line with nothing after
+    /// it takes the next line, unless that line is the next numbered item.
+    /// <para>
+    /// A pass with no readable Verify line says so rather than reading as a plain pass, so the
+    /// pull request never reads "passed" over a plan's check it cannot vouch for.
+    /// </para>
+    /// </remarks>
+    private static string VerifyOf(string message)
+    {
+        var lines = message.Split('\n').Select(l => l.Trim()).ToArray();
+        string? said = null;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var verify = VerifyLine.Match(lines[i]);
+
+            if (!verify.Success)
+            {
+                continue;
+            }
+
+            var value = WithoutMarks(verify.Groups["said"].Value);
+
+            if (value.Length == 0 && i + 1 < lines.Length && !NumberedItem.IsMatch(lines[i + 1]))
+            {
+                value = WithoutMarks(lines[i + 1].TrimStart('-', '*', '•', ' '));
+            }
+
+            if (value.Length > 0)
+            {
+                said = value;
+            }
+        }
+
+        if (said is null)
+        {
+            return " Verify: not reported.";
+        }
+
+        var line = "Verify: " + said;
+        return " " + AsSentence(line.Length <= 200 ? line : line[..200] + "...");
+    }
+
+    /// <summary>
+    /// A line that is only list, heading, bold or code marks, then the word Verify, then a colon.
+    /// </summary>
+    /// <remarks>
+    /// Nothing but marks may come before the word, so a sentence that mentions "Verify:" midway,
+    /// or a line such as "4.5 seconds", is not taken for it.
+    /// </remarks>
+    private static readonly Regex VerifyLine = new(
+        @"^[\s\d.()\-*•#>`_]*verify[\s*_`]*:(?<said>.*)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>A line that starts the next numbered item, such as "5." or "(5)".</summary>
+    private static readonly Regex NumberedItem = new(@"^\(?\d+[.)]\s");
+
+    /// <summary>The text with the bold and code marks left around it taken off.</summary>
+    private static string WithoutMarks(string text) =>
+        text.Trim().Trim('*', '`').TrimStart('_').Trim();
 
     private static string FirstLine(string message)
     {

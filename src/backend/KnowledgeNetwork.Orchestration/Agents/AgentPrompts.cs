@@ -116,7 +116,7 @@ public static class AgentPrompts
             RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer),
             _ => Edit(brief, input.Previous, input.Answer),
         },
-        RunStepKind.Check => Check(brief, input.Previous, input.Answer),
+        RunStepKind.Check => Check(brief, input.Plan, input.Previous, input.Answer),
         RunStepKind.Review => Review(
             brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer),
         _ => throw new ArgumentOutOfRangeException(
@@ -225,8 +225,8 @@ public static class AgentPrompts
         """;
 
     /// <summary>
-    /// The prompt for an Edit step directly after a Check: it fixes what the build or the tests
-    /// found.
+    /// The prompt for an Edit step directly after a Check: it fixes what the build, the tests or the
+    /// plan's Verify check found.
     /// </summary>
     /// <remarks>
     /// Handed the Check's reply alone, which carries the failing line and the commands it ran. It
@@ -244,7 +244,7 @@ public static class AgentPrompts
         {Trim(check, MaxBodyLength)}
         </check>
 
-        Do this now: a check failed, and above is what it said. Fix what the build or the tests found, and nothing else.
+        Do this now: a check failed, and above is what it said. Fix what the build, the tests or the plan's Verify check found, and nothing else.
 
         Rules for this step:
         - Edit files. That is the only thing you do.
@@ -254,13 +254,20 @@ public static class AgentPrompts
         - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
 
         Reply with:
-        1. A short summary of what you changed to make the build and tests pass, in plain sentences.
+        1. A short summary of what you changed to make the check pass, in plain sentences.
         2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
 
-    public static string Check(TaskBrief brief, string summary, string answer = "") =>
+    public static string Check(
+        TaskBrief brief, string plan, string summary, string answer = "") =>
         $"""
         {Header(brief)}
+
+        This is the plan you produced for this task:
+
+        <plan>
+        {Trim(plan, MaxBodyLength)}
+        </plan>
 
         {PersonAnswer(answer, AnswerAsContext)}This is what was just changed in this working copy:
 
@@ -270,20 +277,31 @@ public static class AgentPrompts
 
         Do this now: work out how this repository builds and tests itself, and run it.
 
-        Look for a solution or project file, a package manifest, a build script, or
-        instructions in README or CONTRIBUTING. Build, then run the tests, for the part of the
-        repository this change touched.
+        Look for a solution or project file, a package manifest, a build script, or instructions in
+        README or CONTRIBUTING. Build the whole repository and run its whole test suite, as those
+        describe them, not only the part this change touched. Leave out a suite that needs an opt-in
+        flag or a credential, such as an environment variable that turns on tests against a real
+        service, and say in your reply which you left out.
+
+        Then run the plan's check, once: the commands on its "Verify:" line and on the lines under
+        it. If the end-to-end check is something a command can do, do it. If it cannot be done
+        here — it needs a browser, a person or a service — say so rather than skipping it silently.
 
         Rules for this step:
         - Do not run git, the GitHub CLI or docker.
-        - You may fix a mistake in the change if the build or a test fails because of it. Do not
-          start new work.
+        - Where the repository has a lockfile, install dependencies from it without changing it
+          (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
+        - You may fix a mistake in the change if any of these fails because of it. Do not start new
+          work.
 
         Reply with:
-        1. PASS or FAIL on the first line, by itself. PASS only if the build and the tests you
-           ran both succeeded.
+        1. PASS or FAIL on the first line, by itself. PASS only if everything that ran succeeded.
         2. If FAIL, one line naming what failed.
-        3. The commands you ran, one per line.
+        3. The commands you ran, one per line, then a line beginning "Left out:" naming each suite
+           you did not run and why. Write "Left out: nothing" if you ran them all.
+        4. A line beginning "Verify:" saying what happened with the plan's check: "ran — passed",
+           "ran — failed: <what>", or "not run — <why>". Write "not run — no plan" when no plan was
+           recorded for this run. A Verify that could not be run does not on its own make this FAIL.
         """;
 
     /// <summary>
