@@ -1,0 +1,28 @@
+One-line: the card opened — one popup over the board with header, pipeline, the selected stop's detail, a short side column and the state's buttons.
+
+```jsx
+<CardPopup number={210} state={<RunChip state="running" />} title="…" chips={…} meta={<CardMeta facts={[{ label: 'cost so far', value: '$0.28' }]} />}
+  pipeline={<Pipeline steps={steps} selected={sel} onSelect={setSel} />} aside={…}
+  footer={<Button kind="stop">Stop run</Button>} onShrink={backToGrown}>{detailOf(sel)}</CardPopup>
+```
+
+- **Header** (owner 2026-10-04): row 1 is the title, `RunPicker` ("run 2 of 2", from two runs) and ✕. Row 2 is one quiet line: the traffic-light dot (`status`, the same `StatusDot` as the board card), number, state, chips, then `CardMeta` with ONLY the run's total ("$0.28 cost so far"; "$0.31 cost" once ended). Not the agents: each step names its own. **"GitHub ↗"** (`issueUrl`, new tab) is at the footer's left: a link, underlined on hover, never a pill (it leaves the app). Never middle dots.
+- **Narrow** (owner 2026-10-04): under `CARD_POPUP_STACK_AT` (720px) the side column moves under the body and both scroll as one. Automatic.
+- **A done card** (owner 2026-10-04): `done`, `status="done"`, `RunChip state="done"`, `CardChip quiet`: the same quiet ink as the board and grown card, never a tint. Footer: only a quiet "reopen" (plus "GitHub ↗"); the step chart shows the last run, read-only, every stop with its full `StepDetail` (facts, result, events), and `RunPicker` still opens the earlier runs.
+- **An older run is read-only**: pass `viewing` and its steps; a banner says which run, with a ✕ back to the latest run, and the footer's buttons are hidden.
+- **One popup per card, in every state.** Only the contents and buttons change; the regions never move.
+- **The card is the pipeline's first stop**, so the side column stays short.
+- **Footer by state:** no run → Change… and ▶ Start; asks → Stop run only (the answer box and its Send live in the body's `StepDetail`, owner 2026-10-04); ready → Merge / Run again / Discard; failed → Retry from a step / Discard.
+- **The body and the side column scroll separately**, each in the system's `PaneScroller` (owner 2026-10-04); the header, pipeline and footer stay put.
+- **The body (`children`) is a `StepDetail`** for the selected step, or the issue text for the card stop.
+- **`sheet`** rises over the body from the footer — the agent and reviewer choice.
+- **One way back** (owner 2026-10-04): the ✕ close button, Esc and a scrim click all call `onShrink` and go back to the grown card. One button, not a restore and a close. `onClose` is deprecated; pass `onShrink`.
+- **It owns its keyboard** (owner 2026-10-04): focus moves in on mount, Tab stays inside, Esc goes back, focus returns on unmount. Do not add a second Esc handler or focus trap.
+- **The host** positions it (`CARD_POPUP_INSET`) and draws the `--scrim`.
+
+**Replaces in the app:** in Knowledge Network Code (read at `e544d81`) — nothing one-to-one: it
+takes over the run card's step list, controls and transcript from `RunsPage.tsx`, and the run
+panel from `BoardPage.tsx`'s card footer.
+
+**Hosted by:** designed ahead of the app — the redesigned board
+(`ideas/kn-code-redesign.html`, sections 3 and 6). No host screen yet.

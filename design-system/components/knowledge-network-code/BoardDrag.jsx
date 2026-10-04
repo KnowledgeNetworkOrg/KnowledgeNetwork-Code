@@ -1,0 +1,103 @@
+import React from 'react'
+import { DropLine, DropRefusal, VERDICT_METRICS } from '../graph/DropVerdict.jsx'
+
+/** THE REFUSALS, as the pill says them: short, read in motion, and each says WHY rather than an
+ *  instruction that needs context (owner 2026-10-04: "starts with ▶ run" was confusing in the pill,
+ *  because nothing about the drag mentions starting). One line each. */
+export const CARD_DROP_REASONS = {
+  /** into In progress or In review from another column: work starts from ▶ run, never a drag */
+  run: 'only a run moves cards here',
+  /** a card whose run is going, out of its column */
+  running: 'stop its run first',
+  /** a card with a run that is not going (ready, failed, needs answer) out of its column, or into Done */
+  open: 'merge or discard its run first',
+  /** GitHub can't be reached: nothing moves until it is back (owner 2026-10-04) */
+  offline: 'GitHub can’t be reached',
+}
+
+/**
+ * THE RULE, as code (owner 2026-10-04). `from` and `to` are column ROLES, which the host maps its
+ * GitHub columns onto: 'backlog', 'progress' (In progress), 'review' (In review), 'done'.
+ *
+ *   same column           always allowed: a reorder
+ *   a card with a run     never leaves its column: "stop the run first" while it runs, "merge or
+ *                         discard first" otherwise. Runs move their own cards
+ *   into progress/review  refused, "starts with ▶ run"
+ *   backlog ↔ done        allowed: into Done closes the issue, out of Done reopens it
+ *
+ * Returns `{ ok, reason }`; `reason` is one of `CARD_DROP_REASONS` when refused. Capitalised, so it
+ * reaches the namespace.
+ */
+export function CardDropVerdict(card, from, to, opts) {
+  if (opts && opts.offline) return { ok: false, reason: CARD_DROP_REASONS.offline }
+  if (from === to) return { ok: true }
+  const run = card && card.run && card.run.state && card.run.state !== 'none' ? card.run : null
+  if (run) return { ok: false, reason: run.state === 'running' ? CARD_DROP_REASONS.running : CARD_DROP_REASONS.open }
+  if (to === 'progress' || to === 'review') return { ok: false, reason: CARD_DROP_REASONS.run }
+  return { ok: true }
+}
+
+/** THE CARD IN HAND: lifted (`--lift-3`), never coloured (the graph's rule: a verdict ring would
+ *  collide with the selection ring). With `refusal`, the system's refusal pill travels under it,
+ *  `VERDICT_METRICS.dropGap` below, centred. Width is the column's, so the card does not reflow. */
+export function HeldCard({ refusal, width = 250, children, style }) {
+  return (
+    <div style={{ width, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: VERDICT_METRICS.dropGap, pointerEvents: 'none', ...style }}>
+      <div style={{ width: '100%', borderRadius: 12, boxShadow: 'var(--lift-3)' }}>{children}</div>
+      {refusal ? <DropRefusal reason={refusal} /> : null}
+    </div>
+  )
+}
+
+/** WHERE THE CARD CAME FROM, held open while it is in hand: a dashed outline of the card's own
+ *  height (dashed means conditional in this system: the card may come back). Nothing reflows
+ *  until the drop lands. */
+export function CardSlot({ height }) {
+  return <div aria-hidden="true" style={{ height, boxSizing: 'border-box', border: '1.5px dashed var(--border-dashed)', borderRadius: 12 }} />
+}
+
+/** WHERE IT WOULD LAND: the system's drop line, in the gap between two cards. `ok` false draws it
+ *  struck, in the refusal's colour. Sits in the column's own gap, so nothing moves. */
+export function CardDropLine({ ok }) {
+  return <div aria-hidden="true" style={{ height: 0, position: 'relative' }}><DropLine ok={ok} style={{ position: 'absolute', left: 0, right: 0, top: -1 }} /></div>
+}
+
+/** MOVING BETWEEN CARDS WITH THE KEYBOARD (owner 2026-10-04): the board is a grid of columns, and
+ *  arrow keys move focus card to card. Up and Down within a column; Left and Right to the next
+ *  column that has cards, at the same row or its last card if shorter; Home and End to the first
+ *  and last card of the column. `columns` is the board as arrays of card ids, left to right;
+ *  returns the id to focus, or `at` when there is nowhere to go. Capitalised: reaches the namespace. */
+export function CardFocusMove(columns, at, key) {
+  const cols = (columns || []).map((c) => c || [])
+  let ci = cols.findIndex((c) => c.indexOf(at) >= 0)
+  if (ci < 0) return at
+  const ri = cols[ci].indexOf(at)
+  if (key === 'ArrowUp') return cols[ci][Math.max(0, ri - 1)]
+  if (key === 'ArrowDown') return cols[ci][Math.min(cols[ci].length - 1, ri + 1)]
+  if (key === 'Home') return cols[ci][0]
+  if (key === 'End') return cols[ci][cols[ci].length - 1]
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    const step = key === 'ArrowLeft' ? -1 : 1
+    for (let j = ci + step; j >= 0 && j < cols.length; j += step) if (cols[j].length) return cols[j][Math.min(ri, cols[j].length - 1)]
+  }
+  return at
+}
+
+/** WHICH ROLE EACH COLUMN PLAYS (2026-10-04), until Settings lets a person choose: the drag rule,
+ *  the empty-column words and the Done layout all ask this, so it lives ONCE. `columns`: the board's
+ *  columns left to right, each `{ name, cards }` with `cards[].state` GitHub's (OPEN/CLOSED/MERGED).
+ *  Returns one role per column. "In progress" → progress, "In review" → review (case and spaces
+ *  ignored); the column named "Done", or else the LAST column whose cards are mostly closed, → done;
+ *  everything else → backlog. */
+export function ColumnRoles(columns) {
+  const key = (n) => String(n || '').toLowerCase().replace(/\s+/g, '')
+  const roles = (columns || []).map((c) => key(c.name) === 'inprogress' ? 'progress' : key(c.name) === 'inreview' ? 'review' : 'backlog')
+  let done = (columns || []).findIndex((c) => key(c.name) === 'done')
+  if (done < 0) for (let i = (columns || []).length - 1; i >= 0; i--) { const cs = columns[i].cards || []; if (cs.length && cs.filter((x) => x.state === 'CLOSED' || x.state === 'MERGED').length * 2 > cs.length) { done = i; break } }
+  if (done >= 0) roles[done] = 'done'
+  return roles
+}
+
+/** THE PIECES AS ONE OBJECT, the file's own name: the same function objects, not copies (the
+ *  pattern `DropVerdict` uses). */
+export const BoardDrag = { verdict: CardDropVerdict, REASONS: CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, focusMove: CardFocusMove, roles: ColumnRoles }

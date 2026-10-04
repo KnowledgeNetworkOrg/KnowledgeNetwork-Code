@@ -1,0 +1,19 @@
+One-line: dragging cards on the board — the rule as a function, the card in hand, the slot it left, and the landing line.
+
+```jsx
+const v = CardDropVerdict(card, fromRole, toRole)          // 'backlog' | 'progress' | 'review' | 'done'
+<CardSlot height={measured} />                              // where it came from
+<CardDropLine ok={v.ok} />                                  // in the gap it is over
+<HeldCard refusal={v.ok ? undefined : v.reason}><IssueCard {...card} /></HeldCard>
+```
+
+- **A drag only changes the column** (owner 2026-10-04): a run never starts from a drag. Into In progress or In review is refused: "only a run moves cards here".
+- **Reorder within a column** is always allowed, saved to the GitHub project's order.
+- **Done takes a card with no open run** and closes the issue; out of Done reopens it. A card with a run never leaves its column: "stop its run first" / "merge or discard its run first".
+- **A valid drop is silent**; a refused one returns the card and says nothing on release. The system's drag verdict rules (`graph/DropVerdict`) apply: never colour the card in hand.
+- **Keyboard:** Space picks up, arrows move, Space drops, Esc cancels; same verdict.
+- **Moving between cards** (owner 2026-10-04): roving focus, one card in the tab order. Arrows, Home and End move focus via `CardFocusMove(columns, at, key)`; Enter grows. Arrows move the card only while it is picked up.
+
+**Replaces in the app:** designed ahead of the app, no counterpart. Not checked against the app's board code.
+
+**Hosted by:** designed ahead of the app — the board's columns. No host screen read.

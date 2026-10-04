@@ -1,0 +1,39 @@
+One-line: a card on the board — number, state, status (run chip or "blocked"), title, priority, size, and for a run its strip and one line.
+
+```jsx
+<IssueCard number={210} title="Show a run’s cost beside its steps" priority="P1" size="S"
+  run={{ state: 'running', steps, line: 'claude: implementing', startedAt }} onClick={grow} />
+<IssueCard number={205} title="…" blocked relation="waits" />
+```
+
+- **Balanced face (C2)**, the owner's pick. Labels, people, comments and cost live in the popup.
+- **No coloured edge for "needs you"**: the bell carries that.
+- **Blocking while a card is selected, with no words** (owner 2026-10-04): a waiting card is greyed with a dashed edge and the blocked pill; a blocker stays as it is; unrelated cards fade to 0.22. The host's arrows say who blocks whom.
+- **The blocked pill is outlined**, not filled, so it stays quiet: it asks nothing of you.
+- **Size is spelt out** (owner 2026-10-04): pass GitHub's "S" / "M" / "L"; the chip says "small" / "medium" / "large" (`SIZE_WORD`). Same in the grown card and the popup, through `CardChip`.
+- **A status dot before the number, as a traffic light** (owner 2026-10-04): green = going (running), amber = your turn (needs answer, ready to judge), red = stopped (failed, blocked), hollow ring = not started. The pill beside it says exactly which (`STATUS_GROUP`). The card picks it from `run` / `blocked`; the caller passes nothing new.
+- **Priority and size are the footer** (owner 2026-10-04): always the card's last row, below the run's strip and line, so the top of every card reads number, status, title.
+- **No middle dots on the card** (owner 2026-10-04): `run.line` is words: who, then what, "claude: implementing" (`STEP_VERB` has each step's word), and the clock sits at the line's right end, not joined with " · ".
+- **Blocked is a status, not a count** (owner 2026-10-04): `blocked` puts a stop sign and "blocked" where a run's chip sits, so it reads as "cannot be run". No "blocked by 2", no "blocks 2" on the face; the grown card lists which.
+- **A done blocker** is just `unrelated` (owner 2026-10-04): it fades with the rest, no arrow, and it does not make a card `blocked`. The grown card still lists it, struck through.
+- **The run line stops at 2 lines** (`RUN_LINE_MAX`) and ends in …; the whole text is its tooltip and is in the grown card.
+- **A running card ticks.** Pass `startedAt` and the line ends in a live clock (`RunClock`, m:ss); pass `lastActivityAt` and after 3 minutes of nothing the sweep stops, the clock freezes, and it says "quiet for 6m" in acorn. So motion always means "working right now".
+- **The card itself lights on hover** when it has `onClick` (owner 2026-10-04): face one shade, edge darker, nothing moves. Pass `onClick` and it comes for free.
+- **The card uses the system's buttons** (owner 2026-10-04): text actions are `PillButton`s in lower case (quiet / primary / danger), corner marks are `IconButton`s at 24px. `CardButton` and `CardSquare` are deprecated forwards. `CardLink` (change…). The grown card and the popup header use them; pass `CardButton`s into the popup's footer too.
+- **A selected card has a bark ring**, not pond (`CARD_SELECTED`, owner 2026-10-04): pond means running in this app.
+- **While a filter is on** (owner 2026-10-04, option B): pass `filter={{ query }}` to every card. Matches keep full strength with their matching words highlighted; misses fade to 0.22. No ring. Pass `hit` when the filter matches more than the title.
+- **Long titles stop at 3 lines** with … (`TITLE_LINE_MAX`); hover a cut title for the whole of it (owner 2026-10-04).
+- **A filter that matches nothing** gets `NoMatchNote` above the board: “No cards match …” and clear filter. Shown only when the filter is on and nothing matches.
+- **`saving`** (owner 2026-10-04): "saving…" at the footer's right while GitHub confirms a move; full strength, never faded.
+- **A done card is quieter and compact** (owner 2026-10-04, option B3 of `ideas/card-state-wash-rig.html`): pass `done` when the ISSUE IS CLOSED on GitHub, wherever the card sits. Never decide it from a column's name: columns can be renamed or missing. On the board: hollow dot, number, a one-line title in the softer ink, no chips. Grown and opened it is a full card in the same quiet ink (`GrownCard done`, `CardPopup done`, `CardChip quiet`), so its colours never change between sizes. No tint: green means going.
+- **A blocker reopened mid-run** (owner 2026-10-04): pass `reopened={[77]}` with the run; one acorn line, "#77 reopened while this ran." The run keeps going.
+- **Roving focus**: pass `tabIndex` 0 to one card and -1 to the rest; arrows move between cards (`CardFocusMove`).
+- **No Run button on the face.** A run starts from the grown card or the popup.
+
+**Replaces in the app:** in Knowledge Network Code (read at `e544d81`) — the card markup in
+`BoardPage.tsx` (`IssueCard`-like `<div>` per item) and the run card in `RunsPage.tsx`, which
+merge into this one face.
+
+**Hosted by:** designed ahead of the app — the redesigned single board
+(`ideas/kn-code-redesign.html`, sections 1 and 4). `BoardPage.tsx` read for context at
+`e544d81`.
