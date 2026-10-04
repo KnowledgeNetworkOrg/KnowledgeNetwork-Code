@@ -1,6 +1,5 @@
 import { Fragment, useState } from 'react'
 import {
-  AlertTriangle,
   Ban,
   Bot,
   CheckCircle2,
@@ -12,7 +11,6 @@ import {
   GitBranch,
   GitMerge,
   GitPullRequest,
-  Loader2,
   MinusCircle,
   PowerOff,
   RotateCcw,
@@ -23,6 +21,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import clsx from 'clsx'
+import { Notice, Spinner } from '../ds/components'
 import {
   STAGES,
   STAGE_LABEL,
@@ -86,13 +85,9 @@ export function RunsPage({
       </header>
 
       {error && (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-danger/40 bg-danger-wash px-4 py-3">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-danger" />
-          <div>
-            <p className="font-medium text-danger">Could not read the runs</p>
-            <p className="mt-1 font-mono text-sm break-words text-ink-2">{error}</p>
-          </div>
-        </div>
+        <Notice tone="danger" title="Could not read the runs" style={{ marginBottom: 24 }}>
+          <span style={{ fontFamily: 'var(--font-mono)' }}>{error}</span>
+        </Notice>
       )}
 
       <Legend />
@@ -471,7 +466,7 @@ function RunCard({
             title="Merge this run's pull request and clear the run away"
             className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-ink-inverse transition-colors hover:bg-primary-ink disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
           >
-            {isMerging ? <Loader2 size={13} className="animate-spin" /> : <GitMerge size={13} />}
+            {isMerging ? <Spinner size={13} /> : <GitMerge size={13} />}
             {isMerging ? 'Merging…' : 'Merge pull request'}
           </button>
         )}
@@ -514,7 +509,7 @@ function RunCard({
               disabled={isCancelling}
               className="flex items-center gap-1.5 rounded border border-rule bg-raised px-2 py-1 text-xs font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:opacity-50"
             >
-              {isCancelling ? <Loader2 size={12} className="animate-spin" /> : <Ban size={12} />}
+              {isCancelling ? <Spinner size={12} /> : <Ban size={12} />}
               {isCancelling ? 'Cancelling…' : 'Cancel run'}
             </button>
           </div>
@@ -551,7 +546,7 @@ function RunCard({
                 title="Continue this run from the step that ended it"
                 className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1 disabled:opacity-50"
               >
-                {isResuming ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                {isResuming ? <Spinner size={13} /> : <RotateCcw size={13} />}
                 Resume
               </button>
             )}
@@ -739,7 +734,7 @@ function AnswerWindow({
         disabled={isSending || answer.trim().length === 0}
         className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-walk px-3 py-1.5 text-xs font-medium text-ink-inverse transition-colors hover:bg-ink-walk disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
       >
-        {isSending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+        {isSending ? <Spinner size={13} /> : <Send size={13} />}
         {isSending ? 'Sending…' : deciding ? 'Continue' : 'Send'}
       </button>
 
@@ -882,7 +877,11 @@ function StepIcon({ state }: { state: DrawnStepState }) {
 
   switch (state) {
     case 'Running':
-      return <Loader2 size={13} className="animate-spin text-selected" {...named} />
+      return (
+        <span className="text-selected" {...named}>
+          <Spinner size={13} />
+        </span>
+      )
     case 'Succeeded':
       return <CheckCircle2 size={13} className="text-primary" {...named} />
     case 'FixRequested':

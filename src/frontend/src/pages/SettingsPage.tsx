@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  AlertTriangle,
-  Check,
-  Info,
-  Loader2,
-  Save,
-  TriangleAlert,
-} from 'lucide-react'
+import { Check, Save } from 'lucide-react'
 import clsx from 'clsx'
+import { LoadingLine, Notice, Select, Spinner } from '../ds/components'
 import {
   MOMENTS,
   MOMENT_TEXT,
@@ -86,28 +80,19 @@ export function SettingsPage() {
         </p>
       </header>
 
-      <Note>
+      <Notice style={{ marginBottom: 24 }}>
         <b>Saving this page changes nothing on GitHub.</b> A run moves its card when it reaches
         one of the moments below, and only to the column you choose for that moment here. A moment
         with no column chosen moves nothing.
-      </Note>
+      </Notice>
 
       {error && (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-danger/40 bg-danger-wash px-4 py-3">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-danger" />
-          <div>
-            <p className="font-medium text-danger">That did not work</p>
-            <p className="mt-1 text-sm break-words text-ink-2">{error}</p>
-          </div>
-        </div>
+        <Notice tone="danger" title="That did not work" style={{ marginBottom: 24 }}>
+          {error}
+        </Notice>
       )}
 
-      {draft === null && !error && (
-        <div className="flex items-center gap-3 text-ink-2">
-          <Loader2 size={18} className="animate-spin" />
-          Loading…
-        </div>
-      )}
+      {draft === null && !error && <LoadingLine />}
 
       {draft && view && (
         <>
@@ -167,15 +152,12 @@ export function SettingsPage() {
             </div>
 
             {view.missingStatuses.length > 0 && (
-              <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-border-walk bg-walk-wash px-3 py-2.5">
-                <TriangleAlert size={15} className="mt-0.5 shrink-0 text-walk" />
-                <p className="text-sm leading-relaxed text-ink-walk">
-                  {view.missingStatuses.length === 1 ? 'One setting points' : 'Some settings point'}{' '}
-                  at a column this board does not have —{' '}
-                  {view.missingStatuses.map((missing) => `"${missing.status}"`).join(', ')}. Probably
-                  a renamed or deleted column. Pick again, or leave it and nothing will be written.
-                </p>
-              </div>
+              <Notice tone="caution" size="sm" style={{ marginTop: 16 }}>
+                {view.missingStatuses.length === 1 ? 'One setting points' : 'Some settings point'}{' '}
+                at a column this board does not have —{' '}
+                {view.missingStatuses.map((missing) => `"${missing.status}"`).join(', ')}. Probably
+                a renamed or deleted column. Pick again, or leave it and nothing will be written.
+              </Notice>
             )}
           </Section>
 
@@ -186,7 +168,7 @@ export function SettingsPage() {
               disabled={isSaving || !isDirty}
               className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-ink-inverse transition-colors hover:bg-primary-ink disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
             >
-              {isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+              {isSaving ? <Spinner size={16} /> : <Save size={16} />}
               {isDirty ? 'Save' : 'Saved'}
             </button>
 
@@ -214,13 +196,9 @@ export function SettingsPage() {
 function BoardStatus({ view }: { view: SettingsView }) {
   if (view.boardError) {
     return (
-      <div className="mt-1 flex items-start gap-2.5 rounded-lg border border-danger/40 bg-danger-wash px-3 py-2.5">
-        <AlertTriangle size={15} className="mt-0.5 shrink-0 text-danger" />
-        <div>
-          <p className="text-sm font-medium text-danger">This board cannot be read</p>
-          <p className="mt-0.5 text-sm break-words text-ink-2">{view.boardError}</p>
-        </div>
-      </div>
+      <Notice tone="danger" size="sm" title="This board cannot be read" style={{ marginTop: 4 }}>
+        {view.boardError}
+      </Notice>
     )
   }
 
@@ -255,26 +233,23 @@ function MomentRow({
       </div>
 
       {options.length > 0 ? (
-        <select
+        <Select
+          size="md"
           value={value ?? ''}
-          onChange={(event) => onChange(toValue(event.target.value))}
-          className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 focus:border-selected focus:outline-none"
-        >
-          {/* First and default, so the tool that arrives touches nobody's board. */}
-          <option value="">Leave the card alone</option>
-          {options.map((option) => (
-            <option key={option} value={option}>
-              Move to “{option}”
-            </option>
-          ))}
-        </select>
+          onChange={(raw) => onChange(toValue(raw))}
+          options={[
+            // First and default, so the tool that arrives touches nobody's board.
+            { value: '', label: 'Leave the card alone' },
+            ...options.map((option) => ({ value: option, label: `Move to “${option}”` })),
+          ]}
+        />
       ) : (
         <input
           type="text"
           value={value ?? ''}
           placeholder="Leave the card alone"
           onChange={(event) => onChange(toValue(event.target.value))}
-          className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 placeholder:text-ink-3 focus:border-selected focus:outline-none"
+          className="w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1 placeholder:text-ink-3 focus:border-primary focus:outline-none"
         />
       )}
     </div>
@@ -322,19 +297,10 @@ function Field({
         onChange={(event) => onChange(event.target.value)}
         className={clsx(
           'mt-1.5 w-full rounded-lg border border-rule bg-raised px-3 py-2 text-sm text-ink-1',
-          'focus:border-selected focus:outline-none',
+          'focus:border-primary focus:outline-none',
         )}
       />
       <span className="mt-1 block text-xs text-ink-3">{hint}</span>
     </label>
-  )
-}
-
-function Note({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="mb-6 flex items-start gap-3 rounded-lg border border-selected/30 bg-selected-wash px-4 py-3">
-      <Info size={17} className="mt-0.5 shrink-0 text-selected" />
-      <p className="text-sm leading-relaxed text-ink-1">{children}</p>
-    </div>
   )
 }

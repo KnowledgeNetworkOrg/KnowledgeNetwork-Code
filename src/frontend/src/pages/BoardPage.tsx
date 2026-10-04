@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { AlertTriangle, Archive, ExternalLink, Loader2, Play, RefreshCw, User } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Archive, ExternalLink, Play, RefreshCw, User } from 'lucide-react'
 import clsx from 'clsx'
+import { LoadingLine, Notice, RadioGroup, Select, Spinner } from '../ds/components'
 import { fetchAgents, type AgentEntry } from '../api/agents'
 import { archiveCard, fetchBoard, type BoardCard, type ProjectBoard } from '../api/board'
 import { startRun, type Run } from '../api/runs'
@@ -118,21 +119,12 @@ export function BoardPage({
       </header>
 
       {error && (
-        <div className="mb-6 flex items-start gap-3 rounded-lg border border-danger/40 bg-danger-wash px-4 py-3">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0 text-danger" />
-          <div>
-            <p className="font-medium text-danger">Could not read the board</p>
-            <p className="mt-1 font-mono text-sm break-words text-ink-2">{error}</p>
-          </div>
-        </div>
+        <Notice tone="danger" title="Could not read the board" style={{ marginBottom: 24 }}>
+          <span style={{ fontFamily: 'var(--font-mono)' }}>{error}</span>
+        </Notice>
       )}
 
-      {isFirstLoad && (
-        <div className="flex items-center gap-3 text-ink-2">
-          <Loader2 size={18} className="animate-spin" />
-          Loading…
-        </div>
-      )}
+      {isFirstLoad && <LoadingLine />}
 
       {board && (
         <div className="flex gap-4 overflow-x-auto pb-4">
@@ -391,7 +383,7 @@ function Card({
                 }
                 className={RUN_BUTTON_CLASS}
               >
-                {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+                {isStarting ? <Spinner size={12} /> : <Play size={12} />}
                 Run
               </button>
             )}
@@ -404,7 +396,7 @@ function Card({
                 title="Take this card off the board. It stays on GitHub and can be restored from the project's archived items."
                 className={clsx(RUN_BUTTON_CLASS, 'ml-auto')}
               >
-                {isArchiving ? <Loader2 size={12} className="animate-spin" /> : <Archive size={12} />}
+                {isArchiving ? <Spinner size={12} /> : <Archive size={12} />}
                 Archive
               </button>
             )}
@@ -464,10 +456,7 @@ function RunPanel({
   return (
     <>
       {error === null ? (
-        <p className="flex items-center gap-1.5 text-xs text-ink-2">
-          <Loader2 size={12} className="animate-spin" />
-          Asking the agents which models they offer…
-        </p>
+        <LoadingLine size="sm">Asking the agents which models they offer…</LoadingLine>
       ) : (
         <p className="text-xs leading-relaxed text-ink-2">
           <span className="block break-words text-danger">{error}</span>
@@ -569,56 +558,37 @@ function Role({
   onAgent: (agent: string) => void
   onModel: (model: string) => void
 }) {
-  const group = useId()
   const chosen = agents.find((entry) => entry.name === choice.agent)
 
   return (
-    <fieldset className="text-xs">
-      <legend className="mb-1 text-ink-2">
-        {title} <span className="text-ink-3">— {purpose}</span>
-      </legend>
-
-      {agents.map((entry) => (
-        <label
-          key={entry.name}
-          className={clsx(
-            'flex items-start gap-1.5 py-0.5',
-            entry.available ? 'cursor-pointer text-ink-1' : 'cursor-not-allowed text-ink-3',
-          )}
-        >
-          <input
-            type="radio"
-            name={group}
-            value={entry.name}
-            checked={entry.name === choice.agent}
-            disabled={!entry.available}
-            onChange={() => onAgent(entry.name)}
-            className="mt-0.5"
-          />
-          <span className="min-w-0">
-            {entry.name}
-            {!entry.available && entry.unavailableReason && (
-              <span className="block leading-relaxed break-words">{entry.unavailableReason}</span>
-            )}
-          </span>
-        </label>
-      ))}
+    <div>
+      <RadioGroup
+        legend={title}
+        hint={purpose}
+        value={choice.agent}
+        onChange={onAgent}
+        options={agents.map((entry) => ({
+          value: entry.name,
+          label: entry.name,
+          disabled: !entry.available,
+          detail: entry.available ? null : entry.unavailableReason,
+        }))}
+      />
 
       {chosen && chosen.models.length > 0 && (
-        <select
+        <Select
+          size="sm"
           value={choice.model}
-          onChange={(event) => onModel(event.target.value)}
-          aria-label={`${title} model`}
-          className="mt-1 w-full rounded border border-rule bg-raised px-2 py-1 text-xs text-ink-1 focus:border-selected focus:outline-none"
-        >
-          {chosen.models.map((model) => (
-            <option key={model} value={model}>
-              {model === chosen.defaultModel ? `${model} (default)` : model}
-            </option>
-          ))}
-        </select>
+          onChange={onModel}
+          ariaLabel={`${title} model`}
+          style={{ marginTop: 4 }}
+          options={chosen.models.map((model) => ({
+            value: model,
+            label: model === chosen.defaultModel ? `${model} (default)` : model,
+          }))}
+        />
       )}
-    </fieldset>
+    </div>
   )
 }
 
@@ -650,7 +620,7 @@ function PanelButtons({
         disabled={!canStart || isStarting}
         className={RUN_BUTTON_CLASS}
       >
-        {isStarting ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+        {isStarting ? <Spinner size={12} /> : <Play size={12} />}
         {isAgain ? 'Run again' : 'Start'}
       </button>
     </div>
