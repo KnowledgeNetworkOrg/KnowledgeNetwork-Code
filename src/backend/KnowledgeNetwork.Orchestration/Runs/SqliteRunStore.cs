@@ -592,6 +592,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 Commit = null,
                 SessionId = null,
                 RanWith = null,
+                CheckVerdict = null,
             },
 
             _ => step with { State = to, FinishedAt = now, Detail = detail ?? step.Detail },
@@ -703,6 +704,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                     MaxFixes = step.MaxFixes,
                     Origin = step.Origin,
                     Round = step.Round,
+                    CheckVerdict = step.CheckVerdict,
                     RanWith = step.RanWith,
                     AcceptedOpenFindings = step.AcceptedOpenFindings,
                     QueueReleasedAt = step.QueueReleasedAt,
@@ -769,6 +771,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         /// round was recorded, and on every workflow step.
         /// </summary>
         public int? Round { get; init; }
+
+        /// <summary>
+        /// What a Check said, or null — in every row written before a Check could be blocked, by the
+        /// same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public CheckVerdict? CheckVerdict { get; init; }
 
         public RunStepState State { get; init; } = RunStepState.Waiting;
 

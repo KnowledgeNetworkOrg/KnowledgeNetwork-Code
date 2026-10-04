@@ -293,9 +293,16 @@ public static class AgentPrompts
           (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
         - You may fix a mistake in the change if any of these fails because of it. Do not start new
           work.
+        - If something outside the change stops the build or the tests (the machine refuses to run a
+          file you built, a tool or SDK the repository needs is missing, the network cannot be
+          reached), do not try to get around it. Change no setting of the machine, skip no test, and
+          edit no code to dodge it. Reply BLOCKED.
 
         Reply with:
-        1. PASS or FAIL on the first line, by itself. PASS only if everything that ran succeeded.
+        1. PASS, FAIL or BLOCKED on the first line. PASS only if everything that ran succeeded.
+           FAIL if anything that ran failed because of the code, whether or not this change touched
+           that code. BLOCKED only if something outside the code stopped the build or the tests;
+           start the line with "BLOCKED:" and say on that same line what stopped them.
         2. If FAIL, one line naming what failed.
         3. The commands you ran, one per line, then a line beginning "Left out:" naming each suite
            you did not run and why. Write "Left out: nothing" if you ran them all.

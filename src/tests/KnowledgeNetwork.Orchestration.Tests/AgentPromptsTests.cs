@@ -653,16 +653,54 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Check_Always_AsksForPassOrFailAndWhereToLook()
+    public void Check_Always_AsksForAVerdictAndWhereToLook()
     {
         // This is the project's answer to an open question in ADR-001: what "check" runs in a
         // repository that does not say. The repository is asked, rather than a build command
         // being configured somewhere that would then be wrong for every other repository.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.Contains("PASS or FAIL on the first line", prompt);
+        Assert.Contains("PASS, FAIL or BLOCKED on the first line", prompt);
+
+        // Everything that ran, so a plan's Verify that ran and failed is a FAIL too (#219).
+        Assert.Contains("PASS only if everything that ran succeeded.", prompt);
         Assert.Contains("README or CONTRIBUTING", prompt);
         Assert.Contains("Added a reader.", prompt);
+    }
+
+    [Fact]
+    public void Check_Always_SaysNotToGetAroundAMachineBlock()
+    {
+        // The machine, not the code, can stop a check: a policy block, a missing SDK, no network.
+        // The agent is told to say BLOCKED rather than dodge it, because any workaround would edit
+        // code or settings that were never wrong.
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        Assert.Contains("do not try to get around it", prompt);
+        Assert.Contains("Change no setting of the machine, skip no test, and", prompt);
+        Assert.Contains("Reply BLOCKED.", prompt);
+
+        // The reason goes on the BLOCKED line itself, the one line the tool reads it from.
+        Assert.Contains("start the line with \"BLOCKED:\" and say on that same line what stopped them", prompt);
+    }
+
+    [Theory]
+    [InlineData(RunStepKind.Plan, null)]
+    [InlineData(RunStepKind.Edit, null)]
+    [InlineData(RunStepKind.Edit, RunStepKind.Review)]
+    [InlineData(RunStepKind.Edit, RunStepKind.Check)]
+    [InlineData(RunStepKind.Review, null)]
+    public void For_AnyStepButTheCheck_LeavesOutBlocked(RunStepKind kind, RunStepKind? afterAgentStep)
+    {
+        // Only the Check step answers BLOCKED; the Fix that may follow it fixes a code failure, and
+        // no other step ever hears of a machine block.
+        var prompt = AgentPrompts.For(
+            kind,
+            Brief,
+            new AgentPrompts.PromptInput(
+                "FAIL\nReaderTests fails.", Plan: "A plan.", Change: "A diff.", AfterAgentStep: afterAgentStep));
+
+        Assert.DoesNotContain("BLOCKED", prompt);
     }
 
     [Fact]

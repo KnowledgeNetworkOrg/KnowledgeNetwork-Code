@@ -122,21 +122,27 @@ public static class RunEdits
     }
 
     /// <summary>
-    /// Records the commit a step ended on, the agent's session id and what the agent ran with,
-    /// without disturbing anything else about the step.
+    /// Records the commit a step ended on, the agent's session id, what the agent ran with and what
+    /// a Check said, without disturbing anything else about the step.
     /// </summary>
     /// <remarks>
-    /// Null means "nothing new to say" rather than "clear this": all three fields start null and are
-    /// only ever set once a step actually has a value to report, so a missing value here never
-    /// blanks out one already stored.
+    /// Null means "nothing new to say" rather than "clear this": the fields start null and are only
+    /// ever set once a step actually has a value to report, so a missing value here never blanks out
+    /// one already stored.
     /// </remarks>
     public static Run Recording(
-        this Run run, int position, string? commit, string? sessionId, StepRanWith? ranWith = null) =>
+        this Run run,
+        int position,
+        string? commit,
+        string? sessionId,
+        StepRanWith? ranWith = null,
+        CheckVerdict? checkVerdict = null) =>
         run.WithStep(position, step => step with
         {
             Commit = commit ?? step.Commit,
             SessionId = sessionId ?? step.SessionId,
             RanWith = ranWith ?? step.RanWith,
+            CheckVerdict = checkVerdict ?? step.CheckVerdict,
         });
 
     private static void Within(Run run, int position)

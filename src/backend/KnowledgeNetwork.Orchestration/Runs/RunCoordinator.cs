@@ -1607,6 +1607,21 @@ public sealed class RunCoordinator(
     /// <summary>The one sentence a run that cannot be resumed is told, for the caller to hand on.</summary>
     private static ResumeResult ResumeRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
+    /// <summary>
+    /// A fresh Check to insert after a step, copying the Check's agent and model (ADR-006) and
+    /// marking it as the round of the check loop it belongs to.
+    /// </summary>
+    private static RunStep CheckOnly(RunStep check, int round) => new()
+    {
+        Name = check.Name,
+        Kind = RunStepKind.Check,
+        Performer = check.Performer,
+        Agent = check.Agent,
+        Model = check.Model,
+        Origin = RunStepOrigin.CheckLoop,
+        Round = round,
+    };
+
     /// <summary>Whether a step is a pause a loop inserted, recognised by its origin and not its name.</summary>
     private static bool IsPause(RunStep step) =>
         step.Kind == RunStepKind.Approve
@@ -1694,8 +1709,9 @@ public sealed class RunCoordinator(
 
     /// <summary>
     /// What answering a check pause does, after the answer has been sealed: Continue inserts a Fix
-    /// and a Check of the next round after the pause, and Accept drops the loop's waiting steps and
-    /// marks the Decide accepted, so the run moves on to Land without a passing check (#195).
+    /// and a Check of the next round after the pause — or, when the Check said BLOCKED, the Check
+    /// alone, in the pause's round (#173) — and Accept drops the loop's waiting steps and marks the
+    /// Decide accepted, so the run moves on to Land without a passing check (#195).
     /// </summary>
     /// <remarks>
     /// The Check it answers is the step directly before the pause. If that is not a Check the pause
@@ -1721,6 +1737,18 @@ public sealed class RunCoordinator(
                 .WithStep(position, step => step with { AcceptedOpenFindings = true }));
 
             logger.LogInformation("Run {RunId} accepted its check as it is, without a passing check.", runId);
+
+            return;
+        }
+
+        // A blocked Check runs no Fix, because the agent cannot fix the machine. Continue runs the
+        // Check again alone, keeping the pause's round: the bound counts from the pause (#173).
+        if (check.CheckVerdict == CheckVerdict.Blocked)
+        {
+            runs.Update(runId, current => current.InsertingAfter(
+                position, check.Stage, [CheckOnly(check, pause.Round ?? 0)]));
+
+            logger.LogInformation("Run {RunId} checks again after a blocked check, with no fix.", runId);
 
             return;
         }
@@ -2116,9 +2144,11 @@ public sealed class RunCoordinator(
 
             // A Check that said FAIL is the one failed step the tool tries again (ADR-008 §3): it
             // goes round with a Fix and another Check, or, once its loop has no rounds left, moves
-            // past to a Decide pause (#195). Either way it is recorded as RequestFix: not
-            // succeeded, because it found a broken change, and not failed, because a step marked
-            // failed anywhere in the list ends the whole run and stops landing.
+            // past to a Decide pause (#195). A Check that said BLOCKED moves past to that same
+            // pause at once, with no Fix (#173). Either way it is recorded as RequestFix: not
+            // succeeded, because it found a broken change or a machine block, and not failed,
+            // because a step marked failed anywhere in the list ends the whole run and stops
+            // landing.
             var checkAgain = CheckLoop.GoesRound(current, position, result.CheckVerdict);
             var checkPauses = CheckLoop.Pauses(current, position, result.CheckVerdict);
 
@@ -2149,7 +2179,8 @@ public sealed class RunCoordinator(
                         : checkAgain
                             ? $"{result.Detail} A fix and another {Name(step)} follow."
                             : result.Detail,
-                    otherChanges: run => run.Recording(position, result.Commit, result.SessionId, result.RanWith)) is null)
+                    otherChanges: run => run.Recording(
+                        position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict)) is null)
             {
                 return;
             }
@@ -2165,7 +2196,9 @@ public sealed class RunCoordinator(
                 PauseAt(
                     runId,
                     position,
-                    $"{RoundsOf(CheckLoop.MaxFixes)} of fixes did not make the check pass.",
+                    result.CheckVerdict == CheckVerdict.Blocked
+                        ? "The check was blocked by something outside the change, so no fix was tried."
+                        : $"{RoundsOf(CheckLoop.MaxFixes)} of fixes did not make the check pass.",
                     RunStepOrigin.CheckLoop);
 
                 return;
@@ -2347,16 +2380,7 @@ public sealed class RunCoordinator(
     private static RunStep[] CheckRound(Run run, int after, RunStep check, int round) =>
     [
         FixAfter(run, after) with { Origin = RunStepOrigin.CheckLoop, Round = round },
-        new()
-        {
-            Name = check.Name,
-            Kind = RunStepKind.Check,
-            Performer = check.Performer,
-            Agent = check.Agent,
-            Model = check.Model,
-            Origin = RunStepOrigin.CheckLoop,
-            Round = round,
-        },
+        CheckOnly(check, round),
     ];
 
     /// <summary>

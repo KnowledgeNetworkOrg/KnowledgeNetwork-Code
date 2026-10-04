@@ -268,3 +268,10 @@ findings still go back and forth with the thread in place.
   its move is `RequestFix`. Their old wording, "while rounds were left", no longer holds.
 - **`STEP_MOVES_SPEC.md`:** §4's A4 is marked no longer reached and a new E3 records the pause; §5's
   A4 row and §6's A4 entry say the pause settles it.
+- **A Check that says BLOCKED (#173, 2026-10-02).** The Check has a third answer, `BLOCKED: <why>`,
+  for a failure outside the change: the machine refused to run a built file, a tool or SDK is
+  missing, or the network cannot be reached. It pauses at once with no Fix, whatever the round,
+  because the agent cannot fix the machine and might "fix" code that was fine. **Continue** there
+  runs the Check again alone, keeping the pause's round, so the bound counts from the pause; Accept
+  and Stop are #195's, unchanged. The verdict is stored on the step, so a restart can tell a blocked
+  pause from a failed one.

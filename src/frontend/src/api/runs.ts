@@ -47,9 +47,9 @@ export type RunPerformer = 'Tool' | 'Agent' | 'Person'
 
 /**
  * How far one step has got (docs/STEP_MOVES_SPEC.md §1). `FixRequested` is a Check that said FAIL
- * and the run moved past: a Fix and another Check follow, or, once its loop has no rounds left, a
- * Decide pause. The run has moved past it and it never fails the run, but it found a broken
- * change, so it is not drawn as succeeded.
+ * or BLOCKED and the run moved past: a Fix and another Check follow, or, once its loop has no
+ * rounds left or it was BLOCKED, a Decide pause. The run has moved past it and it never fails the
+ * run, but it found a broken change or a machine block, so it is not drawn as succeeded.
  * `Interrupted` is a step cut off from outside: the tool stopping, or the account's allowance
  * running out. `Cancelled` is one a person ended on purpose: neither says anything is wrong with
  * the work, so neither is drawn as a failure. A
@@ -130,6 +130,8 @@ export interface RunStep {
   /** Where the step came from: the workflow's list, or one of the loops (ADR-009 §6). Never null. */
   origin: RunStepOrigin
   round: number | null
+  /** What a Check step said: Pass, Fail or Blocked. Null for every other step and a Check that said none. */
+  checkVerdict: 'Pass' | 'Fail' | 'Blocked' | null
   /**
    * What the agent actually ran with, once it has performed this step. Null for a tool step, a
    * step not yet run, and every step stored before this was recorded.

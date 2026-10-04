@@ -340,6 +340,81 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_CheckSaysBlocked_ReturnsBlockedAndSaysWhy()
+    {
+        // The machine, not the code, stopped the check. It is not a success, and its sentence says
+        // the change was not at fault so a person does not go hunting a bug that is not there.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("BLOCKED: Windows blocked the test host.");
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(CheckVerdict.Blocked, result.CheckVerdict);
+        Assert.Contains(
+            "The check was blocked by something outside the change: Windows blocked the test host.",
+            result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysBlocked_CommitsItsRecordAsFixRequested()
+    {
+        // A blocked Check moves past like a failed one the loop will carry on from: fix requested,
+        // not failed, so the run pauses at a Decide rather than ending.
+        using var repository = await TempRepository.NewAsync();
+
+        var result = await Run(repository, ScriptedAgent.Saying("BLOCKED: no SDK"), RunStepKind.Check);
+
+        Assert.Equal(CheckVerdict.Blocked, result.CheckVerdict);
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        Assert.Contains("### 5. check — agent — fix requested", page.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysBlocked_SubjectSaysBlocked()
+    {
+        // The commit subject says the check was blocked rather than failed, so the branch's history
+        // says a machine got in the way and not that the change was wrong.
+        using var repository = await TempRepository.NewAsync();
+
+        await Run(repository, ScriptedAgent.Saying("BLOCKED: no SDK"), RunStepKind.Check);
+
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.StartsWith("Blocked check #31", subject);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysBlockedThenFail_ReturnsBlocked()
+    {
+        // The first verdict line wins, so a later FAIL cannot turn a machine block into a code
+        // failure the loop would try to fix.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("BLOCKED: no SDK\nFAIL\nReaderTests fails.");
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        Assert.Equal(CheckVerdict.Blocked, result.CheckVerdict);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysBlockedAtLength_CutsTheReason()
+    {
+        // A pasted error log on the BLOCKED line is cut as a FAIL's line is, so the board's
+        // sentence stays a sentence.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("BLOCKED: " + new string('x', 400));
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        Assert.Contains(new string('x', 200) + "...", result.Detail);
+        Assert.DoesNotContain(new string('x', 201), result.Detail);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_OutOfAllowance_ReportsAllowanceNotFailure()
     {
         // A run that stopped because the window was full failed for a reason having nothing to do

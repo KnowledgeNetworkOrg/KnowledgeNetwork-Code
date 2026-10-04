@@ -75,13 +75,14 @@ public enum RunStepState
     Succeeded,
 
     /// <summary>
-    /// A Check said FAIL and the run moved past it: a Fix and another Check follow, or, once its
-    /// loop has no rounds left, a Decide pause. This step is not run again.
+    /// A Check said FAIL or BLOCKED and the run moved past it: a Fix and another Check follow, or,
+    /// once its loop has no rounds left or it was BLOCKED, a Decide pause. This step is not run
+    /// again.
     /// </summary>
     /// <remarks>
     /// It is done, in that the run moves past it and it never makes the run failed or stops
-    /// landing; it is not succeeded, because what it found was a broken build or failing tests, and
-    /// a board that drew it green would say otherwise (ADR-008 §3).
+    /// landing; it is not succeeded, because what it found was a broken build, failing tests, or a
+    /// machine block, and a board that drew it green would say otherwise (ADR-008 §3).
     /// </remarks>
     FixRequested,
 
@@ -123,8 +124,8 @@ public enum StepEvent
     Finish,
 
     /// <summary>
-    /// A Check said FAIL, and the run moved past it: a Fix and another Check follow, or a Decide
-    /// pause.
+    /// A Check said FAIL or BLOCKED, and the run moved past it: a Fix and another Check follow, or
+    /// a Decide pause.
     /// </summary>
     RequestFix,
 
@@ -299,6 +300,13 @@ public sealed record RunStep
     public RunStepOrigin Origin { get; init; } = RunStepOrigin.Workflow;
 
     public int? Round { get; init; }
+
+    /// <summary>
+    /// What a Check step's agent said: PASS, FAIL or BLOCKED. Null for every other step and for a
+    /// Check that said none. Stored so <see cref="RunCoordinator"/> can tell a blocked pause from a
+    /// failed one after a restart, without reading the Check's words back.
+    /// </summary>
+    public CheckVerdict? CheckVerdict { get; init; }
 
     /// <summary>
     /// This step's round in a loop: its <see cref="Round"/> when its <see cref="Origin"/> is that

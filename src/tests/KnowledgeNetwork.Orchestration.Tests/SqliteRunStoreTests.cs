@@ -56,6 +56,43 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_StepCheckVerdict_RoundTripsIt()
+    {
+        // The verdict is stored on Check's own step, so a restart can tell a blocked pause from a
+        // failed one. It rides in the one JSON step list, so no version change is needed.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[4] = steps[4] with { CheckVerdict = CheckVerdict.Blocked };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.Equal(CheckVerdict.Blocked, found!.Steps[4].CheckVerdict);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutACheckVerdict_ReadItAsNull()
+    {
+        // A row written before a Check could be blocked has no such field, and it reads as null
+        // rather than making the row unreadable.
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "checkVerdict");
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.All(found!.Steps, step => Assert.Null(step.CheckVerdict));
+    }
+
+    [Fact]
     public void Find_IdInOtherCase_FindsRun()
     {
         var store = NewStore();
@@ -794,7 +831,8 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
         MovedRun(store.Move(
             run.Id, 1, StepEvent.Interrupt, "The tool was stopped before this step finished.",
-            otherChanges: current => current.Recording(1, "beefed2", "sess-1", new StepRanWith { Program = "claude-code 2" })));
+            otherChanges: current => current.Recording(
+                1, "beefed2", "sess-1", new StepRanWith { Program = "claude-code 2" }, CheckVerdict.Fail)));
 
         var resumed = MovedRun(store.Move(run.Id, 1, StepEvent.Resume, startCommit: "feed003")).Steps[1];
 
@@ -807,6 +845,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         Assert.Null(resumed.Detail);
         Assert.Null(resumed.SessionId);
         Assert.Null(resumed.RanWith);
+        Assert.Null(resumed.CheckVerdict);
 
         var move = store.Moves(run.Id)[^1];
 

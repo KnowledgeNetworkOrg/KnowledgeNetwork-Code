@@ -40,13 +40,14 @@ public sealed record AgentStepResult
     public ReviewVerdict? Verdict { get; init; }
 
     /// <summary>
-    /// What a Check step's agent said: PASS or FAIL. Null for every other kind, for a check that
-    /// said neither, and for an agent that did not finish.
+    /// What a Check step's agent said: PASS, FAIL or BLOCKED. Null for every other kind, for a
+    /// check that said none of the three, and for an agent that did not finish.
     /// </summary>
     /// <remarks>
     /// Handed back because the Check loop decides by it (ADR-008): a FAIL goes round, a Fix and
-    /// another Check; once the loop has no rounds left it pauses at a Decide step. A check with no
-    /// verdict fails the run at once, since running it again would not change anything.
+    /// another Check; once the loop has no rounds left, or the check says BLOCKED, it pauses at a
+    /// Decide step. A check with no verdict fails the run at once, since running it again would not
+    /// change anything.
     /// </remarks>
     public CheckVerdict? CheckVerdict { get; init; }
 
@@ -90,7 +91,7 @@ public sealed record Flag
     public required string Question { get; init; }
 }
 
-/// <summary>The two answers a check may give.</summary>
+/// <summary>The three answers a check may give.</summary>
 public enum CheckVerdict
 {
     /// <summary>The build and the tests it ran both succeeded.</summary>
@@ -98,6 +99,12 @@ public enum CheckVerdict
 
     /// <summary>The build or a test failed.</summary>
     Fail,
+
+    /// <summary>
+    /// Something outside the change stopped the build or the tests: the machine, a missing tool or
+    /// SDK, the network. No fix is tried, because the agent cannot fix the machine.
+    /// </summary>
+    Blocked,
 }
 
 /// <summary>The three answers a reviewer may give, in the order the prompt lists them.</summary>
@@ -260,8 +267,9 @@ public sealed class AgentStepRunner(
         // The run handed over carries this step already marked with its outcome, built here from
         // the verdict rather than read back from the store, so the page shows the step being
         // committed as succeeded, fix requested, failed, or interrupted when the allowance ran out,
-        // rather than still running. A Check that said FAIL is fix requested whether it goes round
-        // or pauses at the loop's bound (#195): either way the run moves past it.
+        // rather than still running. A Check that said FAIL or BLOCKED is fix requested whether it
+        // goes round, pauses at the loop's bound, or pauses at once on a block (#195, #173): either
+        // way the run moves past it.
         var outcome = verdict.Succeeded ? RunStepState.Succeeded
             : CheckLoop.GoesRound(run, position, checkVerdict) || CheckLoop.Pauses(run, position, checkVerdict)
                 ? RunStepState.FixRequested
@@ -275,7 +283,7 @@ public sealed class AgentStepRunner(
                 outcome,
                 ranWith,
                 outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
-                    ? Explain(step, watched, verdict, DiffSize.Nothing, commit: null, changedNothing: false)
+                    ? Explain(step, watched, verdict, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false)
                     : null),
             directory,
             stoppingToken);
@@ -289,7 +297,7 @@ public sealed class AgentStepRunner(
         var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, stoppingToken);
 
         var commit = await RecordAsync(
-            description, run, position, step, stepBase, watched, verdict, wordsFile, directory, stoppingToken);
+            description, run, position, step, stepBase, watched, verdict, checkVerdict, wordsFile, directory, stoppingToken);
 
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
         // more than one step behind the working copy. A step whose commit could not be written has
@@ -304,7 +312,7 @@ public sealed class AgentStepRunner(
             ? DiffSize.Nothing
             : await commits.MeasureAsync(directory, stepBase, commit, stoppingToken);
 
-        var detail = Explain(step, watched, verdict, size, commit, usesFix && !touchedFiles);
+        var detail = Explain(step, watched, verdict, checkVerdict, size, commit, usesFix && !touchedFiles);
 
         // The words file is the handover now, so losing it is part of what happened rather than
         // only a log line: the board's sentence is the one place a person looks mid-run.
@@ -1022,6 +1030,7 @@ public sealed class AgentStepRunner(
             {
                 CheckVerdict.Pass => new Verdict(true, true, null),
                 CheckVerdict.Fail => new Verdict(false, true, FirstLine(watched.Message)),
+                CheckVerdict.Blocked => new Verdict(false, true, BlockedBecause(watched.Message)),
                 _ => new Verdict(false, true, "the agent did not say whether the check passed"),
             },
 
@@ -1041,7 +1050,7 @@ public sealed class AgentStepRunner(
     }
 
     /// <summary>
-    /// Whether the check reported a pass, a failure, or neither.
+    /// Whether the check reported a pass, a failure, a block, or none of the three.
     /// </summary>
     /// <remarks>
     /// Null is a real answer and is treated as a failure on purpose. An agent that ignored the one
@@ -1054,9 +1063,29 @@ public sealed class AgentStepRunner(
         {
             if (line.StartsWith("PASS", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Pass;
             if (line.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Fail;
+            if (line.StartsWith("BLOCKED", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Blocked;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The reason a check's BLOCKED line gives, read after the word, or <c>it gave no reason</c>
+    /// when the line names none.
+    /// </summary>
+    /// <remarks>Cut at 200 characters, as <see cref="FirstLine"/> cuts a FAIL's line.</remarks>
+    private static string BlockedBecause(string message)
+    {
+        var line = message
+            .Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.StartsWith("BLOCKED", StringComparison.OrdinalIgnoreCase));
+
+        var why = line is null ? "" : line["BLOCKED".Length..].TrimStart(':', ' ').Trim();
+
+        return why.Length == 0 ? "it gave no reason"
+            : why.Length <= 200 ? why
+            : why[..200] + "...";
     }
 
     /// <summary>
@@ -1174,6 +1203,7 @@ public sealed class AgentStepRunner(
         string stepBase,
         Watched watched,
         Verdict verdict,
+        CheckVerdict? checkVerdict,
         string wordsFile,
         string directory,
         CancellationToken cancellationToken)
@@ -1190,7 +1220,9 @@ public sealed class AgentStepRunner(
                 new StepCommitRequest
                 {
                     Directory = directory,
-                    Subject = ranOutOfAllowance ? $"Interrupted {name} {Card(run)}" : Subject(run, step.Kind, verdict.Succeeded),
+                    Subject = ranOutOfAllowance
+                        ? $"Interrupted {name} {Card(run)}"
+                        : Subject(run, step.Kind, verdict.Succeeded, checkVerdict),
                     StageEverything = verdict.StageEverything,
 
                     // The step's words file as well as the record: the commit is the seal on both,
@@ -1289,14 +1321,14 @@ public sealed class AgentStepRunner(
         return commit;
     }
 
-    private static string Subject(Run run, RunStepKind kind, bool succeeded)
+    private static string Subject(Run run, RunStepKind kind, bool succeeded, CheckVerdict? checkVerdict)
     {
         var verb = kind switch
         {
             RunStepKind.Plan => succeeded ? "Plan" : "Failed to plan",
             RunStepKind.Edit => succeeded ? "Change" : "Failed to change",
             RunStepKind.Review => succeeded ? "Review" : "Failed review",
-            _ => succeeded ? "Check" : "Failed check",
+            _ => succeeded ? "Check" : checkVerdict == CheckVerdict.Blocked ? "Blocked check" : "Failed check",
         };
 
         return $"{verb} {Card(run)}";
@@ -1322,6 +1354,7 @@ public sealed class AgentStepRunner(
         RunStep step,
         Watched watched,
         Verdict verdict,
+        CheckVerdict? checkVerdict,
         DiffSize size,
         string? commit,
         bool changedNothing)
@@ -1342,6 +1375,14 @@ public sealed class AgentStepRunner(
         if (watched.Outcome == AgentOutcome.TimedOut)
         {
             return $"The agent was stopped after {watched.Duration.TotalMinutes:0} minutes without finishing.";
+        }
+
+        if (checkVerdict == CheckVerdict.Blocked)
+        {
+            var why = verdict.Because ?? "it gave no reason";
+
+            return "The check was blocked by something outside the change:"
+                + $" {AsSentence(why)}{recorded}";
         }
 
         if (!verdict.Succeeded)

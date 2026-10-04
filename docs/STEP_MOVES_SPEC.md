@@ -22,7 +22,7 @@ endings are found (§7).
 | `Waiting` | not reached yet, or reached and waiting for a person's answer | — |
 | `Running` | a tool's or an agent's step is working | — |
 | `Succeeded` | the step did its job | yes |
-| `FixRequested` | a Check said FAIL and the run moved past it: a Fix and another Check follow, or, once its loop has no rounds left, a Decide pause. This step is not run again | yes |
+| `FixRequested` | a Check said FAIL or BLOCKED and the run moved past it: a Fix and another Check follow, or, once its loop has no rounds left or the Check was BLOCKED, a Decide pause. This step is not run again | yes |
 | `Failed` | the step went wrong, or something it needed did | no: the run has ended |
 | `Interrupted` | the work was cut off from outside: the tool stopped while the step worked or before it began, or the account's allowance ran out. Nothing is known to be wrong with the work. The run has ended *(2026-10-02, #197)* | no: the run has ended |
 | `Cancelled` | a person ended it | no: the run has ended |
@@ -41,7 +41,7 @@ endings are found (§7).
 | --- | --- |
 | `Start` | a tool's or an agent's step begins |
 | `Finish` | the step did its job |
-| `RequestFix` | a Check said FAIL, and the run moved past it: a Fix and another Check follow, or a Decide pause |
+| `RequestFix` | a Check said FAIL or BLOCKED, and the run moved past it: a Fix and another Check follow, or a Decide pause |
 | `Fail` | the step went wrong, or something it needed did |
 | `Interrupt` | the tool stopped: shut down, crashed, or the machine went off |
 | `RunOutOfAllowance` | the account's usage allowance ran out while an agent's step worked *(2026-10-02, #197)* |
@@ -77,7 +77,7 @@ while any step before is not done (added 2026-09-27, #190).
 | Waiting | `Fail` | Failed | building the brief went wrong, before the step began |
 | Waiting | `Interrupt` | Interrupted | the tool had stopped by the time the run reached this step, before it began (§4, C3) |
 | Running | `Finish` | Succeeded | the step did its job |
-| Running | `RequestFix` | FixRequested | a Check said FAIL |
+| Running | `RequestFix` | FixRequested | a Check said FAIL or BLOCKED |
 | Running | `Fail` | Failed | the step went wrong |
 | Running | `Interrupt` | Interrupted | the tool stopped while the step worked |
 | Running | `RunOutOfAllowance` | Interrupted | the allowance ran out while an agent's step worked *(2026-10-02, #197)* |
@@ -149,7 +149,7 @@ no move at all (C4), and two cancels that are refused.
 | --- | --- | --- | --- |
 | A1 | The agent reported failure, or exited with an error | Waiting `Start` Running `Fail` Failed | "The *step* step failed: …" |
 | A2 | The agent ran past its time limit and was killed | Waiting `Start` Running `Fail` Failed | "The agent was stopped after *n* minutes without finishing." |
-| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS or FAIL, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files" |
+| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files" |
 | A4 | A Check said FAIL, and its loop has no rounds left — **no longer reached since #195 (2026-10-02):** the run pauses at a Decide (E3) rather than failing | Waiting `Start` Running `Fail` Failed | "The check step failed: " and the Check's first line |
 | A5 | Publishing was refused or went wrong: the push, or the pull request | Waiting `Start` Running `Fail` Failed | "The work could not be published: …", or landing's own sentence. The draft is left open |
 
@@ -244,6 +244,7 @@ or an interrupt, and is logged quietly.
 | E1 | A Check said FAIL, and its loop has rounds left | Running `RequestFix` FixRequested; a Fix and a new Check are added directly after it |
 | E2 | A Review asked for fixes | Running `Finish` Succeeded; the review loop adds a Fix and a new Review after it |
 | E3 | A Check said FAIL, and its loop has no rounds left since its last pause *(2026-10-02, #195)* | Running `RequestFix` FixRequested; a Decide pause is added directly after it |
+| E4 | A Check said BLOCKED: something outside the change stopped the build or the tests *(2026-10-02, #173)* | Running `RequestFix` FixRequested; a Decide pause is added directly after it, with no Fix |
 | E5 | The tool stopped while a run waited to start *(2026-10-02, #200)* | none: no step is running, so nothing is interrupted. The run still waits after the restart, or starts at once if nothing else is working and the queue is not held |
 
 ## 5. Recovery: what brings a run back, what it leaves behind, what it costs

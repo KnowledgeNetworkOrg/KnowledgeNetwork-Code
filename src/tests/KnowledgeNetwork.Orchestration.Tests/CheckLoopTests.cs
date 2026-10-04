@@ -71,6 +71,34 @@ public sealed class CheckLoopTests
     }
 
     [Fact]
+    public void Pauses_CheckSaysBlocked_PausesAtRoundZero()
+    {
+        // Nothing outside the change can be fixed, so a blocked Check pauses at once, whatever its
+        // round and however many fixes its loop had left.
+        var run = Checks((RunStepOrigin.Workflow, null));
+
+        Assert.True(CheckLoop.Pauses(run, 0, CheckVerdict.Blocked));
+    }
+
+    [Fact]
+    public void Pauses_CheckSaysBlockedAfterAFix_Pauses()
+    {
+        // A block after a Fix has run pauses as well: rounds left over do not send it round.
+        var run = Checks((RunStepOrigin.CheckLoop, 1));
+
+        Assert.True(CheckLoop.Pauses(run, 0, CheckVerdict.Blocked));
+        Assert.False(CheckLoop.GoesRound(run, 0, CheckVerdict.Blocked));
+    }
+
+    [Fact]
+    public void GoesRound_CheckSaysBlocked_DoesNotGoRound()
+    {
+        var run = Checks((RunStepOrigin.Workflow, null));
+
+        Assert.False(CheckLoop.GoesRound(run, 0, CheckVerdict.Blocked));
+    }
+
+    [Fact]
     public void GoesRound_CheckPasses_DoesNotGoRound()
     {
         var run = Checks((RunStepOrigin.Workflow, null));

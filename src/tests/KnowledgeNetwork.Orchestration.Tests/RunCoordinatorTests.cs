@@ -842,6 +842,157 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_CheckSaysBlocked_PausesWithoutAFix()
+    {
+        // A Check blocked by the machine runs no Fix: the run goes straight to the check loop's
+        // Decide, whatever the round, because no fix can help.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Blocked), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            var checkAt = paused.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+            Assert.Equal(RunStepState.FixRequested, paused.Steps[checkAt].State);
+            Assert.Equal(CheckVerdict.Blocked, paused.Steps[checkAt].CheckVerdict);
+            Assert.Equal(
+                [
+                    (checkAt, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                    (checkAt, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested),
+                ],
+                Tuples(store.Moves(started.Id)).Where(move => move.Position == checkAt));
+
+            // The Decide sits directly after the Check: no Fix was inserted between them.
+            Assert.Equal(checkAt + 1, decideAt);
+            Assert.Equal(RunStepOrigin.CheckLoop, paused.Steps[decideAt].Origin);
+            Assert.Equal(0, paused.Steps[decideAt].Round);
+            Assert.Equal(
+                "The check was blocked by something outside the change, so no fix was tried.",
+                paused.Steps[decideAt].Detail);
+            Assert.Equal(RunState.Idle, paused.State);
+            Assert.False(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckEnds_RecordsItsVerdict()
+    {
+        // The Check's answer is stored on its step, so a restart can tell a blocked pause from a
+        // failed one without reading the Check's words back.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Fail, CheckVerdict.Pass), new PretendPersonSteps(),
+                new PretendLanding(), new PretendWorkspaces(), NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            var checks = finished.Steps.Where(step => step.Kind == RunStepKind.Check).ToList();
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal([CheckVerdict.Fail, CheckVerdict.Pass], checks.Select(step => step.CheckVerdict));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ContinueAfterABlockedCheck_RunsOnlyTheCheckAgain()
+    {
+        // Continue after a blocked Check inserts the Check alone, with no Fix and the pause's round,
+        // so the bound counts from the pause; the re-check then passes and the run lands.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Blocked, CheckVerdict.Pass), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.Continue))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            var checks = finished.Steps.Where(step => step.Kind == RunStepKind.Check).ToList();
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(2, checks.Count);
+            Assert.Equal((RunStepOrigin.CheckLoop, 0), (checks[1].Origin, checks[1].Round));
+            Assert.DoesNotContain(finished.Steps, step => step.Name == "Fix");
+            Assert.True(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ContinueAfterABlockedCheckThatThenFails_GetsThreeFixes()
+    {
+        // The re-check keeps the pause's round, so the bound counts from the pause: three Fixes
+        // answer it before a second Decide, exactly as a Check that failed at round zero would.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Blocked, CheckVerdict.Fail), new PretendPersonSteps(),
+                new PretendLanding(), new PretendWorkspaces(), NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.Continue);
+
+            var paused = await WaitUntil(
+                store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
+
+            Assert.Equal(3, paused.Steps.Count(step => step.Name == "Fix"));
+            Assert.Equal(RunState.Idle, paused.State);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_AcceptAfterABlockedCheck_Lands()
+    {
+        // Accept ends the loop as it is: the Decide records the accepted findings and the run walks
+        // on to Land without a passing check.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Blocked), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.True(finished.Steps[decideAt].AcceptedOpenFindings);
+            Assert.True(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
     public async Task AnswerAsync_AcceptAtACheckPause_Lands()
     {
         // Accept ends the loop as it is: the Decide records the accepted findings, nothing is
@@ -7476,15 +7627,24 @@ public sealed class RunCoordinatorTests
                 };
             }
 
-            return verdicts[Math.Min(checks - 1, verdicts.Length - 1)] == CheckVerdict.Pass
-                ? PretendSteps.Fine(step) with { CheckVerdict = CheckVerdict.Pass }
-                : new AgentStepResult
+            return verdicts[Math.Min(checks - 1, verdicts.Length - 1)] switch
+            {
+                CheckVerdict.Pass => PretendSteps.Fine(step) with { CheckVerdict = CheckVerdict.Pass },
+                CheckVerdict.Blocked => new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = $"The check was blocked by something outside the change: check {checks} was blocked.",
+                    Commit = "abcdef1234567890",
+                    CheckVerdict = CheckVerdict.Blocked,
+                },
+                _ => new AgentStepResult
                 {
                     Succeeded = false,
                     Detail = $"The check step failed: check {checks} fails.",
                     Commit = "abcdef1234567890",
                     CheckVerdict = CheckVerdict.Fail,
-                };
+                },
+            };
         });
     }
 
