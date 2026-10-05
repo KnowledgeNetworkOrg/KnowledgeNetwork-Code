@@ -171,4 +171,32 @@ public sealed class PullRequestClientTests
 
         Assert.Contains("--squash", gh.Args);
     }
+
+    [Theory]
+    [InlineData("{\"state\":\"OPEN\"}", PullRequestState.Open)]
+    [InlineData("{\"state\":\"CLOSED\"}", PullRequestState.Closed)]
+    [InlineData("{\"state\":\"MERGED\"}\n", PullRequestState.Merged)]
+    public async Task StateAsync_Always_NamesRepositoryAndNumberAndReadsTheState(string output, PullRequestState expected)
+    {
+        // Discard closes and deletes on this answer alone, so it is read from the named pull request.
+        var gh = new PretendGh(output);
+
+        var state = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .StateAsync("someone/some-repo", 50);
+
+        Assert.Equal(expected, state);
+        Assert.Equal(["pr", "view", "50", "--repo", "someone/some-repo", "--json", "state"], gh.Args);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{\"state\":\"DRAFT\"}")]
+    [InlineData("{}")]
+    public async Task StateAsync_ReplyNotAKnownState_Throws(string output)
+    {
+        // A state misread as open would close a merged pull request, so anything else is refused.
+        var client = new PullRequestClient(new PretendGh(output), NullLogger<PullRequestClient>.Instance);
+
+        await Assert.ThrowsAsync<GitHubCliException>(() => client.StateAsync("someone/some-repo", 50));
+    }
 }

@@ -181,14 +181,27 @@ public class RunsController(
         return AcceptedAtAction(nameof(Get), new { id = run.Id }, run);
     }
 
-    /// <summary>Forgets a run and deletes its working copy.</summary>
+    /// <summary>Forgets a run, undoes what it published, and deletes its working copy.</summary>
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> Discard(string id, CancellationToken cancellationToken) =>
-        await runs.DiscardAsync(id, cancellationToken)
-            ? NoContent()
-            : NotFound(new { error = $"There is no run called '{id}'." });
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Discard(string id)
+    {
+        var result = await runs.DiscardAsync(id);
+
+        if (result is null)
+        {
+            return NotFound(new { error = $"There is no run called '{id}'." });
+        }
+
+        if (!result.Succeeded)
+        {
+            return Conflict(new { error = result.Detail });
+        }
+
+        return NoContent();
+    }
 
     /// <summary>
     /// Answers a run waiting at a person's step, and lets it carry on.

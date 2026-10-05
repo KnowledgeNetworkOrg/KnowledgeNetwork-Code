@@ -74,6 +74,7 @@ export function useHeldStart(runs: Run[], onStarted: () => void) {
         cardTitle: start.card.title,
         cardUrl: start.card.url,
         itemId: start.card.itemId,
+        startedFromStatus: start.card.status,
         ...(start.choice && {
           agent: start.choice.writing.agent,
           model: start.choice.writing.model || undefined,

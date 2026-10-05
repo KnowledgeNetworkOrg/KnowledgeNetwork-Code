@@ -412,7 +412,7 @@ public sealed class RunCoordinatorTests
             Assert.Null(pullRequests.Closed);
             Assert.False(landing.WasAsked);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -482,7 +482,7 @@ public sealed class RunCoordinatorTests
             Assert.NotNull(decide.StartedAt);
             Assert.Equal("scope: Is this too broad?", decide.Detail);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -510,7 +510,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunStepState.Waiting, decide.State);
             Assert.Contains("repeated an earlier finding", decide.Detail);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -599,7 +599,7 @@ public sealed class RunCoordinatorTests
 
             Assert.Equal(2, fixes);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -837,7 +837,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(6, decide.Round);
             Assert.Equal(RunState.Idle, paused.State);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -879,7 +879,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunState.Idle, paused.State);
             Assert.False(landing.WasAsked);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -959,7 +959,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(3, paused.Steps.Count(step => step.Name == "Fix"));
             Assert.Equal(RunState.Idle, paused.State);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1143,7 +1143,7 @@ public sealed class RunCoordinatorTests
                 ],
                 Marks(waiting));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1178,7 +1178,7 @@ public sealed class RunCoordinatorTests
                 ],
                 Marks(paused));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1509,7 +1509,7 @@ public sealed class RunCoordinatorTests
                 ],
                 Marks(paused));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1861,7 +1861,7 @@ public sealed class RunCoordinatorTests
             Assert.Null(pullRequests.Closed);
             Assert.DoesNotContain(started.Id, events.Closed);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -1977,7 +1977,7 @@ public sealed class RunCoordinatorTests
                 ],
                 Marks(paused, 4));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -2026,7 +2026,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunState.Idle, paused.State);
             Assert.False(landing.WasAsked);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -2090,7 +2090,7 @@ public sealed class RunCoordinatorTests
             Assert.Empty(person.Answered);
             Assert.Equal(RunStepState.Waiting, State(waiting, "Edit"));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -2367,7 +2367,7 @@ public sealed class RunCoordinatorTests
             Assert.NotNull(again);
             Assert.False(again.Succeeded);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -3081,7 +3081,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(50, waiting.PullRequestNumber);
             Assert.Equal("https://github.com/someone/some-repo/pull/50", waiting.PullRequestUrl);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -3171,7 +3171,8 @@ public sealed class RunCoordinatorTests
                 RunStepKind.Plan,
                 RunStepKind.Edit,
                 RunStepKind.Review,
-                RunStepKind.Land)));
+                RunStepKind.Land)),
+            discard: false);
 
         // A GitHub that refused the draft is not a step failure: the run's own work carries on,
         // and the step after the boundary tries the draft again.
@@ -3311,8 +3312,10 @@ public sealed class RunCoordinatorTests
 
         Assert.Equal(RunState.Failed, run.State);
 
-        // A draft nobody will finish must not be left asking to be reviewed.
+        // A draft nobody will finish must not be left asking to be reviewed. Closed by the failure,
+        // before the cleanup's Discard asked for its state, which would close it otherwise.
         Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+        Assert.Equal("close", pullRequests.Calls.First(call => call is "close" or "state"));
         Assert.Contains("The draft pull request was closed.", Step(run, "Edit").Detail);
     }
 
@@ -3350,6 +3353,7 @@ public sealed class RunCoordinatorTests
 
         // The draft nobody will finish is closed, and its account is rebuilt first or alongside.
         Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+        Assert.Equal("close", pullRequests.Calls.First(call => call is "close" or "state"));
         Assert.NotEmpty(pullRequests.Updated);
 
         var reviewerSection = ReviewerSectionOf(pullRequests.Updated[^1].Body);
@@ -3869,12 +3873,14 @@ public sealed class RunCoordinatorTests
             landing,
             pullRequests: pullRequests,
             workflows: new ListSource(AgentStepRunnerTests.Kinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)));
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
+            discard: false);
 
         Assert.Equal(RunState.Failed, run.State);
 
         // The one exception to closing a failed run's draft: landing's own sentence already says
-        // what is and is not published, and the draft is where the run's work can be looked at.
+        // what is and is not published, and the draft is where the run's work can be looked at. It
+        // is Discard, not the failure, that later closes it.
         Assert.Null(pullRequests.Closed);
     }
 
@@ -4251,6 +4257,7 @@ public sealed class RunCoordinatorTests
         {
             var run = NewStoredRun()
                 .Succeeded(0, "Copied the repository and cut a branch.")
+                .Failed(1, "The plan step failed.")
                 with
                 {
                     Directory = Path.Combine(folder, "runs", "31-aaaaaaaa"),
@@ -4273,7 +4280,7 @@ public sealed class RunCoordinatorTests
 
             using var after = NewCoordinator(store, workspaces: workspaces);
 
-            Assert.True(await after.DiscardAsync(run.Id));
+            Assert.True((await after.DiscardAsync(run.Id))!.Succeeded);
 
             var released = Assert.Single(workspaces.Released);
 
@@ -4309,10 +4316,827 @@ public sealed class RunCoordinatorTests
 
             StoredRuns.AddWithMoves(store, run);
 
-            Assert.True(await coordinator.DiscardAsync(run.Id));
+            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
 
             Assert.Empty(workspaces.Released);
             Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>
+    /// The case the card was written for: Discard pressed on a run an agent is still working is
+    /// refused and tears nothing out from under it; once cancelled and at rest, it succeeds.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_WorkingAtCheck_RefusesAndKeepsTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new HeldSteps("Check");
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), workspaces,
+                new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var refused = await coordinator.DiscardAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("has not ended", refused.Detail);
+
+            var running = store.Find(started.Id);
+
+            Assert.NotNull(running);
+            Assert.Equal(RunState.Working, running.State);
+            Assert.True(Directory.Exists(running.Directory!));
+            Assert.Empty(workspaces.Released);
+            Assert.True(steps.IsHolding);
+
+            Assert.True((await coordinator.CancelAsync(started.Id))!.Succeeded);
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Cancelled);
+
+            await Discarded(coordinator, started.Id);
+
+            Assert.Null(store.Find(started.Id));
+        });
+    }
+
+    /// <summary>A run waiting at a person's step has not ended, so Discard refuses it too.</summary>
+    [Fact]
+    public async Task DiscardAsync_WaitingAtAPersonsStep_RefusesAndKeepsTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.Equal(RunState.Idle, store.Find(started.Id)!.State);
+
+            var refused = await coordinator.DiscardAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("has not ended", refused.Detail);
+            Assert.NotNull(store.Find(started.Id));
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    /// <summary>
+    /// A run stuck between two steps (C4) has no person's step to answer and is refused a Discard,
+    /// so Cancel is its only way off the board, and the run board offers it on that rule.
+    /// </summary>
+    [Fact]
+    public async Task CancelAsync_RunStuckBetweenSteps_EndsItSoItCanBeDiscarded()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            var stuck = NewStoredRun().Succeeded(0, "Copied the repository and cut a branch.") with
+            {
+                Branch = "run/31-the-agent-steps-aaaaaaaa",
+                Directory = Path.Combine(Path.GetTempPath(), "kn-discard-stuck"),
+                BaseBranch = "main",
+                BaseCommit = PretendCommits.Head,
+            };
+
+            StoredRuns.AddWithMoves(store, stuck);
+
+            Assert.Equal(RunState.Idle, store.Find(stuck.Id)!.State);
+            Assert.False((await coordinator.DiscardAsync(stuck.Id))!.Succeeded);
+
+            Assert.True((await coordinator.CancelAsync(stuck.Id))!.Succeeded);
+            Assert.True((await coordinator.DiscardAsync(stuck.Id))!.Succeeded);
+            Assert.Null(store.Find(stuck.Id));
+        });
+    }
+
+    /// <summary>
+    /// A failure is recorded before its pass has finished, and a Discard then would race the pass's
+    /// tail. The rebuild of the draft after the failure is held, because the close comes before the
+    /// failure is recorded.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_FailureRecordedButPassUnwinding_RefusesUntilThePassRests()
+    {
+        await WithFreshStore(async store =>
+        {
+            var updating = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenUpdated = () =>
+                {
+                    updating.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var steps = new PretendSteps(step => step == "Review"
+                ? new AgentStepResult { Succeeded = false, Detail = "The review step failed." }
+                : PretendSteps.Fine(step));
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+                new ListSource(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Land)),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var refused = await coordinator.DiscardAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("still stopping", refused.Detail);
+            Assert.NotNull(store.Find(started.Id));
+
+            release.SetResult();
+
+            await Discarded(coordinator, started.Id);
+
+            Assert.Null(store.Find(started.Id));
+        });
+    }
+
+    /// <summary>Discarding while an answer is sealed would delete the working copy it writes into.</summary>
+    [Fact]
+    public async Task DiscardAsync_AnAnswerHoldsTheSlot_Refuses()
+    {
+        await WithFreshStore(async store =>
+        {
+            var start = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new HoldingPersonSteps(start, release.Task), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            var answering = coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue);
+
+            await start.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var refused = await coordinator.DiscardAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("already being answered or cancelled", refused.Detail);
+
+            release.SetResult();
+
+            Assert.True((await answering)!.Succeeded);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    /// <summary>
+    /// A cancel commits and pushes what the agent left, so a discard in the middle of it would delete
+    /// the working copy under that commit.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_ACancelHoldsTheSlot_Refuses()
+    {
+        await WithFreshStore(async store =>
+        {
+            var recording = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var steps = new HeldSteps("Check")
+            {
+                WhenRecordingCancel = () =>
+                {
+                    recording.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+                new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var cancelling = coordinator.CancelAsync(started.Id);
+
+            await recording.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var refused = await coordinator.DiscardAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("already being answered or cancelled", refused.Detail);
+            Assert.NotNull(store.Find(started.Id));
+
+            release.SetResult();
+
+            Assert.True((await cancelling)!.Succeeded);
+
+            await Discarded(coordinator, started.Id);
+        });
+    }
+
+    /// <summary>
+    /// A discard in the middle of a merge would read the pull request as open and undo the work
+    /// being merged.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_AMergeHoldsTheSlot_Refuses()
+    {
+        await WithFreshStore(async store =>
+        {
+            var merging = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenMerging = () =>
+                {
+                    merging.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var branches = new PretendBranches();
+
+            using var coordinator = NewCoordinator(store, pullRequests: pullRequests, branches: branches);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var merge = coordinator.MergeAsync(run.Id);
+
+            await merging.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var refused = await coordinator.DiscardAsync(run.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+
+            release.SetResult();
+
+            Assert.True((await merge)!.Succeeded);
+            Assert.Null(pullRequests.Closed);
+            Assert.Empty(branches.Deleted);
+            Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>
+    /// Undoing a run takes several GitHub calls, and the tool stopping cuts them short. Forgetting
+    /// the run then would leave its draft open with no row to discard it from again.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_ToolStopsDuringTheUndo_KeepsTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var asked = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenStateAsked = () =>
+                {
+                    asked.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = NewCoordinator(store, workspaces: workspaces, pullRequests: pullRequests);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var discarding = coordinator.DiscardAsync(run.Id);
+
+            await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            coordinator.Dispose();
+            release.SetResult();
+
+            var refused = await discarding;
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("stopping", refused.Detail);
+            Assert.NotNull(store.Find(run.Id));
+            Assert.Empty(workspaces.Released);
+        });
+    }
+
+    /// <summary>
+    /// A finished run with an open pull request: Discard closes it, never merges it, deletes its
+    /// branch, puts the card back, and forgets the run.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_FinishedRunWithAnOpenPullRequest_ClosesDeletesMovesAndForgets()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+
+            using var coordinator = NewCoordinator(
+                store, pullRequests: pullRequests, branches: branches, board: board);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var result = await coordinator.DiscardAsync(run.Id);
+
+            Assert.True(result!.Succeeded);
+            Assert.Equal(["state", "close"], pullRequests.Calls);
+            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+            Assert.Equal(("someone/some-repo", run.Branch!), Assert.Single(branches.Deleted));
+            Assert.Equal(("PVTI_abc123", "In progress"), Assert.Single(board.Moves));
+            Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>
+    /// A draft already closed, which most failed or cancelled runs leave, is not closed again, and
+    /// its branch and card are still undone.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_PullRequestAlreadyClosed_DeletesAndMovesWithoutClosing()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { State = PullRequestState.Closed };
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+
+            using var coordinator = NewCoordinator(
+                store, pullRequests: pullRequests, branches: branches, board: board);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+
+            Assert.Equal(["state"], pullRequests.Calls);
+            Assert.Single(branches.Deleted);
+            Assert.Single(board.Moves);
+            Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>
+    /// A failed run that never opened a pull request still has a branch to delete, and GitHub is
+    /// never asked about a pull request.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_FailedRunWithNoPullRequest_DeletesTheBranchAndAsksNoPullRequest()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var branches = new PretendBranches();
+
+            using var coordinator = NewCoordinator(
+                store, pullRequests: pullRequests, branches: branches);
+
+            var run = NewStoredRun()
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Failed(1, "The plan step failed.")
+                with
+                {
+                    Branch = "run/31-the-agent-steps-aaaaaaaa",
+                    Directory = Path.Combine(Path.GetTempPath(), "kn-discard-failed"),
+                    BaseBranch = "main",
+                    BaseCommit = PretendCommits.Head,
+                };
+
+            StoredRuns.AddWithMoves(store, run);
+
+            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+
+            Assert.Empty(pullRequests.Calls);
+            Assert.Equal(("someone/some-repo", run.Branch), Assert.Single(branches.Deleted));
+            Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>
+    /// A pull request already merged is the one exception: nothing is closed or deleted, the card
+    /// stays put, and only the run is forgotten.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_MergedPullRequest_TouchesNothingPublishedAndStillForgets()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { State = PullRequestState.Merged };
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = NewCoordinator(
+                store, workspaces: workspaces, pullRequests: pullRequests, branches: branches, board: board);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+
+            Assert.Equal(["state"], pullRequests.Calls);
+            Assert.Empty(branches.Deleted);
+            Assert.Empty(board.Moves);
+            Assert.Null(store.Find(run.Id));
+            Assert.Single(workspaces.Released);
+        });
+    }
+
+    /// <summary>
+    /// Unread, a merged pull request cannot be told from an open one, so nothing is undone, and the
+    /// run is still forgotten.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_StateUnreadable_UndoesNothingAndStillForgets()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { RefuseState = "GitHub could not be reached." };
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = NewCoordinator(
+                store, workspaces: workspaces, pullRequests: pullRequests, branches: branches, board: board);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+
+            Assert.Null(pullRequests.Closed);
+            Assert.Empty(branches.Deleted);
+            Assert.Empty(board.Moves);
+            Assert.Null(store.Find(run.Id));
+            Assert.Single(workspaces.Released);
+        });
+    }
+
+    /// <summary>
+    /// A card run again while earlier runs of it are on the board sits where they moved it, so the
+    /// column to go back to is the earliest recorded one, not the column the card was in.
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_EarlierRunsOfTheCardOnTheBoard_KeepsTheEarliestStartingColumn()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            var now = DateTimeOffset.UtcNow;
+
+            // The oldest was stored before columns were recorded, so it has none to give.
+            StoredRuns.AddWithMoves(store, FinishedRunWithCard("aaaaaa01") with
+            {
+                StartedFromStatus = null,
+                StartedAt = now.AddHours(-3),
+            });
+            StoredRuns.AddWithMoves(store, FinishedRunWithCard("aaaaaa02") with
+            {
+                StartedFromStatus = "Todo",
+                StartedAt = now.AddHours(-2),
+            });
+            StoredRuns.AddWithMoves(store, FinishedRunWithCard("aaaaaa03") with
+            {
+                StartedFromStatus = "In progress",
+                StartedAt = now.AddHours(-1),
+            });
+
+            var again = await coordinator.StartAsync(
+                Request() with { ItemId = "PVTI_abc123", StartedFromStatus = "In review" });
+
+            Assert.Equal("Todo", again.StartedFromStatus);
+
+            await Cleared(coordinator, again.Id);
+        });
+    }
+
+    /// <summary>
+    /// Discarding one run of a card while another is under way leaves the card where it is: moving
+    /// it back would make a card that is being worked look ready to start.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_AnotherRunOfTheCardUnderWay_LeavesTheCard()
+    {
+        await WithFreshStore(async store =>
+        {
+            var board = new PretendBoardWriter();
+
+            using var coordinator = NewCoordinator(store, board: board);
+
+            var ended = FinishedRunWithCard("aaaaaa01");
+            var underWay = NewStoredRun("aaaaaa02").Succeeded(0, "Copied the repository and cut a branch.") with
+            {
+                ItemId = ended.ItemId,
+                StartedFromStatus = ended.StartedFromStatus,
+            };
+
+            StoredRuns.AddWithMoves(store, ended);
+            StoredRuns.AddWithMoves(store, underWay);
+
+            Assert.False(store.Find(underWay.Id)!.State.IsEnded());
+            Assert.True((await coordinator.DiscardAsync(ended.Id))!.Succeeded);
+            Assert.Empty(board.Moves);
+        });
+    }
+
+    /// <summary>
+    /// Another run of the card that has ended does not hold it: it may never move the card itself,
+    /// being merged or stored before columns were, and two discarded at once must not each wait on
+    /// the other.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_AnotherRunOfTheCardEnded_StillMovesTheCard()
+    {
+        await WithFreshStore(async store =>
+        {
+            var board = new PretendBoardWriter();
+
+            using var coordinator = NewCoordinator(store, board: board);
+
+            var first = FinishedRunWithCard("aaaaaa01");
+            var second = FinishedRunWithCard("aaaaaa02");
+
+            StoredRuns.AddWithMoves(store, first);
+            StoredRuns.AddWithMoves(store, second);
+
+            Assert.True((await coordinator.DiscardAsync(first.Id))!.Succeeded);
+            Assert.Equal(("PVTI_abc123", "In progress"), Assert.Single(board.Moves));
+        });
+    }
+
+    /// <summary>
+    /// Merge still merges and then discards, and the discard undoes nothing: it never asks GitHub,
+    /// which may still read the pull request as open, and leaves the card where the merge put it.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_FinishedRunWithACard_DiscardsWithoutUndoingAnything()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+            var reporter = new PretendReporter();
+
+            using var coordinator = NewCoordinator(
+                store, reporter: reporter, pullRequests: pullRequests, branches: branches, board: board);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            Assert.True((await coordinator.MergeAsync(run.Id))!.Succeeded);
+
+            Assert.Equal(["merge"], pullRequests.Calls);
+            Assert.Contains(RunMoment.PullRequestMerged, reporter.Told);
+            Assert.Empty(branches.Deleted);
+            Assert.Empty(board.Moves);
+            Assert.Null(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>
+    /// A merge in the middle of a discard would merge work the discard is about to undo.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_ADiscardHoldsTheSlot_Refuses()
+    {
+        await WithFreshStore(async store =>
+        {
+            var asked = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenStateAsked = () =>
+                {
+                    asked.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            using var coordinator = NewCoordinator(store, pullRequests: pullRequests);
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var discarding = coordinator.DiscardAsync(run.Id);
+
+            await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var refused = await coordinator.MergeAsync(run.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Null(pullRequests.Merged);
+
+            release.SetResult();
+
+            Assert.True((await discarding)!.Succeeded);
+        });
+    }
+
+    /// <summary>
+    /// A finished run's pass still tells the board its pull request opened. Merging then would leave
+    /// the discard after the merge refused, so the merge is refused first and nothing is merged.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_PassStillUnwinding_RefusesUntilThePassRests()
+    {
+        await WithFreshStore(async store =>
+        {
+            var telling = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var reporter = new PretendReporter
+            {
+                WhenTold = moment =>
+                {
+                    if (moment is not RunMoment.PullRequestOpened)
+                    {
+                        return Task.CompletedTask;
+                    }
+
+                    telling.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter, pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(RunState.Finished, store.Find(started.Id)!.State);
+
+            var refused = await coordinator.MergeAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("still stopping", refused.Detail);
+            Assert.Null(pullRequests.Merged);
+
+            release.SetResult();
+
+            await Discarded(coordinator, started.Id);
+        });
+    }
+
+    /// <summary>
+    /// A run stored before the column was recorded has nowhere to go back to, and a run started off
+    /// the board has no card, so neither asks the board to move anything.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_NoCardOrNoStartingColumn_NeverMovesTheBoard()
+    {
+        await WithFreshStore(async store =>
+        {
+            var board = new PretendBoardWriter();
+
+            using var coordinator = NewCoordinator(store, board: board);
+
+            var noColumn = FinishedRunWithCard("aaaaaa01") with { StartedFromStatus = null };
+            var noCard = FinishedRunWithCard("aaaaaa02") with { ItemId = null };
+
+            StoredRuns.AddWithMoves(store, noColumn);
+            StoredRuns.AddWithMoves(store, noCard);
+
+            Assert.True((await coordinator.DiscardAsync(noColumn.Id))!.Succeeded);
+            Assert.True((await coordinator.DiscardAsync(noCard.Id))!.Succeeded);
+
+            Assert.Empty(board.Moves);
+        });
+    }
+
+    /// <summary>
+    /// A run that cannot be cleared from the board is worse than a branch left behind, so a close,
+    /// branch deletion or card move that throws lets the steps after it run, and the run still goes.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_AStandInThrows_CarriesOnAndForgets()
+    {
+        await WithFreshStore(async store =>
+        {
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+
+            using (var coordinator = NewCoordinator(
+                store, pullRequests: new PretendPullRequests { RefuseClose = "GitHub said no." }, branches: branches, board: board))
+            {
+                var run = FinishedRunWithCard("aaaaaa01");
+
+                StoredRuns.AddWithMoves(store, run);
+
+                Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+                Assert.Single(branches.Deleted);
+                Assert.Single(board.Moves);
+                Assert.Null(store.Find(run.Id));
+            }
+
+            board = new PretendBoardWriter();
+
+            using (var coordinator = NewCoordinator(store, branches: new PretendBranches("GitHub said no."), board: board))
+            {
+                var run = FinishedRunWithCard("aaaaaa02");
+
+                StoredRuns.AddWithMoves(store, run);
+
+                Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+                Assert.Single(board.Moves);
+                Assert.Null(store.Find(run.Id));
+            }
+
+            var workspaces = new PretendWorkspaces();
+
+            using (var coordinator = NewCoordinator(
+                store, workspaces: workspaces, board: new PretendBoardWriter(refuse: "GitHub said no.")))
+            {
+                var run = FinishedRunWithCard("aaaaaa03");
+
+                StoredRuns.AddWithMoves(store, run);
+
+                Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+                Assert.Single(workspaces.Released);
+                Assert.Null(store.Find(run.Id));
+            }
+        });
+    }
+
+    /// <summary>
+    /// The column a card started from is recorded at start, and a run stored without it reads as
+    /// none, so its card is never moved.
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_RequestNamesTheStartingColumn_CopiesItOntoTheRun()
+    {
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { StartedFromStatus = "In progress" });
+
+        Assert.Equal("In progress", run.StartedFromStatus);
+
+        await WithFreshStore(store =>
+        {
+            var stored = StoredRuns.AddWithMoves(store, NewStoredRun().Failed(0, "The repository could not be copied."));
+
+            Assert.Null(store.Find(stored.Id)!.StartedFromStatus);
+
+            return Task.CompletedTask;
         });
     }
 
@@ -5130,7 +5954,7 @@ public sealed class RunCoordinatorTests
             Assert.DoesNotContain(store.Moves(started.Id), move => move.Position >= 2);
             Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Message.Contains("could not move step 2"));
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -5169,7 +5993,7 @@ public sealed class RunCoordinatorTests
             Assert.DoesNotContain(moves, move => move.Event == StepEvent.Fail);
             Assert.Equal(RunState.Idle, paused.State);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -5610,7 +6434,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunStepState.Waiting, store.Find(started.Id)!.Steps[decideAt].State);
             Assert.DoesNotContain(store.Moves(started.Id), move => move.Position == decideAt);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -5960,7 +6784,7 @@ public sealed class RunCoordinatorTests
                 (decide.Name, decide.Origin, decide.Round));
             Assert.Equal(RunStepState.Waiting, decide.State);
 
-            await coordinator.DiscardAsync(run.Id);
+            await Cleared(coordinator, run.Id);
         });
     }
 
@@ -6723,8 +7547,8 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunState.Idle, waiting.State);
             Assert.Equal(RunState.Idle, store.Find(first.Id)!.State);
 
-            await coordinator.DiscardAsync(first.Id);
-            await coordinator.DiscardAsync(second.Id);
+            await Cleared(coordinator, first.Id);
+            await Cleared(coordinator, second.Id);
         });
     }
 
@@ -6840,8 +7664,8 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
             Assert.Empty(store.Moves(second.Id));
 
-            await coordinator.DiscardAsync(second.Id);
-            await coordinator.DiscardAsync(first.Id);
+            await Cleared(coordinator, second.Id);
+            await Cleared(coordinator, first.Id);
         });
     }
 
@@ -6893,7 +7717,7 @@ public sealed class RunCoordinatorTests
             Assert.Empty(steps.Ran);
             Assert.True(coordinator.Queue().Held);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -7170,7 +7994,7 @@ public sealed class RunCoordinatorTests
             await WaitUntil(store, second.Id, run => Step(run, "Approve").StartedAt is not null);
 
             await coordinator.DiscardAsync(first.Id);
-            await coordinator.DiscardAsync(second.Id);
+            await Cleared(coordinator, second.Id);
         });
     }
 
@@ -7223,9 +8047,9 @@ public sealed class RunCoordinatorTests
 
             Assert.Equal(RunState.Queued, third.State);
 
-            await coordinator.DiscardAsync(third.Id);
-            await coordinator.DiscardAsync(second.Id);
-            await coordinator.DiscardAsync(holder.Id);
+            await Cleared(coordinator, third.Id);
+            await Cleared(coordinator, second.Id);
+            await Cleared(coordinator, holder.Id);
         });
     }
 
@@ -7242,7 +8066,7 @@ public sealed class RunCoordinatorTests
 
             Assert.Equal(RunState.Queued, queued.State);
 
-            Assert.True(await coordinator.DiscardAsync(holder.Id));
+            Assert.True((await coordinator.DiscardAsync(holder.Id))!.Succeeded);
 
             var finished = await WaitUntil(store, queued.Id, run => run.State.IsEnded());
 
@@ -7406,7 +8230,7 @@ public sealed class RunCoordinatorTests
             Assert.Contains("three rounds", decide.Detail);
             Assert.False(landing.WasAsked);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -7540,7 +8364,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(3, baseMerge.Trials);
             Assert.True(landing.WasAsked);
 
-            await second.DiscardAsync(id);
+            await Cleared(second, id);
         });
     }
 
@@ -7609,7 +8433,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(4, baseMerge.Trials);
             Assert.True(landing.WasAsked);
 
-            await third.DiscardAsync(id);
+            await Cleared(third, id);
         });
     }
 
@@ -7644,7 +8468,7 @@ public sealed class RunCoordinatorTests
                 (resolve.Name, resolve.Kind, resolve.Origin, resolve.Round));
             Assert.Equal("Go again.", Assert.Single(person.Answered).Words);
 
-            await coordinator.DiscardAsync(started.Id);
+            await Cleared(coordinator, started.Id);
         });
     }
 
@@ -7794,7 +8618,8 @@ public sealed class RunCoordinatorTests
         StartRunRequest? request = null,
         IAgentHarnessRegistry? agents = null,
         IAgentModels? agentModels = null,
-        IBaseMerge? baseMerge = null)
+        IBaseMerge? baseMerge = null,
+        bool discard = true)
     {
         return await WithFreshStore(async store =>
         {
@@ -7822,11 +8647,15 @@ public sealed class RunCoordinatorTests
             // done.
             var current = await WaitUntil(store, started.Id, run => run.State is RunState.Failed or RunState.Finished);
 
-            // Also the only place the pretend working copy gets cleaned up, which exercises
-            // discarding a run at the same time.
-            await coordinator.DiscardAsync(started.Id);
+            // Normally also the only place the pretend working copy gets cleaned up, which exercises
+            // discarding a run at the same time. A test that reads what the run published before any
+            // discard passes false.
+            if (discard)
+            {
+                await Discarded(coordinator, started.Id);
 
-            Assert.Single(workspaces.Released);
+                Assert.Single(workspaces.Released);
+            }
 
             return current;
         });
@@ -7893,6 +8722,22 @@ public sealed class RunCoordinatorTests
         PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
     };
 
+    /// <summary>
+    /// A finished run with everything Discard can act on: a pull request, a branch, a working copy,
+    /// and the card and column it started from.
+    /// </summary>
+    private static Run FinishedRunWithCard(string id = "aaaaaaaa") =>
+        FinishedRun() with
+        {
+            Id = id,
+            Branch = $"run/31-the-agent-steps-{id}",
+            Directory = Path.Combine(Path.GetTempPath(), $"kn-discard-{id}"),
+            BaseBranch = "main",
+            BaseCommit = PretendCommits.Head,
+            ItemId = "PVTI_abc123",
+            StartedFromStatus = "In progress",
+        };
+
     /// <summary>A coordinator whose only interesting dependency is the store it is given — for
     /// tests of <see cref="RunCoordinator.EndInterruptedRunsAsync"/>, which never launches a step.</summary>
     private static RunCoordinator NewCoordinator(
@@ -7905,7 +8750,9 @@ public sealed class RunCoordinatorTests
         IPullRequestClient? pullRequests = null,
         IAgentHarnessRegistry? agents = null,
         IAgentModels? agentModels = null,
-        IOptionsMonitor<RunOptions>? runOptions = null) =>
+        IOptionsMonitor<RunOptions>? runOptions = null,
+        IBranchClient? branches = null,
+        IBoardStatusWriter? board = null) =>
         Coordinated(
             store,
             new PretendSteps(PretendSteps.Fine),
@@ -7919,7 +8766,9 @@ public sealed class RunCoordinatorTests
             pullRequests: pullRequests,
             agents: agents,
             agentModels: agentModels,
-            runOptions: runOptions);
+            runOptions: runOptions,
+            branches: branches,
+            board: board);
 
     /// <summary>
     /// A coordinator with every collaborator supplied, so a test states only the ones it cares
@@ -7941,7 +8790,9 @@ public sealed class RunCoordinatorTests
         IAgentModels? agentModels = null,
         ITaskBriefBuilder? briefs = null,
         IOptionsMonitor<RunOptions>? runOptions = null,
-        IBaseMerge? baseMerge = null)
+        IBaseMerge? baseMerge = null,
+        IBranchClient? branches = null,
+        IBoardStatusWriter? board = null)
     {
         var stepCommits = commits ?? new PretendCommits();
 
@@ -7956,9 +8807,11 @@ public sealed class RunCoordinatorTests
             landing,
             baseMerge ?? new PretendBaseMerge(),
             pullRequests ?? new PretendPullRequests(),
+            branches ?? new PretendBranches(),
             stepCommits,
             new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
             reporter ?? new PretendReporter(),
+            board ?? new PretendBoardWriter(),
             events ?? new PretendEventHub(),
             workflows ?? new DefaultWorkflowSource(),
             runOptions ?? new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 5 }),
@@ -8169,9 +9022,36 @@ public sealed class RunCoordinatorTests
         foreach (var id in ids)
         {
             await WaitUntil(store, id, run => run.State.IsEnded());
-            await coordinator.DiscardAsync(id);
+            await Discarded(coordinator, id);
         }
     }
+
+    /// <summary>
+    /// Discards a run, retrying while the pass that ended it is still unwinding, when Discard
+    /// refuses for a moment. With <paramref name="cancel"/>, a run not yet ended is cancelled first.
+    /// </summary>
+    private static async Task Discarded(RunCoordinator coordinator, string id, bool cancel = false)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            if (await coordinator.DiscardAsync(id) is null or { Succeeded: true })
+            {
+                return;
+            }
+
+            if (cancel)
+            {
+                await coordinator.CancelAsync(id);
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail($"Run {id} was never discarded.");
+    }
+
+    /// <summary>Clears away a run a test is done with, cancelling it first if it has not ended.</summary>
+    private static Task Cleared(RunCoordinator coordinator, string id) => Discarded(coordinator, id, cancel: true);
 
     /// <summary>
     /// Waits until no run holds a slot, then a moment longer: a pass gives its slot up and only then
@@ -8411,6 +9291,12 @@ public sealed class RunCoordinatorTests
         /// <summary>Finishes once the first run to reach the held step is holding there.</summary>
         public Task Holding => _holding.Task;
 
+        /// <summary>Whether the held step is still running: neither released nor cancelled.</summary>
+        public bool IsHolding { get; private set; }
+
+        /// <summary>Run while a cancel is being recorded, so a test can hold a cancel open.</summary>
+        public Func<Task>? WhenRecordingCancel { get; init; }
+
         /// <summary>The id of the run every step was run for, in order.</summary>
         public ConcurrentQueue<string> RanFor { get; } = new();
 
@@ -8432,16 +9318,31 @@ public sealed class RunCoordinatorTests
                 return PretendSteps.Fine(step);
             }
 
+            IsHolding = true;
             _holding.TrySetResult();
 
-            await _released.Task.WaitAsync(cancellationToken);
+            try
+            {
+                await _released.Task.WaitAsync(cancellationToken);
+            }
+            finally
+            {
+                IsHolding = false;
+            }
 
             return afterRelease ?? PretendSteps.Fine(step);
         }
 
-        public Task<string?> RecordCancelAsync(
-            Run run, int position, CancellationToken cancellationToken = default) =>
-            Task.FromResult<string?>(PretendSteps.CancelCommit);
+        public async Task<string?> RecordCancelAsync(
+            Run run, int position, CancellationToken cancellationToken = default)
+        {
+            if (WhenRecordingCancel is { } hold)
+            {
+                await hold();
+            }
+
+            return PretendSteps.CancelCommit;
+        }
     }
 
     /// <summary>
@@ -8956,6 +9857,31 @@ public sealed class RunCoordinatorTests
                 Detail = PretendPersonSteps.Detail,
                 Commit = PretendPersonSteps.Commit,
             });
+        }
+    }
+
+    /// <summary>
+    /// A person's step runner that holds its answer open, so a test can make a discard race the
+    /// answer holding the run's one-writer slot.
+    /// </summary>
+    private sealed class HoldingPersonSteps(TaskCompletionSource started, Task release) : IPersonStepRunner
+    {
+        public async Task<PersonStepResult> AnswerAsync(
+            Run run,
+            int position,
+            string words,
+            CancellationToken cancellationToken = default)
+        {
+            started.TrySetResult();
+
+            await release.WaitAsync(cancellationToken);
+
+            return new PersonStepResult
+            {
+                Succeeded = true,
+                Detail = PretendPersonSteps.Detail,
+                Commit = PretendPersonSteps.Commit,
+            };
         }
     }
 

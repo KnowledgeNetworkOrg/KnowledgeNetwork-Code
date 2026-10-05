@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.GitHub;
@@ -33,6 +34,14 @@ public sealed record NewPullRequest
 
 /// <summary>A pull request that now exists.</summary>
 public sealed record PullRequest(int Number, string Url);
+
+/// <summary>The three states GitHub reports for a pull request.</summary>
+public enum PullRequestState
+{
+    Open,
+    Closed,
+    Merged,
+}
 
 /// <summary>
 /// Opens pull requests.
@@ -87,6 +96,13 @@ public interface IPullRequestClient
     /// </remarks>
     /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
     Task CloseAsync(string repository, int number, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reads whether a run's pull request is open, closed or merged, so Discard never undoes a
+    /// merged one.
+    /// </summary>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task<PullRequestState> StateAsync(string repository, int number, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Reopens a run's closed pull request, so a resumed run's work is visible for review again.
@@ -215,6 +231,46 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
         logger.LogInformation("Closed pull request #{Number} on {Repository}", number, repository);
     }
 
+    public async Task<PullRequestState> StateAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        var output = await gh.RunAsync(
+            [
+                "pr", "view", number.ToString(CultureInfo.InvariantCulture),
+                "--repo", repository,
+                "--json", "state",
+            ],
+            cancellationToken);
+
+        string? state;
+
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+
+            state = document.RootElement.TryGetProperty("state", out var element)
+                ? element.GetString()
+                : null;
+        }
+        catch (JsonException ex)
+        {
+            throw new GitHubCliException(
+                $"The GitHub CLI did not say the state of pull request #{number}. It printed: {output.Trim()}",
+                ex);
+        }
+
+        return state switch
+        {
+            "OPEN" => PullRequestState.Open,
+            "CLOSED" => PullRequestState.Closed,
+            "MERGED" => PullRequestState.Merged,
+            _ => throw new GitHubCliException(
+                $"The GitHub CLI reported '{state ?? "(nothing)"}' for pull request #{number}, which is no state this tool knows."),
+        };
+    }
+
     public async Task ReopenAsync(
         string repository,
         int number,
@@ -300,4 +356,50 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
             ? number
             : null;
     }
+}
+
+/// <summary>
+/// Deletes a branch on GitHub.
+/// </summary>
+/// <remarks>
+/// Not a flag on closing a pull request, because a run that never opened one still has a branch.
+/// Needs no working copy, because Discard is about to delete it.
+/// </remarks>
+public interface IBranchClient
+{
+    /// <exception cref="GitHubCliException">GitHub refused for a reason other than the branch being gone.</exception>
+    Task DeleteAsync(string repository, string branch, CancellationToken cancellationToken = default);
+}
+
+public sealed class BranchClient(IGhCliRunner gh, ILogger<BranchClient> logger) : IBranchClient
+{
+    public async Task DeleteAsync(
+        string repository,
+        string branch,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await gh.RunAsync(
+                ["api", "--method", "DELETE", $"repos/{repository}/git/refs/heads/{branch}"],
+                cancellationToken);
+        }
+        catch (GitHubCliException ex) when (AlreadyGone(ex))
+        {
+            logger.LogInformation("Branch {Branch} on {Repository} was already gone", branch, repository);
+
+            return;
+        }
+
+        logger.LogInformation("Deleted branch {Branch} on {Repository}", branch, repository);
+    }
+
+    /// <summary>Whether a refusal is GitHub saying the branch is not there.</summary>
+    /// <remarks>
+    /// A 422 counts only with GitHub's "Reference does not exist": a ruleset that forbids deleting
+    /// the branch answers 422 too, and that branch is still there.
+    /// </remarks>
+    private static bool AlreadyGone(GitHubCliException ex) =>
+        ex.Message.Contains("HTTP 404", StringComparison.OrdinalIgnoreCase)
+        || ex.Message.Contains("Reference does not exist", StringComparison.OrdinalIgnoreCase);
 }

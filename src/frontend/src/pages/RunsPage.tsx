@@ -30,6 +30,7 @@ import {
   drawnState,
   cancelRun,
   discardRun,
+  ended,
   endedUnfinished,
   mergeRun,
   releaseRunQueue,
@@ -115,6 +116,14 @@ export function RunsPage({
             stage={stage}
             // A waiting run has not reached any stage, so no column is where it is.
             runs={runs.filter((run) => run.state !== 'Queued' && columnOf(run) === stage)}
+            // The server's rule: only another run of the card still under way keeps the card put.
+            cardHeldByOtherRun={(run) =>
+              run.itemId !== null &&
+              runs.some(
+                (other) =>
+                  other.id !== run.id && other.itemId === run.itemId && !ended(other.state),
+              )
+            }
             expanded={expanded}
             onToggle={(id) => setExpanded((current) => (current === id ? null : id))}
             onChanged={onChanged}
@@ -143,6 +152,41 @@ const columnOf = (run: Run): RunColumn => {
     run.currentPosition !== null ? run.steps[run.currentPosition] : run.steps[run.steps.length - 1]
 
   return step.stage
+}
+
+/**
+ * What confirming Discard does. The page never asks GitHub whether the pull request was merged, so
+ * it names that exception; the server makes the real check.
+ */
+const discardSentence = (run: Run, cardHeldByOtherRun: boolean): string => {
+  const parts: string[] = []
+
+  if (run.pullRequestNumber !== null) {
+    parts.push(`pull request #${run.pullRequestNumber} is closed and its branch deleted on GitHub`)
+  } else if (run.branch) {
+    parts.push(`branch ${run.branch} is deleted on GitHub`)
+  }
+
+  const hasColumn = Boolean(run.itemId && run.startedFromStatus)
+  const movesCard = hasColumn && !cardHeldByOtherRun
+
+  if (movesCard) {
+    parts.push(`the card goes back to ${run.startedFromStatus}`)
+  } else if (hasColumn) {
+    parts.push('the card stays where it is, because another run of it is under way')
+  }
+
+  const kept = movesCard ? 'it, its branch and the card stay' : 'it and its branch stay'
+  const merged =
+    run.pullRequestNumber !== null
+      ? ` If #${run.pullRequestNumber} is already merged, ${kept} as they are, and only the run is forgotten.`
+      : ''
+
+  if (parts.length === 0) {
+    return 'Discard this run? It is forgotten and its working copy deleted.'
+  }
+
+  return `Discard this run? It is forgotten: ${parts.join(', and ')}.${merged}`
 }
 
 /**
@@ -391,12 +435,14 @@ function RunAgent({ run }: { run: Run }) {
 function StepColumn({
   stage,
   runs,
+  cardHeldByOtherRun,
   expanded,
   onToggle,
   onChanged,
 }: {
   stage: RunColumn
   runs: Run[]
+  cardHeldByOtherRun: (run: Run) => boolean
   expanded: string | null
   onToggle: (id: string) => void
   onChanged: () => void
@@ -421,6 +467,7 @@ function StepColumn({
             <RunCard
               key={run.id}
               run={run}
+              cardHeldByOtherRun={cardHeldByOtherRun(run)}
               isExpanded={expanded === run.id}
               onToggle={() => onToggle(run.id)}
               onChanged={onChanged}
@@ -434,16 +481,20 @@ function StepColumn({
 
 function RunCard({
   run,
+  cardHeldByOtherRun,
   isExpanded,
   onToggle,
   onChanged,
 }: {
   run: Run
+  cardHeldByOtherRun: boolean
   isExpanded: boolean
   onToggle: () => void
   onChanged: () => void
 }) {
   const [isDiscarding, setIsDiscarding] = useState(false)
+  const [discardError, setDiscardError] = useState<string | null>(null)
+  const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false)
   const [isMerging, setIsMerging] = useState(false)
   const [mergeError, setMergeError] = useState<string | null>(null)
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
@@ -476,13 +527,15 @@ function RunCard({
 
   const { words, error: wordsError } = useRunWords(gate !== null ? run.id : null)
 
-  // The server's own rule (`RunCoordinator.Uncancellable`): a run that is working or waiting at a
-  // person's step, whose last step has not started. Publishing is short, and half of it is worse.
-  const canCancel =
-    (run.state === 'Working' || gate !== null) && run.steps[run.steps.length - 1].state === 'Waiting'
+  // The server's own rule (`RunCoordinator.Uncancellable`): any run not ended whose last step has
+  // not started. That includes one stuck between steps (C4), which Discard refuses.
+  const canCancel = !ended(run.state) && run.steps[run.steps.length - 1].state === 'Waiting'
 
   // The server's rule; the page never works out the starting point itself.
   const canResume = endedUnfinished(run.state) && run.directory !== null
+
+  // The server refuses to discard a run that has not come to rest; Cancel comes first.
+  const canDiscard = ended(run.state)
 
   const resume = async () => {
     setResumedAt(attempts)
@@ -516,11 +569,17 @@ function RunCard({
 
   const discard = async () => {
     setIsDiscarding(true)
+    setDiscardError(null)
 
     try {
       await discardRun(run.id)
+      setIsConfirmingDiscard(false)
+    } catch (caught) {
+      setDiscardError(caught instanceof Error ? caught.message : String(caught))
     } finally {
       setIsDiscarding(false)
+
+      // Also after a refusal: a run another tab discarded is gone, and should leave the board.
       onChanged()
     }
   }
@@ -650,7 +709,9 @@ function RunCard({
           <p className="text-xs leading-relaxed text-ink-2">
             {gate !== null
               ? 'Cancel this run? It ends here instead of waiting for an answer.'
-              : 'Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.'}
+              : run.state === 'Working'
+                ? 'Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.'
+                : 'Cancel this run? Nothing is working on it now, so it simply ends here.'}
           </p>
 
           {cancelError && (
@@ -680,6 +741,37 @@ function RunCard({
             </button>
           </div>
         </div>
+      ) : isConfirmingDiscard ? (
+        <div className="border-t border-hair px-3 py-2">
+          <p className="text-xs leading-relaxed text-ink-2">{discardSentence(run, cardHeldByOtherRun)}</p>
+
+          {discardError && (
+            <p className="mt-1.5 text-xs leading-relaxed break-words text-danger">{discardError}</p>
+          )}
+
+          <div className="mt-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setIsConfirmingDiscard(false)
+                setDiscardError(null)
+              }}
+              disabled={isDiscarding}
+              className="rounded px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink-1 disabled:opacity-50"
+            >
+              Go back
+            </button>
+            <button
+              type="button"
+              onClick={() => void discard()}
+              disabled={isDiscarding}
+              className="flex items-center gap-1.5 rounded border border-danger/40 bg-danger-wash px-2 py-1 text-xs font-medium text-danger transition-colors hover:bg-danger hover:text-ink-inverse disabled:opacity-50"
+            >
+              {isDiscarding ? <Spinner size={12} /> : <Trash2 size={12} />}
+              {isDiscarding ? 'Discarding…' : 'Discard run'}
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="flex items-center justify-between border-t border-hair px-3 py-1.5">
           <button
@@ -696,7 +788,9 @@ function RunCard({
               <button
                 type="button"
                 onClick={() => setIsConfirmingCancel(true)}
-                title="End the agent now and keep what it has done"
+                title={
+                  run.state === 'Working' ? 'End the agent now and keep what it has done' : 'End this run here'
+                }
                 className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1"
               >
                 <Ban size={13} />
@@ -717,16 +811,18 @@ function RunCard({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => void discard()}
-              disabled={isDiscarding || isResuming}
-              title="Forget this run and delete its working copy"
-              className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-danger disabled:opacity-50"
-            >
-              <Trash2 size={13} />
-              Discard
-            </button>
+            {canDiscard && (
+              <button
+                type="button"
+                onClick={() => setIsConfirmingDiscard(true)}
+                disabled={isDiscarding || isResuming}
+                title="Forget this run, undo what it published and delete its working copy"
+                className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-danger disabled:opacity-50"
+              >
+                <Trash2 size={13} />
+                Discard
+              </button>
+            )}
           </div>
         </div>
       )}

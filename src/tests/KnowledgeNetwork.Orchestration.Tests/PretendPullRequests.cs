@@ -23,7 +23,18 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>The pull request it was asked to merge, or null when it was never asked.</summary>
     public (string Repository, int Number)? Merged { get; private set; }
 
-    /// <summary>What it was asked to do, in order, as words: open, update, ready, close, merge.</summary>
+    /// <summary>The pull request whose state it was asked for, or null when it was never asked.</summary>
+    public (string Repository, int Number)? StateAsked { get; private set; }
+
+    /// <summary>
+    /// What <see cref="StateAsync"/> reports. Open by default; a close or a merge changes it, as
+    /// GitHub's would.
+    /// </summary>
+    public PullRequestState State { get; set; } = PullRequestState.Open;
+
+    /// <summary>
+    /// What it was asked to do, in order, as words: open, update, ready, close, state, reopen, merge.
+    /// </summary>
     /// <remarks>
     /// The only way to check an ordering from the outside — that a draft's body is rebuilt before
     /// it is marked ready, say — because afterwards all of it is simply done.
@@ -42,6 +53,12 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>Set to make closing fail, for a draft that will not go away.</summary>
     public string? RefuseClose { get; init; }
 
+    /// <summary>Set to make reading the state fail, for a GitHub that cannot be reached.</summary>
+    public string? RefuseState { get; init; }
+
+    /// <summary>Run while the state is being read, so a test can hold a discard open.</summary>
+    public Func<Task>? WhenStateAsked { get; init; }
+
     /// <summary>Set to make reopening fail, for a draft an interrupt left open.</summary>
     public string? RefuseReopen { get; init; }
 
@@ -51,6 +68,9 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// is never merged.
     /// </summary>
     public string? RefuseMerge { get; init; }
+
+    /// <summary>Run while a merge is in flight, so a test can hold one open.</summary>
+    public Func<Task>? WhenMerging { get; init; }
 
     /// <summary>
     /// Run at the moment the pull request is asked for, so a test can see what had and had not yet
@@ -144,8 +164,30 @@ internal sealed class PretendPullRequests : IPullRequestClient
         }
 
         Closed = (repository, number);
+        State = PullRequestState.Closed;
 
         return Task.CompletedTask;
+    }
+
+    public async Task<PullRequestState> StateAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("state");
+        StateAsked = (repository, number);
+
+        if (WhenStateAsked is { } hold)
+        {
+            await hold();
+        }
+
+        if (RefuseState is { } why)
+        {
+            throw new GitHubCliException(why);
+        }
+
+        return State;
     }
 
     public Task ReopenAsync(
@@ -165,12 +207,17 @@ internal sealed class PretendPullRequests : IPullRequestClient
         return Task.CompletedTask;
     }
 
-    public Task MergeAsync(
+    public async Task MergeAsync(
         string repository,
         int number,
         CancellationToken cancellationToken = default)
     {
         Calls.Add("merge");
+
+        if (WhenMerging is { } hold)
+        {
+            await hold();
+        }
 
         if (RefuseMerge is { } why)
         {
@@ -180,7 +227,6 @@ internal sealed class PretendPullRequests : IPullRequestClient
         // Recorded only once the merge has been allowed to happen, so a refusal does not leave
         // behind the look of a merge that never took place.
         Merged = (repository, number);
-
-        return Task.CompletedTask;
+        State = PullRequestState.Merged;
     }
 }

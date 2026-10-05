@@ -49,7 +49,7 @@ It **keeps**:
     unreadable.
 - **A run the tool stopped between two steps is stuck.** The startup visit looks only for a
   running step, so it finds none. The run reads as waiting, but no step can be answered, and only
-  Discard is offered (`STEP_MOVES_SPEC.md` §4, C4).
+  Cancel, then Discard, is offered (`STEP_MOVES_SPEC.md` §4, C4).
 - **Where a step started is not recorded.** #74 found its checkpoint from the commit of the step
   before, and had to refuse a resume when that step recorded none.
 

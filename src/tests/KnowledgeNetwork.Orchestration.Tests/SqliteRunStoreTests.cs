@@ -275,12 +275,12 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_UserVersionAboveFour_Throws()
+    public void Constructor_UserVersionAboveFive_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 5;");
+            connection.Execute("PRAGMA user_version = 6;");
         }
 
         var exception = Assert.Throws<InvalidOperationException>(NewStore);
@@ -296,6 +296,16 @@ public sealed class SqliteRunStoreTests : IDisposable
         NewStore().Add(run);
 
         Assert.Equal("opencode", NewStore().Find(run.Id)!.Agent);
+    }
+
+    [Fact]
+    public void Add_RunStartedFromStatus_RoundTripsIt()
+    {
+        var run = NewRun() with { StartedFromStatus = "In progress" };
+
+        NewStore().Add(run);
+
+        Assert.Equal("In progress", NewStore().Find(run.Id)!.StartedFromStatus);
     }
 
     [Fact]
@@ -401,13 +411,13 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_NewFile_CreatesVersionFourWithThreeTables()
+    public void Constructor_NewFile_CreatesVersionFiveWithThreeTables()
     {
         NewStore();
 
         using var connection = Open();
 
-        Assert.Equal(4, connection.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(5, connection.ExecuteScalar<long>("PRAGMA user_version"));
 
         Assert.Equal(
             ["Runs", "StepCosts", "StepMoves"],
@@ -468,7 +478,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var after = Open();
 
-        Assert.Equal(4, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(5, after.ExecuteScalar<long>("PRAGMA user_version"));
         Assert.Equal(
             1,
             after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepMoves'"));
@@ -476,7 +486,7 @@ public sealed class SqliteRunStoreTests : IDisposable
             1,
             after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepCosts'"));
 
-        // And a second start, at version 4 already, keeps what the first one stored.
+        // And a second start, at version 5 already, keeps what the first one stored.
         var run = store.Add(NewRun());
 
         Assert.NotNull(NewStore().Find(run.Id));
@@ -1227,14 +1237,17 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using (var connection = Open())
         {
-            connection.Execute("DROP TABLE StepCosts; PRAGMA user_version = 3;");
+            // The layout as version 3 wrote it: no StepCosts and no StartedFromStatus, so both
+            // upgrades run in turn.
+            connection.Execute(
+                "DROP TABLE StepCosts; ALTER TABLE Runs DROP COLUMN StartedFromStatus; PRAGMA user_version = 3;");
         }
 
         var upgraded = NewStore();
 
         using var after = Open();
 
-        Assert.Equal(4, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(5, after.ExecuteScalar<long>("PRAGMA user_version"));
         Assert.Equal(
             1,
             after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepCosts'"));
@@ -1242,6 +1255,32 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         AssertSameRun(run, upgraded.Find(run.Id)!);
         Assert.Equal(moves, upgraded.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Constructor_VersionFourFileWithARun_KeepsTheRunAndAddsStartedFromStatus()
+    {
+        // The second upgrade that keeps rows: adding the column a run started from must not drop
+        // the runs already stored, and they read the new column as none.
+        var store = NewStore();
+        var run = StoredRuns.AddWithMoves(store, NewRun().Succeeded(0, "Copied the repository and cut a branch."));
+
+        using (var connection = Open())
+        {
+            connection.Execute("ALTER TABLE Runs DROP COLUMN StartedFromStatus; PRAGMA user_version = 4;");
+        }
+
+        var upgraded = NewStore();
+
+        using var after = Open();
+
+        Assert.Equal(5, after.ExecuteScalar<long>("PRAGMA user_version"));
+
+        var found = upgraded.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.Null(found!.StartedFromStatus);
+        Assert.Equal(run.Steps, found.Steps);
     }
 
     [Fact]

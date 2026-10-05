@@ -44,10 +44,11 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IGitRunner, GitRunner>();
         services.AddSingleton<IGitHubBoardClient, GitHubBoardClient>();
 
-        // The two things in this tool that write to GitHub, and the only two. Kept apart from the
+        // The things in this tool that write to GitHub, and the only ones. Kept apart from the
         // board client, which only ever reads, so that "where does this write?" stays answerable
         // by looking rather than by searching.
         services.AddSingleton<IPullRequestClient, PullRequestClient>();
+        services.AddSingleton<IBranchClient, BranchClient>();
 
         // One instance, because it remembers which column is which so that moving or archiving
         // several cards costs one read of the board rather than one each.

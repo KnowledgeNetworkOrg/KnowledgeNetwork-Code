@@ -62,10 +62,15 @@ public interface IRunCoordinator
     Task<IReadOnlyList<StepWords>?> WordsAsync(string id, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Forgets a run and deletes its working copy.
+    /// Forgets a run, undoes what it published, and deletes its working copy.
     /// </summary>
-    /// <returns>False if there is no such run.</returns>
-    Task<bool> DiscardAsync(string id, CancellationToken cancellationToken = default);
+    /// <remarks>
+    /// Refused until the run has come to rest (#89). Takes no caller token, for the reason
+    /// <see cref="MergeAsync"/> takes none: a browser hanging up mid-undo must not leave the run
+    /// forgotten with its pull request still open.
+    /// </remarks>
+    /// <returns>Null if there is no such run; otherwise whether it was discarded.</returns>
+    Task<DiscardResult?> DiscardAsync(string id);
 
     /// <summary>
     /// Answers a run waiting at a person's step: writes the words into that step's file, commits
@@ -167,9 +172,11 @@ public sealed class RunCoordinator(
     ILandingStep landing,
     IBaseMerge baseMerge,
     IPullRequestClient pullRequests,
+    IBranchClient branches,
     IStepCommits commits,
     PullRequestWords pullRequestWords,
     IRunStatusReporter reporter,
+    IBoardStatusWriter board,
     IRunEventHub events,
     IWorkflowSource workflows,
     IOptionsMonitor<RunOptions> runOptions,
@@ -194,12 +201,11 @@ public sealed class RunCoordinator(
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Runs an answer or a cancel is being written into right now.
+    /// Runs being answered, cancelled, resumed, merged or discarded right now.
     /// </summary>
     /// <remarks>
     /// A set rather than a count, because one writer at a time is the whole rule. The entry goes as
-    /// soon as the answer has been sealed or the cancel recorded, so a retry after a refused one is
-    /// not blocked by the one before it.
+    /// soon as the act is done, so a retry after a refused one is not blocked by the one before it.
     /// </remarks>
     private readonly ConcurrentDictionary<string, byte> _writing =
         new(StringComparer.OrdinalIgnoreCase);
@@ -332,6 +338,16 @@ public sealed class RunCoordinator(
         // agent spells it. Stamped here, before a run exists, because a refusal comes from it.
         var steps = list.Select(step => Stamped(step, writing, reviewing, reviewer, listed)).ToList();
 
+        // A card run again while an earlier run of it is still on the board sits where that run
+        // moved it, so the column Discard puts it back in is the earliest run's — even if the
+        // person moved the card by hand in between.
+        var startedFrom = runs.All()
+            .Where(other => request.ItemId is { Length: > 0 } && other.ItemId == request.ItemId)
+            .OrderBy(other => other.StartedAt)
+            .Select(other => other.StartedFromStatus)
+            .FirstOrDefault(status => status is not null)
+            ?? request.StartedFromStatus;
+
         var run = new Run
         {
             Id = WorkspaceNames.NewId(),
@@ -341,6 +357,7 @@ public sealed class RunCoordinator(
             CardTitle = request.CardTitle?.Trim() ?? "",
             CardUrl = request.CardUrl,
             ItemId = request.ItemId,
+            StartedFromStatus = startedFrom,
             StartedAt = DateTimeOffset.UtcNow,
             Steps = Workflow.NewSteps(steps),
         };
@@ -974,11 +991,57 @@ public sealed class RunCoordinator(
         return words;
     }
 
-    public async Task<bool> DiscardAsync(string id, CancellationToken cancellationToken = default)
+    public async Task<DiscardResult?> DiscardAsync(string id)
+    {
+        // Held for the whole undo.
+        if (!_writing.TryAdd(id, 0))
+        {
+            return runs.Find(id) is null
+                ? null
+                : DiscardRefused("This run is already being answered or cancelled.");
+        }
+
+        try
+        {
+            return await DiscardHeldAsync(id, undoPublished: true);
+        }
+        finally
+        {
+            _writing.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>The discard itself, with the run's one-writer slot already held by the caller.</summary>
+    /// <param name="undoPublished">
+    /// False only for <see cref="MergeAsync"/>, which knows it just merged, so nothing rests on
+    /// GitHub already reading the pull request as merged.
+    /// </param>
+    private async Task<DiscardResult?> DiscardHeldAsync(string id, bool undoPublished)
     {
         if (runs.Find(id) is not { } run)
         {
-            return false;
+            return null;
+        }
+
+        if (!run.State.IsEnded())
+        {
+            return DiscardRefused("This run has not ended, so cancel it first, then discard it.");
+        }
+
+        if (IsStopping(id))
+        {
+            return DiscardRefused("This run is still stopping, so try again in a moment.");
+        }
+
+        if (undoPublished)
+        {
+            await UndoPublishedAsync(run);
+
+            // The undo was cut short, so the run is kept for a Discard after the restart to finish.
+            if (_stopping.IsCancellationRequested)
+            {
+                return DiscardRefused("The tool is stopping, so the run is kept to be discarded once it starts again.");
+            }
         }
 
         var workspace = _workspaces.TryRemove(id, out var held) ? held : RebuildWorkspace(run);
@@ -987,7 +1050,7 @@ public sealed class RunCoordinator(
         {
             try
             {
-                await workspaces.ReleaseAsync(workspace, cancellationToken);
+                await workspaces.ReleaseAsync(workspace, _stopping.Token);
             }
             catch (Exception ex)
             {
@@ -1018,8 +1081,104 @@ public sealed class RunCoordinator(
         // The run may have been the one holding the queue.
         StartWaitingRuns();
 
-        return true;
+        return new DiscardResult { Succeeded = true, Detail = "The run was discarded." };
     }
+
+    /// <summary>
+    /// Whether an ended run's pass is still unwinding: its failure is recorded, but the draft is not
+    /// yet closed nor the board told.
+    /// </summary>
+    private bool IsStopping(string id) => _attempts.TryGetValue(id, out var attempt) && !attempt.Work.IsCompleted;
+
+    /// <summary>
+    /// Closes an ended run's open pull request, deletes its branch, and puts its card back where it
+    /// started — unless the pull request was merged, which leaves all of it alone.
+    /// </summary>
+    /// <remarks>
+    /// Each failure is logged and the rest carries on: a run that cannot be cleared from the board
+    /// is worse than a branch left behind.
+    /// </remarks>
+    private async Task UndoPublishedAsync(Run run)
+    {
+        if (run.PullRequestNumber is { } number)
+        {
+            PullRequestState state;
+
+            try
+            {
+                state = await pullRequests.StateAsync(run.Repository, number, _stopping.Token);
+            }
+            catch (Exception ex)
+            {
+                // Unread, a merged pull request cannot be told from an open one.
+                logger.LogWarning(ex, "Could not read the state of pull request #{Number} for run {RunId}", number, run.Id);
+
+                return;
+            }
+
+            if (state is PullRequestState.Merged)
+            {
+                logger.LogInformation(
+                    "Run {RunId}'s pull request #{Number} was merged, so nothing it published is touched.",
+                    run.Id, number);
+
+                return;
+            }
+
+            if (state is PullRequestState.Open)
+            {
+                try
+                {
+                    await pullRequests.CloseAsync(run.Repository, number, _stopping.Token);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Could not close pull request #{Number} for run {RunId}", number, run.Id);
+                }
+            }
+        }
+
+        if (run.Branch is { Length: > 0 } branch)
+        {
+            try
+            {
+                await branches.DeleteAsync(run.Repository, branch, _stopping.Token);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not delete branch {Branch} for run {RunId}", branch, run.Id);
+            }
+        }
+
+        if (run is { ItemId: { Length: > 0 } itemId, StartedFromStatus: { Length: > 0 } status })
+        {
+            // Another run of the card is under way, and the card is where that one put it. Only one
+            // under way counts: an ended one may never move the card, and two ended runs discarded
+            // at once both move it to the same inherited column.
+            if (runs.All().Any(other => other.Id != run.Id && other.ItemId == itemId && !other.State.IsEnded()))
+            {
+                logger.LogInformation(
+                    "Run {RunId}'s card is left where it is: another run of it is under way.", run.Id);
+
+                return;
+            }
+
+            try
+            {
+                if (!await board.MoveAsync(itemId, status, _stopping.Token))
+                {
+                    logger.LogWarning("Could not move the card for run {RunId} back to {Status}: the board has no such column", run.Id, status);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not move the card for run {RunId} back to {Status}", run.Id, status);
+            }
+        }
+    }
+
+    /// <summary>The one sentence a run that cannot be discarded is told, for the caller to hand on.</summary>
+    private static DiscardResult DiscardRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
     public async Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null)
     {
@@ -1842,6 +2001,28 @@ public sealed class RunCoordinator(
 
     public async Task<MergeResult?> MergeAsync(string id)
     {
+        // The slot a discard takes, so a discard cannot read the pull request as open and undo it
+        // while this merges it.
+        if (!_writing.TryAdd(id, 0))
+        {
+            return runs.Find(id) is null
+                ? null
+                : new MergeResult { Succeeded = false, Detail = "This run is busy with something else, so try again in a moment." };
+        }
+
+        try
+        {
+            return await MergeHeldAsync(id);
+        }
+        finally
+        {
+            _writing.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>The merge itself, with the run's one-writer slot already held by the caller.</summary>
+    private async Task<MergeResult?> MergeHeldAsync(string id)
+    {
         if (runs.Find(id) is not { } run)
         {
             return null;
@@ -1870,6 +2051,12 @@ public sealed class RunCoordinator(
                 Succeeded = false,
                 Detail = "This run did not finish, so its pull request is not ready to merge.",
             };
+        }
+
+        // Checked before merging, so the discard after the merge is never refused.
+        if (IsStopping(id))
+        {
+            return new MergeResult { Succeeded = false, Detail = "This run is still stopping, so try again in a moment." };
         }
 
         // The one irreversible act, and the only thing here allowed to fail loudly: if GitHub
@@ -1905,9 +2092,8 @@ public sealed class RunCoordinator(
         await reporter.ReportAsync(run, RunMoment.PullRequestMerged, _stopping.Token);
 
         // The work is on the base branch now, and the run has nothing left to look at, so it and
-        // its working copy go. This is the same act as pressing Discard, done because the pull
-        // request it was waiting on has been merged.
-        await DiscardAsync(id, _stopping.Token);
+        // its working copy go. Discard's undo is skipped: what it would undo is what was just merged.
+        await DiscardHeldAsync(id, undoPublished: false);
 
         logger.LogInformation("Run {RunId} merged pull request #{Number} and was discarded.", id, number);
 

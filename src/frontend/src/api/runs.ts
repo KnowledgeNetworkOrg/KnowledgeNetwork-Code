@@ -88,6 +88,9 @@ export type DrawnStepState = RunStepState | 'Skipped'
 export const endedUnfinished = (state: RunState) =>
   state === 'Failed' || state === 'Interrupted' || state === 'Cancelled'
 
+/** Whether a run has come to rest, finished or not (`RunState.IsEnded` on the server). */
+export const ended = (state: RunState) => endedUnfinished(state) || state === 'Finished'
+
 export const drawnState = (runState: RunState, step: RunStep): DrawnStepState =>
   step.state === 'Waiting' && endedUnfinished(runState) ? 'Skipped' : step.state
 
@@ -180,6 +183,11 @@ export interface Run {
   cardTitle: string
   cardUrl: string | null
   itemId: string | null
+  /**
+   * The board column Discard puts the card back in (`Run.StartedFromStatus` on the server says
+   * which). Null for a run stored before the column was recorded, and then Discard moves no card.
+   */
+  startedFromStatus: string | null
   startedAt: string
   steps: RunStep[]
   /** The branch this run works on. Known once prepare has succeeded. */
@@ -212,6 +220,8 @@ export interface StartRunRequest {
   cardTitle: string
   cardUrl: string | null
   itemId: string | null
+  /** The board column the card sat in when the run started, for Discard to put it back. */
+  startedFromStatus?: string | null
   /** The agent for every agent step but a Review. Omitted means Claude Code. */
   agent?: string
   /** The model `agent` runs with. Omitted means that agent's default. */

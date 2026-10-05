@@ -386,7 +386,8 @@ Everything else stands.
 **Version 3 starts afresh.** A file at version 1 or 2 has its `Runs` table dropped and the layout
 below created, in one transaction that ends by setting `user_version = 3`. No row is copied.
 §10's `Workflows` never took version 2: that went to the run's `Agent` column. #202's `StepCosts`
-took version 4, and #77's `Workflows` and #182's event table take the versions after it.
+took version 4, #89's `StartedFromStatus` took version 5, and #77's `Workflows` and #182's event
+table take the versions after it.
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
 every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
@@ -631,6 +632,13 @@ CREATE TABLE StepCosts (
 is the store's first upgrade that keeps rows, and it is one branch beside `StartAfresh` rather
 than a general upgrade runner. A file at version 0, 1 or 2 still starts afresh, creating all
 three tables and setting version 4. A file above 4 is refused.
+
+**Version 5 (2026-10-05, #89).** `Runs` gains a nullable `StartedFromStatus`: the board column
+Discard puts the card back in. A file at version 4 has the column
+added with `ALTER TABLE` and `user_version = 5` set, in one immediate transaction; every run and
+every move is kept, and a run stored before it reads the column as none. A file at version 3 takes
+both upgrades in turn, and one at version 0, 1 or 2 starts afresh at version 5. A file above 5
+is refused.
 
 **The switch.** `Diagnostics:RecordRunActivity` decides whether rows are written: false in
 `appsettings.json`, true in `appsettings.Development.json`, so the owner's `start.cmd` runs record.

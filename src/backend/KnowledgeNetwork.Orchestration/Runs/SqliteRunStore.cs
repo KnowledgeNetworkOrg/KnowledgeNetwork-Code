@@ -52,7 +52,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     };
 
     /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
-    private const long Version = 4;
+    private const long Version = 5;
 
     /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
     private const int PreparePosition = 0;
@@ -119,6 +119,13 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         if (version == 3)
         {
             UpgradeToStepCosts(connection);
+
+            version = 4;
+        }
+
+        if (version == 4)
+        {
+            UpgradeToStartedFromStatus(connection);
         }
         else if (version < Version)
         {
@@ -206,10 +213,10 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         connection.Execute(
             """
             INSERT INTO Runs
-                (Id, Repository, Agent, CardNumber, CardTitle, CardUrl, ItemId, StartedAt,
+                (Id, Repository, Agent, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
                  Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps)
             VALUES
-                (@Id, @Repository, @Agent, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedAt,
+                (@Id, @Repository, @Agent, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
                  @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps)
             """,
             RunRow.From(run),
@@ -396,7 +403,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Drops every stored run and makes version 4's three tables, in one transaction
+    /// Drops every stored run and makes version 5's three tables, in one transaction
     /// (<c>RUN_STORE_DESIGN.md</c> §11 and §14, ADR-009 §8).
     /// </summary>
     /// <remarks>
@@ -429,6 +436,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 CardTitle         TEXT    NOT NULL,
                 CardUrl           TEXT,
                 ItemId            TEXT,
+                StartedFromStatus TEXT,
                 StartedAt         TEXT    NOT NULL,
                 Branch            TEXT,
                 Directory         TEXT,
@@ -454,7 +462,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             transaction: transaction);
 
         connection.Execute(StepCostsTable, transaction: transaction);
-        connection.Execute("PRAGMA user_version = 4;", transaction: transaction);
+        connection.Execute("PRAGMA user_version = 5;", transaction: transaction);
 
         transaction.Commit();
 
@@ -472,6 +480,21 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         connection.Execute(StepCostsTable, transaction: transaction);
         connection.Execute("PRAGMA user_version = 4;", transaction: transaction);
+
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// Adds <c>StartedFromStatus</c> to a version-4 file, keeping every run and move
+    /// (<c>RUN_STORE_DESIGN.md</c> §14). The column is nullable: a run stored before this reads it
+    /// as none, and its card is never moved.
+    /// </summary>
+    private static void UpgradeToStartedFromStatus(SqliteConnection connection)
+    {
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        connection.Execute("ALTER TABLE Runs ADD COLUMN StartedFromStatus TEXT;", transaction: transaction);
+        connection.Execute("PRAGMA user_version = 5;", transaction: transaction);
 
         transaction.Commit();
     }
@@ -557,6 +580,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 CardTitle = @CardTitle,
                 CardUrl = @CardUrl,
                 ItemId = @ItemId,
+                StartedFromStatus = @StartedFromStatus,
                 StartedAt = @StartedAt,
                 Branch = @Branch,
                 Directory = @Directory,
@@ -894,6 +918,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         public string? ItemId { get; init; }
 
+        public string? StartedFromStatus { get; init; }
+
         /// <summary>UTC, formatted with the round-trip ("O") format.</summary>
         public required string StartedAt { get; init; }
 
@@ -921,6 +947,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             CardTitle = run.CardTitle,
             CardUrl = run.CardUrl,
             ItemId = run.ItemId,
+            StartedFromStatus = run.StartedFromStatus,
             StartedAt = run.StartedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
             Branch = run.Branch,
             Directory = run.Directory,
@@ -940,6 +967,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             CardTitle = CardTitle,
             CardUrl = CardUrl,
             ItemId = ItemId,
+            StartedFromStatus = StartedFromStatus,
             StartedAt = DateTimeOffset.Parse(StartedAt, CultureInfo.InvariantCulture),
             Steps = steps,
             Branch = Branch,

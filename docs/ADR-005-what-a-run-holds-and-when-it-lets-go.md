@@ -139,3 +139,8 @@ by the merge itself here, since this repository deletes a branch when its pull r
 
 **The tension is deliberate.** This is a reversal the tool's owner asked for, not a drift. The
 alternative — merge and leave the row — was considered and set aside.
+
+**Since #89 (2026-10-05).** Discard also undoes what a run published. The merge's discard skips
+that undo: it knows it just merged, and a merged pull request, its branch and its card are never
+touched. It also holds the run's one-writer slot, so a Discard pressed at the same moment cannot
+undo what is being merged.

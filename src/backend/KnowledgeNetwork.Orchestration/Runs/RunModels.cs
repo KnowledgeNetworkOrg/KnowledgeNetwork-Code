@@ -611,6 +611,13 @@ public sealed record Run
     /// <summary>The project item's node id, kept so the card can be moved when the run lands.</summary>
     public string? ItemId { get; init; }
 
+    /// <summary>
+    /// The board column Discard puts the card back in: where it sat when this run started, or for a
+    /// run started while an earlier run of the card was on the board, where the earliest one started.
+    /// Null for every run stored before the column was recorded, and then the card is not moved.
+    /// </summary>
+    public string? StartedFromStatus { get; init; }
+
     public required DateTimeOffset StartedAt { get; init; }
 
     public required IReadOnlyList<RunStep> Steps { get; init; }
@@ -753,4 +760,7 @@ public sealed record StartRunRequest
     public string? CardUrl { get; init; }
 
     public string? ItemId { get; init; }
+
+    /// <summary>The board column the card sat in when the run started, for Discard to put it back.</summary>
+    public string? StartedFromStatus { get; init; }
 }
