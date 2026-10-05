@@ -460,6 +460,26 @@ engine that is told what happened and answers what follows.
   it keeps no record of its own: what it decides is written into the run's record, which already
   exists (ADR-002, ADR-009).
 
+### Built in parts, in one shape, so that it can be drawn
+
+*(Added later the same day, at the owner's request.)* The engine is the whole of what runs a run:
+it walks the steps and coordinates the agents, git, GitHub and the board around them. It is made
+generic one part at a time. The loops come first (#268); stopping, resuming, discarding and merging
+may follow as parts of their own, each on its own card.
+
+Each part is described in one shared shape, as data the engine reads rather than logic spread
+through the code, so that in the long term what the engine does can be drawn as a graph: a loop as
+its steps and the arrows between them, and a run as one walk through that drawing. This is part
+one's picture turned on the tool itself (a graph may serve where the board does not), and part
+three's measure applied to it: a person should understand what the tool did to their card without
+reading its code. It is a theme this project shares with the other KnowledgeNetwork projects —
+what is known is drawn as a graph — and nothing more than a theme: no code is shared.
+
+The drawing is for looking, not for programming. The person's list stays a straight line in it,
+and the engine's loops are the tool's own arrows beside it. Nothing in the drawing is something a
+person edits, and the three rules above still hold. Drawing it is not scheduled; this records the
+direction, so that each part is built in a shape that allows it.
+
 ### What this does not decide
 
 This permits the engine; it does not design it. Which events it answers, how it gathers its
