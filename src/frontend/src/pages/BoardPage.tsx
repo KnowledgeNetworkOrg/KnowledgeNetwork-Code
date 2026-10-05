@@ -1,39 +1,88 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Archive, ExternalLink, Play, RefreshCw, User } from 'lucide-react'
+import { ExternalLink, Play, RefreshCw } from 'lucide-react'
 import clsx from 'clsx'
-import { LoadingLine, Notice, RadioGroup, Select, Spinner } from '../ds/components'
+import {
+  BoardLoading,
+  CardFocusMove,
+  CardRunState,
+  CardStepState,
+  ColumnRoles,
+  EmptyColumn,
+  GrownCard,
+  IssueCard,
+  LoadingLine,
+  Notice,
+  PillButton,
+  RadioGroup,
+  Select,
+  STEP_VERB,
+  type IssueCardRun,
+  type PipelineStep,
+} from '../ds/components'
 import { fetchAgents, type AgentEntry } from '../api/agents'
 import { archiveCard, fetchBoard, type BoardCard, type ProjectBoard } from '../api/board'
-import { startRun, type Run } from '../api/runs'
+import {
+  cancelRun,
+  STAGE_LABEL,
+  type Run,
+  type RunStep,
+  type RunStepKind,
+} from '../api/runs'
+import { WRITER, type AgentChoice, type RunChoice } from '../hooks/useHeldStart'
 
-/** An agent and the model it runs with. */
-interface AgentChoice {
-  agent: string
-  model: string
-}
-
-/** What the Run panel asks: who writes and fixes, and who reviews. */
-interface RunChoice {
-  writing: AgentChoice
-  reviewing: AgentChoice
+/** What a click on a card can do, so the page owns every change and the cards only ask. */
+interface CardActions {
+  grow: (itemId: string) => void
+  shrink: (itemId: string) => void
+  choose: () => void
+  cancelChoosing: () => void
+  hold: (card: BoardCard, choice: RunChoice | null) => void
+  stop: (run: Run) => Promise<void>
+  archiving: () => void
+  archived: (itemId: string) => Promise<void>
+  fail: (title: string, caught: unknown) => void
 }
 
 /** Refresh interval. Polling is the phase-one sync; webhooks later change the trigger, not the page. */
 const REFRESH_MS = 30_000
 
-/** The project board: what needs doing, read straight from GitHub. */
+const FOCUS_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']
+
+// Esc in one of these belongs to it, not to the grown card around it.
+const KEEPS_ESCAPE = 'select, textarea, [contenteditable="true"], input:not([type="radio"]):not([type="checkbox"])'
+
+/**
+ * The project board: what needs doing, read straight from GitHub.
+ *
+ * A start waits behind the undo notice above this page, in the shell; the board only asks for one
+ * and is told which cards are waiting.
+ */
 export function BoardPage({
   active = true,
   runs,
-  onRunStarted,
+  waiting,
+  onHold,
+  onRunsChanged: refreshRuns,
 }: {
   active?: boolean
   runs: Run[]
-  onRunStarted: () => void
+  waiting: string[]
+  onHold: (card: BoardCard, choice: RunChoice | null) => void
+  onRunsChanged: () => void
 }) {
   const [board, setBoard] = useState<ProjectBoard | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<{ title: string; message: string } | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
+  // By project item id, not issue number: numbers repeat across repositories and drafts have none.
+  const [grown, setGrown] = useState<string | null>(null)
+  const [choosing, setChoosing] = useState(false)
+  // The one card in the tab order.
+  const [focused, setFocused] = useState<string | null>(null)
+  // The run being stopped, so a second click while the first is on its way sends nothing.
+  const stopping = useRef<string | null>(null)
+  const boardRef = useRef<HTMLDivElement>(null)
+  const focusNext = useRef<string | null>(null)
   // Only the newest read may draw: an older timed refresh landing after the reload that follows an
   // archive would put the archived card back.
   const latestLoad = useRef(0)
@@ -71,27 +120,148 @@ export function BoardPage({
     }
   }, [load, active])
 
-  // No choice means the agents could not be asked, and the server's defaults are the same rule
-  // the panel would have preselected with.
-  const start = async (card: BoardCard, choice: RunChoice | null) => {
-    await startRun({
-      repository: card.repository ?? '',
-      cardNumber: card.number,
-      cardTitle: card.title,
-      cardUrl: card.url,
-      itemId: card.itemId,
-      ...(choice && {
-        agent: choice.writing.agent,
-        model: choice.writing.model || undefined,
-        reviewer: choice.reviewing.agent,
-        reviewerModel: choice.reviewing.model || undefined,
-      }),
-    })
+  // Focus waits for the render that puts its target on the page.
+  useEffect(() => {
+    if (focusNext.current === null) return
+    focusCard(boardRef.current, focusNext.current)
+    focusNext.current = null
+  })
 
-    onRunStarted()
+  const shrink = useCallback((itemId: string) => {
+    setGrown(null)
+    setChoosing(false)
+    setFocused(itemId)
+    focusNext.current = itemId
+  }, [])
+
+  useEffect(() => {
+    if (grown === null || !active) return
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.target instanceof Element && event.target.closest(KEEPS_ESCAPE)) return
+      shrink(grown)
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [grown, active, shrink])
+
+  const grow = (itemId: string) => {
+    setGrown(itemId)
+    setChoosing(false)
+    setFocused(itemId)
+    focusNext.current = itemId
+  }
+
+  const choose = () => {
+    setChoosing(true)
+    focusNext.current = grown
+  }
+
+  const cancelChoosing = () => {
+    setChoosing(false)
+    focusNext.current = grown
+  }
+
+  const fail = (title: string, caught: unknown) =>
+    setActionError({ title, message: caught instanceof Error ? caught.message : String(caught) })
+
+  const hold = (card: BoardCard, choice: RunChoice | null) => {
+    onHold(card, choice)
+    setChoosing(false)
+    focusNext.current = card.itemId
+  }
+
+  const stop = async (run: Run) => {
+    if (stopping.current === run.id) return
+
+    // Asks first, in the Runs page's words for the same cancel.
+    const question =
+      run.state === 'Queued'
+        ? 'Cancel this run? It never starts.'
+        : 'Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.'
+    if (!window.confirm(question)) return
+
+    stopping.current = run.id
+    setActionError(null)
+
+    try {
+      await cancelRun(run.id)
+      refreshRuns()
+    } catch (caught) {
+      fail('Could not stop the run', caught)
+    } finally {
+      stopping.current = null
+    }
+  }
+
+  const archiving = () => setActionError(null)
+
+  // Focus moves to a neighbour, since the card it was on is leaving the board. Only when the
+  // person is still there: a card grown while the archive was on its way stays grown and focused.
+  const archived = async (itemId: string) => {
+    const neighbour = FOCUS_KEYS.slice(0, 4)
+      .map((key) => CardFocusMove(cardIds, itemId, key))
+      .find((id) => id !== itemId)
+
+    await load()
+    setGrown((current) => (current === itemId ? null : current))
+
+    const active = document.activeElement
+    const stillThere =
+      active === null ||
+      active === document.body ||
+      active.closest(`[data-open="${CSS.escape(itemId)}"]`) !== null
+
+    if (neighbour !== undefined && stillThere) {
+      setFocused(neighbour)
+      focusNext.current = neighbour
+    }
+  }
+
+  const actions: CardActions = {
+    grow,
+    shrink,
+    choose,
+    cancelChoosing,
+    hold,
+    stop,
+    archiving,
+    archived,
+    fail,
+  }
+
+  // Only a card itself moves focus, its face or the grown card's frame: inside a grown card or
+  // the Run panel the arrows belong to the controls there.
+  const moveFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!FOCUS_KEYS.includes(event.key)) return
+
+    const target = event.target as HTMLElement
+    const holder = target.parentElement
+    const id =
+      holder?.dataset.face !== undefined && holder.firstElementChild === target
+        ? holder.dataset.face
+        : target.dataset.open
+    if (id === undefined) return
+
+    event.preventDefault()
+    const next = CardFocusMove(cardIds, id, event.key)
+    setFocused(next)
+    focusCard(boardRef.current, next)
   }
 
   const isFirstLoad = board === null && error === null
+
+  const roles = board === null ? [] : ColumnRoles(board.columns)
+
+  // A draft has no issue to grow into, so it is outside the tab order too.
+  const cardIds =
+    board === null
+      ? []
+      : board.columns.map((column) => column.cards.filter(hasIssue).map((card) => card.itemId))
+  const tabStop =
+    focused !== null && cardIds.some((ids) => ids.includes(focused)) ? focused : cardIds.flat()[0]
 
   // A board drawing on a single repository says so once, up in the header, instead of printing
   // the same name on every card down every column.
@@ -124,19 +294,36 @@ export function BoardPage({
         </Notice>
       )}
 
-      {isFirstLoad && <LoadingLine />}
+      {actionError && (
+        <Notice tone="danger" title={actionError.title} style={{ marginBottom: 24 }}>
+          <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
+            {actionError.message}
+          </span>
+          <span style={{ display: 'block', marginTop: 8 }}>
+            <PillButton size="sm" onClick={() => setActionError(null)}>
+              dismiss
+            </PillButton>
+          </span>
+        </Notice>
+      )}
+
+      {isFirstLoad && <BoardLoading />}
 
       {board && (
-        <div className="flex gap-4 overflow-x-auto pb-4">
-          {board.columns.map((column) => (
+        <div ref={boardRef} onKeyDown={moveFocus} className="flex gap-4 overflow-x-auto pb-4">
+          {board.columns.map((column, index) => (
             <Column
               key={column.name}
               name={column.name}
+              role={roles[index]}
               cards={column.cards}
-              showRepository={repositories.length > 1}
               runs={runs}
-              onRun={start}
-              onArchived={() => load()}
+              grown={grown}
+              choosing={choosing}
+              waiting={waiting}
+              namesRepository={repositories.length > 1}
+              tabStop={tabStop}
+              actions={actions}
             />
           ))}
         </div>
@@ -147,18 +334,26 @@ export function BoardPage({
 
 function Column({
   name,
+  role,
   cards,
-  showRepository,
   runs,
-  onRun,
-  onArchived,
+  grown,
+  choosing,
+  waiting,
+  namesRepository,
+  tabStop,
+  actions,
 }: {
   name: string
+  role: string
   cards: BoardCard[]
-  showRepository: boolean
   runs: Run[]
-  onRun: (card: BoardCard, choice: RunChoice | null) => Promise<void>
-  onArchived: () => Promise<void>
+  grown: string | null
+  choosing: boolean
+  waiting: string[]
+  namesRepository: boolean
+  tabStop: string
+  actions: CardActions
 }) {
   return (
     <section className="flex w-80 shrink-0 flex-col rounded-xl bg-sunken">
@@ -171,16 +366,19 @@ function Column({
 
       <div className="flex flex-col gap-3 p-3">
         {cards.length === 0 ? (
-          <p className="px-1 py-6 text-center text-sm text-ink-3">Nothing here</p>
+          <EmptyColumn role={role} />
         ) : (
           cards.map((card) => (
-            <Card
+            <ColumnCard
               key={card.itemId}
               card={card}
-              showRepository={showRepository}
               runs={runsFor(card, runs)}
-              onRun={onRun}
-              onArchived={onArchived}
+              isGrown={card.itemId === grown}
+              isChoosing={choosing}
+              isWaiting={waiting.includes(card.itemId)}
+              namesRepository={namesRepository}
+              tabIndex={card.itemId === tabStop ? 0 : -1}
+              actions={actions}
             />
           ))
         )}
@@ -201,215 +399,284 @@ const runsFor = (card: BoardCard, runs: Run[]) =>
     ? []
     : runs.filter((run) => run.cardNumber === card.number && run.repository === card.repository)
 
-/**
- * Shared by the ordinary "Run" button and the two buttons the Run panel shows, so a card asking
- * who runs it still looks like one footer rather than a different control bolted on.
- */
-const RUN_BUTTON_CLASS =
-  'flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3 disabled:hover:bg-transparent'
+// A run a person cancelled says nothing about where the card stands now.
+const shownRun = (runs: Run[]) =>
+  mostRecentFirst(runs.filter((run) => run.state !== 'Cancelled')).at(0)
 
-function Card({
+const hasIssue = (card: BoardCard) => card.number !== null
+
+// Whether the work is over is GitHub's answer, not the column's. The last column is called
+// "Done" here and something else on somebody else's board, and a card can be closed while still
+// sitting in Backlog, so reading the column name would be reading the wrong thing.
+const isClosed = (card: BoardCard) => card.state === 'CLOSED' || card.state === 'MERGED'
+
+// The board carries no closing date, reason or linked pull request for an issue, so only a card
+// that is itself a merged pull request can be told apart from a plain closed one.
+const doneOf = (card: BoardCard) =>
+  card.state === 'MERGED' && card.number !== null
+    ? { line: `Merged as PR #${card.number}.`, prUrl: card.url ?? undefined }
+    : {}
+
+const focusCard = (root: HTMLElement | null, itemId: string) => {
+  const id = CSS.escape(itemId)
+  root?.querySelector<HTMLElement>(`[data-face="${id}"] > *, [data-open="${id}"]`)?.focus()
+}
+
+// The board reads no run events, so a run has no last-activity time here and is never called quiet.
+const cardRun = (run: Run): (IssueCardRun & { steps: PipelineStep[] }) | undefined => {
+  const state = CardRunState(run)
+  if (state === null) return undefined
+
+  return {
+    state,
+    steps: run.steps.map((step) => ({ name: step.name, state: CardStepState(run.state, step) })),
+    line: runLine(run),
+    ...(run.state !== 'Queued' && { startedAt: new Date(run.startedAt).getTime() }),
+  }
+}
+
+const runLine = (run: Run) => {
+  if (run.state === 'Queued') return 'waiting to start'
+
+  const step = run.steps[run.currentPosition ?? run.steps.length - 1]
+  if (step === undefined) return undefined
+  if (step.detail) return step.detail
+
+  return run.state === 'Working' ? doing(run, step) : undefined
+}
+
+// STEP_VERB is keyed by the design system's own step names; these are the app's step kinds under
+// them. A review is not here: it is worded by the stage it judges.
+const VERB_KEY: Partial<Record<RunStepKind, string>> = {
+  Plan: 'plan',
+  Edit: 'implementation',
+  Check: 'check',
+  Land: 'delivery',
+}
+
+const doing = (run: Run, step: RunStep) => {
+  // A review before any edit files under the plan-review stage, and the design system words the
+  // plan's review apart from the code's; the stage names are its keys.
+  const key =
+    step.kind === 'Review'
+      ? STAGE_LABEL[step.stage]
+      : (VERB_KEY[step.kind] ?? step.name.toLowerCase())
+  const verb = STEP_VERB[key] ?? key
+
+  return step.performer === 'Agent' ? `${step.agent ?? run.agent}: ${verb}` : verb
+}
+
+/** A card on the board: its face, or grown in the same place, or the Run panel in place of that. */
+function ColumnCard({
   card,
-  showRepository,
   runs,
-  onRun,
-  onArchived,
+  isGrown,
+  isChoosing,
+  isWaiting,
+  namesRepository,
+  tabIndex,
+  actions,
 }: {
   card: BoardCard
-  showRepository: boolean
   runs: Run[]
-  onRun: (card: BoardCard, choice: RunChoice | null) => Promise<void>
-  onArchived: () => Promise<void>
+  isGrown: boolean
+  isChoosing: boolean
+  isWaiting: boolean
+  namesRepository: boolean
+  tabIndex: number
+  actions: CardActions
 }) {
-  const [isStarting, setIsStarting] = useState(false)
-  const [failedToStart, setFailedToStart] = useState<string | null>(null)
-  const [isArchiving, setIsArchiving] = useState(false)
-  const [failedToArchive, setFailedToArchive] = useState<string | null>(null)
-  const [choosing, setChoosing] = useState(false)
+  const closed = isClosed(card)
+  const run = shownRun(runs)
+  const drawn = run === undefined ? undefined : cardRun(run)
 
-  const live = runs.filter(
-    (run) => run.state === 'Working' || run.state === 'Idle' || run.state === 'Queued',
-  )
-  const canRun = card.repository !== null
+  // The grown card shows every run it is given, ended or not, but its run body offers only "stop
+  // run". So an ended run gets "run again" beside it, and "stop run" is wired only where the
+  // server would accept it: the Runs page's rule (`RunCoordinator.Uncancellable`), a run waiting
+  // to start, or one working or waiting on a person whose last step has not started. Publishing
+  // is short, and half of it is worse.
+  const live = drawn?.state === 'running' || drawn?.state === 'asks'
+  const canStop =
+    run !== undefined &&
+    (run.state === 'Queued' || (live && run.steps.at(-1)?.state === 'Waiting'))
 
-  // Whether the work is over is GitHub's answer, not the column's. The last column is called
-  // "Done" here and something else on somebody else's board, and a card can be closed while still
-  // sitting in Backlog, so reading the column name would be reading the wrong thing.
-  const isFinished = card.state === 'CLOSED' || card.state === 'MERGED'
+  // A draft has no number, and the face then prints a bare "#" rather than a made-up one.
+  const number = card.number as number
 
-  // The panel stays open when the server refuses, so the person can pick again beside its sentence.
-  const run = async (choice: RunChoice | null) => {
-    setIsStarting(true)
-    setFailedToStart(null)
-
-    try {
-      await onRun(card, choice)
-      setChoosing(false)
-    } catch (caught) {
-      setFailedToStart(caught instanceof Error ? caught.message : String(caught))
-    } finally {
-      setIsStarting(false)
-    }
+  if (!isGrown) {
+    return (
+      <div data-face={card.itemId}>
+        <IssueCard
+          number={number}
+          title={card.title}
+          priority={card.priority ?? undefined}
+          size={card.size ?? undefined}
+          done={closed}
+          run={drawn}
+          tabIndex={tabIndex}
+          onClick={hasIssue(card) ? () => actions.grow(card.itemId) : undefined}
+        />
+      </div>
+    )
   }
+
+  return (
+    <div
+      data-open={card.itemId}
+      tabIndex={tabIndex}
+      className="flex flex-col gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ink-accent"
+    >
+      {isChoosing ? (
+        <RunPanelCard
+          card={card}
+          runs={runs}
+          isWaiting={isWaiting}
+          onCancel={actions.cancelChoosing}
+          onStart={(choice) => actions.hold(card, choice)}
+        />
+      ) : (
+        <>
+          <GrownCard
+            number={number}
+            title={card.title}
+            priority={card.priority ?? undefined}
+            size={card.size ?? undefined}
+            labels={card.labels}
+            run={drawn && { ...drawn, now: drawn.line ? { title: drawn.line } : undefined }}
+            done={closed ? doneOf(card) : undefined}
+            onShrink={() => actions.shrink(card.itemId)}
+            onRun={actions.choose}
+            onStop={canStop && run ? () => void actions.stop(run) : undefined}
+          />
+
+          <div className="flex justify-end gap-2">
+            {drawn && !live && !closed && (
+              <PillButton tone="quiet" onClick={actions.choose}>
+                run again
+              </PillButton>
+            )}
+            {card.url !== null && (
+              <OnGitHubButton card={card} namesRepository={namesRepository} />
+            )}
+            {closed && (
+              <ArchiveButton
+                card={card}
+                onArchiving={actions.archiving}
+                onArchived={actions.archived}
+                onFailed={(caught) => actions.fail('Could not archive the card', caught)}
+              />
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The way back to the issue on GitHub, which the grown card has no place for until its popup
+ * (KC-010). On a board drawing on several repositories it names the repository, since two cards
+ * can share a number and the card's face does not say which is which.
+ */
+function OnGitHubButton({ card, namesRepository }: { card: BoardCard; namesRepository: boolean }) {
+  const where = card.repository ?? 'GitHub'
+
+  return (
+    <PillButton
+      tone="quiet"
+      title={`Open #${card.number} in ${where} on GitHub`}
+      onClick={() => window.open(card.url ?? undefined, '_blank', 'noopener,noreferrer')}
+    >
+      {namesRepository && card.repository !== null ? card.repository : 'on GitHub'} ↗
+    </PillButton>
+  )
+}
+
+/** Between pressing ▶ run and the run starting, drawn where the grown card was. */
+function RunPanelCard({
+  card,
+  runs,
+  isWaiting,
+  onCancel,
+  onStart,
+}: {
+  card: BoardCard
+  runs: Run[]
+  isWaiting: boolean
+  onCancel: () => void
+  onStart: (choice: RunChoice | null) => void
+}) {
+  // A start the undo notice still holds, or one sent that has not reached the runs list, has no
+  // run yet, but it becomes the second one if this panel starts again.
+  const isAgain = runs.length > 0 || isWaiting
+
+  return (
+    <div
+      className="rounded-xl border border-frame bg-raised p-3"
+      style={{ boxShadow: '0 0 0 1px var(--border-frame), var(--lift-2)' }}
+    >
+      <p className="mb-2 text-xs text-ink-3">
+        <span className="font-mono">#{card.number}</span> {card.title}
+      </p>
+
+      {/*
+        A card that already has a run says so above the choices. Starting a second run on
+        purpose stays within reach, but it is never the default click, since that second
+        run is what opened a competing pull request before.
+      */}
+      {isAgain && (
+        <p className="mb-1.5 text-xs leading-relaxed text-ink-2">
+          <ConfirmationText runs={runs} isWaiting={isWaiting} />
+        </p>
+      )}
+
+      <RunPanel isAgain={isAgain} onCancel={onCancel} onStart={onStart} />
+    </div>
+  )
+}
+
+function ArchiveButton({
+  card,
+  onArchiving,
+  onArchived,
+  onFailed,
+}: {
+  card: BoardCard
+  onArchiving: () => void
+  onArchived: (itemId: string) => Promise<void>
+  onFailed: (caught: unknown) => void
+}) {
+  const [isArchiving, setIsArchiving] = useState(false)
 
   // No confirmation step: archiving is undone in one click on GitHub.
   const archive = async () => {
     setIsArchiving(true)
-    setFailedToArchive(null)
+    onArchiving()
 
     try {
       await archiveCard(card.itemId)
-      await onArchived()
+      await onArchived(card.itemId)
     } catch (caught) {
-      setFailedToArchive(caught instanceof Error ? caught.message : String(caught))
+      onFailed(caught)
     } finally {
       setIsArchiving(false)
     }
   }
 
-  const cancel = () => {
-    setChoosing(false)
-    setFailedToStart(null)
-  }
-
   return (
-    <article className="rounded-lg border border-rule bg-raised transition-colors hover:border-frame">
-      <div className="p-3">
-        <div className="mb-2 flex items-center gap-2 text-xs text-ink-3">
-          {card.number !== null && <span className="font-mono">#{card.number}</span>}
-          {showRepository && card.repository && (
-            <span className="truncate" title={card.repository}>
-              {shortName(card.repository)}
-            </span>
-          )}
-          {card.url && (
-            <a
-              href={card.url}
-              target="_blank"
-              rel="noreferrer"
-              className="ml-auto text-ink-3 transition-colors hover:text-selected"
-              aria-label="Open on GitHub"
-            >
-              <ExternalLink size={14} />
-            </a>
-          )}
-        </div>
-
-        <p className="text-sm leading-snug text-ink-1">{card.title}</p>
-
-        {(card.priority || card.size || card.labels.length > 0) && (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {card.priority && <Chip className="bg-walk-wash text-ink-walk">{card.priority}</Chip>}
-            {card.size && <Chip className="bg-selected-wash text-ink-2">{card.size}</Chip>}
-            {card.labels.map((label) => (
-              <Chip key={label} className="bg-sunken-2 text-ink-2">
-                {label}
-              </Chip>
-            ))}
-          </div>
-        )}
-
-        {card.assignees.length > 0 && (
-          <div className="mt-3 flex items-center gap-1.5 text-xs text-ink-3">
-            <User size={12} />
-            {card.assignees.join(', ')}
-          </div>
-        )}
-
-        {failedToStart && (
-          <p className="mt-3 text-xs leading-relaxed text-danger">{failedToStart}</p>
-        )}
-
-        {failedToArchive && (
-          <p className="mt-3 text-xs leading-relaxed text-danger">{failedToArchive}</p>
-        )}
-      </div>
-
-      {/*
-        Every card gets a footer. An open card offers Run there; a finished one offers Archive,
-        since offering to run work GitHub has already closed invites something nobody means to do.
-        A finished card with no runs says nothing on the left: "no runs" beside finished work is a
-        fact about work that is over.
-      */}
-      <div className="border-t border-hair px-3 py-1.5">
-        {choosing ? (
-          <>
-            {/*
-              A card that already has a run says so above the choices. Starting a second run on
-              purpose stays within reach, but it is never the default click, since that second
-              run is what opened a competing pull request before.
-            */}
-            {runs.length > 0 && (
-              <p className="mb-1.5 text-xs leading-relaxed text-ink-2">
-                <ConfirmationText runs={runs} />
-              </p>
-            )}
-            <RunPanel
-              isAgain={runs.length > 0}
-              isStarting={isStarting}
-              onCancel={cancel}
-              onStart={(choice) => void run(choice)}
-            />
-          </>
-        ) : (
-          <div className="flex items-center justify-between gap-2">
-            {/* Says a run exists for this card without repeating what the run board already shows. */}
-            {live.length > 0 ? (
-              <span className="flex min-w-0 items-center gap-1.5 text-xs text-selected">
-                <Play size={10} className="shrink-0 fill-current" />
-                <span className="truncate">
-                  {live.length === 1
-                    ? live[0].state === 'Queued'
-                      ? 'waiting to start'
-                      : `at ${live[0].currentStep?.toLowerCase() ?? 'the end'}`
-                    : `${live.length} runs`}
-                </span>
-              </span>
-            ) : (
-              !(isFinished && runs.length === 0) && (
-                <span className="text-xs text-ink-3">
-                  {runs.length === 0
-                    ? 'no runs'
-                    : `${runs.length} run${runs.length === 1 ? '' : 's'}, none live`}
-                </span>
-              )
-            )}
-
-            {!isFinished && (
-              <button
-                type="button"
-                onClick={() => setChoosing(true)}
-                disabled={isStarting || !canRun}
-                title={
-                  canRun
-                    ? 'Choose who writes the change and who reviews it, then start a run'
-                    : 'This card is a draft on the project, so there is no repository to run against'
-                }
-                className={RUN_BUTTON_CLASS}
-              >
-                {isStarting ? <Spinner size={12} /> : <Play size={12} />}
-                Run
-              </button>
-            )}
-
-            {isFinished && (
-              <button
-                type="button"
-                onClick={() => void archive()}
-                disabled={isArchiving}
-                title="Take this card off the board. It stays on GitHub and can be restored from the project's archived items."
-                className={clsx(RUN_BUTTON_CLASS, 'ml-auto')}
-              >
-                {isArchiving ? <Spinner size={12} /> : <Archive size={12} />}
-                Archive
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    </article>
+    <PillButton
+      tone="quiet"
+      disabled={isArchiving}
+      title="Take this card off the board. It stays on GitHub and can be restored from the project's archived items."
+      onClick={() => void archive()}
+    >
+      archive
+    </PillButton>
   )
 }
+
+const RUN_BUTTON_CLASS =
+  'flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3 disabled:hover:bg-transparent'
 
 /**
  * Between pressing Run and the run starting: which agent and model write and fix, and which
@@ -420,12 +687,10 @@ function Card({
  */
 function RunPanel({
   isAgain,
-  isStarting,
   onCancel,
   onStart,
 }: {
   isAgain: boolean
-  isStarting: boolean
   onCancel: () => void
   onStart: (choice: RunChoice | null) => void
 }) {
@@ -447,13 +712,7 @@ function RunPanel({
 
   if (agents !== null) {
     return (
-      <Choices
-        agents={agents}
-        isAgain={isAgain}
-        isStarting={isStarting}
-        onCancel={onCancel}
-        onStart={onStart}
-      />
+      <Choices agents={agents} isAgain={isAgain} onCancel={onCancel} onStart={onStart} />
     )
   }
 
@@ -470,7 +729,6 @@ function RunPanel({
       <PanelButtons
         canStart={error !== null}
         isAgain={isAgain}
-        isStarting={isStarting}
         onCancel={onCancel}
         onStart={() => onStart(null)}
       />
@@ -482,13 +740,11 @@ function RunPanel({
 function Choices({
   agents,
   isAgain,
-  isStarting,
   onCancel,
   onStart,
 }: {
   agents: AgentEntry[]
   isAgain: boolean
-  isStarting: boolean
   onCancel: () => void
   onStart: (choice: RunChoice) => void
 }) {
@@ -533,7 +789,6 @@ function Choices({
       <PanelButtons
         canStart={canStart}
         isAgain={isAgain}
-        isStarting={isStarting}
         onCancel={onCancel}
         onStart={() => onStart({ writing, reviewing })}
       />
@@ -603,13 +858,11 @@ function Role({
 function PanelButtons({
   canStart,
   isAgain,
-  isStarting,
   onCancel,
   onStart,
 }: {
   canStart: boolean
   isAgain: boolean
-  isStarting: boolean
   onCancel: () => void
   onStart: () => void
 }) {
@@ -618,21 +871,13 @@ function PanelButtons({
       <button type="button" onClick={onCancel} className={RUN_BUTTON_CLASS}>
         Cancel
       </button>
-      <button
-        type="button"
-        onClick={onStart}
-        disabled={!canStart || isStarting}
-        className={RUN_BUTTON_CLASS}
-      >
-        {isStarting ? <Spinner size={12} /> : <Play size={12} />}
+      <button type="button" onClick={onStart} disabled={!canStart} className={RUN_BUTTON_CLASS}>
+        <Play size={12} />
         {isAgain ? 'Run again' : 'Start'}
       </button>
     </div>
   )
 }
-
-/** The agent preselected to write and fix (#163). */
-const WRITER = 'claude'
 
 /**
  * The reviewer preselected for a writer: the other agent when it can run, so the review is
@@ -657,11 +902,11 @@ const isAvailable = (agents: AgentEntry[], agent: string) =>
  * run simply ended. Only one of
  * these is ever true at once for a given card, since the branches are checked in that order.
  */
-function ConfirmationText({ runs }: { runs: Run[] }) {
+function ConfirmationText({ runs, isWaiting }: { runs: Run[]; isWaiting: boolean }) {
   const live = runs.some((run) => run.state === 'Working' || run.state === 'Idle')
   if (live) return <>A run is already working on this card.</>
 
-  if (runs.some((run) => run.state === 'Queued')) {
+  if (isWaiting || runs.some((run) => run.state === 'Queued')) {
     return <>A run of this card is already waiting to start.</>
   }
 
@@ -709,12 +954,6 @@ function ConfirmationText({ runs }: { runs: Run[] }) {
 const mostRecentFirst = (runs: Run[]) =>
   [...runs].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
 
-function Chip({ children, className }: { children: React.ReactNode; className: string }) {
-  return (
-    <span className={clsx('rounded px-1.5 py-0.5 text-xs font-medium', className)}>{children}</span>
-  )
-}
-
 const countCards = (board: ProjectBoard) =>
   board.columns.reduce((total, column) => total + column.cards.length, 0)
 
@@ -730,9 +969,6 @@ const repositoriesOf = (board: ProjectBoard) => [
       .filter((name): name is string => name !== null),
   ),
 ]
-
-/** "owner/name" is the identifier; "name" is the part a person reads. */
-const shortName = (repository: string) => repository.split('/').pop() || repository
 
 /** The line under the board's title: how much, from where, as of when. */
 const summarise = (board: ProjectBoard, repositories: string[]) => {

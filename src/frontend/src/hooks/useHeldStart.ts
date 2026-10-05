@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from 'react'
+import type { BoardCard } from '../api/board'
+import { startRun, type Run } from '../api/runs'
+
+/** An agent and the model it runs with. */
+export interface AgentChoice {
+  agent: string
+  model: string
+}
+
+/** What the Run panel asks: who writes and fixes, and who reviews. */
+export interface RunChoice {
+  writing: AgentChoice
+  reviewing: AgentChoice
+}
+
+/** A start the undo notice is holding: nothing is sent until it lets go, so undo costs nothing. */
+export interface HeldStart {
+  id: number
+  card: BoardCard
+  choice: RunChoice | null
+}
+
+/** A start the server refused after the notice had already said it began. */
+export interface RefusedStart {
+  start: HeldStart
+  message: string
+}
+
+/** A start that has been sent, until its run shows up in the list. */
+interface SentStart {
+  id: number
+  itemId: string
+  runId: string | null
+}
+
+/** The agent preselected to write and fix (#163). */
+export const WRITER = 'claude'
+
+/**
+ * The start the undo notice holds, from ▶ run until the run shows up in the list.
+ *
+ * Kept above the pages rather than in the board, because the five seconds outlive the board: the
+ * person can slide to Runs or open Settings while the notice counts. A start the board held would
+ * then go early or be lost, and a refusal would land on a page nobody is looking at.
+ */
+export function useHeldStart(runs: Run[], onStarted: () => void) {
+  const [held, setHeld] = useState<HeldStart | null>(null)
+  const heldStart = useRef<HeldStart | null>(null)
+  const heldCount = useRef(0)
+  const [sent, setSent] = useState<SentStart[]>([])
+  const [refused, setRefused] = useState<RefusedStart | null>(null)
+
+  // A sent start stops waiting once its run is in the list. Pruned rather than filtered on each
+  // render, so a run discarded later does not bring its start back.
+  const [seenRuns, setSeenRuns] = useState(runs)
+  if (runs !== seenRuns) {
+    setSeenRuns(runs)
+    setSent((all) => {
+      const left = all.filter((one) => one.runId === null || !runs.some((run) => run.id === one.runId))
+      return left.length === all.length ? all : left
+    })
+  }
+
+  // No choice means the agents could not be asked, and the server's defaults are the same rule
+  // the panel would have preselected with.
+  const send = async (start: HeldStart) => {
+    setSent((all) => [...all, { id: start.id, itemId: start.card.itemId, runId: null }])
+
+    try {
+      const run = await startRun({
+        repository: start.card.repository ?? '',
+        cardNumber: start.card.number,
+        cardTitle: start.card.title,
+        cardUrl: start.card.url,
+        itemId: start.card.itemId,
+        ...(start.choice && {
+          agent: start.choice.writing.agent,
+          model: start.choice.writing.model || undefined,
+          reviewer: start.choice.reviewing.agent,
+          reviewerModel: start.choice.reviewing.model || undefined,
+        }),
+      })
+
+      setSent((all) => all.map((one) => (one.id === start.id ? { ...one, runId: run.id } : one)))
+      onStarted()
+    } catch (caught) {
+      setSent((all) => all.filter((one) => one.id !== start.id))
+      setRefused({ start, message: caught instanceof Error ? caught.message : String(caught) })
+    }
+  }
+
+  // Only the start this notice holds: an expiry landing after a newer hold has nothing left to send.
+  const release = (id: number) => {
+    const start = heldStart.current
+    if (start === null || start.id !== id) return
+
+    heldStart.current = null
+    setHeld(null)
+    void send(start)
+  }
+
+  // A second start while one is held lets the first go ahead, as the undo notice's rule says.
+  const hold = (card: BoardCard, choice: RunChoice | null) => {
+    if (heldStart.current !== null) release(heldStart.current.id)
+
+    const next = { id: ++heldCount.current, card, choice }
+    heldStart.current = next
+    setHeld(next)
+    // Only this card's refusal is answered by starting it again; another card's stays until seen.
+    setRefused((last) => (last?.start.card.itemId === card.itemId ? null : last))
+  }
+
+  const undo = (id: number) => {
+    if (heldStart.current?.id !== id) return
+    heldStart.current = null
+    setHeld(null)
+  }
+
+  // Closing the tab inside the five seconds would drop a start the notice already announced, so
+  // the browser asks first.
+  useEffect(() => {
+    if (held === null) return
+
+    // returnValue as well, for the engines that ask only when it is set.
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [held])
+
+  // Held or sent, a card is waiting to start: a second ▶ run on it would be a second run.
+  const waiting = [...(held ? [held.card.itemId] : []), ...sent.map((one) => one.itemId)]
+
+  return {
+    held,
+    refused,
+    waiting,
+    hold,
+    undo,
+    release,
+    // Through the notice again, so trying again can still be undone.
+    retry: () => refused && hold(refused.start.card, refused.start.choice),
+    dismiss: () => setRefused(null),
+  }
+}
+
+export type HeldStarts = ReturnType<typeof useHeldStart>

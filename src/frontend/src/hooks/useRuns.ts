@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchRunQueue, fetchRuns, type Run, type RunQueue } from '../api/runs'
 
 /**
@@ -16,19 +16,34 @@ export function useRuns(intervalMs: number, active = true) {
   const [error, setError] = useState<string | null>(null)
   const [hasLoaded, setHasLoaded] = useState(false)
 
+  // A read never draws over a newer one already drawn: a poll sent before a run started, landing
+  // after the refresh that follows the start, would take the new run off the page again. Only a
+  // newer read DRAWN counts, not one merely sent, so a server slower than the poll still updates.
+  const sentLoads = useRef(0)
+  const drawnLoad = useRef(0)
+
   const load = useCallback(async (signal?: AbortSignal) => {
+    const thisLoad = ++sentLoads.current
+
+    // Claims the page for this read, unless a newer one has already drawn on it.
+    const mayDraw = () => {
+      if (signal?.aborted || thisLoad < drawnLoad.current) return false
+      drawnLoad.current = thisLoad
+      return true
+    }
+
     try {
       const [nextRuns, nextQueue] = await Promise.all([fetchRuns(signal), fetchRunQueue(signal)])
-      if (signal?.aborted) return
+      if (!mayDraw()) return
       setRuns(nextRuns)
       setQueue(nextQueue)
       setError(null)
+      setHasLoaded(true)
     } catch (caught) {
-      if (signal?.aborted) return
+      if (!mayDraw()) return
       // Keep whatever is on screen: a failed poll should not blank the board.
       setError(caught instanceof Error ? caught.message : String(caught))
-    } finally {
-      if (!signal?.aborted) setHasLoaded(true)
+      setHasLoaded(true)
     }
   }, [])
 

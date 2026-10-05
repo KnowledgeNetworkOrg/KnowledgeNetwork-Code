@@ -2,7 +2,9 @@ import { BrowserRouter as Router, Navigate, useLocation } from 'react-router-dom
 import { BoardPage } from './pages/BoardPage'
 import { RunsPage } from './pages/RunsPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { HeldStartNotice } from './components/HeldStartNotice'
 import { Navigation } from './components/Navigation'
+import { useHeldStart } from './hooks/useHeldStart'
 import { useRuns } from './hooks/useRuns'
 
 /**
@@ -38,6 +40,10 @@ function Shell() {
   const showingRuns = index === 1
   const runs = useRuns(showingRuns ? 2_000 : 5_000)
 
+  // Held here, not in the board: the undo notice's five seconds outlive a slide to Runs or a
+  // visit to Settings.
+  const starts = useHeldStart(runs.runs, runs.refresh)
+
   if (!onSettings && index < 0) {
     return <Navigate to="/" replace />
   }
@@ -55,7 +61,13 @@ function Shell() {
             style={{ width: '200%', transform: `translateX(-${index * 50}%)` }}
           >
             <div className="w-1/2 shrink-0" aria-hidden={showingRuns}>
-              <BoardPage active={!showingRuns} runs={runs.runs} onRunStarted={runs.refresh} />
+              <BoardPage
+                active={!showingRuns}
+                runs={runs.runs}
+                waiting={starts.waiting}
+                onHold={starts.hold}
+                onRunsChanged={runs.refresh}
+              />
             </div>
 
             <div className="w-1/2 shrink-0" aria-hidden={!showingRuns}>
@@ -70,6 +82,8 @@ function Shell() {
           </div>
         </div>
       )}
+
+      <HeldStartNotice starts={starts} />
     </div>
   )
 }
