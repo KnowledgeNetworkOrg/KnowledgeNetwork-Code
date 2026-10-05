@@ -3,11 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { IconButton } from './IconButton'
 import { Caret, CARET_INK } from './TreeRow'
-import { StatusDot } from './IssueCard'
+import { StatusDot, CardNumber } from './IssueCard'
 import { PaneScroller, SCROLLER_INSET } from './Pane'
 
 export interface CardPopupProps {
-  number: number
+  /** leave out (or null) for a draft: "draft" where the number goes (`CardNumber`) */
+  number?: number | null
   /** the traffic-light dot before the number, the same as the board card's: the run state ('running', 'asks', 'ready', 'failed', 'none'), 'blocked' or 'done'; `StatusDot` maps it */
   status?: string
   /** the issue is closed: the title takes the softer ink */
@@ -93,9 +94,9 @@ export function CardMeta({ facts = [] }: { facts?: Array<{ label: string; value:
 
 /** The way out to the issue is a link, not a pill: a wash would make it read as an action in the
  *  app, and it leaves the app. Underlined on hover and keyboard focus, colour unchanged, as `CardLink`. */
-function IssueLink({ href }: { href: string }) {
+function IssueLink({ href, label }: { href: string; label?: string }) {
   const [lit, setLit] = useState(false)
-  return <a href={href} target="_blank" rel="noopener noreferrer" title="Open the issue on GitHub, in a new tab" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ marginRight: 'auto', fontSize: 12.5, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}>GitHub ↗</a>
+  return <a href={href} target="_blank" rel="noopener noreferrer" title="Open the issue on GitHub, in a new tab" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ marginRight: label ? 0 : 'auto', fontSize: 12.5, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}>{label || 'GitHub'} ↗</a>
 }
 
 export interface RunPickerProps {
@@ -142,6 +143,20 @@ export function RunPicker({ runs = [], current, onPick }: RunPickerProps) {
   )
 }
 
+/** Where the issue lives, for the side column: "on GitHub", the repository's full name with the
+ *  owner on its own line (a long name breaks at the slash, never mid-word), and the link to the
+ *  issue. Put it at the top of `aside`. No assignees: they do not matter. A draft has no issue, so no link. */
+export function CardWhere({ repository, number, issueUrl }: { repository?: string; number?: number | null; issueUrl?: string }) {
+  const cut = repository ? repository.indexOf('/') : -1
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text-3)' }}>on GitHub</span>
+      {repository ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-2)', display: 'flex', flexDirection: 'column', overflowWrap: 'anywhere' }}>{cut > 0 ? <><span>{repository.slice(0, cut + 1)}</span><span>{repository.slice(cut + 1)}</span></> : <span>{repository}</span>}</span> : null}
+      {issueUrl && number != null ? <span style={{ fontSize: 13 }}><IssueLink href={issueUrl} label={'issue #' + number} /></span> : null}
+    </div>
+  )
+}
+
 /**
  * The card, opened (the grown card's maximize square): one popup per card, over the dimmed board.
  * Its regions never move whatever state the card is in, only their contents:
@@ -172,7 +187,7 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
     return () => ro.disconnect()
   }, [])
   return (
-    <div {...keys} role="dialog" aria-modal="true" aria-label={'#' + number + ' ' + (typeof title === 'string' ? title : '')} style={{
+    <div {...keys} role="dialog" aria-modal="true" aria-label={(number == null ? 'draft' : '#' + number) + ' ' + (typeof title === 'string' ? title : '')} style={{
       position: 'relative', boxSizing: 'border-box', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
       background: 'var(--surface-paper)', border: '1px solid var(--border-rule)', borderRadius: 18, boxShadow: 'var(--lift-3)', outline: 'none', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...(style as CSSProperties),
     }}>
@@ -183,7 +198,7 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
           <span style={{ display: 'flex', position: 'relative', top: -CLOSE_LIFT }}><IconButton size={24} glyphSize={10} title="close" onClick={back} /></span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', rowGap: 6 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 7, fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{status ? <StatusDot state={status} /> : null}#{number}</span>
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 7, fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{status ? <StatusDot state={status} /> : null}<CardNumber number={number} /></span>
           {state}
           {chips ? <span style={{ flex: 'none', display: 'flex', gap: 5 }}>{chips}</span> : null}
           {meta ? <span style={{ marginLeft: 10, minWidth: 0 }}>{meta}</span> : null}

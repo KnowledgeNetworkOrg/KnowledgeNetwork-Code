@@ -26,7 +26,7 @@ export type { BoardStatesApi } from './BoardStates'
 export {
   IssueCard, TITLE_LINE_MAX, DONE_TITLE_LINES, RUN_LINE_MAX, CardRunState, CardStepState, ReopenedLine, NoMatchNote, CardFilterHit,
   CardLink, StatusDot, CARD_SELECTED, STATUS_GROUP, STATUS_DOT, BlockedMark, RunChip, CardChip, STEP_VERB, SIZE_WORD, RUN_CHIP,
-  CARD_RELATION, QUIET_AFTER_MS, RunClock, runIsQuiet, useLit,
+  CARD_RELATION, QUIET_AFTER_MS, RunClock, runIsQuiet, useLit, CardNumber,
 } from './IssueCard'
 export type { IssueCardRun, IssueCardProps, CardFilter } from './IssueCard'
 export { Pipeline, PIPELINE_METRICS, PIPELINE_WASH, CARD_STOP } from './Pipeline'
@@ -35,9 +35,9 @@ export { StepDetail, STEP_DETAIL_SHOWN, STEP_ANSWER_ROWS, STEP_EVENT_DETAIL_MAX 
 export type { StepEvent, StepAsk, StepFailure, StepDetailProps } from './StepDetail'
 export { CardBody, ParseCardBody, CardSectionSize, CardChecklist, CardDoneWhen, DONE_WHEN_HEADING, CARD_BODY } from './CardBody'
 export type { CardBodyProps, CardBodyBlock } from './CardBody'
-export { GrownCard } from './GrownCard'
+export { GrownCard, CardGitHubLink } from './GrownCard'
 export type { GrownCardLink, GrownCardProps } from './GrownCard'
-export { CardPopup, CardMeta, RunPicker, CARD_POPUP_INSET, CARD_POPUP_ASIDE, CARD_POPUP_STACK_AT } from './CardPopup'
+export { CardPopup, CardMeta, CardWhere, RunPicker, CARD_POPUP_INSET, CARD_POPUP_ASIDE, CARD_POPUP_STACK_AT } from './CardPopup'
 export type { CardPopupProps, RunPickerProps } from './CardPopup'
 export { UndoNotice, UNDO_MS, GitHubUnreachable, SaveFailedNotice } from './UndoNotice'
 export type { UndoNoticeProps } from './UndoNotice'

@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import {
   BoardLoading,
   CardFocusMove,
+  CardNumber,
   CardRunState,
   CardStepState,
   ColumnRoles,
@@ -414,7 +415,14 @@ const isClosed = (card: BoardCard) => card.state === 'CLOSED' || card.state === 
 // that is itself a merged pull request can be told apart from a plain closed one.
 const doneOf = (card: BoardCard) =>
   card.state === 'MERGED' && card.number !== null
-    ? { line: `Merged as PR #${card.number}.`, prUrl: card.url ?? undefined }
+    ? {
+        line: (
+          <>
+            Merged as PR <CardNumber number={card.number} />.
+          </>
+        ),
+        prUrl: card.url ?? undefined,
+      }
     : {}
 
 const focusCard = (root: HTMLElement | null, itemId: string) => {
@@ -490,24 +498,19 @@ function ColumnCard({
   const run = shownRun(runs)
   const drawn = run === undefined ? undefined : cardRun(run)
 
-  // The grown card shows every run it is given, ended or not, but its run body offers only "stop
-  // run". So an ended run gets "run again" beside it, and "stop run" is wired only where the
-  // server would accept it: the Runs page's rule (`RunCoordinator.Uncancellable`), a run waiting
-  // to start, or one working or waiting on a person whose last step has not started. Publishing
-  // is short, and half of it is worse.
+  // "Stop run" is wired only where the server would accept it: the Runs page's rule
+  // (`RunCoordinator.Uncancellable`), a run waiting to start, or one working or waiting on a
+  // person whose last step has not started. Publishing is short, and half of it is worse.
   const live = drawn?.state === 'running' || drawn?.state === 'asks'
   const canStop =
     run !== undefined &&
     (run.state === 'Queued' || (live && run.steps.at(-1)?.state === 'Waiting'))
 
-  // A draft has no number, and the face then prints a bare "#" rather than a made-up one.
-  const number = card.number as number
-
   if (!isGrown) {
     return (
       <div data-face={card.itemId}>
         <IssueCard
-          number={number}
+          number={card.number}
           title={card.title}
           priority={card.priority ?? undefined}
           size={card.size ?? undefined}
@@ -537,60 +540,43 @@ function ColumnCard({
       ) : (
         <>
           <GrownCard
-            number={number}
+            number={card.number}
             title={card.title}
             priority={card.priority ?? undefined}
             size={card.size ?? undefined}
             labels={card.labels}
             run={drawn && { ...drawn, now: drawn.line ? { title: drawn.line } : undefined }}
             done={closed ? doneOf(card) : undefined}
+            issueUrl={card.url ?? undefined}
+            repository={
+              namesRepository && card.repository !== null
+                ? repositoryName(card.repository)
+                : undefined
+            }
             onShrink={() => actions.shrink(card.itemId)}
             onRun={actions.choose}
             onStop={canStop && run ? () => void actions.stop(run) : undefined}
           />
 
-          <div className="flex justify-end gap-2">
-            {drawn && !live && !closed && (
-              <PillButton tone="quiet" onClick={actions.choose}>
-                run again
-              </PillButton>
-            )}
-            {card.url !== null && (
-              <OnGitHubButton card={card} namesRepository={namesRepository} />
-            )}
-            {closed && (
+          {closed && (
+            <div className="flex justify-end gap-2">
               <ArchiveButton
                 card={card}
                 onArchiving={actions.archiving}
                 onArchived={actions.archived}
                 onFailed={(caught) => actions.fail('Could not archive the card', caught)}
               />
-            )}
-          </div>
+            </div>
+          )}
         </>
       )}
     </div>
   )
 }
 
-/**
- * The way back to the issue on GitHub, which the grown card has no place for until its popup
- * (KC-010). On a board drawing on several repositories it names the repository, since two cards
- * can share a number and the card's face does not say which is which.
- */
-function OnGitHubButton({ card, namesRepository }: { card: BoardCard; namesRepository: boolean }) {
-  const where = card.repository ?? 'GitHub'
-
-  return (
-    <PillButton
-      tone="quiet"
-      title={`Open #${card.number} in ${where} on GitHub`}
-      onClick={() => window.open(card.url ?? undefined, '_blank', 'noopener,noreferrer')}
-    >
-      {namesRepository && card.repository !== null ? card.repository : 'on GitHub'} ↗
-    </PillButton>
-  )
-}
+// The board names a repository owner/name; the grown card's link wants the name alone.
+const repositoryName = (nameWithOwner: string) =>
+  nameWithOwner.slice(nameWithOwner.indexOf('/') + 1)
 
 /** Between pressing ▶ run and the run starting, drawn where the grown card was. */
 function RunPanelCard({
@@ -616,13 +602,17 @@ function RunPanelCard({
       style={{ boxShadow: '0 0 0 1px var(--border-frame), var(--lift-2)' }}
     >
       <p className="mb-2 text-xs text-ink-3">
-        <span className="font-mono">#{card.number}</span> {card.title}
+        <span className="font-mono">
+          <CardNumber number={card.number} />
+        </span>{' '}
+        {card.title}
       </p>
 
       {/*
-        A card that already has a run says so above the choices. Starting a second run on
-        purpose stays within reach, but it is never the default click, since that second
-        run is what opened a competing pull request before.
+        A card that already has a run says so above the choices, since a second run is what
+        opened a competing pull request before. Until the popup can start a card anew
+        (KC-010), ▶ run is drawn only on a card whose runs were all cancelled, or whose start
+        is still held, so only those warnings can show here today.
       */}
       {isAgain && (
         <p className="mb-1.5 text-xs leading-relaxed text-ink-2">
@@ -648,7 +638,7 @@ function ArchiveButton({
 }) {
   const [isArchiving, setIsArchiving] = useState(false)
 
-  // No confirmation step: archiving is undone in one click on GitHub.
+  // No confirmation step: GitHub undoes an archive in one click.
   const archive = async () => {
     setIsArchiving(true)
     onArchiving()
@@ -667,7 +657,7 @@ function ArchiveButton({
     <PillButton
       tone="quiet"
       disabled={isArchiving}
-      title="Take this card off the board. It stays on GitHub and can be restored from the project's archived items."
+      title="Take this card off the board. GitHub keeps it, and it can be restored from the project's archived items."
       onClick={() => void archive()}
     >
       archive

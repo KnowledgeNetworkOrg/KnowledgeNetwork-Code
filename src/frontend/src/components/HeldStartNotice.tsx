@@ -1,4 +1,4 @@
-import { SaveFailedNotice, UndoNotice } from '../ds/components'
+import { CardNumber, SaveFailedNotice, UndoNotice } from '../ds/components'
 import { WRITER, type HeldStarts } from '../hooks/useHeldStart'
 
 /**
@@ -28,7 +28,7 @@ export function HeldStartNotice({ starts }: { starts: HeldStarts }) {
     >
       {refused && (
         <SaveFailedNotice reason={refused.message} onRetry={starts.retry} onDismiss={starts.dismiss}>
-          Could not start #{refused.start.card.number}.
+          Could not start <CardNumber number={refused.start.card.number} />.
         </SaveFailedNotice>
       )}
 
@@ -38,7 +38,7 @@ export function HeldStartNotice({ starts }: { starts: HeldStarts }) {
           onUndo={() => starts.undo(held.id)}
           onExpire={() => starts.release(held.id)}
         >
-          Started #{held.card.number} with {held.choice?.writing.agent ?? WRITER}.
+          Started <CardNumber number={held.card.number} /> with {held.choice?.writing.agent ?? WRITER}.
         </UndoNotice>
       )}
     </div>

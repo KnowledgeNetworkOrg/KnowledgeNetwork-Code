@@ -33,7 +33,8 @@ export interface CardFilter {
 }
 
 export interface IssueCardProps {
-  number: number
+  /** the issue's number. A draft has none: pass nothing or null, never 0 or '', and the card says "draft" */
+  number?: number | null
   title: ReactNode
   /** "P0".."P3", as GitHub has it. Acorn chip */
   priority?: string
@@ -103,6 +104,14 @@ export const STATUS_DOT: Record<'go' | 'you' | 'stop' | 'none', { fill?: string;
   you: { fill: 'var(--accent-walk)' },
   stop: { fill: 'var(--state-danger)' },
   none: { ring: 'var(--border-strong)' },
+}
+
+/** The card's number, or "draft" when it has none: a draft has no issue yet, and a bare "#" read as
+ *  a fault. Set inside the number's mono run, the word itself in the UI font so it reads as a word,
+ *  not a code. Every place that prints a card's number draws this. */
+export function CardNumber({ number }: { number?: number | null }) {
+  if (number == null) return <span data-draft="" style={{ fontFamily: 'var(--font-ui)', fontStyle: 'italic' }}>draft</span>
+  return <>#{number}</>
 }
 
 /** The status dot, 7px, set inside the number's own text run so it shares its baseline.
@@ -302,7 +311,7 @@ export function IssueCard({ number, title, priority, size, run: runProp, blocked
         opacity: relation === 'unrelated' || miss ? CARD_RELATION.unrelatedOpacity : 1, transition: 'opacity var(--dur-hover) var(--ease-soft), var(--transition-wash)', ...(style as CSSProperties),
       }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>
-        <span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : isBlocked ? 'blocked' : 'none'} />#{number}</span>
+        <span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : isBlocked ? 'blocked' : 'none'} /><CardNumber number={number} /></span>
         {run ? <RunChip state={run.state} label={run.label} /> : isBlocked && !done ? <BlockedStatus /> : null}
       </div>
       <div {...titleClip} style={{ fontSize: 13, lineHeight: 1.4, color: waits || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: done ? DONE_TITLE_LINES : TITLE_LINE_MAX, overflow: 'hidden' }}>{shownTitle}</div>
