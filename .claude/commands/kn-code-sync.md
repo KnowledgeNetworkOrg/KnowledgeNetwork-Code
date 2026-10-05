@@ -6,7 +6,8 @@ description: Send the design system's tasks to GitHub issues on board 5, and rep
 
 You are syncing **Knowledge Network Code** (this repo, `KnowledgeNetworkOrg/KnowledgeNetwork-Code`)
 with its design system, the Claude Design project **"KnowledgeNetwork Design System"**. Two jobs,
-in this order: send new tasks out as issues, then report what happened to earlier ones.
+in this order: send new tasks out as issues, post the design system's comments, then report what
+happened to earlier ones.
 
 Source of this file: `guidelines/kn-code-sync.command.md` in the design project. If the copy
 there is newer than this one, replace this file with it first and say so.
@@ -17,10 +18,13 @@ there is newer than this one, replace this file with it first and say so.
 - In this repo, change ONLY the `design-system/` folder, and only through a pull request: `main`
   is protected, so never push to it. Never touch app code.
 - On GitHub, ONLY create issues, add them to board 5, place a NEW issue in the board's
-  **Design system** column, and create the `design-system` label if it is missing. Never close,
-  edit, move, comment on or re-title an existing issue: once placed, a card's column is the
-  owner's and the app's.
-- Never create an issue twice. A task's issue is the one whose title starts `[KC-NNN]`.
+  **Design system** column, create the `design-system` label if it is missing, and post the
+  comments listed in a task's `#### Comments to post` (step 3b). Never close, edit, move or re-title an
+  existing issue, and never comment anything else: once placed, a card's column is the owner's
+  and the app's.
+- Never create an issue twice, and never post a comment twice. A task's issue is the one whose
+  title starts `[KC-NNN]`; a comment is posted when the issue already has one containing
+  `design system comment KC-NNN/N`.
 - If a precondition fails, stop before writing anything and print why.
 
 ## 0. Preconditions
@@ -36,9 +40,15 @@ Fetch `kn-code-sync.md` from the design project. Under `## TASKS`, each `### KC-
 block is a task. It is OPEN when its heading is not struck through (`~~`) and it says
 `needs: implementation`.
 
+Inside a task's block, a `#### Comments to post` subsection holds comments for that task's issue,
+one `##### Comment N — title` each (struck task or not). A comment is OPEN when its heading is not
+struck through. Its text is its blockquote with the leading `> ` removed (a bare `>` line is a
+blank line). The subsection is NOT part of the task: leave it out wherever the task is read.
+
 ## 2. Copy the files open tasks need — through a pull request
 
-For every open task with no issue yet: each path in its `files:` that starts `design-system/`
+For every open task with no issue yet, AND every open comment not yet posted: each path in its
+`files:` that starts `design-system/`
 names a design-project file (`design-system/tokens/colors.css` is `tokens/colors.css` there).
 Fetch each one and compare it with that path on `main`.
 
@@ -70,7 +80,8 @@ If no title starts `[KC-NNN]`, create it:
 
 - title: `[KC-NNN] <task title>`
 - label: `design-system`
-- body: the task block verbatim (everything under its heading), then this footer:
+- body: the task block verbatim (everything under its heading, except a `#### Comments to post`
+  subsection), then this footer:
 
   > Sent by the design system as task KC-NNN. Files under `design-system/` are the design
   > system's own copies: read them, do not edit them. When the work is done, or cannot be done,
@@ -96,6 +107,28 @@ Look the ids up once per run, not per issue. If no Status option matches "Design
 add the issue to the board, leave its column unset, and say so in the summary and the receipt.
 Only a NEWLY created issue is placed; never move one that already existed.
 
+## 3b. Post the open comments
+
+For each open comment whose task has an issue (a task without one has its issue created in
+step 3 first):
+
+```
+gh issue view <issue> -R KnowledgeNetworkOrg/KnowledgeNetwork-Code --json comments --jq '.comments[].body' | grep -c "design system comment KC-NNN/N"
+```
+
+If that finds one, it is already posted: skip it. Otherwise post it with
+`gh issue comment <issue> -R KnowledgeNetworkOrg/KnowledgeNetwork-Code --body-file <file>`, the
+body being the text verbatim, then this footer on its own line:
+
+  > Posted by `/kn-code-sync` as design system comment KC-NNN/N.
+
+If step 2 opened or reused a pull request for this comment's files, put this line FIRST:
+
+  > **The files this comment names arrive in #P. Merge it before acting on this.**
+
+Post to an issue whatever its state or column, and even while a run is working on it. Never
+edit or delete a comment once posted; a correction is a new comment number.
+
 ## 4. Gather each task's progress
 
 For every task that has an issue (open or struck), collect:
@@ -120,7 +153,8 @@ Then give it ONE status:
 ## 5. Write a receipt, only if something changed
 
 List `receipts-kn-code/` in the design project and read the newest file. If every task's status
-and its newest comment are the same as there, write nothing and go to step 6.
+and its newest comment are the same as there, and no comment was posted this run, write nothing
+and go to step 6.
 
 Otherwise write `receipts-kn-code/<UTC YYYY-MM-DD-HHMM>.md`:
 
@@ -139,11 +173,18 @@ since last receipt: <one or two sentences on what changed; quote any question or
 needs: answer   (only for a question)
 ```
 
-One `##` block per task that has an issue, newest KC id first.
+One `##` block per task that has an issue, newest KC id first. Then, if this run posted any
+comment or found one already posted that the last receipt did not list:
+
+```
+## Comments
+- KC-NNN comment N on #N: posted <UTC time> <comment url> | already there
+```
 
 ## 6. Print a summary
 
-Issues created (with numbers and the column each was placed in), the files pull request (number,
+Issues created (with numbers and the column each was placed in), comments posted (task, comment number, issue
+and url), the files pull request (number,
 and "merge this first"), files copied, the receipt written (or "no changes"), and anything
 that stopped you.
 
