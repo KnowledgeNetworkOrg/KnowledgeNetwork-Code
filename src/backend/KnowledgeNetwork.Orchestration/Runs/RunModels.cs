@@ -21,9 +21,8 @@ public enum RunStepKind
 /// <remarks>
 /// Decided 2026-09-28 by <c>ADR-009-step-moves-are-checked-and-recorded.md</c> §6 and its addendum:
 /// a step copied from the workflow when the run started is <see cref="Workflow"/>, and one a loop
-/// inserted — the Fix and Review of the review loop, the Fix and Check of the check loop, and the
-/// Decide pause — says which loop. <see cref="LandLoop"/> is defined for #167's merge-conflict loop
-/// and nothing sets it yet.
+/// inserted — the Fix and Review of the review loop, the Fix and Check of the check loop, the
+/// Resolve and Check of the Land loop, and a Decide pause — says which loop.
 /// </remarks>
 public enum RunStepOrigin
 {
@@ -36,7 +35,7 @@ public enum RunStepOrigin
     /// <summary>Inserted by the check loop: a Fix, a Check, or the Decide pause.</summary>
     CheckLoop,
 
-    /// <summary>Reserved for #167's merge-conflict loop. Nothing sets it yet.</summary>
+    /// <summary>Inserted by the Land loop: a Resolve, the Check after it, or the Decide pause.</summary>
     LandLoop,
 }
 
@@ -205,8 +204,8 @@ public static class RunStates
 public enum DecideAnswer
 {
     /// <summary>
-    /// Carry on: the loop inserts its next round after the pause — a Fix and a Review, or a Fix and
-    /// a Check — and the bound restarts.
+    /// Carry on: the loop inserts its next round after the pause — a Fix and a Review, a Fix and a
+    /// Check, or a Resolve — and the bound restarts.
     /// </summary>
     Continue,
 

@@ -215,6 +215,18 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - **The table is unchanged.** Only the derived run state gains a word: `Queued`, a run whose prepare
   step has not begun.
 
+**Addendum, 2026-10-04, #167.**
+
+- **A Land step that never started resumes to `Waiting`, not `Running`.** §1's "Resume returns a
+  tool's or an agent's step to `Running`" holds for a Land that has started; a Land with no started
+  time has no starting point to return to. The walk runs the trial merge while Land waits, and a
+  Resolve can only be inserted in front of a waiting Land, so a Land whose trial fetch failed must
+  not resume as `Running`: it waits, and the ordinary `Start` begins it once the trial is clean.
+- **A resume returning a tool's or an agent's step to `Waiting` clears its start time** with its
+  starting point, so the step still reads as never started however often it is resumed. Otherwise
+  the second resume after a failed trial fetch would read the step as started but without a
+  starting point, and refuse it.
+
 ## Considered, and not taken
 
 - **A steps table.** The fresh start would make it free to adopt. A run is still read whole, and

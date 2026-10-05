@@ -165,6 +165,7 @@ public sealed class RunCoordinator(
     IAgentHarnessRegistry agents,
     IAgentModels agentModels,
     ILandingStep landing,
+    IBaseMerge baseMerge,
     IPullRequestClient pullRequests,
     IStepCommits commits,
     PullRequestWords pullRequestWords,
@@ -1544,6 +1545,10 @@ public sealed class RunCoordinator(
 
         var name = Name(step);
 
+        // A Resolve killed mid-merge leaves the merge open. Closing it first keeps this commit from
+        // concluding the merge, which would fold the base branch into the branch as its ancestor.
+        await baseMerge.CloseAnyAsync(directory, _stopping.Token);
+
         var stepBase = await commits.HeadAsync(directory, _stopping.Token);
 
         await commits.WriteAsync(
@@ -1649,6 +1654,13 @@ public sealed class RunCoordinator(
         if (run.Steps[position].Origin == RunStepOrigin.CheckLoop)
         {
             ResolveCheckPause(runId, position, run, answer.Value);
+
+            return;
+        }
+
+        if (run.Steps[position].Origin == RunStepOrigin.LandLoop)
+        {
+            ResolveLandPause(runId, position, run, answer.Value);
 
             return;
         }
@@ -1761,6 +1773,44 @@ public sealed class RunCoordinator(
         logger.LogInformation("Run {RunId} carries on from the check pause with a Fix and a Check.", runId);
     }
 
+    /// <summary>
+    /// What answering a Land-loop pause does, after the answer has been sealed: Continue inserts
+    /// one Resolve of the next round after the pause, and Accept marks the Decide accepted and
+    /// inserts nothing, so the run lands without trying the base merge again (ADR-008 §3, #167).
+    /// </summary>
+    /// <remarks>
+    /// Stop never reaches here: it is a cancel, met before any pause is resolved. Accept lands the
+    /// branch as it is, and the conflict is resolved on GitHub, which the pull request says.
+    /// </remarks>
+    private void ResolveLandPause(string runId, int position, Run run, DecideAnswer answer)
+    {
+        if (answer == DecideAnswer.Accept)
+        {
+            runs.Update(runId, current => current
+                .WithStep(position, step => step with { AcceptedOpenFindings = true }));
+
+            logger.LogInformation("Run {RunId} accepted landing without the base merged in.", runId);
+
+            return;
+        }
+
+        var pause = run.Steps[position];
+        var round = (pause.Round ?? 0) + 1;
+
+        // The person's words reach the new Resolve as the nearest gate's answer, the way any step
+        // after a pause gets them. Continue grants a fresh bound, so the count starts here.
+        runs.Update(runId, current => current.InsertingAfter(
+            position, RunStage.Delivery,
+            [FixAfter(current, position) with
+            {
+                Name = "Resolve",
+                Origin = RunStepOrigin.LandLoop,
+                Round = round,
+            }]));
+
+        logger.LogInformation("Run {RunId} resolves its conflict again from the pause.", runId);
+    }
+
     /// <summary>The step a run is sitting at when a person owes it an answer, or null.</summary>
     /// <remarks>
     /// The first step that has not succeeded, and only when a person performs it, it is still
@@ -1827,7 +1877,28 @@ public sealed class RunCoordinator(
         // stopping rather than to the caller, because a browser that hangs up mid-merge must not
         // cancel a merge GitHub may already have done — that would leave the card unmoved and the
         // run uncleared, with the pull request closed as merged.
-        await pullRequests.MergeAsync(run.Repository, number, _stopping.Token);
+        //
+        // A refusal for a conflict is the one the person can act on, so it is said in a sentence
+        // about the conflict rather than left as gh's own command-line wording (#167). Every other
+        // refusal is still thrown. gh says "is not mergeable: …" for a missing review or a branch
+        // behind its base too, so only the ending it gives a conflict is matched.
+        try
+        {
+            await pullRequests.MergeAsync(run.Repository, number, _stopping.Token);
+        }
+        catch (GitHubCliException ex) when (
+            ex.Message.Contains("merge commit cannot be cleanly created", StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogInformation(
+                "Run {RunId} could not merge pull request #{Number}: it conflicts with {Base}.",
+                id, number, run.BaseBranch);
+
+            return new MergeResult
+            {
+                Succeeded = false,
+                Detail = $"GitHub cannot merge this pull request because it conflicts with {run.BaseBranch}.",
+            };
+        }
 
         // Told while the run still exists, because the reporter reads the run to find its card.
         // Unmapped by default like every other moment, so a tool nobody configured moves nothing.
@@ -2044,11 +2115,33 @@ public sealed class RunCoordinator(
         // Every step between the first, prepare, and the last, land, is decided by its kind. The
         // loops insert steps after the one that just ran (ADR-008), so the end of the list
         // is read from the run as it stands after each step, never from the list it started with.
-        for (var position = from; position < run.Steps.Count - 1; position++)
+        var position = from;
+
+        while (position < run.Steps.Count)
         {
             if (PersonCancelled(attempt.Token))
             {
                 return;
+            }
+
+            // Land is the last step. The base branch is tried before it is reached: a conflict
+            // inserts a Resolve at this very position, and the walk carries on from it; otherwise
+            // the run lands. A resumed Land, or one the person accepted, lands without a trial.
+            if (position == run.Steps.Count - 1)
+            {
+                if (!await LandOrResolveAsync(runId, run, attempt))
+                {
+                    return;
+                }
+
+                if (runs.Find(runId) is not { } afterTrial)
+                {
+                    return;
+                }
+
+                run = afterTrial;
+
+                continue;
             }
 
             if (run.Steps[position].Performer == RunPerformer.Person)
@@ -2238,9 +2331,159 @@ public sealed class RunCoordinator(
             }
 
             run = walked;
+
+            // A Resolve that succeeded is checked before Land is reached again: an ordinary Check,
+            // so its loop takes a FAIL or a BLOCKED the same way every other Check is taken.
+            if (IsResolve(step) && result.Succeeded)
+            {
+                runs.Update(runId, current => current.InsertingAfter(
+                    position, RunStage.Delivery, [ResolveCheck(current, position, step)]));
+
+                run = runs.Find(runId) ?? run;
+            }
+
+            position++;
+        }
+    }
+
+    /// <summary>
+    /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
+    /// conflicts and rounds are left, and pauses when they are used up (ADR-008 §3, #167).
+    /// </summary>
+    /// <remarks>
+    /// The merge is tried on the machine rather than asked of GitHub, which computes
+    /// <c>mergeable</c> in the background and can still read "unknown". A trial always aborts its
+    /// merge, so no merge commit is added to a branch that does not need one; the Resolve merges
+    /// the base again at its own start.
+    /// </remarks>
+    /// <returns>Whether the walk carries on, which it does only to run an inserted Resolve.</returns>
+    private async Task<bool> LandOrResolveAsync(string runId, Run run, Attempt attempt)
+    {
+        var land = run.Steps.Count - 1;
+
+        // A resumed Land runs as it stands, and a Land the person accepted runs without a trial.
+        if (run.Steps[land].State == RunStepState.Running || LandLoop.LastPauseAccepted(run))
+        {
+            await LandAsync(runId, attempt);
+
+            return false;
         }
 
-        await LandAsync(runId, attempt);
+        IReadOnlyList<string> conflicted;
+
+        try
+        {
+            conflicted = await baseMerge.TrialAsync(run, attempt.Token);
+        }
+        catch (GitCommandException ex)
+        {
+            // The same shape as a failed push: nothing was published, and a resume tries again.
+            logger.LogWarning(ex, "Run {RunId} could not check its branch against {Base}", runId, run.BaseBranch);
+
+            await StopAsync(
+                runId,
+                land,
+                $"Whether this branch conflicts with {run.BaseBranch} could not be checked, so "
+                    + $"nothing was published. {ex.Explanation}");
+
+            return false;
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
+        {
+            // The tool stopping cut the trial short. Recording the Land as interrupted here keeps the
+            // run resumable, exactly as the stop just before Land does when there is no trial.
+            logger.LogInformation("Run {RunId} stopped with the tool while it checked its branch.", runId);
+
+            await InterruptBeforeAsync(runId, land);
+
+            return false;
+        }
+        catch (Exception) when (PersonCancelled(attempt.Token))
+        {
+            return false;
+        }
+
+        if (conflicted.Count == 0)
+        {
+            await LandAsync(runId, attempt);
+
+            return false;
+        }
+
+        var resolves = LandLoop.ResolvesSinceLastPause(run);
+
+        if (resolves < LandLoop.MaxResolves)
+        {
+            var round = NextResolveRound(run);
+
+            runs.Update(runId, current => current.InsertingAfter(
+                land - 1, RunStage.Delivery,
+                [FixAfter(current, land) with
+                {
+                    Name = "Resolve",
+                    Origin = RunStepOrigin.LandLoop,
+                    Round = round,
+                }]));
+
+            logger.LogInformation(
+                "Run {RunId} resolves its conflict with {Base} before landing.", runId, run.BaseBranch);
+
+            return true;
+        }
+
+        // The bound is spent: a conflict is the person's to judge. The pause sits directly before
+        // Land, and carries the round the loop really reached rather than the step before it,
+        // which may be a Check the loop inserted.
+        PauseAt(
+            runId,
+            land - 1,
+            $"The branch still conflicts with {run.BaseBranch} after "
+                + $"{RoundsOf(LandLoop.MaxResolves, sentenceCase: false)} "
+                + $"of resolving it: {FilesNamed(conflicted)}.",
+            RunStepOrigin.LandLoop,
+            LastResolveRound(run));
+
+        return false;
+    }
+
+    /// <summary>The round the next Resolve takes: one past the last one, or 1 when none has run.</summary>
+    private static int NextResolveRound(Run run) => LastResolveRound(run) + 1;
+
+    /// <summary>The highest round among the run's Resolve steps, or 0 when none has run.</summary>
+    private static int LastResolveRound(Run run) =>
+        run.Steps
+            .Where(step => IsResolve(step))
+            .Select(step => step.Round ?? 0)
+            .DefaultIfEmpty(0)
+            .Max();
+
+    /// <summary>A Check to insert after a Resolve, copying the nearest earlier Check's agent and model.</summary>
+    private static RunStep ResolveCheck(Run run, int after, RunStep resolve)
+    {
+        var check = run.Steps.Take(after).LastOrDefault(step => step.Kind == RunStepKind.Check);
+
+        return new RunStep
+        {
+            Name = check?.Name ?? "Check",
+            Kind = RunStepKind.Check,
+            Performer = RunPerformer.Agent,
+            Agent = check?.Agent,
+            Model = check?.Model,
+            Origin = RunStepOrigin.LandLoop,
+            Round = resolve.RoundIn(RunStepOrigin.LandLoop),
+        };
+    }
+
+    /// <summary>Whether a step is a Resolve: an Edit the Land loop inserted.</summary>
+    private static bool IsResolve(RunStep step) =>
+        step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
+
+    /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>
+    private static string FilesNamed(IReadOnlyList<string> files)
+    {
+        var named = string.Join(", ", files.Take(5));
+
+        return files.Count > 5 ? $"{named}, and {files.Count - 5} more" : named;
     }
 
     /// <summary>
@@ -2328,7 +2571,7 @@ public sealed class RunCoordinator(
     /// carries the loop's origin and the round it paused in. The run then waits exactly as it does
     /// at any approve step (#145): no report, the transcript still live, and only an answer moves it.
     /// </summary>
-    private void PauseAt(string runId, int position, string reason, RunStepOrigin loop)
+    private void PauseAt(string runId, int position, string reason, RunStepOrigin loop, int? round = null)
     {
         runs.Update(runId, current => current
             .InsertingAfter(position, current.Steps[position].Stage,
@@ -2340,7 +2583,7 @@ public sealed class RunCoordinator(
                     Performer = RunPerformer.Person,
                     Detail = reason,
                     Origin = loop,
-                    Round = current.Steps[position].RoundIn(loop),
+                    Round = round ?? current.Steps[position].RoundIn(loop),
                 },
             ])
             .Waiting(position + 1));
@@ -2403,11 +2646,16 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>A number of review rounds as a sentence begins it, as "Five rounds".</summary>
-    private static string RoundsOf(int count)
+    private static string RoundsOf(int count, bool sentenceCase = true)
     {
         string[] words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
         var number = count >= 0 && count < words.Length ? words[count] : count.ToString(CultureInfo.InvariantCulture);
+
+        if (!sentenceCase)
+        {
+            number = char.ToLowerInvariant(number[0]) + number[1..];
+        }
 
         return count == 1 ? $"{number} round" : $"{number} rounds";
     }

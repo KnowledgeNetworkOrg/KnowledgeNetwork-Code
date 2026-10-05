@@ -455,6 +455,48 @@ public sealed class PullRequestWordsTests
         Assert.Contains("> ReaderTests fails.", body);
     }
 
+    [Fact]
+    public void AcceptedFindingsSection_LandPauseAccepted_ReturnsNull()
+    {
+        // A Land pause's Accept carries the same flag but is not a review's open findings: the
+        // conflict section speaks for it instead.
+        Assert.Null(PullRequestWords.AcceptedFindingsSection(
+            LandPauseRun(), "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
+    }
+
+    [Fact]
+    public void AcceptedConflictSection_LandPauseAccepted_SaysTheBranchConflicts()
+    {
+        // The branch was landed without the base merged in, so the pull request names the conflict
+        // rather than leaving the person to discover it when GitHub refuses the merge.
+        var section = PullRequestWords.AcceptedConflictSection(LandPauseRun());
+
+        Assert.NotNull(section);
+        Assert.Contains("conflicts with main", section);
+        Assert.Contains("resolved on GitHub", section);
+    }
+
+    /// <summary>
+    /// A run with a Land-loop Decide a person accepted, for the accepted-conflict section's own
+    /// rules.
+    /// </summary>
+    private static Run LandPauseRun() =>
+        BareRun(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Check,
+            RunStepKind.Approve,
+            RunStepKind.Land)
+        .WithStep(4, step => step with
+        {
+            Origin = RunStepOrigin.LandLoop,
+            AcceptedOpenFindings = true,
+        }) with
+        {
+            BaseBranch = "main",
+        };
+
     /// <summary>
     /// A run with a Check and a check-loop Decide a person accepted, for the accepted-check
     /// section's own rules.

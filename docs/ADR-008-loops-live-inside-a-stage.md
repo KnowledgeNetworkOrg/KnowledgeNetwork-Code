@@ -275,3 +275,52 @@ findings still go back and forth with the thread in place.
   runs the Check again alone, keeping the pause's round, so the bound counts from the pause; Accept
   and Stop are #195's, unchanged. The verdict is stored on the step, so a restart can tell a blocked
   pause from a failed one.
+
+## Addendum, 2026-10-04 — the Land loop as built (#167)
+
+§3's Land-loop row described the shape only. This records what stands: the trial merge before
+Land, the merge open only inside a Resolve, and how a failing Check after a Resolve is taken.
+
+- **The base branch is tried before Land, on the machine.** `RunCoordinator` runs a trial merge
+  (`git merge --no-commit --no-ff origin/<base>`) when the walk reaches Land, and always aborts it,
+  so a branch that does not need a merge gets no merge commit. This is unchanged from 2026-09-24:
+  the check is git's, not GitHub's `mergeable` field, which can still read "unknown" when asked.
+- **A conflict is resolved through an agent step called Resolve.** It is an Edit the Land loop
+  inserted, named Resolve, and it is handed the conflicted files alone. The agent edits files
+  only; the merge itself is git's.
+- **The merge is open only inside a Resolve.** The trial before Land always aborts its merge, and
+  the Resolve merges the base again at its own start. A merge left open between steps would be
+  swept into the next step's commit, and a resume restores files without closing it. Only *when*
+  the merge is made changed from 2026-09-24's "the tool keeps the merge in progress": the agent
+  still finds the markers in the files.
+- **No commit concludes a merge left open.** A cancel or an interrupted agent closes the Resolve's
+  merge before its commit, a resume closes it before the commit of what was left behind, and the
+  abort falls back to forgetting the merge when git refuses to undo it. So the merge can never be
+  swept into a commit that then carries the base branch as an ancestor.
+- **A Land that never started is tried again on resume.** The trial's failed fetch ends the step
+  before it began, so a resume returns it to Waiting rather than Running; the walk runs the trial
+  and can add a Resolve in front of it. A Land that did start still lands as it stands.
+- **A Resolve that leaves a conflict marker fails its step,** as an Edit that changed nothing
+  fails, and its merge is undone; resume runs the Resolve again from a fresh merge. The
+  three-Resolve bound counts conflicts found again at Land, because the base moved again, not
+  markers left behind.
+- **The Check is inserted when a Resolve succeeds,** not together with it, so a Resolve that failed
+  is never followed by a Check of code that did not change.
+- **A failing Check after a Resolve is the check loop's** (owner, 2026-10-04, option 1): a Fix and
+  a Check, up to three, then the check pause. It does not count toward the Land loop's three, and
+  `CheckLoop` is not changed. The 2026-09-24 wording that "the Check still fails" counts toward
+  the three is withdrawn.
+- **Three Resolves, then a pause.** A conflict after three Resolves pauses at a Decide directly
+  before Land, naming the conflicted files. **Continue** inserts one Resolve of the next round and
+  the count starts again; **Accept** lands without the base merged in, and the conflict is resolved
+  on GitHub; **Stop** is every other pause's Stop.
+- **A failing merge later is said in a sentence.** The merge button catches GitHub's "not
+  mergeable" refusal and returns "GitHub cannot merge this pull request because it conflicts with
+  `<base>`"; any other refusal is still thrown.
+- **Land measures only this run's change.** It measures from `git merge-base HEAD origin/<base>`
+  rather than the stored base commit, so a base merged in by a Resolve is not counted as this
+  run's. `PullRequestWords`'s `git log` line gains `--first-parent` for the same reason.
+- **The pull request says when it landed with a conflict**, under "Landed with a conflict", so a
+  reader knows the branch conflicts with the base and the conflict is theirs to resolve.
+- **`STEP_MOVES_SPEC.md`:** §4 gains E6 and E7, A3 gains a Resolve that left a marker; §5 says a
+  resumed Resolve merges the base again and a restore closes any merge left open.

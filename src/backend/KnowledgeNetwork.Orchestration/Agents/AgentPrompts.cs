@@ -88,13 +88,18 @@ public static class AgentPrompts
     /// What a person said at the nearest gate before this step, read whole from that step's file.
     /// Empty when no gate came before, or when the answer could not be read.
     /// </param>
+    /// <param name="Conflicted">
+    /// The files a merge of the base branch conflicted in, for a Resolve step. Null for every
+    /// other Edit, which is what tells an ordinary change from a conflict resolution.
+    /// </param>
     public sealed record PromptInput(
         string Previous,
         string Plan = "",
         string Change = "",
         RunStepKind? AfterAgentStep = null,
         IReadOnlyList<ThreadEntry>? Thread = null,
-        string Answer = "");
+        string Answer = "",
+        IReadOnlyList<string>? Conflicted = null);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
     /// <param name="Label">Which step it was, such as "Review, round 2".</param>
@@ -110,6 +115,7 @@ public static class AgentPrompts
     public static string For(RunStepKind kind, TaskBrief brief, PromptInput input) => kind switch
     {
         RunStepKind.Plan => Plan(brief, input.Answer),
+        RunStepKind.Edit when input.Conflicted is not null => Resolve(brief, input.Conflicted, input.Answer),
         RunStepKind.Edit => input.AfterAgentStep switch
         {
             RunStepKind.Review => Fix(brief, input.Plan, input.Previous, input.Answer, input.Thread),
@@ -255,6 +261,39 @@ public static class AgentPrompts
 
         Reply with:
         1. A short summary of what you changed to make the check pass, in plain sentences.
+        2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        """;
+
+    /// <summary>
+    /// The prompt for a Resolve step: the base branch moved, and merging it in conflicts in the
+    /// files listed.
+    /// </summary>
+    /// <remarks>
+    /// The agent edits files only. The merge itself is git's work and stays with the tool, so the
+    /// step is never told to run git and never commits: the tool concludes the merge the step's own
+    /// commit lands on. The person's answer reaches it as context, as it does a Check (ADR-008 §3).
+    /// </remarks>
+    public static string Resolve(
+        TaskBrief brief, IReadOnlyList<string> conflicted, string answer = "") =>
+        $"""
+        {Header(brief)}
+
+        {PersonAnswer(answer, AnswerAsContext)}The branch this work merges into has changed since this run started, and merging it in conflicts in these files:
+
+        {string.Join("\n", conflicted)}
+
+        Do this now: resolve every conflict in those files.
+
+        Rules for this step:
+        - Edit files. That is the only thing you do.
+        - Keep the intent of both sides: what this card asked for, and what the other branch changed. Do not drop either side's change to make the conflict go away.
+        - Remove every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`) from the files listed. A marker left behind fails this step.
+        - Change another file only where a resolution needs it to build.
+        - {CommentInstruction}
+        - Do not run git, the GitHub CLI or docker. The tool merges and commits; you never do.
+
+        Reply with:
+        1. One line per file saying how you resolved it.
         2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
         """;
 

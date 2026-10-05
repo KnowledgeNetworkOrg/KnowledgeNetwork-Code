@@ -707,6 +707,30 @@ public sealed class LandingStepTests
         Assert.False(await repository.OriginHasBranchAsync(Branch), "a branch with nothing in it was pushed");
     }
 
+    [NeedsGitFact]
+    public async Task RunAsync_BranchCarriesAMergeOfTheBase_MeasuresOnlyThisRunsChange()
+    {
+        // A Resolve merges the base into the branch. Measuring from the stored base commit would
+        // count the base's own changes as this run's; measuring from the merge base with the base
+        // branch counts only the run's work.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "ours.txt", "one\n");
+        await repository.AdvanceBaseAsync("theirs.txt", "one\ntwo\nthree\nfour\nfive\n");
+
+        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
+        await repository.Git.RunAsync(
+            repository.Directory,
+            ["merge", "--no-ff", "origin/main", "--message", "Merge the base"]);
+
+        var github = new PretendPullRequests();
+        var result = await Land(repository, github);
+
+        Assert.True(result.Succeeded);
+        Assert.Contains("1 file, 1 lines added and 0 removed", result.Detail);
+        Assert.Contains("1 file, 1 lines added and 0 removed", github.Asked!.Body);
+    }
+
     private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
     /// <summary>The run as landing meets it when the draft already opened mid-run (#144).</summary>

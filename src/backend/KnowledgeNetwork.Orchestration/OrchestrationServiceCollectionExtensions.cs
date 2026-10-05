@@ -103,6 +103,10 @@ public static class OrchestrationServiceCollectionExtensions
         // Publishing what the other steps built: the branch pushed, the pull request opened.
         services.AddSingleton<ILandingStep, LandingStep>();
 
+        // Trying the base branch merge on the machine before landing, and performing it for a
+        // Resolve step. Git's own work, never the agent's.
+        services.AddSingleton<IBaseMerge, BaseMerge>();
+
         // Saying so on the project board, where a person put the card in the first place.
         services.AddSingleton<IRunStatusReporter, RunStatusReporter>();
 

@@ -152,6 +152,19 @@ public sealed class StepMoveTableTests
         Assert.Equal(RunStepState.Waiting, StepMoveTable.To(PersonStep() with { State = ended }, StepEvent.Resume));
     }
 
+    [Theory]
+    [InlineData(RunStepState.Failed)]
+    [InlineData(RunStepState.Interrupted)]
+    [InlineData(RunStepState.Cancelled)]
+    public void To_ResumeOfALandStepThatNeverStarted_Waits(RunStepState ended)
+    {
+        // A Land that never started has no starting point, and its trial merge is tried while it
+        // waits, so a resume puts it back to waiting rather than running.
+        Assert.Equal(
+            RunStepState.Waiting,
+            StepMoveTable.To(LandStep() with { State = ended, StartedAt = null }, StepEvent.Resume));
+    }
+
     private static void AssertExactly(
         RunStep step, IReadOnlyDictionary<(RunStepState, StepEvent), RunStepState> allowed)
     {
@@ -187,5 +200,11 @@ public sealed class StepMoveTableTests
         new() { Name = "Approve", Kind = RunStepKind.Approve, Performer = RunPerformer.Person };
 
     private static RunStep LandStep() =>
-        new() { Name = "Land", Kind = RunStepKind.Land, Performer = RunPerformer.Tool };
+        new()
+        {
+            Name = "Land",
+            Kind = RunStepKind.Land,
+            Performer = RunPerformer.Tool,
+            StartedAt = DateTimeOffset.UtcNow,
+        };
 }

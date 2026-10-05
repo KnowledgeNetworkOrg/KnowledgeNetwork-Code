@@ -83,6 +83,7 @@ while any step before is not done (added 2026-09-27, #190).
 | Running | `RunOutOfAllowance` | Interrupted | the allowance ran out while an agent's step worked *(2026-10-02, #197)* |
 | Running, not the Land step | `Cancel` | Cancelled | a person cancels while the step works |
 | Failed, Interrupted, Cancelled — a tool's or an agent's step | `Resume` | Running | #74; the attempt goes up by one |
+| Failed, Interrupted, Cancelled — a Land step that never started | `Resume` | Waiting | #74; the trial merge is tried again while it waits *(2026-10-04, #167)* |
 | Failed, Interrupted, Cancelled — a person's step | `Resume` | Waiting | #74; the attempt goes up by one |
 
 Everything else is refused.
@@ -90,6 +91,10 @@ Everything else is refused.
 - **`Resume` is the only move backwards.** `Succeeded` and `FixRequested` are final.
 - **A person's step never runs.** It waits until it is answered, so resuming one puts it back to
   `Waiting`, marked reached, where it can be answered again. No move leaves `Running` on one.
+- **A Land step that never started resumes to `Waiting`.** Its trial merge is run by the
+  coordinator while it waits, and a Resolve can only be added in front of a waiting Land, so a
+  resume must not put a never-started Land back to `Running` (2026-10-04, #167). A Land that did
+  start still resumes to `Running` and lands as it stands.
 - **Only a person's step is answered, and only a Check asks for a fix.** `Answer`, `Continue` and
   `Accept` move only a person's step, `Start` and `Interrupt` never do, and `RequestFix` moves only
   a Check. The "When" column says so; the table refuses the rest (added 2026-09-27, #190).
@@ -133,7 +138,7 @@ Everything else is refused.
 
 Each row is traced to `main` at `0c4f40a`. "Today" is what the code wrote before #190; the moves
 are what it writes after. **2026-09-27:** #190 built the moves, so they are what the code writes
-now, and "Today" is kept as the history of what they replaced. There are 19 endings with a move, one stop that leaves a run stuck with
+now, and "Today" is kept as the history of what they replaced. There are 20 endings with a move, one stop that leaves a run stuck with
 no move at all (C4), and two cancels that are refused.
 
 ### A. The step's work went wrong
@@ -149,9 +154,10 @@ no move at all (C4), and two cancels that are refused.
 | --- | --- | --- | --- |
 | A1 | The agent reported failure, or exited with an error | Waiting `Start` Running `Fail` Failed | "The *step* step failed: …" |
 | A2 | The agent ran past its time limit and was killed | Waiting `Start` Running `Fail` Failed | "The agent was stopped after *n* minutes without finishing." |
-| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files" |
+| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)*, a Resolve that left a conflict marker *(2026-10-04, #167)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files" |
 | A4 | A Check said FAIL, and its loop has no rounds left — **no longer reached since #195 (2026-10-02):** the run pauses at a Decide (E3) rather than failing | Waiting `Start` Running `Fail` Failed | "The check step failed: " and the Check's first line |
 | A5 | Publishing was refused or went wrong: the push, or the pull request | Waiting `Start` Running `Fail` Failed | "The work could not be published: …", or landing's own sentence. The draft is left open |
+| A6 | The trial merge's fetch failed, so Land was never started *(2026-10-04, #167)* | Waiting `Fail` Failed | "Whether this branch conflicts with *base* could not be checked, so nothing was published. …" A resume returns the never-started Land to `Waiting` and tries the trial again |
 
 ### B. The step could not be done at all
 
@@ -246,6 +252,8 @@ or an interrupt, and is logged quietly.
 | E3 | A Check said FAIL, and its loop has no rounds left since its last pause *(2026-10-02, #195)* | Running `RequestFix` FixRequested; a Decide pause is added directly after it |
 | E4 | A Check said BLOCKED: something outside the change stopped the build or the tests *(2026-10-02, #173)* | Running `RequestFix` FixRequested; a Decide pause is added directly after it, with no Fix |
 | E5 | The tool stopped while a run waited to start *(2026-10-02, #200)* | none: no step is running, so nothing is interrupted. The run still waits after the restart, or starts at once if nothing else is working and the queue is not held |
+| E6 | The base branch conflicts when the walk reaches Land, with Resolves left *(2026-10-04, #167)* | none: Land is not started. A Resolve is added directly before Land, and the walk carries on from it |
+| E7 | The base branch still conflicts when the walk reaches Land, with no Resolves left since the last pause *(2026-10-04, #167)* | none: Land is not started. A Decide pause is added directly before Land |
 
 ## 5. Recovery: what brings a run back, what it leaves behind, what it costs
 
@@ -270,7 +278,12 @@ Every ending waits for a person today. What a person can do, and what each leave
   changed nothing, so it has no starting point and needs none;
 - refuse a step that started but has no `startCommit` (its read failed, #190 item 6), with a sentence;
 - return a person's step to `Waiting`, not `Running`;
-- take `Attempt` from #190 rather than adding it.
+- clear a tool's or an agent's step's start time when the resume returns it to `Waiting`, so it still
+  reads as never started however often it is resumed *(2026-10-04, #167)*;
+- take `Attempt` from #190 rather than adding it;
+- restore a working copy without leaving a merge open *(2026-10-04, #167)*: `StepCommits.RestoreAsync`
+  runs `git merge --quit` after it resets the files, so a resumed Resolve merges the base again from
+  its starting point rather than carrying the ended attempt's half-merge into the next commit.
 
 ### Every ending, and whether it can recover
 
@@ -282,7 +295,8 @@ remedy is outside anything the tool can do.
 | --- | --- | --- | --- |
 | A1, A2, A3 | Resume, when the cause was passing: a crashed, timed-out or wordless agent often succeeds on a second try. A wrong card needs editing, then Run again | can recover | perhaps: a resume, capped at the ceiling |
 | A4 | Not an ending since #195: the run pauses (E3), and the person continues, accepts or stops | **settled by #195** (§6) | no |
-| A5 | Resume, when the cause was the network or GitHub. A merge conflict does not reach here until #167 | can recover | perhaps |
+| A5 | Resume, when the cause was the network or GitHub. A merge conflict is caught before Land by #167's trial (E6/E7) | can recover | perhaps |
+| A6 | Resume, when the cause was the network. The never-started Land returns to `Waiting`, so the trial runs again rather than publishing unchecked *(2026-10-04, #167)* | can recover | perhaps |
 | B1 | Run again: there is no working copy to resume | can recover | perhaps: a new run after a wait |
 | B2 | Resume, reading the sentence first | can recover | no: the cause was unexpected |
 | B3 | The person fixes the agent's setup outside the tool, then resumes | can recover | no: the setup is wrong |

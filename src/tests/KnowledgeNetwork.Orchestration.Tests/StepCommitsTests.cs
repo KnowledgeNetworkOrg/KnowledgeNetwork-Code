@@ -420,4 +420,61 @@ public sealed class StepCommitsTests
         Assert.Equal(head, await repository.Commits.HeadAsync(repository.Path));
         Assert.True(Directory.Exists(Path.Combine(repository.Path, "ignored")));
     }
+
+    [NeedsGitFact]
+    public async Task RestoreAsync_MergeInProgress_LeavesNoMergeOpen()
+    {
+        // A merge left open survives read-tree, and the next commit of any step would then become a
+        // merge. A resume forgets it so a Resolve merges the base again from scratch.
+        using var repository = await TempRepository.NewAsync();
+
+        await LeaveAMergeOpenAsync(repository);
+
+        var head = await repository.Commits.HeadAsync(repository.Path);
+
+        await repository.Commits.RestoreAsync(repository.Path, head);
+
+        var merge = await repository.Git.TryRunAsync(
+            repository.Path, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+
+        Assert.False(merge.Succeeded, "a merge was left open");
+    }
+
+    [NeedsGitFact]
+    public async Task WriteAsync_MergeInProgress_WritesAMergeCommit()
+    {
+        // A Resolve commits while the merge is open, and git concludes it as a merge with two
+        // parents. The commit is the step's record and the merge's conclusion at once.
+        using var repository = await TempRepository.NewAsync();
+
+        await LeaveAMergeOpenAsync(repository);
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Resolve #31",
+            StageEverything = true,
+        });
+
+        var parents = await repository.Git.RunAsync(
+            repository.Path, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+
+        Assert.Equal(3, parents.StandardOutput.Trim().Split(' ').Length);
+    }
+
+    /// <summary>Leaves git mid-merge with the side branch, so MERGE_HEAD is present.</summary>
+    private static async Task LeaveAMergeOpenAsync(TempRepository repository)
+    {
+        await repository.Git.RunAsync(repository.Path, ["checkout", "-b", "side"]);
+        await repository.WriteAsync("side.txt", "side\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Side"]);
+
+        await repository.Git.RunAsync(repository.Path, ["checkout", "main"]);
+        await repository.WriteAsync("main.txt", "main\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Main"]);
+
+        await repository.Git.RunAsync(repository.Path, ["merge", "--no-commit", "--no-ff", "side"]);
+    }
 }

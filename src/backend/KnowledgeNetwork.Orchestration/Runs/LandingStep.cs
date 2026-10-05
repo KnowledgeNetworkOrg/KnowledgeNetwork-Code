@@ -89,7 +89,13 @@ public sealed class LandingStep(
             // changed cannot be read off an agent's output — whether a model edits through the
             // shell or through the file tools is the model's own habit — so the guard that stops
             // an empty pull request has to be a real question put to git.
-            size = await commits.MeasureAsync(directory, baseCommit, "HEAD", cancellationToken);
+            //
+            // Measured from the merge base with the base branch, so a base merged into the branch
+            // by a Resolve is not counted as this run's own change. Without a merge that base is
+            // the commit the run started from, so nothing changes.
+            var from = await MergeBaseAsync(directory, baseBranch, baseCommit, cancellationToken);
+
+            size = await commits.MeasureAsync(directory, from, "HEAD", cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -381,6 +387,26 @@ public sealed class LandingStep(
 
     private static string FolderPath(Run run, string directory) =>
         Path.Combine(directory, StepFiles.FolderOf(run).Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>
+    /// The commit the branch and the base branch last shared, or the stored base commit when git
+    /// cannot say — an older run, or a base branch the working copy never fetched.
+    /// </summary>
+    private async Task<string> MergeBaseAsync(
+        string directory,
+        string baseBranch,
+        string baseCommit,
+        CancellationToken cancellationToken)
+    {
+        var result = await git.TryRunAsync(
+            directory,
+            ["merge-base", "HEAD", $"origin/{baseBranch}"],
+            cancellationToken: cancellationToken);
+
+        return result.Succeeded && result.StandardOutput.Trim() is { Length: > 0 } found
+            ? found
+            : baseCommit;
+    }
 
     private static LandingResult Failed(string detail) => new() { Succeeded = false, Detail = detail };
 

@@ -823,11 +823,14 @@ function AnswerWindow({
   const deciding = step.kind === 'Approve' && step.origin !== 'Workflow'
 
   // A check pause is answered on the Check directly before it, which did not pass; a review pause
-  // shows the last review instead.
+  // shows the last review instead. A Land-loop pause shows neither: its reason already names the
+  // conflicted files, and the last review says nothing about the base branch.
   const check =
     deciding && step.origin === 'CheckLoop' && position > 0 && run.steps[position - 1].kind === 'Check'
       ? position - 1
       : null
+
+  const showReview = check === null && review !== null && !(deciding && step.origin === 'LandLoop')
 
   const saidAt = (at: number) => words?.find((said) => said.position === at)?.words ?? null
 
@@ -896,7 +899,7 @@ function AnswerWindow({
         />
       )}
 
-      {words !== null && check === null && review !== null && (
+      {words !== null && showReview && review !== null && (
         <Material title="The last review" text={saidAt(review)} missing="This review left no words." />
       )}
 

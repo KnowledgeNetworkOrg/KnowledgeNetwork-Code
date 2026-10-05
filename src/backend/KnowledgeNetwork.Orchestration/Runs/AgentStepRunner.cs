@@ -171,7 +171,8 @@ public sealed class AgentStepRunner(
     IRunEventHub events,
     ILogger<AgentStepRunner> logger,
     IStepCosts? costs = null,
-    IOptions<DiagnosticsOptions>? diagnostics = null) : IAgentStepRunner
+    IOptions<DiagnosticsOptions>? diagnostics = null,
+    IBaseMerge? baseMerge = null) : IAgentStepRunner
 {
     public async Task<AgentStepResult> RunAsync(
         Run run,
@@ -209,27 +210,83 @@ public sealed class AgentStepRunner(
         var afterAgentStep = AnsweredBy(run, position)?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
 
-        var (prompt, nothingToAnswer) = await PromptAsync(
-            run, position, brief, directory, afterAgentStep, cancellationToken);
+        // A Resolve is an Edit the Land loop inserted: the base branch is merged in here, and the
+        // agent is handed the files it conflicted in. A base that now merges cleanly needs no
+        // agent at all, and its merge is still committed.
+        var isResolve = step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
+        IReadOnlyList<string>? conflicted = null;
 
-        // A fix exists to answer a review or a check, so one that left no words leaves it nothing
-        // to do. Sending the agent anyway would make a step that cannot be judged: it has nothing
-        // to fix, and "changed nothing" would read as success while every finding stands. The run
-        // stops here instead, with a sentence saying why, and a person decides what happens next.
-        if (nothingToAnswer)
+        if (isResolve && baseMerge is null)
         {
-            var answered = afterAgentStep == RunStepKind.Check ? "check" : "review";
-
             return new AgentStepResult
             {
                 Succeeded = false,
-                Detail = $"The {answered} this step answers left no words, so there was nothing to fix."
-                    + " This step did not run.",
+                Detail = "This step needs the base merge, which was not available.",
                 Outcome = AgentOutcome.CouldNotRun,
             };
         }
 
-        var watched = await WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
+        Watched watched;
+
+        try
+        {
+            if (isResolve)
+            {
+                conflicted = await baseMerge!.StartAsync(run, cancellationToken);
+
+                if (conflicted.Count == 0)
+                {
+                    return await CommitCleanMergeAsync(run, position, step, stepBase, directory, stoppingToken);
+                }
+            }
+
+            var (prompt, nothingToAnswer) = await PromptAsync(
+                run, position, brief, directory, afterAgentStep, cancellationToken, conflicted);
+
+            // A fix exists to answer a review or a check, so one that left no words leaves it nothing
+            // to do. Sending the agent anyway would make a step that cannot be judged: it has nothing
+            // to fix, and "changed nothing" would read as success while every finding stands. The run
+            // stops here instead, with a sentence saying why, and a person decides what happens next.
+            if (nothingToAnswer)
+            {
+                var answered = afterAgentStep == RunStepKind.Check ? "check" : "review";
+
+                return new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = $"The {answered} this step answers left no words, so there was nothing to fix."
+                        + " This step did not run.",
+                    Outcome = AgentOutcome.CouldNotRun,
+                };
+            }
+
+            watched = await WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
+        }
+        catch (GitCommandException ex) when (isResolve)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not merge the base into its Resolve step", run.Id);
+
+            await baseMerge!.AbortAsync(directory, CancellationToken.None);
+
+            return new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = ex.Explanation,
+                Outcome = AgentOutcome.CouldNotRun,
+            };
+        }
+        catch
+        {
+            // A merge left open would be swept into the next commit of any step and become a merge
+            // of its own, so whatever is still open is closed first. A token that is not cancelled
+            // is used, so a person's cancel cannot leave a half-merge behind either.
+            if (isResolve)
+            {
+                await baseMerge!.AbortAsync(directory, CancellationToken.None);
+            }
+
+            throw;
+        }
 
         // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
         // it ran with say the same words.
@@ -253,6 +310,29 @@ public sealed class AgentStepRunner(
         var touchedFiles = await commits.AnythingChangedAsync(directory, stoppingToken);
 
         var verdict = Judge(step.Kind, watched, touchedFiles, usesFix);
+
+        // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
+        // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
+        // other way the agent can stop leaves the merge open too, so it is undone before the step
+        // ends — a resume then runs the Resolve again from a fresh merge.
+        if (isResolve)
+        {
+            if (watched.Outcome == AgentOutcome.Succeeded)
+            {
+                var left = baseMerge!.MarkersIn(directory, conflicted!);
+
+                if (left.Count > 0)
+                {
+                    await baseMerge.AbortAsync(directory, stoppingToken);
+
+                    verdict = new Verdict(false, true, $"the agent left conflict markers in {FilesNamed(left)}");
+                }
+            }
+            else
+            {
+                await baseMerge!.AbortAsync(directory, stoppingToken);
+            }
+        }
 
         // Only an agent that finished has a verdict: one that crashed or timed out after printing
         // FAIL fails the run outright rather than going round the Check loop.
@@ -401,7 +481,8 @@ public sealed class AgentStepRunner(
         TaskBrief brief,
         string directory,
         RunStepKind? afterAgentStep,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? conflicted = null)
     {
         var step = run.Steps[position];
 
@@ -420,6 +501,19 @@ public sealed class AgentStepRunner(
         // what was said then.
         var gate = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Person);
         var answer = await AnswerAsync(run, gate, directory, cancellationToken);
+
+        // A Resolve is handed the files the base merge conflicted in and nothing else: it resolves
+        // conflicts, it does not answer a review or fix a check.
+        if (conflicted is not null)
+        {
+            return (
+                AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
+                    "",
+                    AfterAgentStep: afterAgentStep,
+                    Answer: answer,
+                    Conflicted: conflicted)),
+                false);
+        }
 
         var previous = "";
 
@@ -1280,6 +1374,77 @@ public sealed class AgentStepRunner(
         return false;
     }
 
+    /// <summary>
+    /// A Resolve whose base merge is clean now: no agent runs, and the merge is committed as it
+    /// stands, so the branch carries what the base added.
+    /// </summary>
+    private async Task<AgentStepResult> CommitCleanMergeAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string stepBase,
+        string directory,
+        CancellationToken stoppingToken)
+    {
+        var detail = $"The base branch {run.BaseBranch} merged without a conflict this time.";
+
+        var wordsFile = StepFiles.PathOf(run, position, step);
+        var wroteWords = await WriteWordsAsync(run, wordsFile, detail, directory, stoppingToken);
+
+        string? commit = null;
+
+        try
+        {
+            commit = await commits.WriteAsync(
+                new StepCommitRequest
+                {
+                    Directory = directory,
+                    Subject = $"Merge {run.BaseBranch} {Card(run)}",
+                    StageEverything = true,
+                    AlsoStage = [record.PathOf(run), wordsFile],
+                    Trailers = StepTrailers.For(
+                        run,
+                        step.Name.ToLowerInvariant(),
+                        position,
+                        stepBase,
+                        StepOutcome.Succeeded,
+                        attempt: step.Attempt,
+                        cause: StepTrailers.CauseOf(step.Attempt)),
+                },
+                stoppingToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not commit its {Step} step", run.Id, step.Name);
+        }
+
+        if (commit is not null && run.Branch is { Length: > 0 } branch)
+        {
+            await commits.PushAsync(directory, branch, stoppingToken);
+        }
+
+        if (!wroteWords)
+        {
+            detail += " Its words could not be written to its file.";
+        }
+
+        return new AgentStepResult
+        {
+            Succeeded = true,
+            Detail = detail,
+            Commit = commit,
+            Outcome = AgentOutcome.Succeeded,
+        };
+    }
+
+    /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>
+    private static string FilesNamed(IReadOnlyList<string> files)
+    {
+        var named = string.Join(", ", files.Take(5));
+
+        return files.Count > 5 ? $"{named}, and {files.Count - 5} more" : named;
+    }
+
     private async Task<string?> RecordAsync(
         string description,
         Run run,
@@ -1356,6 +1521,13 @@ public sealed class AgentStepRunner(
 
         try
         {
+            // A cancel can land while a Resolve's merge is open. Closing it first keeps the cancel
+            // commit from concluding that merge, whatever the agent had done to the files.
+            if (baseMerge is not null)
+            {
+                await baseMerge.CloseAnyAsync(directory, cancellationToken);
+            }
+
             var stepBase = await commits.HeadAsync(directory, cancellationToken);
             var description = await agents.Get(step.Agent ?? run.Agent).DescribeAsync(cancellationToken);
 

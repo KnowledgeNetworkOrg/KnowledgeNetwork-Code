@@ -1016,6 +1016,51 @@ public sealed class AgentPromptsTests
         + "the comments around it.";
 
     /// <summary>The card reaches the agent in the card's own words, comments included.</summary>
+    [Fact]
+    public void For_EditWithConflictedFiles_ReturnsResolvePrompt()
+    {
+        // An Edit carrying conflicted files is the Resolve step the Land loop inserted, whatever
+        // the agent step before it: the conflict, not the review, is what it answers.
+        var conflicted = new[] { "src/Reader.cs" };
+
+        Assert.Equal(
+            AgentPrompts.Resolve(Brief, conflicted),
+            AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput("the step before", Conflicted: conflicted)));
+    }
+
+    [Fact]
+    public void Resolve_Always_ListsTheConflictedFiles()
+    {
+        var prompt = AgentPrompts.Resolve(Brief, ["src/Reader.cs", "src/Writer.cs"]);
+
+        Assert.Contains("src/Reader.cs", prompt);
+        Assert.Contains("src/Writer.cs", prompt);
+        Assert.Contains("resolve every conflict", prompt);
+    }
+
+    [Fact]
+    public void Resolve_Always_ForbidsGit()
+    {
+        // The merge is git's work, and the tool commits it: the agent edits files and nothing else.
+        Assert.Contains("Do not run git", AgentPrompts.Resolve(Brief, ["src/Reader.cs"]));
+    }
+
+    [Fact]
+    public void Resolve_WithAnAnswer_CarriesItAsContextOnly()
+    {
+        // The person's answer reaches a Resolve as it reaches a Check: context for what the change
+        // is for, never a wider remit.
+        var prompt = AgentPrompts.Resolve(Brief, ["src/Reader.cs"], "Keep the other branch's fix.");
+
+        Assert.Contains("<person-answer>", prompt);
+        Assert.Contains("Keep the other branch's fix.", prompt);
+        Assert.Contains("It does not widen what this step may change", prompt);
+        Assert.DoesNotContain("follow the person's answer", prompt);
+    }
+
     private static void AssertCarriesCard(string prompt)
     {
         Assert.Contains("someone/some-repo", prompt);

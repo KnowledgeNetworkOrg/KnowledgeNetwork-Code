@@ -52,6 +52,12 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     private const string AcceptedCheckHeading = "Accepted without a passing check";
 
     /// <summary>
+    /// The heading the pull request says a run landed with, when a person at a Land-loop pause
+    /// chose to land without the base branch merged in (#167).
+    /// </summary>
+    private const string AcceptedConflictHeading = "Landed with a conflict";
+
+    /// <summary>
     /// The sentence the accepted-check section opens with, before the failing Check's own words.
     /// </summary>
     private const string AcceptedCheckLead =
@@ -115,7 +121,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             acceptedCheck = null;
         }
 
-        return Body(run, size, run.BaseBranch!, assumptions, scopeNotices, reviewerSection, acceptedFindings, acceptedCheck);
+        return Body(
+            run,
+            size,
+            run.BaseBranch!,
+            assumptions,
+            scopeNotices,
+            reviewerSection,
+            acceptedFindings,
+            acceptedCheck,
+            AcceptedConflictSection(run));
     }
 
     /// <summary>
@@ -130,7 +145,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         IReadOnlyList<string> scopeNotices,
         string? reviewerSection,
         string? acceptedFindings,
-        string? acceptedCheck)
+        string? acceptedCheck,
+        string? acceptedConflict)
     {
         var body = new StringBuilder();
 
@@ -206,6 +222,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             body.AppendLine(acceptedCheck);
         }
 
+        // A Land-loop pause the person ended with "Accept as it is": the branch was not merged with
+        // the base, so whoever reads the pull request is told the conflict is theirs to resolve.
+        if (acceptedConflict is not null)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {AcceptedConflictHeading}");
+            body.AppendLine();
+            body.AppendLine(acceptedConflict);
+        }
+
         body.AppendLine();
         body.AppendLine("## What the agent assumed");
         body.AppendLine();
@@ -240,7 +266,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         body.AppendLine();
         body.AppendLine("```");
         body.AppendLine(
-            $"git log {run.BaseCommit[..7]}..{run.Branch} --format='%(trailers:only=true,unfold=true)'");
+            $"git log {run.BaseCommit[..7]}..{run.Branch} --first-parent --format='%(trailers:only=true,unfold=true)'");
         body.AppendLine("```");
 
         return body.ToString();
@@ -514,7 +540,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// </remarks>
     public static string? AcceptedFindingsSection(Run run, string reply)
     {
-        if (!run.Steps.Any(step => step.AcceptedOpenFindings && step.Origin != RunStepOrigin.CheckLoop))
+        if (!run.Steps.Any(step => step.AcceptedOpenFindings
+            && step.Origin is not (RunStepOrigin.CheckLoop or RunStepOrigin.LandLoop)))
         {
             return null;
         }
@@ -583,6 +610,27 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         }
 
         return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The sentence the pull request carries when a person at a Land-loop pause chose to land
+    /// without the base branch merged in, or null when no such pause was accepted.
+    /// </summary>
+    /// <remarks>
+    /// The branch is known to conflict with the base, so the pull request says so rather than
+    /// leaving the person to discover it when GitHub refuses the merge (#167).
+    /// </remarks>
+    public static string? AcceptedConflictSection(Run run)
+    {
+        if (!LandLoop.LastPauseAccepted(run))
+        {
+            return null;
+        }
+
+        var baseBranch = run.BaseBranch;
+
+        return $"A person chose to land without merging {baseBranch} in. This pull request conflicts "
+            + $"with {baseBranch}, and the conflict is resolved on GitHub.";
     }
 
     /// <summary>

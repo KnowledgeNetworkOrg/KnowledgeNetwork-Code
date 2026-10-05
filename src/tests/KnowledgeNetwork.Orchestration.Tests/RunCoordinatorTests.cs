@@ -3814,6 +3814,46 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task Dispose_TrialInFlight_InterruptsLandWithoutReportingIt()
+    {
+        // The tool stopping while the trial runs records Land as interrupted, so the run stays
+        // resumable rather than sitting as an idle run nothing can pick up.
+        await WithFreshStore(async store =>
+        {
+            var reporter = new PretendReporter();
+            var events = new PretendEventHub();
+            var logger = new RecordingLogger<RunCoordinator>();
+
+            RunCoordinator? coordinator = null;
+
+            coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                new DefaultWorkflowSource(),
+                reporter,
+                events,
+                logger: logger,
+                baseMerge: new StoppingBaseMerge(() => coordinator!.Dispose()));
+
+            var started = await coordinator.StartAsync(Request());
+
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Equal(RunState.Interrupted, stopped.State);
+            Assert.Equal(RunStepState.Interrupted, State(stopped, "Land"));
+            Assert.Equal(
+                (stopped.Steps.Count - 1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted),
+                Tuples(store.Moves(started.Id))[^1]);
+
+            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+            Assert.Contains(logger.Entries, entry => entry.Message.Contains("so the board was not told"));
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_LandingFailsAfterTheDraftOpened_LeavesTheDraftAlone()
     {
         var pullRequests = new PretendPullRequests();
@@ -7298,6 +7338,427 @@ public sealed class RunCoordinatorTests
     }
 
     /// <summary>Starts a run, waits for it to end, and returns it without discarding it, so its moves can be read.</summary>
+    [Fact]
+    public async Task StartAsync_NoConflict_LandsWithoutAResolve()
+    {
+        var landing = new PretendLanding();
+        var baseMerge = new PretendBaseMerge();
+
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, baseMerge: baseMerge);
+
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.True(landing.WasAsked);
+        Assert.DoesNotContain(run.Steps, step => step.Name == "Resolve");
+        Assert.Equal(1, baseMerge.Trials);
+    }
+
+    [Fact]
+    public async Task StartAsync_Conflict_InsertsAResolveThenACheckBeforeLand()
+    {
+        // The base conflicts, so a Resolve is inserted directly before Land, and the Check inserted
+        // after it runs before Land is reached again. The second trial is clean, so it lands.
+        var landing = new PretendLanding();
+        var baseMerge = new PretendBaseMerge(["README.md"], []);
+
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, baseMerge: baseMerge);
+
+        Assert.Equal(RunState.Finished, run.State);
+
+        var names = run.Steps.Select(step => step.Name).ToList();
+        var resolveAt = names.IndexOf("Resolve");
+
+        Assert.True(resolveAt >= 0, "no Resolve was inserted");
+        Assert.Equal("Check", names[resolveAt + 1]);
+        Assert.Equal("Land", names[resolveAt + 2]);
+
+        Assert.Equal((RunStepOrigin.LandLoop, 1), (run.Steps[resolveAt].Origin, run.Steps[resolveAt].Round));
+        Assert.Equal((RunStepOrigin.LandLoop, 1), (run.Steps[resolveAt + 1].Origin, run.Steps[resolveAt + 1].Round));
+        Assert.True(baseMerge.Trials >= 2);
+    }
+
+    [Fact]
+    public async Task StartAsync_ConflictAfterThreeResolves_PausesBeforeLand()
+    {
+        // Three is the bound: a conflict after three Resolves pauses at a Decide directly before
+        // Land rather than resolving again, and the reason names the files.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"]);
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            var started = await coordinator.StartAsync(Request());
+            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.Equal(RunState.Idle, paused.State);
+            Assert.Equal(3, paused.Steps.Count(step => step.Name == "Resolve"));
+
+            var decide = paused.Steps.Single(step => step.Name == "Decide");
+
+            Assert.Equal(RunStepKind.Approve, decide.Kind);
+            Assert.Equal(RunPerformer.Person, decide.Performer);
+            Assert.Equal(RunStepOrigin.LandLoop, decide.Origin);
+            Assert.Equal(3, decide.Round);
+            Assert.Contains("README.md", decide.Detail);
+            Assert.Contains("three rounds", decide.Detail);
+            Assert.False(landing.WasAsked);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckAfterAResolveFails_GoesRoundTheCheckLoop()
+    {
+        // The Check inserted after a Resolve is an ordinary Check: a FAIL is the check loop's, a Fix
+        // and another Check, not a fourth Resolve.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"], []);
+            var landChecks = 0;
+
+            var steps = new ShapedSteps((run, position) =>
+            {
+                var step = run.Steps[position];
+
+                if (step is { Kind: RunStepKind.Check, Origin: RunStepOrigin.LandLoop })
+                {
+                    landChecks++;
+
+                    return landChecks == 1
+                        ? new AgentStepResult
+                        {
+                            Succeeded = false,
+                            Detail = "The check step failed: the resolution broke the build.",
+                            Commit = "abcdef1234567890",
+                            CheckVerdict = CheckVerdict.Fail,
+                        }
+                        : PretendSteps.Fine(step.Name) with { CheckVerdict = CheckVerdict.Pass };
+                }
+
+                return PretendSteps.Fine(step.Name);
+            });
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.True(landing.WasAsked);
+
+            var landCheckAt = finished.Steps.ToList().FindIndex(
+                step => step is { Kind: RunStepKind.Check, Origin: RunStepOrigin.LandLoop });
+            var next = finished.Steps[landCheckAt + 1];
+
+            Assert.Equal((RunStepKind.Edit, RunStepOrigin.CheckLoop), (next.Kind, next.Origin));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_FetchFails_StopsWithoutLanding()
+    {
+        // The conflict could not be checked, so nothing is published: the same shape as a failed
+        // push, and a resume tries the trial again.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge { RefuseFetch = true };
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+
+            Assert.False(landing.WasAsked);
+            Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
+            Assert.Contains("could not be checked", Step(stopped, "Land").Detail);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task ResumeAsync_FailedLandWhoseTrialCouldNotFetch_TriesTheTrialAgain()
+    {
+        // The trial's fetch failed, so Land never started. Resuming does not publish unchecked: it
+        // tries the base merge again, finds the conflict, and inserts a Resolve.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"], []) { RefuseFetch = true };
+            string id;
+
+            using (var first = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events, baseMerge: baseMerge))
+            {
+                var started = await first.StartAsync(Request());
+                id = started.Id;
+
+                var stopped = await WaitUntil(store, id, run => run.State is RunState.Failed);
+
+                Assert.False(landing.WasAsked);
+                Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
+                Assert.Null(Step(stopped, "Land").StartedAt);
+            }
+
+            baseMerge.RefuseFetch = false;
+
+            using var second = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            var result = await second.ResumeAsync(id);
+
+            Assert.True(result!.Succeeded, result.Detail);
+
+            var resumed = await WaitUntil(
+                store,
+                id,
+                current => current.Steps.Any(step => step.Name == "Resolve") || current.State is RunState.Finished);
+
+            var move = store.Moves(id).Single(one => one.Event == StepEvent.Resume);
+
+            Assert.Equal(
+                (5, RunStepState.Failed, StepEvent.Resume, RunStepState.Waiting),
+                (move.Position, move.FromState, move.Event, move.ToState));
+
+            Assert.Contains(resumed.Steps, step => step.Name == "Resolve");
+            Assert.Equal(3, baseMerge.Trials);
+            Assert.True(landing.WasAsked);
+
+            await second.DiscardAsync(id);
+        });
+    }
+
+    [Fact]
+    public async Task ResumeAsync_FailedLandWhoseTrialCouldNotFetchTwice_StillTriesTheTrialAgain()
+    {
+        // The first resume's fetch failed too, so Land still never started. A second resume must
+        // still put it back to waiting and try the trial, not publish unchecked.
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"], []) { RefuseFetch = true };
+            string id;
+
+            using (var first = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events, baseMerge: baseMerge))
+            {
+                var started = await first.StartAsync(Request());
+                id = started.Id;
+
+                var stopped = await WaitUntil(store, id, run => run.State is RunState.Failed);
+
+                Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
+                Assert.Null(Step(stopped, "Land").StartedAt);
+            }
+
+            // The fetch fails again on the first resume, and Land still never starts.
+            using (var second = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events, baseMerge: baseMerge))
+            {
+                Assert.True((await second.ResumeAsync(id))!.Succeeded);
+
+                var stopped = await WaitUntil(store, id, run => run.State is RunState.Failed);
+
+                Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
+                Assert.Null(Step(stopped, "Land").StartedAt);
+                Assert.False(landing.WasAsked);
+            }
+
+            baseMerge.RefuseFetch = false;
+
+            // The second resume has a start time to clear and no starting point: it must still go
+            // back to waiting and run the trial, then insert a Resolve before Land.
+            using var third = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            Assert.True((await third.ResumeAsync(id))!.Succeeded);
+
+            var resumed = await WaitUntil(
+                store,
+                id,
+                current => current.Steps.Any(step => step.Name == "Resolve") || current.State is RunState.Finished);
+
+            var moves = store.Moves(id).Where(one => one.Event == StepEvent.Resume).ToList();
+
+            Assert.Equal(2, moves.Count);
+            Assert.All(moves, move => Assert.Equal(
+                (5, RunStepState.Failed, StepEvent.Resume, RunStepState.Waiting),
+                (move.Position, move.FromState, move.Event, move.ToState)));
+
+            Assert.Contains(resumed.Steps, step => step.Name == "Resolve");
+            Assert.Equal(4, baseMerge.Trials);
+            Assert.True(landing.WasAsked);
+
+            await third.DiscardAsync(id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ContinueAtALandPause_InsertsOneResolveOfTheNextRound()
+    {
+        // Continue at a Land pause inserts one Resolve of the next round directly after the Decide,
+        // and the count starts again, so the person gets a full new bound.
+        await WithFreshStore(async store =>
+        {
+            var baseMerge = new PretendBaseMerge(["README.md"]);
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), person, new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue))!.Succeeded);
+
+            var resumed = await WaitUntil(
+                store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
+
+            var firstDecideAt = resumed.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var resolve = resumed.Steps[firstDecideAt + 1];
+
+            Assert.Equal(
+                ("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 4),
+                (resolve.Name, resolve.Kind, resolve.Origin, resolve.Round));
+            Assert.Equal("Go again.", Assert.Single(person.Answered).Words);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_AcceptAtALandPause_LandsWithoutATrial()
+    {
+        // Accept lands the branch as it is: the Decide records the accepted findings, and Land runs
+        // without trying the base merge again, because the conflict is resolved on GitHub.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"]);
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            var started = await coordinator.StartAsync(Request());
+            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var trials = baseMerge.Trials;
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept))!.Succeeded);
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.True(landing.WasAsked);
+            Assert.Equal(trials, baseMerge.Trials);
+
+            var decide = finished.Steps.Single(step => step.Name == "Decide");
+
+            Assert.True(decide.AcceptedOpenFindings);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task MergeAsync_GitHubRefusesForAConflict_SaysSo()
+    {
+        // GitHub refusing a merge for a conflict is the one refusal the person can act on, so it is
+        // said in a sentence about the conflict rather than left as the command-line error.
+        await WithFreshStore(async store =>
+        {
+            // gh 2.95's own words for a conflict, as GhCliRunner wraps them.
+            var pullRequests = new PretendPullRequests
+            {
+                RefuseMerge = "The GitHub CLI exited with code 1: Pull request someone/some-repo#7 is not "
+                    + "mergeable: the merge commit cannot be cleanly created.",
+            };
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+
+            var run = FinishedRun() with { BaseBranch = "main" };
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var result = await coordinator.MergeAsync(run.Id);
+
+            Assert.NotNull(result);
+            Assert.False(result.Succeeded);
+            Assert.Contains("conflicts with main", result.Detail);
+        });
+    }
+
+    [Theory]
+    [InlineData("the base branch policy prohibits the merge")]
+    [InlineData("the head branch is not up to date with the base branch")]
+    public async Task MergeAsync_GitHubRefusesForAnotherReason_DoesNotCallItAConflict(string reason)
+    {
+        // gh says "is not mergeable" for these too; calling them a conflict would send the person
+        // looking for one that is not there.
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests
+            {
+                RefuseMerge = $"The GitHub CLI exited with code 1: Pull request someone/some-repo#7 is not "
+                    + $"mergeable: {reason}.",
+            };
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+
+            var run = FinishedRun() with { BaseBranch = "main" };
+
+            StoredRuns.AddWithMoves(store, run);
+
+            await Assert.ThrowsAsync<GitHubCliException>(() => coordinator.MergeAsync(run.Id));
+            Assert.NotNull(store.Find(run.Id));
+        });
+    }
+
+    /// <summary>Steps that see the whole run, so one can answer by a step's origin as well as its name.</summary>
+    private sealed class ShapedSteps(Func<Run, int, AgentStepResult> answer) : IAgentStepRunner
+    {
+        public Task<AgentStepResult> RunAsync(
+            Run run,
+            int position,
+            TaskBrief brief,
+            CancellationToken cancellationToken = default,
+            CancellationToken stoppingToken = default) =>
+            Task.FromResult(answer(run, position));
+
+        public Task<string?> RecordCancelAsync(
+            Run run,
+            int position,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(PretendSteps.CancelCommit);
+    }
+
     private static async Task<Run> RunAndKeep(
         SqliteRunStore store,
         IAgentStepRunner steps,
@@ -7332,7 +7793,8 @@ public sealed class RunCoordinatorTests
         IPullRequestClient? pullRequests = null,
         StartRunRequest? request = null,
         IAgentHarnessRegistry? agents = null,
-        IAgentModels? agentModels = null)
+        IAgentModels? agentModels = null,
+        IBaseMerge? baseMerge = null)
     {
         return await WithFreshStore(async store =>
         {
@@ -7350,7 +7812,8 @@ public sealed class RunCoordinatorTests
                 commits,
                 pullRequests,
                 agents: agents,
-                agentModels: agentModels);
+                agentModels: agentModels,
+                baseMerge: baseMerge);
 
             var started = await coordinator.StartAsync(request ?? Request());
 
@@ -7477,7 +7940,8 @@ public sealed class RunCoordinatorTests
         IAgentHarnessRegistry? agents = null,
         IAgentModels? agentModels = null,
         ITaskBriefBuilder? briefs = null,
-        IOptionsMonitor<RunOptions>? runOptions = null)
+        IOptionsMonitor<RunOptions>? runOptions = null,
+        IBaseMerge? baseMerge = null)
     {
         var stepCommits = commits ?? new PretendCommits();
 
@@ -7490,6 +7954,7 @@ public sealed class RunCoordinatorTests
             agents ?? new TestAgentRegistry(ScriptedAgent.Saying("")),
             agentModels ?? new PretendAgentModels(PretendAgentModels.Claude),
             landing,
+            baseMerge ?? new PretendBaseMerge(),
             pullRequests ?? new PretendPullRequests(),
             stepCommits,
             new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
@@ -8424,6 +8889,28 @@ public sealed class RunCoordinatorTests
 
             throw new OperationCanceledException();
         }
+    }
+
+    /// <summary>A base merge that stops the tool when its trial is asked for.</summary>
+    private sealed class StoppingBaseMerge(Action stop) : IBaseMerge
+    {
+        public Task<IReadOnlyList<string>> TrialAsync(Run run, CancellationToken cancellationToken = default)
+        {
+            stop();
+
+            throw new OperationCanceledException();
+        }
+
+        public Task<IReadOnlyList<string>> StartAsync(Run run, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task AbortAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task CloseAnyAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public IReadOnlyList<string> MarkersIn(string directory, IReadOnlyList<string> files) => [];
     }
 
     /// <summary>The person's step, answering with what a real one would, so sequencing is the subject.</summary>

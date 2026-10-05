@@ -366,6 +366,11 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
             cancellationToken: cancellationToken);
 
         await git.RunAsync(directory, ["clean", "-fd"], cancellationToken: cancellationToken);
+
+        // A merge left open by the ended attempt survives read-tree, and the next commit of any
+        // step would then become a merge. Forgotten here so a resumed Resolve merges from scratch;
+        // the index and the working tree are already at the starting point.
+        await git.TryRunAsync(directory, ["merge", "--quit"], cancellationToken: cancellationToken);
     }
 
     public async Task<bool> PushAsync(

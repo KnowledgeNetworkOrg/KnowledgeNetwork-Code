@@ -158,6 +158,50 @@ internal sealed class TempOriginRepository : IDisposable
         return found.Succeeded;
     }
 
+    /// <summary>
+    /// Adds a commit to the base branch at the far end, as somebody else's change on the branch a
+    /// run merges into would, and leaves the working copy's remote-tracking ref untouched.
+    /// </summary>
+    public async Task AdvanceBaseAsync(string file, string contents)
+    {
+        var clone = System.IO.Directory.CreateTempSubdirectory("kn-base-").FullName;
+
+        try
+        {
+            await Git.RunAsync(clone, ["clone", Origin, "."]);
+            await Git.RunAsync(clone, ["config", "user.name", "Base Branch"]);
+            await Git.RunAsync(clone, ["config", "user.email", "tests@example.invalid"]);
+
+            var full = Path.Combine(clone, file);
+
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, contents);
+
+            await Git.RunAsync(clone, ["add", "--all"]);
+            await Git.RunAsync(clone, ["commit", "--message", "The base branch moved"]);
+            await Git.RunAsync(clone, ["push", "origin", "HEAD:main"]);
+        }
+        finally
+        {
+            try
+            {
+                // Git marks objects and refs read-only, and Windows refuses to delete those until
+                // the flag is cleared: the same reason Dispose clears them.
+                foreach (var path in System.IO.Directory.EnumerateFiles(
+                    clone, "*", SearchOption.AllDirectories))
+                {
+                    File.SetAttributes(path, FileAttributes.Normal);
+                }
+
+                System.IO.Directory.Delete(clone, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or DirectoryNotFoundException)
+            {
+            }
+        }
+    }
+
     public void Dispose()
     {
         try

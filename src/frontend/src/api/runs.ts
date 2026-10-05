@@ -34,8 +34,8 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
  * Where a step came from.
  *
  * Added by ADR-009 §6. `Workflow` is a step copied from the workflow when the run started — the
- * default; the others are steps a loop inserted. `LandLoop` is reserved for #167's merge-conflict
- * loop and nothing sets it yet. Never null.
+ * default; the others are steps a loop inserted. `LandLoop` is a Resolve, the Check after it, or
+ * the Decide pause of the Land loop. Never null.
  */
 export type RunStepOrigin = 'Workflow' | 'ReviewLoop' | 'CheckLoop' | 'LandLoop'
 

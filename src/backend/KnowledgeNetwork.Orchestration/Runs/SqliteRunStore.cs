@@ -581,11 +581,14 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
             // A step's fields are its current attempt's, so a resume clears what the ended one left.
             // A person's step goes back to waiting already reached, so it can be answered again.
+            // A tool's or an agent's step sent back to waiting never started, so its start time is
+            // cleared with its starting point: it still reads as never started however often it is
+            // resumed.
             StepEvent.Resume => step with
             {
                 State = to,
                 Attempt = step.Attempt + 1,
-                StartedAt = now,
+                StartedAt = to == RunStepState.Waiting && step.Performer != RunPerformer.Person ? null : now,
                 StartCommit = to == RunStepState.Running ? startCommit : null,
                 FinishedAt = null,
                 Detail = null,
