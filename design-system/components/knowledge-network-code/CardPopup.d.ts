@@ -51,6 +51,10 @@ export interface CardPopupProps {
    *  stays while an old run hides the buttons (owner 2026-10-04). A footer whose own content starts
    *  with a left-aligned line (the no-run "Run with …") sits after it */
   issueUrl?: string
+  /** a done card's pull request URL (the one its done body links). When it EQUALS `issueUrl` (the card
+   *  is itself a merged pull request) the footer's "GitHub ↗" is left out, so the page is linked once
+   *  (owner 2026-10-05, on KC-010's question). Pass it on every done card; the component compares */
+  prUrl?: string
   /** while an OLDER run is shown: a banner ("You are looking at run 1, which failed yesterday.")
    *  with a ✕ that calls `onLatest` (back to the latest run), and the footer's buttons are hidden,
    *  because an old run is read-only */

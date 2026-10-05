@@ -8,6 +8,20 @@ import { IconButton } from '../chrome/IconButton.jsx'
 function LinkList({ name, items }) {
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span style={label}>{name}</span><div style={{ display: 'flex', flexDirection: 'column', padding: '4px 9px', borderRadius: 9, background: 'var(--surface-sunken)' }}>{items.map((w) => <Link key={w.number} {...w} />)}</div></div>
 }
+/** THE FOOT LINK'S LABEL ON A BOARD OF SEVERAL REPOSITORIES (owner 2026-10-05, on KC-010's question):
+ *  the name alone ('foo'), or 'owner/name' only where two names clash ('alice/foo', 'bob/foo').
+ *  Pass every repository on the board as 'owner/name'; returns { 'owner/name': label }, or {} when
+ *  the board has one repository (then pass no `repository` at all). */
+export function RepoLabels(fullNames) {
+  const all = Array.from(new Set(fullNames || []))
+  if (all.length < 2) return {}
+  const short = (f) => f.slice(f.indexOf('/') + 1)
+  const seen = {}
+  all.forEach((f) => { seen[short(f)] = (seen[short(f)] || 0) + 1 })
+  const out = {}
+  all.forEach((f) => { out[f] = seen[short(f)] > 1 ? f : short(f) })
+  return out
+}
 /** WHERE THE ISSUE LIVES (owner 2026-10-05, option B): a link at the foot's left, "GitHub ↗", or
  *  the repository's name when the host passes one. ONE LINE, NEVER WRAPS (owner 2026-10-05: a long
  *  name must not crowd the card): a name too long for the space is cut with "…" before the ↗, the
@@ -69,7 +83,8 @@ export function GrownCard({ number, title, priority, size, labels = [], summary,
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => { if (!(run && run.lastActivityAt)) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [run && run.lastActivityAt])
   const quiet = runIsQuiet(run, now)
-  const gh = issueUrl ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
+  // a card that IS its merged pull request: the done body's link already goes there (owner 2026-10-05)
+  const gh = issueUrl && !(done && done.prUrl === issueUrl) ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
   return (
     <div data-grown="" style={{
       boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 9, padding: 12, borderRadius: 12, fontFamily: 'var(--font-ui)',

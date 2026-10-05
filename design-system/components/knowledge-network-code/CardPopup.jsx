@@ -149,8 +149,9 @@ export function CardWhere({ repository, number, issueUrl }) {
   )
 }
 
-export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, viewing, pipeline, aside, footer, sheet, onShrink, onClose, children, style }) {
+export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, prUrl, viewing, pipeline, aside, footer, sheet, onShrink, onClose, children, style }) {
   const back = onShrink || onClose
+  const footLink = issueUrl && issueUrl !== prUrl ? issueUrl : null // a card that IS its pull request links it once, from the done body (owner 2026-10-05)
   const keys = usePopupKeys(back)
   const bodyRef = React.useRef(null)
   const [narrow, setNarrow] = React.useState(false)
@@ -199,8 +200,8 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
         </>}
       </div>
       {sheet ? <div style={{ position: 'absolute', left: 18, right: 18, bottom: 60, zIndex: 2, background: 'var(--surface-raised)', border: '1px solid var(--border-rule)', borderRadius: 14, boxShadow: 'var(--lift-3)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>{sheet}</div> : null}
-      {(footer && !viewing) || issueUrl ? <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '10px 18px', borderTop: '1px solid var(--border-hair)' }}>
-        {issueUrl ? <IssueLink href={issueUrl} /> : null}
+      {(footer && !viewing) || footLink ? <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '10px 18px', borderTop: '1px solid var(--border-hair)' }}>
+        {footLink ? <IssueLink href={footLink} /> : null}
         {viewing ? null : footer}
       </div> : null}
     </div>
