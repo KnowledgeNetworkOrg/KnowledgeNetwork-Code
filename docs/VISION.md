@@ -107,6 +107,9 @@ committed to. What *is* settled is that this tool does not grow a second orchest
 runtime alongside the sibling's, and that no workflow *engine* gets added — GitHub's
 issue → branch → pull request → review → merge is already a durable state machine, and
 a second checkpoint store buys complexity rather than safety.
+*(Narrowed 2026-10-04: the tool may have one engine of its own, which decides what follows an
+event inside a run by rules written in its code. GitHub's flow still owns the work, and a
+person's workflow is still a list. See the addendum of that date.)*
 
 ## 3. See the change — an analyser that draws what moved
 
@@ -176,7 +179,9 @@ front of us.
 - **Not a return to the code-graph project.** Part three gives the analysers a
   destination; it does not un-park them or restart the direction this repository
   pivoted away from on 2026-09-06.
-- **Not a workflow engine.** See part two.
+- **Not a workflow engine.** See part two. *(Narrowed 2026-10-04: not one a person programs.
+  The tool's own engine, which decides what follows an event inside a run, is allowed; see the
+  addendum of that date.)*
 - **Not a product.** Added 2026-09-08. See "Who this is for" above: one person, one
   machine. Anything justified by other people wanting it is out of scope by
   definition.
@@ -383,6 +388,8 @@ list you can edit is configuration; a step that decides where to go next is a wo
 and that line holds. The human still stands at the two ends and never in the middle.
 *(Since 2026-09-27 the person edits the workflow a run copies, never a started run's list; only
 the tool changes that — ADR-004's addendum of that date.)*
+*(Narrowed 2026-10-04: the line holds for the list a person edits. What follows an event inside a
+run is decided by the tool's own engine, by rules in its code; see the addendum of that date.)*
 
 Why the reversal is safe for the picture: a run copies its list into its own record the moment
 it starts, so every step is still drawn before it runs, and an old run still shows the steps
@@ -423,3 +430,39 @@ person continues with an answer, accepts the work as it is, or stops the run. Wh
 protected still holds: no agent asks during its session, no machine answers a question, and no
 two agents talk while they work. A paused run waits the way a gate does, with nothing alive, and
 the answer is a file sealed by a commit.
+
+## Addendum, 2026-10-04 — one engine decides what follows an event; the person's list stays a list
+
+Asked for by the owner on 2026-10-04, after an audit found that the code deciding what a run does
+next had spread across several places, each deciding in its own way. This addendum narrows "not a
+workflow engine" in part two, in "What this is not", and in the addendum of 2026-09-14. It does
+not change the premise, the scope rule, or the ordering of the three parts.
+
+### The tool may have one engine of its own
+
+Things happen to a run: a step ends with a verdict, a check fails, a person answers a pause, a
+person stops or discards the run. After each one, something decides what follows: which steps are
+added or dropped, and what else the tool does about it. That was decided in several places, so
+every new loop had to be threaded through all of them. It may now be decided in one place: an
+engine that is told what happened and answers what follows.
+
+### What still keeps it from being the workflow engine this document rejected
+
+- **Its rules belong to the tool and are written in its code.** A person does not write them, and
+  no card, repository or setting adds one. A new rule arrives the way ADR-008's loops did: by a
+  decision record and a change to the code. What a person may set is still a quantity, such as
+  how many rounds a review runs before it pauses (the addendum of 2026-09-11).
+- **The person's workflow stays a list.** No step in it has a condition (the addendum of
+  2026-09-14). The engine reacts to what happened in a run; it never reads the person's list as a
+  program.
+- **GitHub still owns the work.** The issue, the branch, the pull request, the review and the
+  merge stay where they are. The engine decides what the tool itself does next inside a run, and
+  it keeps no record of its own: what it decides is written into the run's record, which already
+  exists (ADR-002, ADR-009).
+
+### What this does not decide
+
+This permits the engine; it does not design it. Which events it answers, how it gathers its
+rules, and what a stop or a discard sets off are decided in its own record. The human still
+stands at the two ends of a run, and is asked between two steps only where a loop pauses (the
+addendum of 2026-09-24).
