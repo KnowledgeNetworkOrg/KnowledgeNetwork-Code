@@ -2,8 +2,9 @@
 
 **Written 2026-09-23 from an owner interview that day, and revised on 2026-09-24 from a second
 one, re-ordered on 2026-09-30 after the wave 1 cards were audited, and re-ordered again on
-2026-10-02 after eleven cards were decided and written to run, and on 2026-10-04 when the
-milestones moved to GitHub (the first dated section below).**
+2026-10-02 after eleven cards were decided and written to run, on 2026-10-04 when the
+milestones moved to GitHub, and on 2026-10-05 when the engine card went first (the first dated
+section below).**
 The order is a recommendation; the shape decisions below are the owner's. The cards and the
 ADRs decide *what* each piece does; this file says *when* to run each one, and why. The decisions
 are answers to questions the cards were waiting on — they are to be written into those cards and
@@ -31,6 +32,55 @@ milestone, cards are designed by hand, as they are today.
 
 *2026-10-04: "with comments reaching the next step" left the sentence with #147; the person's
 answers reach the run through the run page (#146, #153) and the loop's whole thread (#212).*
+
+## Revised on 2026-10-05
+
+**Merged since 2026-10-02:** #217, #197, #200, #195, #173, #167, #178, #204, #218, #219 and
+#220. From that day's order, #183, #194, #196, #174, #94 and #172 remain, with #201, #89 and the
+demo after them.
+
+**The engine card goes first: #268.** The engine is the backend coordinator that walks a run's
+steps and coordinates the agents, git, GitHub and the board around them. The owner wants it made
+generic part by part, so that what it does can later be drawn as a graph. #268 builds the first
+part: one shared model of a loop, so that the review, check and Land loops are three filled-in
+copies of it instead of logic spread through the coordinator, the step runner, the pull-request
+writer and the run page. Its first card changes nothing a person sees. Its design is still under
+discussion with the owner, so it is not yet written to run. Its roadmap, in its own body, lists the
+engine's later parts; each is filed as a card only when its turn comes.
+
+**#183 and #194 wait for #268, and their order is reversed** (owner, 2026-10-05). Both were written
+against `c145eed`, before the check pause, the blocked Check and the Land loop, and both rewrite
+the loop code #268 replaces, so each is rewritten against `main` after it. #194 now comes first,
+because it carries the save rule #268 settles ("one decision, one write"), and #183's fixes build
+on writes that no longer split. This replaces the order of items 15 and 16, and 2026-10-02's
+"#183 before #194".
+
+**What rides in which card:**
+
+- **#268's first card** also carries #272 (a pause records the person's answer as a word, not a
+  yes or no), #271 (the loop design records brought up to the code, except the save rule, which
+  is recorded with #194 because #194 makes it true), and the written exception of #270 (a Land
+  that had started, failed and is resumed lands without a fresh trial merge).
+- **#194** also carries #280 (a step's history moves with the step when a step is put in front of
+  it), #269's rule for where steps may be added or dropped, opening the draft pull request as "find
+  or open" so that a retry after a crash adopts the draft it already opened, and a check that every
+  outside action after a write is safe to repeat. After a restart it never starts a step by itself:
+  a run whose next step is an agent's is marked interrupted, for the person to resume.
+- **#270's fuller fix** (a resumed Land that had started is tested again) waits until #194 has
+  made Land's outside work safe to repeat, and is reconsidered then.
+
+**The order from here, one coordinator card at a time:**
+
+1. **#268, first card, then its second** (the copies of loop knowledge removed). Before it starts,
+   PR #279 (#89, Discard) merges, or #268 is brought up to it: both edit `RunCoordinator.cs`,
+   `SqliteRunStore.cs` and `PullRequestClient.cs`.
+2. **#194**, with #280.
+3. **#183.**
+4. **#196, #174 then #94, and #172**, in 2026-10-02's order and for its reasons.
+
+#201 and the demo follow as item 17 and item 19 say. #251 (a reviewer's verdict by a button) is
+still a draft awaiting the owner's review; it edits the step runner's verdict reading, which #268
+also edits, so the two do not run side by side.
 
 ## Revised on 2026-10-04
 
@@ -373,6 +423,8 @@ not run. Not yet on the tracker, to be added as "blocked by": #74, #167, #183, #
 16. **#194 — a run the tool stopped between two steps is ended at the next start, not left
     stuck.** After #183, for the same reason. Its runnable text is written against `main` after #193
     (`STEP_MOVES_SPEC.md` §4, C4). Nothing waits on it.
+    *2026-10-05: items 15 and 16 now follow #268, and #194 comes before #183 (see that day's
+    section).*
 17. **#201, #202 and #89 — the last group of wave 2.** Each read against `main` first, and none
     before #86 and #193. #201 (effort chosen where the model is) and #89 (Discard removes a run only
     after it has ended) both edit `BoardPage.tsx`, `RunModels.cs` and `runs.ts`, so not together;
@@ -461,9 +513,11 @@ and #42 are merged.*
 | #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, #193; #199 merged first |
 | #190 | checked, recorded step moves with their starting points, the new words, and the fresh start (ADR-009) | #54 |
 | #193 | each step carries its origin and round, and the loops read them | #190, #206 (both merged) |
-| #194 | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | #193, #183, #200 |
+| #268 | one shared model for the review, check and Land loops; the engine's first part (with #272, #271 and #270's written exception) | #167 (merged); PR #279 merged first, or brought up to |
+| #194 | one decision, one write; the startup visit marks a run stopped before an agent's step interrupted, for the person to resume; with #280, #269's rule and "find or open" for the draft | #268, #200 (merged) |
+| #270 | a resumed Land that had started is tested again before it lands | #194; a written exception until then |
 | #74 | resume from the recorded starting point (merged) | #54, #190, #193 |
-| #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #190, #193 |
+| #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #268, #194 |
 | ~~#147 (split)~~ | out of the milestone on 2026-10-04; reframed as other people's comments | — |
 | #199 | the writer runs only the narrowest test | — (merges before #167, #187, #188) |
 | #142 | the startup sentence and the Settings note say what is true | — |
