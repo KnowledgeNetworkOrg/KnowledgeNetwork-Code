@@ -16,6 +16,9 @@ One-line: a card, clicked — it grows in its column and shows its run, what blo
 - **Three bodies, by the props:** a run (mini `Pipeline`, what it is doing now); blocked (lists, Run locked with "Unlocks when #77 and #204 are done"); neither (who will run it, ▶ Run).
 - **A done blocker** is struck through and does not lock Run; the blocked mark counts only what is left ("1 of 2 in review").
 - **One of the two places a run starts** (the other is `CardPopup`'s footer). Undo for 5 seconds afterwards is the host's.
+- **Where it lives** (owner 2026-10-05, option B): `issueUrl` draws "GitHub ↗" at the foot's left, beside ▶ run or stop run; pass `repository` ("KnowledgeNetwork-Code") only when the board spans several, and the link reads it instead. No assignees. No pill of the host's own under the card.
+- **No handler, no button** (owner 2026-10-05): open, ✕, stop run, ▶ run and Change… show only when their handler is passed. Run again, retry and discard are the popup's.
+- **A draft** (no issue yet): leave `number` out and it prints "draft".
 
 **Replaces in the app:** in Knowledge Network Code (read at `e544d81`) — the run panel that
 opens inside a card's footer in `BoardPage.tsx` (`Role`, the Start button), and the run card's

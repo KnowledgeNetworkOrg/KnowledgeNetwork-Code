@@ -26,7 +26,8 @@ import type { ReactNode } from 'react'
  *   CardBody), links, facts. Long text goes in the card stop.
  */
 export interface CardPopupProps {
-  number: number
+  /** leave out (or null) for a DRAFT: "draft" where the number goes (`CardNumber`) */
+  number?: number | null
   /** the traffic-light dot before the number, the same as the board card's (owner 2026-10-04): pass
    *  the run state ('running', 'asks', 'ready', 'failed', 'none') or 'blocked'; `StatusDot` maps it */
   status?: string
@@ -74,6 +75,10 @@ export interface CardPopupProps {
  *  forward ("▶ start", "merge PR #239"), `danger` for "stop run" and "discard", `quiet` for the
  *  rest ("change…", "run again"). The ✕ is an `IconButton` at `glyphSize={10}` (owner 2026-10-04). */
 export function CardPopup(props: CardPopupProps): JSX.Element
+/** the side column's "on GitHub" block (owner 2026-10-05): the repository's FULL name ("owner/name",
+ *  always, even on a one-repository board; the owner on its own line) and "issue #N ↗". Put it at
+ *  the top of `aside`. A draft (no `number` or `issueUrl`) draws no link. No assignees */
+export function CardWhere(props: { repository?: string; number?: number | null; issueUrl?: string }): JSX.Element
 /** the header's facts, VALUE FIRST so each reads as a phrase ("$0.28 cost so far"), no dots: `[{ label: 'cost so far', value: '$0.28' }]`. StepDetail's facts stay label first */
 export function CardMeta(props: { facts: Array<{ label: string; value: ReactNode }> }): JSX.Element
 /** "run 2 of 2 ▾": the card's runs, newest first, each `{ n, label, when?, cost? }` ("failed at

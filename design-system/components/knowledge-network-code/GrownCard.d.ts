@@ -21,6 +21,14 @@ import type { IssueCardRun } from './IssueCard'
  * - After `onRun`, show an `UndoNotice` and leave the card where it is; start the agent only
  *   when it ends (its `onExpire`), so undo costs nothing. No column write: the run moves its card. Its .d.ts has the rest.
  * - `onChange` opens the popup's agent sheet; the grown card has no picker of its own.
+ * - NO HANDLER, NO BUTTON (owner 2026-10-05): open, ✕, stop run, ▶ run and Change… are drawn ONLY
+ *   when their handler is passed; leave one out and its button goes. The locked ▶ run of a blocked
+ *   card is drawn disabled on purpose. Run again, retry and discard are NOT the grown card's: they
+ *   are the popup footer's, by state (`CardPopup.d.ts`). Draw no pills of your own under the grown
+ *   card for them.
+ * - WHERE IT LIVES: pass `issueUrl` (every card with an issue) and `repository` only when the board
+ *   spans more than one repository; the card draws the link. Draw no "on GitHub ↗" pill of your own
+ *   under it. No assignees anywhere (owner 2026-10-05: they do not matter).
  */
 export interface GrownCardLink {
   number: number
@@ -31,7 +39,8 @@ export interface GrownCardLink {
   state?: 'open' | 'review' | 'done'
 }
 export interface GrownCardProps {
-  number: number
+  /** leave out (or null) for a DRAFT: the card prints "draft" where the number goes (`CardNumber`) */
+  number?: number | null
   title: ReactNode
   priority?: string
   size?: string
@@ -51,6 +60,13 @@ export interface GrownCardProps {
   onRun?: () => void
   onStop?: () => void
   onChange?: () => void
+  /** the issue on GitHub. Draws a link at the foot's left (owner 2026-10-05, option B): beside ▶ run
+   *  or stop run, or alone on a blocked or done card. Leave out for a draft (no issue yet) */
+  issueUrl?: string
+  /** the repository's name, PASSED ONLY WHEN THE BOARD SPANS MORE THAN ONE ("KnowledgeNetwork-Code",
+   *  without the owner); the link then reads it instead of "GitHub". On a one-repository board leave
+   *  it out. One line, never wrapped: a long name is cut with "…", the full name in the tooltip */
+  repository?: string
   style?: Record<string, string | number>
   /** THE ISSUE IS CLOSED (owner 2026-10-04, option B3): the softer ink, quiet chips, a grey "done"
    *  chip and the hollow dot; in place of the run body one line and a link to the pull request. No
@@ -64,3 +80,7 @@ export interface GrownCardProps {
   reopened?: number[]
 }
 export function GrownCard(props: GrownCardProps): JSX.Element
+/** the grown card's foot link, "GitHub ↗" or the repository's name: one line, cut with "…" before the
+ *  ↗ when too long, full name in the tooltip. Drawn by `GrownCard` from `issueUrl`/`repository`;
+ *  exported so other places that link a card to GitHub draw the same thing */
+export function CardGitHubLink(props: { href: string; repository?: string }): JSX.Element

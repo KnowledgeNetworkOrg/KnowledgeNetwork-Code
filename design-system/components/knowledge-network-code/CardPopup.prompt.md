@@ -19,6 +19,7 @@ One-line: the card opened — one popup over the board with header, pipeline, th
 - **One way back** (owner 2026-10-04): the ✕ close button, Esc and a scrim click all call `onShrink` and go back to the grown card. One button, not a restore and a close. `onClose` is deprecated; pass `onShrink`.
 - **It owns its keyboard** (owner 2026-10-04): focus moves in on mount, Tab stays inside, Esc goes back, focus returns on unmount. Do not add a second Esc handler or focus trap.
 - **The host** positions it (`CARD_POPUP_INSET`) and draws the `--scrim`.
+- **Where it lives** (owner 2026-10-05): put `<CardWhere repository="KnowledgeNetworkOrg/KnowledgeNetwork-Code" number={262} issueUrl={url} />` at the top of `aside`: the full name always, then "issue #262 ↗". No assignees.
 
 **Replaces in the app:** in Knowledge Network Code (read at `e544d81`) — nothing one-to-one: it
 takes over the run card's step list, controls and transcript from `RunsPage.tsx`, and the run

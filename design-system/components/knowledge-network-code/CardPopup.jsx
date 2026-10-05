@@ -1,7 +1,7 @@
 import React from 'react'
 import { IconButton } from '../chrome/IconButton.jsx'
 import { Caret, CARET_INK } from '../nav/TreeRow.jsx'
-import { StatusDot } from './IssueCard.jsx'
+import { StatusDot, CardNumber } from './IssueCard.jsx'
 import { PaneScroller, SCROLLER_INSET } from '../chrome/Pane.jsx'
 
 /** where the popup sits over the board, in px from the board area's edges (under the app
@@ -93,9 +93,9 @@ export function CardMeta({ facts = [] }) {
 /** the way out to the issue: a LINK, not a pill (owner 2026-10-04 asked; a wash would make it read
  *  as an action in the app, and it leaves the app). Underlined on hover and keyboard focus, colour
  *  unchanged, the same as `CardLink`. */
-function IssueLink({ href }) {
+function IssueLink({ href, label }) {
   const [lit, setLit] = React.useState(false)
-  return <a href={href} target="_blank" rel="noopener noreferrer" title="Open the issue on GitHub, in a new tab" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ marginRight: 'auto', fontSize: 12.5, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}>GitHub ↗</a>
+  return <a href={href} target="_blank" rel="noopener noreferrer" title="Open the issue on GitHub, in a new tab" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ marginRight: label ? 0 : 'auto', fontSize: 12.5, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}>{label || 'GitHub'} ↗</a>
 }
 
 /** WHICH RUN YOU ARE LOOKING AT (owner 2026-10-04): a quiet pill, "run 2 of 2", that opens the
@@ -135,6 +135,20 @@ export function RunPicker({ runs = [], current, onPick }) {
   )
 }
 
+/** WHERE THE ISSUE LIVES, FOR THE SIDE COLUMN (owner 2026-10-05): "on GitHub", the repository's full
+ *  name with the owner on its own line (a long name breaks at the slash, never mid-word), and the
+ *  link to the issue. No assignees (owner: they do not matter). A draft has no issue: no link. */
+export function CardWhere({ repository, number, issueUrl }) {
+  const cut = repository ? repository.indexOf('/') : -1
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text-3)' }}>on GitHub</span>
+      {repository ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-2)', display: 'flex', flexDirection: 'column', overflowWrap: 'anywhere' }}>{cut > 0 ? <><span>{repository.slice(0, cut + 1)}</span><span>{repository.slice(cut + 1)}</span></> : <span>{repository}</span>}</span> : null}
+      {issueUrl && number != null ? <span style={{ fontSize: 13 }}><IssueLink href={issueUrl} label={'issue #' + number} /></span> : null}
+    </div>
+  )
+}
+
 export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, viewing, pipeline, aside, footer, sheet, onShrink, onClose, children, style }) {
   const back = onShrink || onClose
   const keys = usePopupKeys(back)
@@ -148,7 +162,7 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
     return () => ro.disconnect()
   }, [])
   return (
-    <div {...keys} role="dialog" aria-modal="true" aria-label={'#' + number + ' ' + (typeof title === 'string' ? title : '')} style={{
+    <div {...keys} role="dialog" aria-modal="true" aria-label={(number == null || number === '' ? 'draft' : '#' + number) + ' ' + (typeof title === 'string' ? title : '')} style={{
       position: 'relative', boxSizing: 'border-box', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
       background: 'var(--surface-paper)', border: '1px solid var(--border-rule)', borderRadius: 18, boxShadow: 'var(--lift-3)', outline: 'none', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...style,
     }}>
@@ -159,7 +173,7 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
           <span style={{ display: 'flex', position: 'relative', top: -CLOSE_LIFT }}><IconButton size={24} glyphSize={10} title="close" onClick={back} /></span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', rowGap: 6 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 7, fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{status ? <StatusDot state={status} /> : null}#{number}</span>
+          <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 7, fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{status ? <StatusDot state={status} /> : null}<CardNumber number={number} /></span>
           {state}
           {chips ? <span style={{ flex: 'none', display: 'flex', gap: 5 }}>{chips}</span> : null}
           {meta ? <span style={{ marginLeft: 10, minWidth: 0 }}>{meta}</span> : null}

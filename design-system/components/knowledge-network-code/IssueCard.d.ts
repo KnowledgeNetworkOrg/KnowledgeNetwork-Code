@@ -44,7 +44,9 @@ export interface IssueCardRun {
   quietAfterMs?: number
 }
 export interface IssueCardProps {
-  number: number
+  /** leave out (or null) for a DRAFT: the card prints "draft" where the number goes (`CardNumber`).
+   *  Never pass 0 or '' to mean "no number" yourself */
+  number?: number | null
   title: ReactNode
   /** "P0".."P3", as GitHub has it. Acorn chip */
   priority?: string
@@ -129,6 +131,10 @@ export function CardButton(props: { kind?: 'plain' | 'primary' | 'stop'; onClick
 /** @deprecated use `IconButton` at `size={24}`: the card's corner marks (maximize, ✕ at `glyphSize={10}`)
  *  are icon buttons. This name forwards; a ✕ child becomes the drawn `CloseMark`. */
 export function CardSquare(props: { title: string; onClick?: () => void; children?: ReactNode }): JSX.Element
+/** the card's number as printed: "#262", or "draft" (italic, UI font) when `number` is absent or
+ *  null (owner 2026-10-05). Drawn by `IssueCard`, `GrownCard` and `CardPopup`; use it anywhere else
+ *  a card's number is printed, never `'#' + number` */
+export function CardNumber(props: { number?: number | null }): JSX.Element
 /** a text link inside a card (Change…); underlined when lit, colour unchanged */
 export function CardLink(props: { onClick?: () => void; children?: ReactNode; style?: Record<string, string | number> }): JSX.Element
 /** the dot before the number: the card's GROUP as a traffic light, three colours. Green = going

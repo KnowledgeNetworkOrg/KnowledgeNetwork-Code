@@ -69,6 +69,14 @@ export const STATUS_DOT = {
   none: { ring: 'var(--border-strong)' },
 }
 
+/** THE CARD'S NUMBER, or "draft" when it has none (owner 2026-10-05: a draft has no issue yet, and a
+ *  bare "#" read as a fault). Set inside the number's mono run; the word itself is in the UI font,
+ *  so it reads as a word, not a code. Every place that prints a card's number draws this. */
+export function CardNumber({ number }) {
+  if (number == null || number === '') return <span data-draft="" style={{ fontFamily: 'var(--font-ui)', fontStyle: 'italic' }}>draft</span>
+  return <>#{number}</>
+}
+
 /** the status dot. 7px, set inside the number's own text run so it shares its baseline
  *  (`verticalAlign: middle` puts its centre at the x-height's middle). */
 export function StatusDot({ state = 'none', title }) {
@@ -285,7 +293,7 @@ export function IssueCard({ number, title, priority, size, run, blocked = false,
         opacity: relation === 'unrelated' || miss ? CARD_RELATION.unrelatedOpacity : 1, transition: 'opacity var(--dur-hover) var(--ease-soft), var(--transition-wash)', ...style,
       }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>
-        <span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : isBlocked ? 'blocked' : 'none'} />#{number}</span>
+        <span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : isBlocked ? 'blocked' : 'none'} /><CardNumber number={number} /></span>
         {run ? <RunChip state={run.state} label={run.label} /> : isBlocked && !done ? <BlockedStatus /> : null}
       </div>
       <div {...titleClip} style={{ fontSize: 13, lineHeight: 1.4, color: waits || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: done ? DONE_TITLE_LINES : TITLE_LINE_MAX, overflow: 'hidden' }}>{shownTitle}</div>
