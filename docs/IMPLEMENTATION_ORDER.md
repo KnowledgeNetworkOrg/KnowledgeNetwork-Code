@@ -2,7 +2,8 @@
 
 **Written 2026-09-23 from an owner interview that day, and revised on 2026-09-24 from a second
 one, re-ordered on 2026-09-30 after the wave 1 cards were audited, and re-ordered again on
-2026-10-02 after eleven cards were decided and written to run (the first dated section below).**
+2026-10-02 after eleven cards were decided and written to run, and on 2026-10-04 when the
+milestones moved to GitHub (the first dated section below).**
 The order is a recommendation; the shape decisions below are the owner's. The cards and the
 ADRs decide *what* each piece does; this file says *when* to run each one, and why. The decisions
 are answers to questions the cards were waiting on — they are to be written into those cards and
@@ -11,8 +12,8 @@ piece does, the card wins once it carries the answer; where the tracker's links 
 disagree, the links win.
 
 The review cluster this file used to order is done: **#143, #99, #102, #100, #145 and #146 are
-merged**, and so is #144, the draft pull request (PR #158). #147 is the one piece left from it, and
-it is in the milestone below. #57, the plan gate those cards were split from, is closed, and so
+merged**, and so is #144, the draft pull request (PR #158). #147 was the one piece left from it; on
+2026-10-04 it left the milestone (see that day's section). #57, the plan gate those cards were split from, is closed, and so
 is #59, the review card; its remaining parts are the cards below.
 
 ## The milestone
@@ -23,11 +24,31 @@ and nothing else:
 
 **pick the agent and the model → press Run → the review loop runs until a review is clean, and
 pauses to ask when it is stuck → be pulled back in when a check keeps failing or the merge
-conflicts → read the pull request, with comments reaching the next step → merge, and let the run
-go.**
+conflicts → read the pull request → merge, and let the run go.**
 
 Stop and resume are in. The agent belongs to a step. Until the design run lands in the next
 milestone, cards are designed by hand, as they are today.
+
+*2026-10-04: "with comments reaching the next step" left the sentence with #147; the person's
+answers reach the run through the run page (#146, #153) and the loop's whole thread (#212).*
+
+## Revised on 2026-10-04
+
+**The milestones are on GitHub now.** "Review stage" is this milestone and "Plan stage" the next
+(see "The plan stage, deferred to the next milestone" below). The GitHub milestone is the live list
+of a milestone's cards; this file says the order to run them, and why. A card with no milestone is
+not scheduled.
+
+- **#147 left the milestone.** The owner's own steering is met by #146, #153 and #212. The card is
+  reframed as *other people's* pull-request comments reaching a run, and parked with its questions
+  open, the first being whose comments may steer an agent on a public repository. Decision 9 of
+  2026-09-23 is deferred with it.
+- **#251 joined the milestone:** a reviewer gives its verdict by pressing a button (ADR-010). It is
+  a draft awaiting the owner's review, so it is not ready yet.
+- **The `ready to run` label** marks a card the owner has signed off: its text holds every decision
+  an agent needs. It is added by hand until the plan stage builds the sign-off that adds it
+  (decision 3 of 2026-09-23). It says nothing about order; a card's "Run after" line still holds.
+- **#55 is closed:** its three cards (#68, #69 and #70) are merged; #67 tracks what remains.
 
 ## Revised on 2026-10-02
 
@@ -290,7 +311,8 @@ not run. Not yet on the tracker, to be added as "blocked by": #74, #167, #183, #
    loop with an upper bound of five.
 8. ~~**The first pass of #122 is the board picker alone.**~~ *Replaced on 2026-09-24 by decision 8:*
    the model is chosen too.
-9. **Pull-request comments are read, not answered.** Everything written since the last step reaches
+9. **Pull-request comments are read, not answered.** *Deferred on 2026-10-04 with #147, which is
+   reframed as other people's comments; its questions are reopened there.* Everything written since the last step reaches
    the next agent step, quoted as the person's words and sealed like every turn; a failed read
    never blocks a step. The tool still posts nothing.
 10. **Stop (#54) and resume (#74) are both in.**
@@ -357,14 +379,14 @@ not run. Not yet on the tracker, to be added as "blocked by": #74, #167, #183, #
     #202 (every agent step's cost and tokens in a table) edits the store and the step runner and can
     run beside either. #204 (a started step's fields change only by a recorded move) belongs here
     too, after #193.
-18. **#147, split into cards — pull-request comments into the next step.** Its open questions are
-    answered in decision 9 of 2026-09-23. Needs #153.
+18. ~~**#147, split into cards — pull-request comments into the next step.**~~ *Out of the
+    milestone on 2026-10-04: reframed as other people's comments, and parked.*
 19. **The recorded demo.** One real card end to end on the owner's repository: the agent and model
     chosen, the review loop ending on a clean review, a pause answered, the pull request merged.
 
 The critical path is **#162 → #163 → #164 → #153 → #165 → the recorded demo**, with
-**#160 → #54 → #190 → #193 → #74** alongside, **#183 and #167** after #193,
-and **#147** after #153.
+**#160 → #54 → #190 → #193 → #74** alongside, and **#183 and #167** after #193. (*2026-10-04:*
+#147, after #153, is out of the milestone.)
 
 *2026-09-30: of the cards above, #193, #74, #183, #167, #147 and the demo remain; the rest are
 merged. The order among them, and the cards added since, is items 10 to 19.*
@@ -380,7 +402,7 @@ merged. The order among them, and the cards added since, is items 10 to 19.*
 - **Stop and resume are fully written.** Both cards carry every decision an agent needs, so they
   are the safest way to keep a worker busy alongside #162 and #163.
 - **#147 is an entrance, not the path.** It makes the pull request a conversation; the milestone's
-  story works with it landed last.
+  story works with it landed last. *2026-10-04: and now without it; it left the milestone.*
 - **#193 is reviewed alone,** because it is the one card that changes how loops decide. The three
   cards beside it share no production file with it, so they cost its review nothing.
 - **#200 opens wave 2** so the heavy cards after it queue instead of all starting at once, which is
@@ -402,6 +424,8 @@ merged. The order among them, and the cards added since, is items 10 to 19.*
 - **The workflow editor** (#78, #77). The milestone's per-step agents come from the Run flow (#163),
   not from a person editing the list.
 - **#111** — a check that fails after the pull request opens starting a new run.
+- **#147** (*2026-10-04*) — other people's pull-request comments reaching a run; parked with its
+  questions open.
 - **#101, #94, #81, #131, #142, #85, #86, #87, #89, #90, #91, #55, #41, #42**, and the parked
   analyzers.
 - Any step that has a condition (ADR-004), and any agent that touches GitHub (the agent edits
@@ -440,7 +464,7 @@ and #42 are merged.*
 | #194 | a loop's added steps written with the ending that decides them; the startup visit ends a run stopped between two steps | #193, #183, #200 |
 | #74 | resume from the recorded starting point (merged) | #54, #190, #193 |
 | #183 | a Decide pause keeps its record, and never strands a run or drops a person's step | #190, #193 |
-| #147 (split) | the person's pull-request comments in the next step | #153 |
+| ~~#147 (split)~~ | out of the milestone on 2026-10-04; reframed as other people's comments | — |
 | #199 | the writer runs only the narrowest test | — (merges before #167, #187, #188) |
 | #142 | the startup sentence and the Settings note say what is true | — |
 | #86 | archived cards hidden; a finished card archived from the board | — (merges before #87, #89, #200, #201) |
