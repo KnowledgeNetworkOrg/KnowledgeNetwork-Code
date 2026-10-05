@@ -44,9 +44,10 @@ steps and coordinates the agents, git, GitHub and the board around them. The own
 generic part by part, so that what it does can later be drawn as a graph. #268 builds the first
 part: one shared model of a loop, so that the review, check and Land loops are three filled-in
 copies of it instead of logic spread through the coordinator, the step runner, the pull-request
-writer and the run page. Its first card changes nothing a person sees. Its design is still under
-discussion with the owner, so it is not yet written to run. Its roadmap, in its own body, lists the
-engine's later parts; each is filed as a card only when its turn comes.
+writer and the run page. Its first card changes nothing a person sees. The owner signed off its
+design on 2026-10-05, and its first card is written to run (`ready to run`); the design, the save
+rule and the roadmap moved to the card's design record comment. The roadmap lists the engine's later
+parts; each is filed as a card only when its turn comes.
 
 **#183 and #194 wait for #268, and their order is reversed** (owner, 2026-10-05). Both were written
 against `c145eed`, before the check pause, the blocked Check and the Land loop, and both rewrite
@@ -71,9 +72,11 @@ on writes that no longer split. This replaces the order of items 15 and 16, and 
 
 **The order from here, one coordinator card at a time:**
 
-1. **#268, first card, then its second** (the copies of loop knowledge removed). Before it starts,
-   PR #279 (#89, Discard) merges, or #268 is brought up to it: both edit `RunCoordinator.cs`,
-   `SqliteRunStore.cs` and `PullRequestClient.cs`.
+1. **#268, first card, then its second** (the copies of loop knowledge removed). It starts only
+   after PR #279 (#89, Discard) is merged or closed, and from `main` after it: both edit
+   `RunCoordinator.cs`, `RunCoordinatorTests.cs` and `SqliteRunStore.cs`. #279 changes none of the
+   loop code #268 replaces, and its database upgrade adds a column rather than a field inside a
+   step, so #268's text holds once #279 is in.
 2. **#194**, with #280.
 3. **#183.**
 4. **#196, #174 then #94, and #172**, in 2026-10-02's order and for its reasons.
@@ -513,7 +516,7 @@ and #42 are merged.*
 | #167 | a merge conflict resolved three times, then a pause | #164, #165, #166, #190, #193; #199 merged first |
 | #190 | checked, recorded step moves with their starting points, the new words, and the fresh start (ADR-009) | #54 |
 | #193 | each step carries its origin and round, and the loops read them | #190, #206 (both merged) |
-| #268 | one shared model for the review, check and Land loops; the engine's first part (with #272, #271 and #270's written exception) | #167 (merged); PR #279 merged first, or brought up to |
+| #268 | one shared model for the review, check and Land loops; the engine's first part (with #272, #271 and #270's written exception) | #167 (merged); PR #279 merged or closed first |
 | #194 | one decision, one write; the startup visit marks a run stopped before an agent's step interrupted, for the person to resume; with #280, #269's rule and "find or open" for the draft | #268, #200 (merged) |
 | #270 | a resumed Land that had started is tested again before it lands | #194; a written exception until then |
 | #74 | resume from the recorded starting point (merged) | #54, #190, #193 |
