@@ -73,6 +73,27 @@ The examples use the prompt names from #98, which renames `Understand` to `Plan`
   stand-ins, fixtures and attributes: `ScriptedAgent` lives in `ScriptedAgent.cs`, not in the test
   file that used it first. A type used by one test class alone may be nested inside it instead.
 
+## Browser tests
+
+The tests in `src/frontend/e2e/` drive the built app in Chromium and Firefox, for what `tsc` and
+ESLint can't see: what a person does with a keyboard and a mouse. Add one when a bug of that kind is
+found, not for breadth. `npm run test:browser` from `src/frontend` installs the browsers, builds,
+then runs them.
+
+- **Every `/api` call is stubbed**, from typed data, by the fixture in `e2e/support/test.ts`. A call
+  no test stubbed fails the test, naming the path.
+- **No sleeps.** Time passes only when a test moves `page.clock`; otherwise wait with an assertion
+  that retries.
+- **No test depends on another**, so the suite runs in parallel and shards unchanged. There are no
+  retries: a flaky test is fixed.
+- **Nothing is browser-specific**: no Chromium-only calls, no `page.coverage`.
+
+A server already on port 4173 is reused without a word, and `npx playwright test` doesn't rebuild,
+so stop any other preview first, and rebuild before running Playwright directly.
+
+A test's title is a sentence saying what a person sees, not the .NET `Member_Context_ExpectedResult`
+form, and it opens with a comment saying why it matters.
+
 ## How the test rules are checked
 
 `TestNamingTests` fails the suite and lists every offender, for each of these:

@@ -141,10 +141,14 @@ export function BoardPage({
     }
   }, [load, active])
 
-  // Focus waits for the render that puts its target on the page.
+  // Focus waits for the render that puts its target on the page. A popup that closed has already
+  // given it back to the square that opened it, which is inside the card, so that one is left alone.
   useEffect(() => {
-    if (focusNext.current === null) return
-    focusCard(boardRef.current, focusNext.current)
+    const itemId = focusNext.current
+    if (itemId === null) return
+    if (!document.activeElement?.closest(`[data-open="${CSS.escape(itemId)}"]`)) {
+      focusCard(boardRef.current, itemId)
+    }
     focusNext.current = null
   })
 

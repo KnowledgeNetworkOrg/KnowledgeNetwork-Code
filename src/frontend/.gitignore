@@ -10,6 +10,10 @@ lerna-debug.log*
 # Dependencies
 node_modules
 
+# Browser tests
+test-results/
+playwright-report/
+
 # Build outputs
 dist
 dist-electron
