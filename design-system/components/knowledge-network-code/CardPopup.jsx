@@ -1,7 +1,7 @@
 import React from 'react'
 import { IconButton } from '../chrome/IconButton.jsx'
 import { Caret, CARET_INK } from '../nav/TreeRow.jsx'
-import { StatusDot, CardNumber, CardAssignees } from './IssueCard.jsx'
+import { StatusDot, CardNumber, CardAssignees, CardChip } from './IssueCard.jsx'
 import { PaneScroller, SCROLLER_INSET } from '../chrome/Pane.jsx'
 
 /** where the popup sits over the board, in px from the board area's edges (under the app
@@ -9,18 +9,21 @@ import { PaneScroller, SCROLLER_INSET } from '../chrome/Pane.jsx'
  *  have left it. The host applies these; the popup fills whatever box it is given. */
 export const CARD_POPUP_INSET = { top: 24, right: 70, bottom: 24, left: 70 }
 
-/** the side column's width. CHOSEN narrow on purpose: it holds only short things (a one-line
- *  summary, the done-when list, links, facts). The issue itself is read at full width as the
- *  pipeline's first stop. */
+/** the side column's width. CHOSEN narrow on purpose: it holds only what the app knows (where the
+ *  issue lives, who is on it, facts), never a section of the issue's text (owner 2026-10-06). The
+ *  issue itself is read whole as the pipeline's first stop. */
 export const CARD_POPUP_ASIDE = 280
 
 /** THE POPUP'S WIDEST (owner 2026-10-06: on a wide screen it stretched edge to edge, the pipeline's
  *  stops drifted apart, the body's text stopped at its own measure and left a field of white, and
- *  "GitHub ↗" sat a screen away from the buttons). 1200, CHOSEN: the body's widest text (68ch) plus
- *  the 280px side column and their padding, with a little air. Past it the popup keeps 1200 and
- *  centres itself in the box the host gives it; the dimmed board shows either side. Height is
- *  untouched: it still fills the box. The host does nothing. */
-export const CARD_POPUP_MAX_WIDTH = 1200
+ *  "GitHub ↗" sat a screen away from the buttons). 920, CHOSEN (owner 2026-10-06, replacing 1200):
+ *  the popup's width IS the reading width. Less the 280px side column and the body's padding, it
+ *  leaves a body column of about 600px (about 74 characters at 13.5px), and the body's text fills
+ *  that column with no measure of its own, so it always runs to the divider (at 1200 a 68ch
+ *  measure left about 330px of white before it, which read as text cut off). Past it the popup
+ *  keeps 920 and centres itself in the box the host gives it; the dimmed board shows either side.
+ *  Height is untouched: it still fills the box. The host does nothing. */
+export const CARD_POPUP_MAX_WIDTH = 920
 
 /** BELOW THIS WIDTH THE POPUP STACKS (owner 2026-10-04): the side column moves under the body, and
  *  both scroll as ONE (two scrollers stacked is a trap). 720, CHOSEN: under it the body would be
@@ -47,7 +50,7 @@ const CLOSE_LIFT = 1
  *            Row 2, one quiet line: number, state, chips, then `meta` (owner 2026-10-04: the
  *            chips under the title read messy beside a number above them).
  *            "GitHub ↗" (`issueUrl`) sits at the FOOTER's left (owner 2026-10-04), and
- *            stays there while an old run hides the buttons. 
+ *            stays there while an old run hides the buttons.
  *            `viewing` (an earlier run) adds a banner under it, closed by its own ✕ (back to the
  *            latest run), and HIDES the footer's buttons: an old run
  *            is read-only. Before: ✕ close: back to the grown card (owner 2026-10-04: a close,
@@ -143,18 +146,54 @@ export function RunPicker({ runs = [], current, onPick }) {
   )
 }
 
-/** WHERE THE ISSUE LIVES, FOR THE SIDE COLUMN (owner 2026-10-05): "on GitHub", the repository's full
- *  name with the owner on its own line (a long name breaks at the slash, never mid-word), and the
- *  link to the issue, then who it is assigned to (`CardAssignees`, owner 2026-10-05). A draft has
- *  no issue: no link. */
-export function CardWhere({ repository, number, issueUrl, assignees = [] }) {
-  const cut = repository ? repository.indexOf('/') : -1
+/** one fact in the side column, on one line: a quiet label, then its value (owner 2026-10-06:
+ *  label above value read as text heavy). The label column is `WHERE_LABEL_COL` wide */
+function WhereFact({ label, children }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: WHERE_LABEL_COL + 'px minmax(0,1fr)', gap: 8, alignItems: 'baseline', fontSize: 12.5, lineHeight: 1.45 }}>
+      <span style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{label}</span>
+      <span style={{ color: 'var(--text-1)', overflowWrap: 'anywhere' }}>{children}</span>
+    </div>
+  )
+}
+/** 64px, CHOSEN: fits "comments", the longest label, at 11.5px, so the values start on one edge */
+const WHERE_LABEL_COL = 64
+
+/** WHEN AN ISSUE WAS OPENED, as the side column words it (owner 2026-10-06): the reader's own time
+ *  zone and clock, "5 Oct, 14:20", with the year only when it is not this year ("5 Oct 2025, 14:20").
+ *  Takes epoch ms or an ISO string; anything unreadable gives "". Capitalised so it reaches the
+ *  namespace: a host that words the same moment elsewhere uses this, not its own format. */
+export function OpenedAt(at, now = Date.now()) {
+  const d = new Date(at)
+  if (at == null || isNaN(d.getTime())) return ''
+  const day = d.toLocaleDateString(undefined, d.getFullYear() === new Date(now).getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
+  return day + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}
+
+/** WHERE THE ISSUE LIVES, FOR THE SIDE COLUMN (owner 2026-10-05, reworked 2026-10-06): "on GitHub",
+ *  the repository's full name as a LINK TO THE REPOSITORY (owner on its own line, so a long name
+ *  breaks at the slash, never mid-word), and the assignees' avatars (`CardAssignees`). NO link to the
+ *  issue here (owner 2026-10-06): the footer's "GitHub ↗" already opens it, and a second and third
+ *  link to the same page were noise. Then what GitHub says about it, one line each: `status` (the
+ *  board column), `labels` as quiet chips with no label word (they explain themselves; GitHub's
+ *  colours are not read), and `comments` ("3, latest cookc 2 hours ago"; "none" at zero). Each is
+ *  drawn only when passed. `number` and `issueUrl` are accepted and not drawn. `opened`
+ *  (owner 2026-10-06): who opened the issue and when, "cookc, 5 Oct, 14:20", worded by `OpenedAt`. */
+export function CardWhere({ repository, assignees = [], status, column, labels = [], comments, opened }) {
+  const cut = repository ? repository.indexOf('/') : -1
+  const st = status || column
+  const nc = comments ? comments.count || 0 : 0
+  const when = opened ? OpenedAt(opened.at) : ''
+  const [lit, setLit] = React.useState(false)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <span style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text-3)' }}>on GitHub</span>
-      {repository ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-2)', display: 'flex', flexDirection: 'column', overflowWrap: 'anywhere' }}>{cut > 0 ? <><span>{repository.slice(0, cut + 1)}</span><span>{repository.slice(cut + 1)}</span></> : <span>{repository}</span>}</span> : null}
-      {issueUrl && number != null ? <span style={{ fontSize: 13 }}><IssueLink href={issueUrl} label={'issue #' + number} /></span> : null}
+      {repository ? <a href={'https://github.com/' + repository} target="_blank" rel="noopener noreferrer" title="Open the repository on GitHub, in a new tab" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, display: 'flex', flexDirection: 'column', overflowWrap: 'anywhere' }}>{cut > 0 ? <><span>{repository.slice(0, cut + 1)}</span><span>{repository.slice(cut + 1)} ↗</span></> : <span>{repository} ↗</span>}</a> : null}
       <CardAssignees names={assignees} />
+      {st ? <WhereFact label="status">{st}</WhereFact> : null}
+      {opened && (opened.by || when) ? <WhereFact label="opened">{opened.by ? <>{opened.by}{when ? <span style={{ color: 'var(--text-2)' }}>, {when}</span> : null}</> : when}</WhereFact> : null}
+      {comments ? <WhereFact label="comments">{nc ? <>{nc}{comments.latestBy ? <span style={{ color: 'var(--text-2)' }}>, latest {comments.latestBy}{comments.latestWhen ? <> {comments.latestWhen}</> : null}</span> : null}</> : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
+      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <CardChip key={l} tone="plain">{l}</CardChip>)}</span> : null}
     </div>
   )
 }

@@ -35,7 +35,7 @@ function EventRow({ e, first, open, onToggle }) {
         <div style={{ margin: '2px 0 10px 120px', display: 'flex', flexDirection: 'column', gap: 6 }}>
           {d.note ? <span style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.5 }}>{d.note}</span> : null}
           {d.lines && d.lines.length ? (
-            <pre style={{ margin: 0, maxHeight: STEP_EVENT_DETAIL_MAX, overflow: 'auto', padding: '10px 12px', border: '1px solid var(--border-rule)', borderRadius: 8, background: 'var(--surface-raised)', fontFamily: 'var(--font-mono)', fontSize: 11.5, lineHeight: 1.55, color: 'var(--text-1)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            <pre style={{ margin: 0, maxHeight: STEP_EVENT_DETAIL_MAX, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: '10px 12px', border: '1px solid var(--border-rule)', borderRadius: 8, background: 'var(--surface-raised)', fontFamily: 'var(--font-mono)', fontSize: 11.5, lineHeight: 1.55, color: 'var(--text-1)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {d.lines.map((l, i) => <div key={i} style={{ color: d.diff ? DIFF_INK[l[0]] || 'var(--text-2)' : undefined }}>{l || ' '}</div>)}
             </pre>
           ) : null}
@@ -116,7 +116,7 @@ export function StepDetail({ name, state, label, round, facts = [], now, ask, fa
   const n = asking ? { sentence: ask.question, sub: ask.context } : now || fallback
   const sl = { fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text-3)' }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, fontFamily: 'var(--font-ui)', color: 'var(--text-1)', maxWidth: 820 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, fontFamily: 'var(--font-ui)', color: 'var(--text-1)', minWidth: 0 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {/* CENTRED, not baseline (owner 2026-10-04: "the running pill is not aligned"). On the baseline
             the 11px pill's box hangs below the 16px name's, because a small line box sits low on a
@@ -140,7 +140,7 @@ export function StepDetail({ name, state, label, round, facts = [], now, ask, fa
           <span style={sl}>what went wrong</span>
           <span style={{ fontSize: 18, fontWeight: 600, lineHeight: 1.3, overflowWrap: 'anywhere' }}><LiveDot fill={STATUS_DOT.stop.fill} />{failure.sentence}</span>
           {failure.where ? <span style={{ fontSize: 13, color: 'var(--text-2)', overflowWrap: 'anywhere' }}>{failure.where}</span> : null}
-          {failure.lines && failure.lines.length ? <pre style={{ margin: '6px 0 0', maxHeight: STEP_EVENT_DETAIL_MAX, overflow: 'auto', padding: '10px 12px', border: '1px solid var(--border-rule)', borderRadius: 8, background: 'var(--surface-paper)', fontFamily: 'var(--font-mono)', fontSize: 11.5, lineHeight: 1.55, color: 'var(--text-1)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{failure.lines.join('\n')}</pre> : null}
+          {failure.lines && failure.lines.length ? <pre style={{ margin: '6px 0 0', maxHeight: STEP_EVENT_DETAIL_MAX, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: '10px 12px', border: '1px solid var(--border-rule)', borderRadius: 8, background: 'var(--surface-paper)', fontFamily: 'var(--font-mono)', fontSize: 11.5, lineHeight: 1.55, color: 'var(--text-1)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{failure.lines.join('\n')}</pre> : null}
           {failure.cause ? <span style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--text-1)', marginTop: 4 }}><b style={{ fontWeight: 600 }}>Likely cause: </b>{failure.cause}</span> : null}
         </div>
       ) : null}

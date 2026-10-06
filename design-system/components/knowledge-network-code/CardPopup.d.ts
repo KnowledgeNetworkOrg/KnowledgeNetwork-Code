@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
  *
  * WHAT THE HOST MUST DO
  * - Place it over the board with `--scrim` behind it, at `CARD_POPUP_INSET` from the board
- *   area's edges. The popup fills the box it is given, up to `CARD_POPUP_MAX_WIDTH` (1200px) wide;
+ *   area's edges. The popup fills the box it is given, up to `CARD_POPUP_MAX_WIDTH` (920px) wide;
  *   in a wider box it centres itself. Do NOT cap or centre it yourself, and do not widen it with
  *   `style` (owner 2026-10-06: full width on a wide screen left the body's text in a field of white).
  * - THE POPUP OWNS ITS KEYBOARD (owner 2026-10-04): focus moves into it on open, Tab and Shift+Tab
@@ -27,8 +27,22 @@ import type { ReactNode } from 'react'
  *   which reopens the issue on GitHub and moves the card back out of the done role, and "archive"
  *   where the app already offers it (kept so a port removes nothing); the step chart shows the last run, read-only. Starting lives HERE, not in a pane, so it is reachable
  *   from every stop.
- * - Keep `aside` short: a one-line summary, the done-when checklist (`CardChecklist`, from
- *   CardBody), links, facts. Long text goes in the card stop.
+ * - A DONE CARD'S STEPS COME FROM ITS PULL REQUEST WHEN THIS COMPUTER HAS NO RECORD (owner
+ *   2026-10-06): another computer, or a run merged with the app's own button (which deletes the
+ *   record), still draws the same pipeline. Read the run block (`kn-code-run v1`, an HTML comment
+ *   the app writes at the end of the pull request's description) and build one stop per step from
+ *   it: `name`, `key`, `state`, `round` as recorded, `detail` = who did it. The selected step's
+ *   `StepDetail` shows the step's sentence as its result, with `agent` and `model` facts only —
+ *   time and cost are NOT in the block (owner: they stay on the computer that ran it), so leave
+ *   those facts out rather than drawing them empty. The delivery stop shows the block's review
+ *   verdict and assumptions. When this computer HAS the record, use the record: it adds time,
+ *   cost and events. No block, or a version you do not read: the card stop alone, and say nothing.
+ *   A failed run has no pull request, so `RunPicker` lists only what this computer knows plus the
+ *   pull request's run (owner 2026-10-06: run history may differ between computers, for now).
+ * - THE SIDE COLUMN HOLDS ONLY WHAT THE APP KNOWS (owner 2026-10-06): `CardWhere` (the repository,
+ *   the issue link, the assignees) and facts the app itself has. NEVER a section of the issue's text
+ *   (no "Done when" checklist, no summary): the issue's author decides what its sections are called
+ *   and how they are written, so the text stays whole in the card stop.
  */
 export interface CardPopupProps {
   /** leave out (or null) for a DRAFT: "draft" where the number goes (`CardNumber`) */
@@ -53,8 +67,10 @@ export interface CardPopupProps {
    *  to `pipeline` and set `viewing` */
   runs?: ReactNode
   /** the GitHub issue's URL: draws "GitHub ↗" at the FOOTER's left (owner 2026-10-04: the one word), opening a new tab. It
-   *  stays while an old run hides the buttons (owner 2026-10-04). A footer whose own content starts
-   *  with a left-aligned line (the no-run "Run with …") sits after it */
+   *  stays while an old run hides the buttons (owner 2026-10-04). It takes the footer's spare room
+   *  itself, so EVERYTHING in `footer` sits together at the right: the no-run "Run with …" line goes
+   *  directly before Change…, with no auto margin of its own (owner 2026-10-06: a second auto margin
+   *  split the room and floated the line into the middle) */
   issueUrl?: string
   /** a done card's pull request URL (the one its done body links). When it EQUALS `issueUrl` (the card
    *  is itself a merged pull request) the footer's "GitHub ↗" is left out, so the page is linked once
@@ -84,11 +100,38 @@ export interface CardPopupProps {
  *  forward ("▶ start", "merge PR #239"), `danger` for "stop run" and "discard", `quiet` for the
  *  rest ("change…", "run again"). The ✕ is an `IconButton` at `glyphSize={10}` (owner 2026-10-04). */
 export function CardPopup(props: CardPopupProps): JSX.Element
-/** the side column's "on GitHub" block (owner 2026-10-05): the repository's FULL name ("owner/name",
- *  always, even on a one-repository board; the owner on its own line) and "issue #N ↗". Put it at
- *  the top of `aside`. A draft (no `number` or `issueUrl`) draws no link. `assignees` adds a row of
- *  avatars under the link, no text (owner 2026-10-05); pass the card's, empty draws nothing */
-export function CardWhere(props: { repository?: string; number?: number | null; issueUrl?: string; assignees?: string[] }): JSX.Element
+/** the side column's "on GitHub" block (owner 2026-10-05, reworked 2026-10-06): the repository's FULL
+ *  name ("owner/name", always, even on a one-repository board; the owner on its own line) as a LINK
+ *  TO THE REPOSITORY. NO link to the issue (owner 2026-10-06: the footer's "GitHub ↗" opens it; more
+ *  links to the same page were noise). `assignees` adds a row of avatars, no text. Then what GitHub
+ *  says about the issue, one line each, label then value: status, opened, comments, then the labels as chips.
+ *  Put it at the top of `aside` */
+export function CardWhere(props: {
+  repository?: string; assignees?: string[]
+  /** accepted and NOT drawn since 2026-10-06 (owner): the footer links the issue */
+  number?: number | null
+  /** accepted and NOT drawn since 2026-10-06 (owner): the footer links the issue */
+  issueUrl?: string
+  /** the card's board column, as the board names it ("In progress"), labelled "status" (owner
+   *  2026-10-06). Pass it always; the board query already reads it */
+  status?: string
+  /** @deprecated pass `status` (same value; renamed 2026-10-06, the label reads "status") */
+  column?: string
+  /** the issue's label names, as GitHub has them. Drawn as neutral chips: label colours are not read.
+   *  Empty draws no row */
+  labels?: string[]
+  /** the issue's comments: `count` (0 says "none"), and the LATEST one's author login and when, in
+   *  words ("2 days ago", the host's wording, as `RunPicker`'s `when`): one line, "3, latest cookc
+   *  2 days ago". Not a link. Leave the whole prop out only while the comments have not loaded */
+  comments?: { count: number; latestBy?: string; latestWhen?: ReactNode }
+  /** who opened the issue and when (owner 2026-10-06): the author's login, and the moment as epoch ms
+   *  or the ISO string GitHub gives. The component words it (`OpenedAt`): "cookc, 5 Oct, 14:20", in
+   *  the reader's time zone. Pass the raw moment, never your own wording */
+  opened?: { by?: string; at?: number | string }
+}): JSX.Element
+/** a moment as the side column words it: "5 Oct, 14:20" (local time; the year only when it is not
+ *  this year). "" when unreadable. `now` is for tests */
+export function OpenedAt(at: number | string | null | undefined, now?: number): string
 /** the header's facts, VALUE FIRST so each reads as a phrase ("$0.28 cost so far"), no dots: `[{ label: 'cost so far', value: '$0.28' }]`. StepDetail's facts stay label first */
 export function CardMeta(props: { facts: Array<{ label: string; value: ReactNode }> }): JSX.Element
 /** "run 2 of 2 ▾": the card's runs, newest first, each `{ n, label, when?, cost? }` ("failed at
@@ -99,8 +142,10 @@ export function RunPicker(props: { runs: Array<{ n: number; label: ReactNode; wh
 export const CARD_POPUP_INSET: { top: number; right: number; bottom: number; left: number }
 /** 280px. CHOSEN narrow: the side column holds only short things */
 export const CARD_POPUP_ASIDE: number
-/** 1200px — the popup's widest; past it, it centres in the host's box. CHOSEN (owner 2026-10-06): the
- *  body's widest text plus the side column, with air. Height still fills the box */
+/** 920px — the popup's widest; past it, it centres in the host's box. CHOSEN (owner 2026-10-06,
+ *  replacing 1200): the popup's width IS the reading width, so the body column is about 600px and
+ *  its text fills it to the divider. Do not give the body's text a measure of its own. Height still
+ *  fills the box */
 export const CARD_POPUP_MAX_WIDTH: number
 /** 720 — below this width the popup STACKS: the side column moves under the body and both scroll as
  *  one; the footer's buttons wrap. CHOSEN (owner 2026-10-04): under it the body beside a 280px column
