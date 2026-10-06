@@ -5,6 +5,7 @@ import { SettingsPage } from './pages/SettingsPage'
 import { HeldStartNotice } from './components/HeldStartNotice'
 import { Navigation } from './components/Navigation'
 import { useHeldStart } from './hooks/useHeldStart'
+import { useMergedCards } from './hooks/useMergedCards'
 import { useRuns } from './hooks/useRuns'
 
 /**
@@ -18,6 +19,9 @@ import { useRuns } from './hooks/useRuns'
  * Both stay mounted and the pair slides sideways rather than one replacing the other. That is a
  * deliberate choice about how it reads: the run board is not somewhere you navigate away to, it is
  * the same workspace seen from a different angle, and sliding says that where a page load does not.
+ *
+ * The page out of sight is inert as well as hidden, so neither Tab nor a popup handing focus back
+ * on its way out can land on a page nobody is looking at.
  *
  * Settings deliberately sits *outside* the slider. It is not a third angle on the same workspace,
  * and putting it on the slide would cost the slide its meaning.
@@ -43,6 +47,7 @@ function Shell() {
   // Held here, not in the board: the undo notice's five seconds outlive a slide to Runs or a
   // visit to Settings.
   const starts = useHeldStart(runs.runs, runs.refresh)
+  const merges = useMergedCards()
 
   if (!onSettings && index < 0) {
     return <Navigate to="/" replace />
@@ -60,23 +65,26 @@ function Shell() {
             className="flex transition-transform duration-300 ease-out"
             style={{ width: '200%', transform: `translateX(-${index * 50}%)` }}
           >
-            <div className="w-1/2 shrink-0" aria-hidden={showingRuns}>
+            <div className="w-1/2 shrink-0" aria-hidden={showingRuns} inert={showingRuns}>
               <BoardPage
                 active={!showingRuns}
                 runs={runs.runs}
                 waiting={starts.waiting}
                 onHold={starts.hold}
+                merged={merges.merged}
+                onMerged={merges.add}
                 onRunsChanged={runs.refresh}
               />
             </div>
 
-            <div className="w-1/2 shrink-0" aria-hidden={!showingRuns}>
+            <div className="w-1/2 shrink-0" aria-hidden={!showingRuns} inert={!showingRuns}>
               <RunsPage
                 runs={runs.runs}
                 queue={runs.queue}
                 error={runs.error}
                 hasLoaded={runs.hasLoaded}
                 onChanged={runs.refresh}
+                onMerged={merges.add}
               />
             </div>
           </div>

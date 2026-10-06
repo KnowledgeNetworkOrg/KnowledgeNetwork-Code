@@ -1,0 +1,640 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  CARD_POPUP_INSET,
+  CardBody,
+  CardChecklist,
+  CardChip,
+  CardDoneWhen,
+  CardLink,
+  CardPopup,
+  CardRunState,
+  CardWhere,
+  LoadingLine,
+  Notice,
+  PillButton,
+  Pipeline,
+  RunChip,
+  RunPicker,
+} from '../ds/components'
+import type { BoardCard } from '../api/board'
+import {
+  answerRun,
+  canCancel,
+  canDiscard,
+  canResume,
+  cardHeldByOtherRun,
+  discardRun,
+  discardSentence,
+  ended,
+  gateOf,
+  isDecidePause,
+  mergeRun,
+  resumeRun,
+  shownRun,
+  type DecideAnswer,
+  type Run,
+} from '../api/runs'
+import { canStartWith, useAgentChoice } from '../hooks/useAgentChoice'
+import { useIssueBody } from '../hooks/useIssueBody'
+import { useRunEvents } from '../hooks/useRunEvents'
+import { useRunWords } from '../hooks/useRunWords'
+import type { RunChoice } from '../hooks/useHeldStart'
+import { ArchiveButton } from './ArchiveButton'
+import { ConfirmationText, RunChoices } from './RunChoices'
+import { StepStop } from './StepStop'
+import {
+  ago,
+  currentStop,
+  messageOf,
+  numbered,
+  positionOf,
+  runWords,
+  stopsOf,
+} from './openedCardParts'
+
+const FOCUSABLE =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+const focusDialogIn = (box: HTMLElement | null) =>
+  box?.querySelector<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true })
+
+const attemptsOf = (run: Run) => run.steps.reduce((sum, step) => sum + step.attempt, 0)
+
+// The board sits inside the shell's sliding pair, whose transform would make a fixed box fixed to
+// the pair and not to the screen, so the popup is drawn on the body. It sits under the app header,
+// which is not part of the board it dims; the header marks itself, so nothing else on the page is
+// mistaken for it.
+function useHeaderBottom() {
+  const [bottom, setBottom] = useState(0)
+
+  useLayoutEffect(() => {
+    const measure = () =>
+      setBottom(
+        Math.max(0, document.querySelector('[data-app-header]')?.getBoundingClientRect().bottom ?? 0),
+      )
+
+    measure()
+    window.addEventListener('resize', measure)
+    window.addEventListener('scroll', measure, { passive: true })
+
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure)
+    }
+  }, [])
+
+  return bottom
+}
+
+/**
+ * A card opened over the board: its issue and its run as a pipeline, one stop at a time, and the
+ * buttons the card's state allows.
+ *
+ * The board owns when it opens and what a start or a stop means; this owns which run and which stop
+ * the reader is looking at, and says what went wrong where they are looking.
+ */
+export function OpenedCard({
+  card,
+  runs,
+  isClosed,
+  prUrl,
+  isWaiting,
+  hidden,
+  onShrink,
+  onHold,
+  onStop,
+  onChanged,
+  onMerged,
+  onArchived,
+}: {
+  card: BoardCard
+  /** The card's own runs, every one of them. */
+  runs: Run[]
+  isClosed: boolean
+  /** A done card's pull request: the footer leaves out its own GitHub link when the two are one. */
+  prUrl?: string
+  isWaiting: boolean
+  /**
+   * While the Runs page is showing. Kept drawn, out of sight, rather than taken down: a popup taken
+   * down hands focus back to a board that is out of sight too, and one put up again on the slide
+   * back would hand it, when closed, to the tab that slid there.
+   */
+  hidden: boolean
+  onShrink: () => void
+  onHold: (choice: RunChoice | null) => void
+  onStop: (run: Run, report: (title: string, caught: unknown) => void) => Promise<void>
+  /** After a run changed; `withBoard` when the card itself may have moved or closed. */
+  onChanged: (withBoard: boolean) => void
+  /** After a merge: the card is drawn closed before GitHub says so. */
+  onMerged: () => void
+  onArchived: (itemId: string) => Promise<void>
+}) {
+  const headerBottom = useHeaderBottom()
+
+  const scrim = useRef<HTMLDivElement>(null)
+  const sheetBox = useRef<HTMLDivElement>(null)
+  // A click only on the dim margin closes: a text selection let go over it began inside.
+  const pressedOnScrim = useRef(false)
+
+  // Back from the Runs page, the reader is where they left off, so the popup takes focus again.
+  useEffect(() => {
+    if (!hidden) focusDialogIn(scrim.current)
+  }, [hidden])
+
+  // A button pressed and then replaced, by a merge, a retry, a sheet closing or an answer sent, takes
+  // focus with it to the page itself, where neither the popup's Esc nor its Tab reach. Whatever
+  // inside the popup took it away, focus goes back to the popup.
+  useEffect(() => {
+    const box = scrim.current
+    if (hidden || box === null) return
+
+    const watch = new MutationObserver(() => {
+      if (document.activeElement === document.body) focusDialogIn(box)
+    })
+    watch.observe(box, { childList: true, subtree: true })
+
+    return () => watch.disconnect()
+  }, [hidden])
+
+  const latest = shownRun(runs)
+  // Null is the latest run: the one the card stands on.
+  const [viewedId, setViewedId] = useState<string | null>(null)
+  const viewed = runs.find((run) => run.id === viewedId) ?? latest
+  const viewing = viewed !== undefined && viewed.id !== latest?.id
+
+  // The reader's stop is kept while the run moves on, and never taken back; a different run starts
+  // over at its own current stop.
+  const current = currentStop(viewed)
+  const [picked, setPicked] = useState(() => ({ run: viewed?.id ?? null, key: current }))
+  const selected = picked.run === (viewed?.id ?? null) ? picked.key : current
+  const position = positionOf(viewed, selected)
+
+  const attempts = viewed === undefined ? 0 : attemptsOf(viewed)
+  const events = useRunEvents(viewed?.id ?? null, attempts)
+  // The words of a step that has just ended are new, so a step ending is what reads them again. A
+  // retried step ends again with the count where it was, so its attempt is counted too.
+  const finished = viewed?.steps.filter((step) => step.finishedAt !== null).length ?? 0
+  const { words, error: wordsError } = useRunWords(viewed?.id ?? null, {
+    version: `${finished}:${attempts}`,
+    keep: true,
+  })
+  const issue = useIssueBody(card.repository, card.number)
+
+  const runState = latest === undefined ? null : CardRunState(latest)
+  const state = isClosed ? 'done' : (runState ?? 'none')
+
+  // Asked only where a start can be made: the agents are asked each time, which costs.
+  const startable = !isClosed && (latest === undefined || ended(latest.state))
+  const {
+    agents,
+    error: agentsError,
+    choice,
+    setChoice,
+    reviewerPicked,
+    setReviewerPicked,
+  } = useAgentChoice(startable)
+  const canStart = agents !== null && choice !== null ? canStartWith(agents, choice) : agentsError !== null
+  const again = runs.length > 0 || isWaiting
+  // The sheet belongs to the run it was opened on: drawn only over that run, still the latest, while
+  // a start can be made, so one opened before a run started elsewhere does not come back later.
+  const [sheetOpen, setSheetOpen] = useState<{ kind: 'change' | 'start'; on: string | null } | null>(
+    null,
+  )
+  const setSheet = (kind: 'change' | 'start' | null) =>
+    setSheetOpen(kind === null ? null : { kind, on: latest?.id ?? null })
+  const sheet =
+    sheetOpen !== null && sheetOpen.on === (latest?.id ?? null) && startable && !viewing
+      ? sheetOpen.kind
+      : null
+
+  // The sheet takes focus when it rises, so Esc and Tab are its own.
+  useEffect(() => {
+    if (sheet !== null) sheetBox.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+  }, [sheet])
+
+  const [busy, setBusy] = useState(false)
+  // The run, and its attempt, whose retry the server refused: its working copy may be gone from disk,
+  // which only the server can see, so "run again" is offered beside it until the run moves again.
+  const [retryRefused, setRetryRefused] = useState<{ run: string; attempts: number } | null>(null)
+  const [failed, setFailed] = useState<{ title: string; message: string } | null>(null)
+
+  const report = (title: string, caught: unknown) => setFailed({ title, message: messageOf(caught) })
+
+  const act = async (title: string, work: () => Promise<void>) => {
+    setBusy(true)
+    setFailed(null)
+
+    try {
+      await work()
+    } catch (caught) {
+      report(title, caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // The board asks first and sends the cancel; the popup shows it on its way and clears its old notice.
+  const stop = async (run: Run) => {
+    setBusy(true)
+    setFailed(null)
+
+    try {
+      await onStop(run, report)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const resume = (run: Run) =>
+    act('Could not retry the run', async () => {
+      try {
+        await resumeRun(run.id)
+      } catch (caught) {
+        setRetryRefused({ run: run.id, attempts: attemptsOf(run) })
+        throw caught
+      }
+
+      onChanged(false)
+    })
+
+  const discard = (run: Run) => {
+    if (!window.confirm(discardSentence(run, cardHeldByOtherRun(run, runs)))) return
+
+    return act('Could not discard the run', async () => {
+      try {
+        await discardRun(run.id)
+      } finally {
+        // Also after a refusal: a run another tab discarded is gone, and should leave the board.
+        onChanged(true)
+      }
+    })
+  }
+
+  const merge = (run: Run) => {
+    if (!window.confirm(`Merge pull request #${run.pullRequestNumber}? This cannot be undone.`)) return
+
+    return act('Could not merge the pull request', async () => {
+      await mergeRun(run.id)
+      onMerged()
+      onChanged(true)
+    })
+  }
+
+  const decide = (run: Run, answer: Exclude<DecideAnswer, 'Continue'>) => {
+    // Stopping ends the run for good, so it asks first, as the Runs page does.
+    if (answer === 'Stop' && !window.confirm('Stop this run? It is cancelled and will not move again.')) {
+      return
+    }
+
+    return act(answer === 'Stop' ? 'Could not stop the run' : 'Could not accept the change', async () => {
+      await answerRun(run.id, '', answer)
+      onChanged(false)
+    })
+  }
+
+  // A start the card has warnings for asks first, in the sheet, as the Run panel does.
+  const start = () => (again ? setSheet('start') : onHold(choice))
+
+  const pick = (key: string) => setPicked({ run: viewed?.id ?? null, key })
+
+  const numberedRuns = numbered(runs)
+  const viewedNumber = numberedRuns.find(({ run }) => run.id === viewed?.id)?.n
+
+  const pickRun = (n: number) => {
+    const run = numberedRuns.find((one) => one.n === n)?.run
+    setViewedId(run === undefined || run.id === latest?.id ? null : run.id)
+    // An older run is read-only: the sheet that starts a new one closes rather than waits behind it.
+    if (run !== undefined && run.id !== latest?.id) setSheet(null)
+  }
+
+  function footerOf(): ReactNode {
+    if (isClosed) {
+      return (
+        <>
+          {/* An issue closed on GitHub does not stop a run on it; this is the one place left to. */}
+          {latest !== undefined && canCancel(latest) && (
+            <PillButton tone="danger" disabled={busy} onClick={() => void stop(latest)}>
+              stop run
+            </PillButton>
+          )}
+          <ArchiveButton
+            card={card}
+            onArchiving={() => setFailed(null)}
+            onArchived={onArchived}
+            onFailed={(caught) => report('Could not archive the card', caught)}
+          />
+        </>
+      )
+    }
+
+    if (latest === undefined) {
+      return (
+        <>
+          <span className="text-xs text-ink-3">
+            {choice !== null
+              ? `run with ${choice.writing.agent}, reviewed by ${choice.reviewing.agent}`
+              : agentsError !== null
+                ? 'run with the default agents'
+                : 'asking the agents…'}
+          </span>
+          <PillButton onClick={() => setSheet('change')}>change…</PillButton>
+          <PillButton tone="primary" glyph="▶" disabled={!canStart} onClick={start}>
+            start
+          </PillButton>
+        </>
+      )
+    }
+
+    const discardButton = canDiscard(latest) && (
+      <PillButton tone="danger" disabled={busy} onClick={() => void discard(latest)}>
+        discard
+      </PillButton>
+    )
+
+    switch (state) {
+      case 'running':
+        return (
+          canCancel(latest) && (
+            <PillButton tone="danger" disabled={busy} onClick={() => void stop(latest)}>
+              stop run
+            </PillButton>
+          )
+        )
+
+      case 'asks': {
+        const gate = gateOf(latest)
+        const pause = gate !== null && isDecidePause(latest.steps[gate])
+
+        return (
+          <>
+            {pause ? (
+              <>
+                <PillButton tone="danger" disabled={busy} onClick={() => void decide(latest, 'Stop')}>
+                  stop run
+                </PillButton>
+                <PillButton disabled={busy} onClick={() => void decide(latest, 'Accept')}>
+                  accept as it is
+                </PillButton>
+              </>
+            ) : (
+              canCancel(latest) && (
+                <PillButton tone="danger" disabled={busy} onClick={() => void stop(latest)}>
+                  stop run
+                </PillButton>
+              )
+            )}
+          </>
+        )
+      }
+
+      case 'ready': {
+        const mergeable = latest.pullRequestNumber !== null && latest.state === 'Finished'
+
+        return (
+          <>
+            {discardButton}
+            <PillButton glyph="▶" disabled={busy} onClick={() => setSheet('start')}>
+              run again
+            </PillButton>
+            {mergeable && (
+              <PillButton tone="primary" disabled={busy} onClick={() => void merge(latest)}>
+                {`merge PR #${latest.pullRequestNumber}`}
+              </PillButton>
+            )}
+          </>
+        )
+      }
+
+      case 'failed': {
+        const retry = canResume(latest)
+        const refused = retryRefused?.run === latest.id && retryRefused.attempts === attemptsOf(latest)
+
+        return (
+          <>
+            {discardButton}
+            {(!retry || refused) && (
+              <PillButton glyph="▶" disabled={busy} onClick={() => setSheet('start')}>
+                run again
+              </PillButton>
+            )}
+            {retry && (
+              <PillButton tone="primary" glyph="▶" disabled={busy} onClick={() => void resume(latest)}>
+                {latest.currentStep ? `retry ${latest.currentStep.toLowerCase()}` : 'retry'}
+              </PillButton>
+            )}
+          </>
+        )
+      }
+
+      default:
+        return null
+    }
+  }
+
+  const footer = footerOf()
+
+  const sheetView =
+    sheet !== null ? (
+      // Esc closes the sheet first, and the popup only after: the popup's own Esc skips a key
+      // already used.
+      <div
+        ref={sheetBox}
+        style={{ display: 'contents' }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return
+          event.preventDefault()
+          setSheet(null)
+        }}
+      >
+        {sheet === 'start' && again && (
+          <p className="text-xs leading-relaxed text-ink-2">
+            <ConfirmationText runs={runs} isWaiting={isWaiting} />
+          </p>
+        )}
+
+        {agents !== null && choice !== null ? (
+          <RunChoices
+            agents={agents}
+            choice={choice}
+            reviewerPicked={reviewerPicked}
+            onChange={setChoice}
+            onReviewerPicked={() => setReviewerPicked(true)}
+          />
+        ) : agentsError === null ? (
+          <LoadingLine size="sm">Asking the agents which models they offer…</LoadingLine>
+        ) : (
+          <p className="text-xs leading-relaxed text-ink-2">
+            <span className="block break-words text-danger">{agentsError}</span>
+            Could not ask the agents, so Start uses the defaults.
+          </p>
+        )}
+
+        <div className="flex items-center justify-end gap-2">
+          <PillButton onClick={() => setSheet(null)}>{sheet === 'start' ? 'cancel' : 'done'}</PillButton>
+          {sheet === 'start' && (
+            <PillButton tone="primary" glyph="▶" disabled={!canStart} onClick={() => onHold(choice)}>
+              {again ? 'run again' : 'start'}
+            </PillButton>
+          )}
+        </div>
+      </div>
+    ) : undefined
+
+  const text =
+    issue.body === null ? (
+      issue.error === null ? (
+        <LoadingLine>Reading the card…</LoadingLine>
+      ) : (
+        <Notice tone="danger" title="Could not read the card's text" size="sm">
+          <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>{issue.error}</span>
+        </Notice>
+      )
+    ) : issue.body.trim() === '' ? (
+      <p className="text-[13px] text-ink-3">The card has no text.</p>
+    ) : (
+      <CardBody key={card.number} markdown={issue.body} omitDoneWhen />
+    )
+
+  return createPortal(
+    <div
+      ref={scrim}
+      // Out of sight is out of reach too: Back to the Runs page leaves focus where it was.
+      inert={hidden}
+      onKeyDownCapture={(event) => {
+        if (event.key !== 'Escape') return
+        const target = event.target as Element
+
+        // An answer being written is not thrown away by a key pressed from habit: Esc in a box that
+        // holds words does nothing, and the popup's own Esc skips a key already used.
+        if (target instanceof HTMLTextAreaElement && target.value.trim() !== '') {
+          event.preventDefault()
+          return
+        }
+
+        // Esc pressed outside the open sheet, on the footer's button that opened it, closes the
+        // sheet and not the popup under it. Inside the sheet, or in an open list such as the run
+        // picker's, the control under the key hears it first. A section of the card text shown open
+        // is not a list, and has no Esc of its own.
+        if (sheet === null || sheetBox.current?.contains(target)) return
+        if (target.closest('[aria-haspopup][aria-expanded="true"], [role="listbox"]')) return
+        event.preventDefault()
+        setSheet(null)
+      }}
+      onMouseDown={(event) => {
+        pressedOnScrim.current = event.target === event.currentTarget
+      }}
+      onClick={(event) => {
+        if (pressedOnScrim.current && event.target === event.currentTarget) onShrink()
+      }}
+      style={{
+        position: 'fixed',
+        top: headerBottom,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        zIndex: 40,
+        boxSizing: 'border-box',
+        padding: `${CARD_POPUP_INSET.top}px ${CARD_POPUP_INSET.right}px ${CARD_POPUP_INSET.bottom}px ${CARD_POPUP_INSET.left}px`,
+        background: 'var(--scrim)',
+        visibility: hidden ? 'hidden' : 'visible',
+      }}
+    >
+      <CardPopup
+        number={card.number}
+        status={state}
+        done={isClosed}
+        state={<RunChip state={state} />}
+        title={card.title}
+        chips={
+          card.priority || card.size ? (
+            <>
+              {card.priority && (
+                <CardChip tone="priority" quiet={isClosed}>
+                  {card.priority}
+                </CardChip>
+              )}
+              {card.size && (
+                <CardChip tone="size" quiet={isClosed}>
+                  {card.size}
+                </CardChip>
+              )}
+            </>
+          ) : undefined
+        }
+        runs={
+          <RunPicker
+            runs={[...numberedRuns].reverse().map(({ run, n }) => ({
+              n,
+              label: runWords(run),
+              when: ago(run.startedAt),
+            }))}
+            current={viewedNumber}
+            onPick={pickRun}
+          />
+        }
+        issueUrl={card.url ?? undefined}
+        prUrl={prUrl}
+        viewing={
+          viewing && viewed !== undefined
+            ? {
+                label: `You are looking at run ${viewedNumber}: ${runWords(viewed)}, ${ago(viewed.startedAt)}.`,
+                onLatest: () => setViewedId(null),
+              }
+            : undefined
+        }
+        pipeline={
+          <>
+            <Pipeline steps={stopsOf(viewed)} selected={selected} onSelect={pick} />
+
+            {selected !== current && (
+              <div style={{ marginTop: 8 }}>
+                <CardLink onClick={() => pick(current)}>← back to the current step</CardLink>
+              </div>
+            )}
+          </>
+        }
+        aside={
+          <>
+            <CardWhere
+              repository={card.repository ?? undefined}
+              number={card.number}
+              issueUrl={card.url ?? undefined}
+            />
+            {issue.body !== null && <CardChecklist items={CardDoneWhen(issue.body)} />}
+          </>
+        }
+        footer={footer}
+        sheet={sheetView}
+        onShrink={onShrink}
+      >
+        {failed && (
+          <Notice tone="danger" title={failed.title} size="sm">
+            <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>{failed.message}</span>
+            <span style={{ display: 'block', marginTop: 8 }}>
+              <PillButton size="sm" onClick={() => setFailed(null)}>
+                dismiss
+              </PillButton>
+            </span>
+          </Notice>
+        )}
+
+        {viewed !== undefined && position !== null && viewed.steps[position] !== undefined ? (
+          <StepStop
+            key={`${viewed.id}-${position}`}
+            run={viewed}
+            position={position}
+            events={events}
+            words={words}
+            wordsError={wordsError}
+            readOnly={viewing || isClosed}
+            onAnswered={() => onChanged(false)}
+          />
+        ) : (
+          text
+        )}
+      </CardPopup>
+    </div>,
+    document.body,
+  )
+}

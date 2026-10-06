@@ -22,12 +22,22 @@ public sealed record IssueDetail(
 /// Separate from the board client on purpose. The board draws cards, and drawing a card never
 /// needed the issue body or its comments, so the board query does not ask for them — fetching
 /// bodies for a hundred cards to display none of them would be waste. This asks for one issue,
-/// when a run is about to be pointed at it.
+/// when a run is about to be pointed at it or a person opens its card.
 /// </remarks>
 public interface IGitHubIssueReader
 {
     /// <returns>The issue, or null if there is no such issue or it could not be read.</returns>
     Task<IssueDetail?> ReadAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>The issue's text alone, for a person opening its card.</summary>
+    /// <exception cref="GitHubCliException">
+    /// GitHub could not be asked, has no such issue, or answered with something unreadable: the
+    /// person is told why, where a run would carry on without the text.
+    /// </exception>
+    Task<string> ReadBodyAsync(
         string repository,
         int number,
         CancellationToken cancellationToken = default);
@@ -79,6 +89,27 @@ public sealed class GitHubIssueReader(IGhCliRunner gh, ILogger<GitHubIssueReader
             logger.LogWarning(ex, "The GitHub CLI returned something unreadable for issue {Number}", number);
 
             return null;
+        }
+    }
+
+    public async Task<string> ReadBodyAsync(
+        string repository,
+        int number,
+        CancellationToken cancellationToken = default)
+    {
+        var json = await gh.RunAsync(
+            ["issue", "view", number.ToString(), "--repo", repository, "--json", "body"],
+            cancellationToken);
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+
+            return document.RootElement.GetProperty("body").GetString() ?? "";
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new GitHubCliException($"The GitHub CLI returned something unreadable for issue #{number}.", ex);
         }
     }
 

@@ -1,0 +1,168 @@
+import { RadioGroup, Select } from '../ds/components'
+import type { AgentEntry } from '../api/agents'
+import { mostRecentFirst, type Run } from '../api/runs'
+import { defaultFor, otherThan } from '../hooks/useAgentChoice'
+import type { AgentChoice, RunChoice } from '../hooks/useHeldStart'
+
+/**
+ * The two choices, preselected, once the agents have answered: who writes and fixes, and who
+ * reviews.
+ *
+ * Controlled, so the grown card's Run panel and the opened card's sheet are one choice drawn in two
+ * places.
+ */
+export function RunChoices({
+  agents,
+  choice,
+  reviewerPicked,
+  onChange,
+  onReviewerPicked,
+}: {
+  agents: AgentEntry[]
+  choice: RunChoice
+  /** The person picked the reviewer themselves, so changing the agent no longer overrides it. */
+  reviewerPicked: boolean
+  onChange: (choice: RunChoice) => void
+  onReviewerPicked: () => void
+}) {
+  const pickWriter = (agent: string) =>
+    onChange({
+      writing: defaultFor(agents, agent),
+      reviewing: reviewerPicked ? choice.reviewing : defaultFor(agents, otherThan(agents, agent)),
+    })
+
+  const pickReviewer = (reviewing: AgentChoice) => {
+    onReviewerPicked()
+    onChange({ ...choice, reviewing })
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Role
+        title="Agent"
+        purpose="writes and fixes"
+        agents={agents}
+        choice={choice.writing}
+        onAgent={pickWriter}
+        onModel={(model) => onChange({ ...choice, writing: { ...choice.writing, model } })}
+      />
+      <Role
+        title="Reviewer"
+        purpose="reviews"
+        agents={agents}
+        choice={choice.reviewing}
+        onAgent={(agent) => pickReviewer(defaultFor(agents, agent))}
+        onModel={(model) => pickReviewer({ ...choice.reviewing, model })}
+      />
+    </div>
+  )
+}
+
+/**
+ * One choice: an agent, and one of its models.
+ *
+ * Every agent is shown, so a person can see why one is missing: one that cannot run here cannot be
+ * picked, and says why beside it.
+ */
+function Role({
+  title,
+  purpose,
+  agents,
+  choice,
+  onAgent,
+  onModel,
+}: {
+  title: string
+  purpose: string
+  agents: AgentEntry[]
+  choice: AgentChoice
+  onAgent: (agent: string) => void
+  onModel: (model: string) => void
+}) {
+  const chosen = agents.find((entry) => entry.name === choice.agent)
+
+  return (
+    <div>
+      <RadioGroup
+        legend={title}
+        hint={purpose}
+        value={choice.agent}
+        onChange={onAgent}
+        options={agents.map((entry) => ({
+          value: entry.name,
+          label: entry.name,
+          disabled: !entry.available,
+          detail: entry.available ? null : entry.unavailableReason,
+        }))}
+      />
+
+      {chosen && chosen.models.length > 0 && (
+        <Select
+          size="sm"
+          value={choice.model}
+          onChange={onModel}
+          ariaLabel={`${title} model`}
+          style={{ marginTop: 4 }}
+          options={chosen.models.map((model) => ({
+            value: model,
+            label: model === chosen.defaultModel ? `${model} (default)` : model,
+          }))}
+        />
+      )}
+    </div>
+  )
+}
+
+/**
+ * What the Run panel warns of when the card already has runs, in the order the card sets: a run
+ * still going beats a run waiting to start beats an earlier pull request beats however the last
+ * run simply ended. Only one of
+ * these is ever true at once for a given card, since the branches are checked in that order.
+ */
+export function ConfirmationText({ runs, isWaiting }: { runs: Run[]; isWaiting: boolean }) {
+  const live = runs.some((run) => run.state === 'Working' || run.state === 'Idle')
+  if (live) return <>A run is already working on this card.</>
+
+  if (isWaiting || runs.some((run) => run.state === 'Queued')) {
+    return <>A run of this card is already waiting to start.</>
+  }
+
+  const byRecency = mostRecentFirst(runs)
+  const withPullRequest = byRecency.find(
+    (run) => run.pullRequestNumber !== null && run.pullRequestUrl !== null,
+  )
+
+  if (withPullRequest && withPullRequest.pullRequestUrl !== null) {
+    return (
+      <>
+        An earlier run opened pull request{' '}
+        <a
+          href={withPullRequest.pullRequestUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium text-ink-accent hover:text-primary"
+        >
+          #{withPullRequest.pullRequestNumber}
+        </a>
+        .
+      </>
+    )
+  }
+
+  const mostRecent = byRecency[0]
+  const at = (mostRecent.currentStep ?? 'the end').toLowerCase()
+  const ending =
+    mostRecent.state === 'Failed'
+      ? `failed at ${at}`
+      : mostRecent.state === 'Interrupted'
+        ? `was interrupted at ${at}`
+        : mostRecent.state === 'Cancelled'
+          ? `was cancelled at ${at}`
+          : 'finished without a pull request'
+
+  return (
+    <>
+      {runs.length > 1 ? `${runs.length} earlier runs; the last ${ending}.` : `The last run ${ending}.`}
+    </>
+  )
+}

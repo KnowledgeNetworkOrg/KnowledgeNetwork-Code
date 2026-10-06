@@ -35,7 +35,7 @@ export { StepDetail, STEP_DETAIL_SHOWN, STEP_ANSWER_ROWS, STEP_EVENT_DETAIL_MAX 
 export type { StepEvent, StepAsk, StepFailure, StepDetailProps } from './StepDetail'
 export { CardBody, ParseCardBody, CardSectionSize, CardChecklist, CardDoneWhen, DONE_WHEN_HEADING, CARD_BODY } from './CardBody'
 export type { CardBodyProps, CardBodyBlock } from './CardBody'
-export { GrownCard, CardGitHubLink } from './GrownCard'
+export { GrownCard, CardGitHubLink, RepoLabels } from './GrownCard'
 export type { GrownCardLink, GrownCardProps } from './GrownCard'
 export { CardPopup, CardMeta, CardWhere, RunPicker, CARD_POPUP_INSET, CARD_POPUP_ASIDE, CARD_POPUP_STACK_AT } from './CardPopup'
 export type { CardPopupProps, RunPickerProps } from './CardPopup'

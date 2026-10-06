@@ -58,6 +58,22 @@ export const fetchBoardConfig = (signal?: AbortSignal) =>
   request<BoardConfig>('/api/board/config', { signal })
 
 /**
+ * The text of a card's issue, as GitHub stores it: unrendered markdown.
+ *
+ * Asked for one issue when its card is opened, because the board carries no bodies. A refusal is an
+ * {@link ApiError} carrying the server's sentence.
+ */
+export const fetchIssueBody = async (repository: string, number: number, signal?: AbortSignal) => {
+  const [owner, name] = repository.split('/')
+  const { body } = await request<{ body: string }>(
+    `/api/board/issues/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${number}`,
+    { signal },
+  )
+
+  return body
+}
+
+/**
  * Archives a card, taking it off the board without touching its issue.
  *
  * The server answers with no content: the card is gone from the board, so there is nothing to

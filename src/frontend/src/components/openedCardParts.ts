@@ -1,0 +1,205 @@
+import {
+  CARD_STOP,
+  CardStepState,
+  STEP_PAINT,
+  type IssueCardRun,
+  type PipelineStep,
+  type StepEvent,
+  type StepState,
+} from '../ds/components'
+import type { RunEvent } from '../api/runEvents'
+import { gateOf, type Run, type RunStep } from '../api/runs'
+
+// How many times a step's name has come up in the run, up to and including this step.
+const timesOf = (run: Run, position: number) => {
+  const name = run.steps[position].name.toLowerCase()
+
+  return run.steps.slice(0, position + 1).filter((step) => step.name.toLowerCase() === name).length
+}
+
+// A loop inserts its Fix and Review into the list while the reader looks on, so a position would
+// slide under the stop they picked; the second "check" stays the second.
+/** A stop's key in the pipeline: the step's name and which time it has come up in the run. */
+export const stopKey = (run: Run, position: number) =>
+  `step-${run.steps[position].name.toLowerCase()}-${timesOf(run, position)}`
+
+/** The position a stop stands for in the run, or null for the card. */
+export const positionOf = (run: Run | undefined, key: string) => {
+  const at = run?.steps.findIndex((_, position) => stopKey(run, position) === key) ?? -1
+
+  return at < 0 ? null : at
+}
+
+// A person's step the run waits at stays Waiting in the store, so the card's own mapping calls it
+// "next"; the run's own gate rule is what says it is asking.
+export const stopState = (run: Run, position: number): StepState =>
+  gateOf(run) === position ? 'asks' : CardStepState(run.state, run.steps[position])
+
+// The engine's Round numbers a loop's rounds, and a loop's first Fix and Review already carry
+// Round 1, so "×N" is how many times the name has come up in the run, which Round does not say.
+/** The nth time a step's name has run in the run, for the stop's "×n": undefined the first time. */
+export const repeatOf = (run: Run, position: number) => {
+  const times = timesOf(run, position)
+
+  return times > 1 ? times : undefined
+}
+
+/** One stop per step, in order: a step that runs again, a Fix or a second Review, has its own. */
+export const stopsOf = (run: Run | undefined): PipelineStep[] =>
+  run === undefined
+    ? []
+    : run.steps.map((step, position) => ({
+        key: stopKey(run, position),
+        name: step.name.toLowerCase(),
+        state: stopState(run, position),
+        round: repeatOf(run, position),
+      }))
+
+/** Where the run stands: the step it is at, or its last once every step has succeeded; the card with no run. */
+export const currentStop = (run: Run | undefined) =>
+  run === undefined || run.steps.length === 0
+    ? CARD_STOP
+    : stopKey(run, run.currentPosition ?? run.steps.length - 1)
+
+// The step's own states have more words than the chip's five; the rest are told by the label.
+const CHIP_STATE: Partial<Record<StepState, IssueCardRun['state']>> = {
+  done: 'ready',
+  running: 'running',
+  asks: 'asks',
+  failed: 'failed',
+}
+
+export const chipOf = (state: StepState) => ({
+  state: CHIP_STATE[state] ?? 'none',
+  label: STEP_PAINT[state].label,
+})
+
+/** Elapsed time as a clock: "0:04", "14:32", "1:02:09". */
+export const clock = (seconds: number) => {
+  const whole = Math.max(0, Math.round(seconds))
+  const hours = Math.floor(whole / 3600)
+  const minutes = Math.floor((whole % 3600) / 60)
+  const rest = String(whole % 60).padStart(2, '0')
+
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
+}
+
+/** What a step says about itself: who did it and with what, and how long it took. */
+export const factsOf = (run: Run, step: RunStep) => {
+  const facts: Array<{ label: string; value: string }> = []
+
+  if (step.performer === 'Agent') {
+    facts.push({ label: 'agent', value: step.agent?.trim() || run.agent })
+
+    const model = step.ranWith?.model ?? step.model
+    if (model) facts.push({ label: 'model', value: model })
+  }
+
+  if (step.durationSeconds !== null) {
+    facts.push({ label: 'time', value: clock(step.durationSeconds) })
+  }
+
+  return facts
+}
+
+const percent = (fraction: number | null) =>
+  fraction === null ? 'an unknown share' : `${Math.round(fraction * 100)}%`
+
+// Said in words, one verb each, the way the step's events read in the transcript. An event with
+// nothing to say is left out rather than drawn as a blank row.
+const eventOf = (event: RunEvent): Omit<StepEvent, 'at'> | null => {
+  switch (event.kind) {
+    case 'started':
+      return { kind: 'started', text: `as ${event.model ?? 'an unknown model'}` }
+    case 'said':
+    case 'thought':
+    case 'refused':
+    case 'finished':
+      return event.text ? { kind: event.kind, text: event.text } : null
+    case 'usedTool': {
+      const text = [event.tool, event.summary].filter(Boolean).join(' ')
+      return text ? { kind: 'used', text } : null
+    }
+    case 'toolReturned':
+      return event.summary
+        ? {
+            kind: 'returned',
+            text: event.summary,
+            ...(event.failed && { outcome: 'failed', tone: 'bad' as const }),
+          }
+        : null
+    case 'allowance':
+      return {
+        kind: 'allowance',
+        text: `${percent(event.fiveHourUsed)} of 5 hours, ${percent(event.sevenDayUsed)} of 7 days used`,
+      }
+    case 'trouble':
+      return event.text ? { kind: 'trouble', text: event.text, tone: 'bad' } : null
+  }
+}
+
+/** One step's events, oldest first, timed from when the step began. */
+export const eventsOf = (step: RunStep, events: RunEvent[]): StepEvent[] => {
+  const began = Date.parse(step.startedAt ?? events[0]?.at ?? '')
+
+  return events.flatMap((event) => {
+    const said = eventOf(event)
+    if (said === null) return []
+
+    const elapsed = Number.isNaN(began) ? 0 : (Date.parse(event.at) - began) / 1000
+    return [{ at: clock(elapsed), ...said }]
+  })
+}
+
+/** The last few things that went wrong in a step, in the words they were said in. */
+export const troubleOf = (events: RunEvent[]) =>
+  events
+    .filter((event) => event.kind === 'trouble' && event.text)
+    .slice(-3)
+    .map((event) => event.text ?? '')
+
+/** What a run came to, as one phrase that reads on its own: "failed at check". */
+export const runWords = (run: Run) => {
+  const at = (run.currentStep ?? 'the end').toLowerCase()
+
+  switch (run.state) {
+    case 'Queued':
+      return 'waiting to start'
+    case 'Working':
+      return 'working'
+    case 'Idle':
+      return 'waiting for an answer'
+    case 'Finished':
+      return run.pullRequestNumber !== null
+        ? `finished, pull request #${run.pullRequestNumber}`
+        : 'finished without a pull request'
+    case 'Failed':
+      return `failed at ${at}`
+    case 'Interrupted':
+      return `interrupted at ${at}`
+    case 'Cancelled':
+      return `cancelled at ${at}`
+  }
+}
+
+/** How long ago, in the fewest words that are still true. */
+export const ago = (iso: string) => {
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+
+  const days = Math.floor(hours / 24)
+  return days === 1 ? 'yesterday' : `${days} days ago`
+}
+
+/** The card's runs numbered as the picker says them: the oldest is run 1, a cancelled run included. */
+export const numbered = (runs: Run[]) =>
+  [...runs]
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+    .map((run, index) => ({ run, n: index + 1 }))
+
+export const messageOf = (caught: unknown) =>
+  caught instanceof Error ? caught.message : String(caught)

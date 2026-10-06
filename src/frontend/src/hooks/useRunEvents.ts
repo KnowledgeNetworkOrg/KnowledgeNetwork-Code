@@ -15,13 +15,19 @@ import { type RunEvent, watchRunEvents } from '../api/runEvents'
  *
  * `attempts` is the run's total step attempts. A resume raises it, so the page watches again
  * after having stopped when the run ended.
+ *
+ * What was heard is kept with the run it came from, so the render that switches to another run
+ * never draws the last one's events at the same positions before the effect clears them.
  */
 export function useRunEvents(runId: string | null, attempts: number) {
-  const [events, setEvents] = useState<RunEvent[]>([])
+  const [heard, setHeard] = useState<{ runId: string | null; events: RunEvent[] }>({
+    runId: null,
+    events: [],
+  })
   const seen = useRef<Set<number>>(new Set())
 
   useEffect(() => {
-    setEvents([])
+    setHeard({ runId, events: [] })
     seen.current = new Set()
 
     if (!runId) {
@@ -34,11 +40,16 @@ export function useRunEvents(runId: string | null, attempts: number) {
       }
 
       seen.current.add(event.sequence)
-      setEvents((current) => [...current, event])
+      setHeard((current) => ({
+        runId,
+        events: current.runId === runId ? [...current.events, event] : [event],
+      }))
     })
 
     return () => source.close()
   }, [runId, attempts])
 
-  return events
+  return heard.runId === runId ? heard.events : NONE
 }
+
+const NONE: RunEvent[] = []

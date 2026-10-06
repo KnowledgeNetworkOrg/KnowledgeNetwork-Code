@@ -248,6 +248,108 @@ export interface StepWords {
   words: string
 }
 
+/** Newest first, so "the most recent run" is simply the first element. */
+export const mostRecentFirst = (runs: Run[]) =>
+  [...runs].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
+
+/** The run a card stands on: a run a person cancelled says nothing about where the card stands now. */
+export const shownRun = (runs: Run[]) =>
+  mostRecentFirst(runs.filter((run) => run.state !== 'Cancelled')).at(0)
+
+/**
+ * A pause is an approve step a loop inserted, recognised by its origin and not its name — the same
+ * way a Fix is an Edit named "Fix". It is the one gate a person answers with three choices rather
+ * than one; a workflow's own approve step is answered with words alone.
+ */
+export const isDecidePause = (step: RunStep) => step.kind === 'Approve' && step.origin !== 'Workflow'
+
+/**
+ * The position of the gate the run waits at, as the engine itself decides it
+ * (`RunCoordinator.WaitingAt`): the step the run has actually reached, a person's, and still
+ * waiting. Every step starts waiting, so the moment it began is what keeps a gate the run has not
+ * walked to yet from opening its box early.
+ */
+export const gateOf = (run: Run): number | null => {
+  const at = run.currentPosition
+  const step = at === null ? undefined : run.steps[at]
+
+  return at !== null &&
+    step?.performer === 'Person' &&
+    step.state === 'Waiting' &&
+    step.startedAt !== null
+    ? at
+    : null
+}
+
+/**
+ * The server's own rule (`RunCoordinator.Uncancellable`): any run not ended whose last step has not
+ * started. That includes one stuck between steps (C4), which Discard refuses.
+ */
+export const canCancel = (run: Run) =>
+  !ended(run.state) && run.steps.at(-1)?.state === 'Waiting'
+
+/**
+ * The server's rule (`RunCoordinator.ResumeAsync`), as far as the run's record can say it: ended
+ * unfinished, at a step past Prepare, with a working copy, and a step that began recorded where it
+ * began (#190). Whether the copy is still on disk only the server knows, so its refusal is the last
+ * word; the page never works out the starting point.
+ */
+export const canResume = (run: Run) => {
+  const step = run.currentPosition === null ? undefined : run.steps[run.currentPosition]
+  const began = step !== undefined && step.performer !== 'Person' && step.startedAt !== null
+
+  return (
+    endedUnfinished(run.state) &&
+    Boolean(run.directory) &&
+    step !== undefined &&
+    step.kind !== 'Prepare' &&
+    !(began && !step.startCommit)
+  )
+}
+
+/** The server refuses to discard a run that has not come to rest; Cancel comes first. */
+export const canDiscard = (run: Run) => ended(run.state)
+
+/** The server's rule: only another run of the card still under way keeps the card put. */
+export const cardHeldByOtherRun = (run: Run, runs: Run[]) =>
+  run.itemId !== null &&
+  runs.some((other) => other.id !== run.id && other.itemId === run.itemId && !ended(other.state))
+
+/**
+ * What confirming Discard does. The page never asks GitHub whether the pull request was merged, so
+ * it names that exception; the server makes the real check.
+ */
+export const discardSentence = (run: Run, heldByOtherRun: boolean): string => {
+  const parts: string[] = []
+
+  if (run.pullRequestNumber !== null) {
+    parts.push(`pull request #${run.pullRequestNumber} is closed and its branch deleted on GitHub`)
+  } else if (run.branch) {
+    parts.push(`branch ${run.branch} is deleted on GitHub`)
+  }
+
+  const hasColumn = Boolean(run.itemId && run.startedFromStatus)
+  const movesCard = hasColumn && !heldByOtherRun
+
+  if (movesCard) {
+    parts.push(`the card goes back to ${run.startedFromStatus}`)
+  } else if (hasColumn) {
+    parts.push('the card stays where it is, because another run of it is under way')
+  }
+
+  const kept = movesCard ? 'it, its branch and the card stay' : 'it and its branch stay'
+  const merged =
+    run.pullRequestNumber !== null
+      ? ` If #${run.pullRequestNumber} is already merged, ${kept} as they are, and only the run is forgotten.`
+      : ''
+
+  if (parts.length === 0) {
+    return 'Discard this run? It is forgotten and its working copy deleted.'
+  }
+
+  return `Discard this run? It is forgotten: ${parts.join(', and ')}.${merged}`
+}
+
 export { ApiError as RunError }
 
 export const fetchRuns = (signal?: AbortSignal) => request<Run[]>('/api/runs', { signal })

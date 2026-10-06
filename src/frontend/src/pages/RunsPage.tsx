@@ -27,11 +27,16 @@ import {
   STAGE_LABEL,
   STAGE_PURPOSE,
   answerRun,
-  drawnState,
+  canCancel,
+  canDiscard,
+  canResume,
   cancelRun,
+  cardHeldByOtherRun,
   discardRun,
-  ended,
-  endedUnfinished,
+  discardSentence,
+  drawnState,
+  gateOf,
+  isDecidePause,
   mergeRun,
   releaseRunQueue,
   resumeRun,
@@ -68,6 +73,7 @@ export function RunsPage({
   error,
   hasLoaded,
   onChanged,
+  onMerged,
 }: {
   runs: Run[]
   /** The runs waiting to start, or null until the first poll has answered. */
@@ -76,6 +82,8 @@ export function RunsPage({
   hasLoaded: boolean
   /** Called after a run changes on this machine — discarded, merged, answered, cancelled — so the list catches up. */
   onChanged: () => void
+  /** After a merge, with the card's project item: the board draws it closed before GitHub does. */
+  onMerged: (itemId: string) => void
 }) {
   const [expanded, setExpanded] = useState<string | null>(null)
 
@@ -116,17 +124,11 @@ export function RunsPage({
             stage={stage}
             // A waiting run has not reached any stage, so no column is where it is.
             runs={runs.filter((run) => run.state !== 'Queued' && columnOf(run) === stage)}
-            // The server's rule: only another run of the card still under way keeps the card put.
-            cardHeldByOtherRun={(run) =>
-              run.itemId !== null &&
-              runs.some(
-                (other) =>
-                  other.id !== run.id && other.itemId === run.itemId && !ended(other.state),
-              )
-            }
+            cardHeldByOtherRun={(run) => cardHeldByOtherRun(run, runs)}
             expanded={expanded}
             onToggle={(id) => setExpanded((current) => (current === id ? null : id))}
             onChanged={onChanged}
+            onMerged={onMerged}
           />
         ))}
       </div>
@@ -152,41 +154,6 @@ const columnOf = (run: Run): RunColumn => {
     run.currentPosition !== null ? run.steps[run.currentPosition] : run.steps[run.steps.length - 1]
 
   return step.stage
-}
-
-/**
- * What confirming Discard does. The page never asks GitHub whether the pull request was merged, so
- * it names that exception; the server makes the real check.
- */
-const discardSentence = (run: Run, cardHeldByOtherRun: boolean): string => {
-  const parts: string[] = []
-
-  if (run.pullRequestNumber !== null) {
-    parts.push(`pull request #${run.pullRequestNumber} is closed and its branch deleted on GitHub`)
-  } else if (run.branch) {
-    parts.push(`branch ${run.branch} is deleted on GitHub`)
-  }
-
-  const hasColumn = Boolean(run.itemId && run.startedFromStatus)
-  const movesCard = hasColumn && !cardHeldByOtherRun
-
-  if (movesCard) {
-    parts.push(`the card goes back to ${run.startedFromStatus}`)
-  } else if (hasColumn) {
-    parts.push('the card stays where it is, because another run of it is under way')
-  }
-
-  const kept = movesCard ? 'it, its branch and the card stay' : 'it and its branch stay'
-  const merged =
-    run.pullRequestNumber !== null
-      ? ` If #${run.pullRequestNumber} is already merged, ${kept} as they are, and only the run is forgotten.`
-      : ''
-
-  if (parts.length === 0) {
-    return 'Discard this run? It is forgotten and its working copy deleted.'
-  }
-
-  return `Discard this run? It is forgotten: ${parts.join(', and ')}.${merged}`
 }
 
 /**
@@ -439,6 +406,7 @@ function StepColumn({
   expanded,
   onToggle,
   onChanged,
+  onMerged,
 }: {
   stage: RunColumn
   runs: Run[]
@@ -446,6 +414,7 @@ function StepColumn({
   expanded: string | null
   onToggle: (id: string) => void
   onChanged: () => void
+  onMerged: (itemId: string) => void
 }) {
   return (
     <section className="flex w-80 shrink-0 flex-col rounded-xl bg-sunken">
@@ -471,6 +440,7 @@ function StepColumn({
               isExpanded={expanded === run.id}
               onToggle={() => onToggle(run.id)}
               onChanged={onChanged}
+              onMerged={onMerged}
             />
           ))
         )}
@@ -485,12 +455,14 @@ function RunCard({
   isExpanded,
   onToggle,
   onChanged,
+  onMerged,
 }: {
   run: Run
   cardHeldByOtherRun: boolean
   isExpanded: boolean
   onToggle: () => void
   onChanged: () => void
+  onMerged: (itemId: string) => void
 }) {
   const [isDiscarding, setIsDiscarding] = useState(false)
   const [discardError, setDiscardError] = useState<string | null>(null)
@@ -512,30 +484,12 @@ function RunCard({
   const isResuming = resumedAt === attempts
   const events = useRunEvents(openPosition !== null ? run.id : null, attempts)
 
-  // The gate, as the engine itself decides it (`RunCoordinator.WaitingAt`): the step the run has
-  // actually reached, an approve step — which only a person performs — and still waiting. Every
-  // step starts waiting, so the moment it began is what keeps a gate the run has not walked to yet
-  // from opening its box early.
-  const at = run.currentPosition
-  const gate =
-    at !== null &&
-    run.steps[at].performer === 'Person' &&
-    run.steps[at].state === 'Waiting' &&
-    run.steps[at].startedAt !== null
-      ? at
-      : null
+  const gate = gateOf(run)
 
-  const { words, error: wordsError } = useRunWords(gate !== null ? run.id : null)
-
-  // The server's own rule (`RunCoordinator.Uncancellable`): any run not ended whose last step has
-  // not started. That includes one stuck between steps (C4), which Discard refuses.
-  const canCancel = !ended(run.state) && run.steps[run.steps.length - 1].state === 'Waiting'
-
-  // The server's rule; the page never works out the starting point itself.
-  const canResume = endedUnfinished(run.state) && run.directory !== null
-
-  // The server refuses to discard a run that has not come to rest; Cancel comes first.
-  const canDiscard = ended(run.state)
+  // Read again at each gate, even one the run reaches with no poll catching it in between.
+  const { words, error: wordsError } = useRunWords(gate !== null ? run.id : null, {
+    version: gate ?? -1,
+  })
 
   const resume = async () => {
     setResumedAt(attempts)
@@ -596,6 +550,7 @@ function RunCard({
 
     try {
       await mergeRun(run.id)
+      if (run.itemId !== null) onMerged(run.itemId)
       onChanged()
     } catch (caught) {
       // Kept on the card rather than thrown away: GitHub's own sentence is what a person needs to
@@ -784,7 +739,7 @@ function RunCard({
           </button>
 
           <div className="flex items-center gap-3">
-            {canCancel && (
+            {canCancel(run) && (
               <button
                 type="button"
                 onClick={() => setIsConfirmingCancel(true)}
@@ -798,7 +753,7 @@ function RunCard({
               </button>
             )}
 
-            {canResume && (
+            {canResume(run) && (
               <button
                 type="button"
                 onClick={() => void resume()}
@@ -811,7 +766,7 @@ function RunCard({
               </button>
             )}
 
-            {canDiscard && (
+            {canDiscard(run) && (
               <button
                 type="button"
                 onClick={() => setIsConfirmingDiscard(true)}
@@ -827,7 +782,7 @@ function RunCard({
         </div>
       )}
 
-      {canResume && resumeError && (
+      {canResume(run) && resumeError && (
         <p className="border-t border-hair px-3 py-2 text-xs leading-relaxed break-words text-danger">
           {resumeError}
         </p>
@@ -913,10 +868,7 @@ function AnswerWindow({
   const plan = lastBefore(run, position, 'Plan')
   const review = lastBefore(run, position, 'Review')
 
-  // A pause is an approve step a loop inserted, recognised by its origin and not its name — the
-  // same way a Fix is an Edit named "Fix". It is the one gate a person answers with three choices
-  // rather than one; a workflow's own approve step is answered with words alone.
-  const deciding = step.kind === 'Approve' && step.origin !== 'Workflow'
+  const deciding = isDecidePause(step)
 
   // A check pause is answered on the Check directly before it, which did not pass; a review pause
   // shows the last review instead. A Land-loop pause shows neither: its reason already names the

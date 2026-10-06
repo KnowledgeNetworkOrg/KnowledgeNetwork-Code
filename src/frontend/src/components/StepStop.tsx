@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from 'react'
+import { StepDetail } from '../ds/components'
+import type { RunEvent } from '../api/runEvents'
+import { answerRun, isDecidePause, type Run, type StepWords } from '../api/runs'
+import {
+  chipOf,
+  eventsOf,
+  factsOf,
+  messageOf,
+  repeatOf,
+  stopState,
+  troubleOf,
+} from './openedCardParts'
+
+const LABEL = 'text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase'
+
+// A step's words are named for what the step is, so a reader knows whose they are.
+const WORDS_LABEL: Partial<Record<string, string>> = {
+  Plan: 'the plan',
+  Review: 'the review',
+  Check: 'the check',
+}
+
+/**
+ * What one step did, as the popup's body for its stop: who ran it, how long it took, what it is
+ * doing or why it failed, what it produced, and its events.
+ *
+ * A person's step asks here, in the answer box, and Send is the answer. At a pause Send is the
+ * Continue answer; Accept and Stop are the footer's.
+ */
+export function StepStop({
+  run,
+  position,
+  events,
+  words,
+  wordsError,
+  readOnly,
+  onAnswered,
+}: {
+  run: Run
+  position: number
+  /** The run's events, all of them: this stop takes its own by position. */
+  events: RunEvent[]
+  /** The run's words, or null while they are being read. */
+  words: StepWords[] | null
+  /** Why the words could not be read: said where they would be, not left as a quiet gap. */
+  wordsError: string | null
+  /** An older run, or a closed card: nothing here can be answered. */
+  readOnly: boolean
+  onAnswered: () => void
+}) {
+  const step = run.steps[position]
+  const state = stopState(run, position)
+  const chip = chipOf(state)
+  const own = events.filter((event) => event.position === position)
+
+  // The answer the server turned down, with its sentence. The answer box says "Sent" for good once
+  // it has been pressed, so a refusal needs a new, empty box; the words are kept beside it to copy.
+  const [refusal, setRefusal] = useState<{ message: string; text: string } | null>(null)
+  const [refusals, setRefusals] = useState(0)
+
+  // The new box after a refusal takes focus, so the person can try again where they were.
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (refusals > 0) box.current?.querySelector('textarea')?.focus()
+  }, [refusals])
+
+  const pause = isDecidePause(step)
+
+  const send = async (text: string) => {
+    setRefusal(null)
+
+    try {
+      await answerRun(run.id, text, pause ? 'Continue' : undefined)
+      onAnswered()
+    } catch (caught) {
+      // The server's own sentence, kept where the person is looking: it is the difference between
+      // a run already answered and a working copy that is gone.
+      setRefusal({ message: messageOf(caught), text })
+      setRefusals((count) => count + 1)
+    }
+  }
+
+  const said = words?.find((one) => one.position === position)?.words
+  const label = WORDS_LABEL[step.kind]
+  const sentence = state === 'running' || state === 'asks' || state === 'failed' ? null : step.detail
+
+  return (
+    <div ref={box} style={{ display: 'contents' }}>
+      <StepDetail
+        key={refusals}
+        name={step.name.toLowerCase()}
+        state={chip.state}
+        label={chip.label}
+        round={repeatOf(run, position)}
+        facts={factsOf(run, step)}
+        now={state === 'running' && step.detail ? { sentence: step.detail } : undefined}
+        ask={
+          state === 'asks' && !readOnly
+            ? {
+                question: step.detail || 'The run is waiting for your answer.',
+                context: refusal ? (
+                  <>
+                    <span className="block text-danger">{refusal.message}</span>
+                    <span className="mt-1 block break-words whitespace-pre-wrap text-ink-2">
+                      Your answer, not sent: {refusal.text}
+                    </span>
+                  </>
+                ) : pause ? (
+                  'Send carries on with your words. You can also accept the change as it is, or stop the run.'
+                ) : undefined,
+                who: 'the run',
+                // The server posts no comment for an answer, so the box's own line would be untrue.
+                where: 'Your answer goes to the run, which carries on.',
+                onSend: (text) => void send(text),
+              }
+            : undefined
+        }
+        failure={
+          state === 'failed'
+            ? { sentence: step.detail || 'The step failed and left no reason.', lines: troubleOf(own) }
+            : undefined
+        }
+        events={eventsOf(step, own)}
+      >
+        {sentence && <p className="text-[13px] leading-relaxed text-ink-2">{sentence}</p>}
+
+        {said && (
+          <div className="flex flex-col gap-1.5">
+            <span className={LABEL}>{label ?? 'what it said'}</span>
+            <div className="rounded-lg border border-rule bg-raised px-3.5 py-3 text-[13px] leading-relaxed break-words whitespace-pre-wrap text-ink-1">
+              {said}
+            </div>
+          </div>
+        )}
+
+        {!said && label && wordsError && (
+          <p className="text-[13px] leading-relaxed text-ink-2">
+            Could not read {label}: <span className="break-words text-danger">{wordsError}</span>
+          </p>
+        )}
+      </StepDetail>
+    </div>
+  )
+}

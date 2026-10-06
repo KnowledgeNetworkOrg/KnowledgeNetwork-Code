@@ -24,6 +24,8 @@ export interface CardPopupProps {
   runs?: ReactNode
   /** the GitHub issue's URL: draws "GitHub ↗" at the footer's left, which stays while an old run hides the buttons */
   issueUrl?: string
+  /** a done card's pull request URL, the one its done body links. When it equals `issueUrl`, the card is itself a merged pull request, so the footer's "GitHub ↗" is left out and the page is linked once. Pass it on every done card; the component compares */
+  prUrl?: string
   /** while an OLDER run is shown: a banner with a ✕ that calls `onLatest`. The footer's buttons are hidden, because an old run is read-only */
   viewing?: { label: ReactNode; onLatest?: () => void }
   /** a `Pipeline` */
@@ -174,8 +176,10 @@ export function CardWhere({ repository, number, issueUrl }: { repository?: strin
  * The ✕, Esc and a scrim click all go back to the GROWN card, not the face, and the popup takes
  * focus on mount, so mount it when it opens and unmount it when it closes.
  */
-export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, viewing, pipeline, aside, footer, sheet, onShrink, onClose, children, style }: CardPopupProps) {
+export function CardPopup({ number, status, done = false, state, title, chips, meta, runs, issueUrl, prUrl, viewing, pipeline, aside, footer, sheet, onShrink, onClose, children, style }: CardPopupProps) {
   const back = onShrink || onClose
+  // A card that is its pull request links it once, from the done body.
+  const footLink = issueUrl && issueUrl !== prUrl ? issueUrl : null
   const keys = usePopupKeys(back)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
@@ -224,8 +228,8 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
         </>}
       </div>
       {sheet ? <div style={{ position: 'absolute', left: 18, right: 18, bottom: 60, zIndex: 2, background: 'var(--surface-raised)', border: '1px solid var(--border-rule)', borderRadius: 14, boxShadow: 'var(--lift-3)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>{sheet}</div> : null}
-      {(footer && !viewing) || issueUrl ? <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '10px 18px', borderTop: '1px solid var(--border-hair)' }}>
-        {issueUrl ? <IssueLink href={issueUrl} /> : null}
+      {(footer && !viewing) || footLink ? <div style={{ flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '10px 18px', borderTop: '1px solid var(--border-hair)' }}>
+        {footLink ? <IssueLink href={footLink} /> : null}
         {viewing ? null : footer}
       </div> : null}
     </div>

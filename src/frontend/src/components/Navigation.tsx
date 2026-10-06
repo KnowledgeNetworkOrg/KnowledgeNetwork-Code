@@ -19,7 +19,7 @@ export function Navigation({ runs }: { runs: Run[] }) {
   ).length
 
   return (
-    <nav className="flex items-center gap-6 border-b border-rule bg-paper px-6 py-3">
+    <nav data-app-header="" className="flex items-center gap-6 border-b border-rule bg-paper px-6 py-3">
       <Link to="/" className="flex items-center gap-2.5">
         <LayoutGrid size={18} className="text-primary" />
         <span className="font-semibold text-ink-1">Knowledge Network Code</span>

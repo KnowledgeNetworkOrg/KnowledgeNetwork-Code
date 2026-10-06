@@ -35,7 +35,7 @@ export interface GrownCardProps {
   startWith?: { agent: string; reviewer: string }
   /** the issue's URL: draws a link at the foot's left, "GitHub ↗", beside ▶ run or stop run. Pass it on every card that has an issue; a draft has none */
   issueUrl?: string
-  /** the repository's name WITHOUT the owner ("KnowledgeNetwork-Code"): the link reads it instead of "GitHub". Pass it only when the board spans more than one repository. On one line, cut with … when too long, so never wrap or shorten it yourself */
+  /** the repository's label, passed ONLY when the board spans more than one: take it from `RepoLabels(everyRepoOnTheBoard)[thisRepo]`, the name alone ("KnowledgeNetwork-Code") or "owner/name" only where two names clash. Never build it yourself. The link reads it instead of "GitHub". A done card whose `done.prUrl` equals `issueUrl` draws no foot link: the done body links that page. On one line, cut with … when too long, so never wrap or shorten it yourself */
   repository?: string
   /** each button is drawn only when its handler is passed: a button that does nothing is a fault. `onOpen` is the maximize square, `onShrink` the ✕ */
   onOpen?: () => void
@@ -65,6 +65,18 @@ function Link({ number, title, where, state }: GrownCardLink) {
 }
 function LinkList({ name, items }: { name: string; items: GrownCardLink[] }) {
   return <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span style={LABEL}>{name}</span><div style={{ display: 'flex', flexDirection: 'column', padding: '4px 9px', borderRadius: 9, background: 'var(--surface-sunken)' }}>{items.map((w) => <Link key={w.number} {...w} />)}</div></div>
+}
+
+/** The foot link's labels on a board of several repositories: pass every repository on the board
+ *  as "owner/name"; returns { "owner/name": label }, the name alone, or "owner/name" where two names
+ *  clash ("alice/foo", "bob/foo"). One repository, or none, returns {}: then pass no `repository`. */
+export function RepoLabels(fullNames: string[]): Record<string, string> {
+  const all = Array.from(new Set(fullNames))
+  if (all.length < 2) return {}
+  const short = (full: string) => full.slice(full.indexOf('/') + 1)
+  const seen: Record<string, number> = {}
+  all.forEach((full) => { seen[short(full)] = (seen[short(full)] || 0) + 1 })
+  return Object.fromEntries(all.map((full) => [full, seen[short(full)] > 1 ? full : short(full)]))
 }
 
 /** Where the issue lives: a link at the foot's left, "GitHub ↗" or the repository's name. One line,
@@ -117,7 +129,8 @@ export function GrownCard({ number, title, priority, size, labels = [], summary,
     return () => clearInterval(t)
   }, [activityAt])
   const quiet = runIsQuiet(run, now)
-  const gh = issueUrl ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
+  // A card that is its merged pull request: the done body's link already goes there.
+  const gh = issueUrl && !(done && done.prUrl === issueUrl) ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
   return (
     <div data-grown="" style={{
       boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 9, padding: 12, borderRadius: 12, fontFamily: 'var(--font-ui)',
