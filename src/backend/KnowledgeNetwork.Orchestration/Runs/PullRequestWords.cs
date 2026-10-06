@@ -532,15 +532,14 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// the loop was not ended by accepting.
     /// </summary>
     /// <remarks>
-    /// A Decide step a person answered with "Accept as it is" carries
-    /// <see cref="RunStep.AcceptedOpenFindings"/>, and then only the review's own Must fix findings
-    /// are listed — a clean review has nothing open to accept. A check pause's Accept carries the
-    /// same flag but has no review findings to list, so it is left to
-    /// <see cref="AcceptedCheckSection"/>.
+    /// A Decide step a person answered with "Accept as it is" has <see cref="LoopRules.AnswerAt"/>
+    /// say Accept, and then only the review's own Must fix findings are listed — a clean review has
+    /// nothing open to accept. A check pause's Accept says the same but has no review findings to
+    /// list, so it is left to <see cref="AcceptedCheckSection"/>.
     /// </remarks>
     public static string? AcceptedFindingsSection(Run run, string reply)
     {
-        if (!run.Steps.Any(step => step.AcceptedOpenFindings
+        if (!run.Steps.Any(step => LoopRules.AnswerAt(step) == DecideAnswer.Accept
             && step.Origin is not (RunStepOrigin.CheckLoop or RunStepOrigin.LandLoop)))
         {
             return null;
@@ -622,7 +621,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// </remarks>
     public static string? AcceptedConflictSection(Run run)
     {
-        if (!LandLoop.LastPauseAccepted(run))
+        if (!LoopRules.LandPauseAccepted(run))
         {
             return null;
         }
@@ -649,8 +648,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     {
         for (var position = run.Steps.Count - 1; position >= 0; position--)
         {
-            if (run.Steps[position] is
-                { Kind: RunStepKind.Approve, Origin: RunStepOrigin.CheckLoop, AcceptedOpenFindings: true })
+            if (run.Steps[position] is { Kind: RunStepKind.Approve, Origin: RunStepOrigin.CheckLoop }
+                && LoopRules.AnswerAt(run.Steps[position]) == DecideAnswer.Accept)
             {
                 return position;
             }

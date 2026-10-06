@@ -1,0 +1,726 @@
+using System.Globalization;
+
+namespace KnowledgeNetwork.Orchestration.Runs;
+
+/// <summary>How a loop judged what happened.</summary>
+public enum LoopOutcome
+{
+    /// <summary>Carry on: nothing for the loop to do, or only a step to add that is not a new round.</summary>
+    Passes,
+
+    /// <summary>The tool can fix it: one more round.</summary>
+    Again,
+
+    /// <summary>Only the person can decide: the loop pauses.</summary>
+    AskThePerson,
+}
+
+/// <summary>One loop's form: the values that make it this loop rather than another.</summary>
+public sealed record LoopForm
+{
+    /// <summary>The name its added steps carry.</summary>
+    public required RunStepOrigin Name { get; init; }
+
+    /// <summary>The most rounds before it asks the person; null means the judged step's MaxFixes.</summary>
+    public int? Limit { get; init; }
+
+    /// <summary>The loops that may run inside this one; its round count walks over their steps.</summary>
+    public IReadOnlyList<RunStepOrigin> LoopsRunningInsideIt { get; init; } = [];
+
+    /// <summary>The steps whose ending this loop decides what follows: it owns a step that one of these matches.</summary>
+    public required IReadOnlyList<StepMatch> Owns { get; init; }
+}
+
+/// <summary>One kind of step a loop owns: a kind, in a stage, of some origins. Plain data, so a loop can be drawn from it.</summary>
+public sealed record StepMatch
+{
+    public required RunStepKind Kind { get; init; }
+
+    /// <summary>The one stage it matches in; null means any stage.</summary>
+    public RunStage? Stage { get; init; }
+
+    /// <summary>The origins it matches; empty means any origin.</summary>
+    public IReadOnlyList<RunStepOrigin> Origins { get; init; } = [];
+
+    public bool Matches(RunStep step) =>
+        step.Kind == Kind
+        && (Stage is null || step.Stage == Stage)
+        && (Origins.Count == 0 || Origins.Contains(step.Origin));
+}
+
+/// <summary>A change to a run's list that a loop decided, applied by RunEdits.Applying in one write.</summary>
+public sealed record LoopChange
+{
+    /// <summary>The position the added steps go directly after; at an answer, the pause, where the answer is recorded.</summary>
+    public required int InsertAfterPosition { get; init; }
+
+    /// <summary>How many steps the run had when the change was decided; Applying refuses a run with any other count.</summary>
+    public required int StepCountWhenDecided { get; init; }
+
+    /// <summary>The kind of the step at InsertAfterPosition when the change was decided; Applying refuses any other.</summary>
+    public required RunStepKind KindAtInsertPosition { get; init; }
+
+    /// <summary>The stage every added step is drawn under.</summary>
+    public required RunStage Stage { get; init; }
+
+    public IReadOnlyList<RunStep> Added { get; init; } = [];
+
+    /// <summary>The one added step is a pause, and the run is marked as having reached it.</summary>
+    public bool AddsAPause { get; init; }
+
+    /// <summary>At an answer: the answer, recorded on the pause at InsertAfterPosition.</summary>
+    public DecideAnswer? Answer { get; init; }
+
+    /// <summary>At an answer: first drop the pause's own loop's waiting steps directly after it.</summary>
+    public bool DropsTheLoopsWaitingSteps { get; init; }
+}
+
+/// <summary>What a loop decided.</summary>
+public sealed record LoopDecision
+{
+    /// <summary>Nothing for any loop to do.</summary>
+    public static readonly LoopDecision NothingToDo = new() { Outcome = LoopOutcome.Passes };
+
+    /// <summary>The loop that decided; null when none owns what happened.</summary>
+    public RunStepOrigin? Loop { get; init; }
+
+    public required LoopOutcome Outcome { get; init; }
+
+    /// <summary>The ended step is moved as "fix requested" rather than "finished" (the check loop).</summary>
+    public bool EndsAsFixRequested { get; init; }
+
+    /// <summary>A sentence added after the ended step's own, with one space between.</summary>
+    public string? SentenceAdded { get; init; }
+
+    /// <summary>The change to write; null when the list does not change.</summary>
+    public LoopChange? Change { get; init; }
+
+    /// <summary>An answer the loop could not take: logged as a warning, and nothing is written. A log message template with one placeholder, {RunId}.</summary>
+    public string? NotTakenWarning { get; init; }
+}
+
+/// <summary>
+/// The three loops — review, check and Land — decided in one place, as three forms of one model
+/// (ADR-008, <c>docs/ADR-008-loops-live-inside-a-stage.md</c>).
+/// </summary>
+/// <remarks>
+/// Only decides. It never touches the store, git, GitHub, the clock or a log: it is handed a run and
+/// what happened, and returns the change to make. <see cref="RunCoordinator"/> keeps every write and
+/// names every move's event (ADR-009 §4). Why the forms are fixed in code: ADR-008, addendum of
+/// 2026-10-06.
+/// </remarks>
+public static class LoopRules
+{
+    /// <summary>
+    /// The name a loop gives its pause: an approve-kind step, performed by a person, so there is no new
+    /// step kind — just as a Fix is an Edit named Fix. Nothing recognises the pause by this name, only
+    /// <see cref="IsPause"/>.
+    /// </summary>
+    public const string PauseName = "Decide";
+
+    /// <summary>
+    /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round on its
+    /// own; it still pauses on a FLAG or a repeated finding.
+    /// </summary>
+    public static readonly LoopForm Review = new()
+    {
+        Name = RunStepOrigin.ReviewLoop,
+        Owns =
+        [
+            new StepMatch { Kind = RunStepKind.Review, Stage = RunStage.Review },
+            new StepMatch
+            {
+                Kind = RunStepKind.Edit,
+                Stage = RunStage.Review,
+                Origins = [RunStepOrigin.Workflow, RunStepOrigin.ReviewLoop],
+            },
+        ],
+    };
+
+    /// <summary>
+    /// Three because that is the number every automatic retry in this tool starts from (ADR-008 §3).
+    /// A Continue at its pause grants a fresh three.
+    /// </summary>
+    public static readonly LoopForm Check = new()
+    {
+        Name = RunStepOrigin.CheckLoop,
+        Limit = 3,
+        Owns =
+        [
+            new StepMatch { Kind = RunStepKind.Check },
+            new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.CheckLoop] },
+        ],
+    };
+
+    /// <summary>
+    /// Three for the same reason as <see cref="Check"/>. Its steps always sit together directly before
+    /// Land, with the check loop's steps between them.
+    /// </summary>
+    public static readonly LoopForm Land = new()
+    {
+        Name = RunStepOrigin.LandLoop,
+        Limit = 3,
+        LoopsRunningInsideIt = [RunStepOrigin.CheckLoop],
+        Owns = [new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.LandLoop] }],
+    };
+
+    // After the three forms it lists: declared above them, it would be filled with nulls.
+    public static readonly IReadOnlyList<LoopForm> Forms = [Review, Check, Land];
+
+    /// <summary>Whether a step is a pause a loop inserted, recognised by its origin and not its name.</summary>
+    public static bool IsPause(RunStep step) =>
+        step.Kind == RunStepKind.Approve
+        && step.Origin != RunStepOrigin.Workflow;
+
+    /// <summary>The loop that decides what follows this step's ending, or null when none does.</summary>
+    /// <remarks>
+    /// Ownership is by step and not by the name a step carries: every Check belongs to the check loop,
+    /// the Land loop's included, and a Review the person wrote belongs to the review loop though it
+    /// carries no loop name.
+    /// </remarks>
+    public static LoopForm? OwnerOf(RunStep step) =>
+        Forms.FirstOrDefault(form => form.Owns.Any(match => match.Matches(step)));
+
+    /// <summary>
+    /// How many of a loop's rounds the run has had since that loop's last pause, so the bound counts
+    /// from the pause rather than from the start.
+    /// </summary>
+    /// <remarks>
+    /// Walks back from the position over the loop's own steps and over those of a loop running inside
+    /// it, and stops at the loop's own pause or at any other step. When the Check after a Resolve
+    /// fails, the check loop's Fix, Check and pause sit between two Resolves, so a walk over the Land
+    /// loop's origin alone would stop there.
+    /// </remarks>
+    public static int RoundsSinceLastPause(Run run, int position, RunStepOrigin loop)
+    {
+        var inside = Forms.FirstOrDefault(form => form.Name == loop)?.LoopsRunningInsideIt ?? [];
+        var highest = 0;
+        var paused = 0;
+
+        for (var at = Math.Min(position, run.Steps.Count - 1); at >= 0; at--)
+        {
+            var step = run.Steps[at];
+
+            if (step.Origin == loop)
+            {
+                if (step.Kind == RunStepKind.Approve)
+                {
+                    paused = step.Round ?? 0;
+
+                    break;
+                }
+
+                highest = Math.Max(highest, step.Round ?? 0);
+            }
+            else if (!inside.Contains(step.Origin))
+            {
+                break;
+            }
+        }
+
+        return Math.Max(0, highest - paused);
+    }
+
+    /// <summary>
+    /// The steps of round <paramref name="round"/> + <paramref name="k"/> of a loop: with k = 1 the
+    /// next round, a Fix then the step that judges it, or for the Land loop one Resolve; with k = 0
+    /// the same round, only the Check again, which only the check loop does.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="judgedPosition"/> is where copies are read from: the step being judged, the
+    /// pause being answered, or Land. Each step copies its agent and model from the step of its kind
+    /// before it (ADR-006), so whoever was chosen to fix and to review keeps doing so every round.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The loop does not add steps for that k.</exception>
+    /// <exception cref="InvalidOperationException">The run has no Review or Check to copy.</exception>
+    public static IReadOnlyList<RunStep> AddSomeSteps(
+        Run run,
+        RunStepOrigin loop,
+        int judgedPosition,
+        int round,
+        int k)
+    {
+        var next = round + k;
+
+        switch (loop)
+        {
+            case RunStepOrigin.ReviewLoop when k == 1:
+                return
+                [
+                    FixOf(run, judgedPosition, "Fix", loop, next),
+                    JudgeOf(run, judgedPosition, RunStepKind.Review, loop, next),
+                ];
+
+            case RunStepOrigin.CheckLoop when k == 1:
+                return
+                [
+                    FixOf(run, judgedPosition, "Fix", loop, next),
+                    JudgeOf(run, judgedPosition, RunStepKind.Check, loop, next),
+                ];
+
+            case RunStepOrigin.CheckLoop when k == 0:
+                return [JudgeOf(run, judgedPosition, RunStepKind.Check, loop, next)];
+
+            case RunStepOrigin.LandLoop when k == 1:
+                return [FixOf(run, judgedPosition, "Resolve", loop, next)];
+
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(k), k, $"The {loop} does not add steps with k = {k}.");
+        }
+    }
+
+    /// <summary>
+    /// What the loop that owns an agent step decides once it has returned, before its ending is moved.
+    /// </summary>
+    /// <remarks>
+    /// Called with the run as it stood when the step started: nothing between then and the write
+    /// changes a position or a field the change copies, so deciding early gives the same list.
+    /// </remarks>
+    public static LoopDecision AfterStepEnded(Run run, int position, AgentStepResult result) =>
+        OwnerOf(run.Steps[position])?.Name switch
+        {
+            RunStepOrigin.CheckLoop => AfterCheck(run, position, result),
+            RunStepOrigin.ReviewLoop => AfterReviewStep(run, position, result),
+            RunStepOrigin.LandLoop => AfterResolve(run, position, result),
+            _ => LoopDecision.NothingToDo,
+        };
+
+    /// <summary>Whether the trial merge is made before Land: not for a resumed Land, nor one the person accepted.</summary>
+    /// <remarks>
+    /// A Land that had started, failed and is resumed lands as it stands, without a fresh trial: a known
+    /// exception until its outside work is safe to repeat (#270).
+    /// </remarks>
+    public static bool TriesBeforeLand(Run run) =>
+        run.Steps[^1].State != RunStepState.Running && !LandPauseAccepted(run);
+
+    /// <summary>What the Land loop decides once the trial merge has said which files conflict.</summary>
+    public static LoopDecision AfterTrial(Run run, IReadOnlyList<string> conflicted)
+    {
+        if (conflicted.Count == 0)
+        {
+            return new LoopDecision { Loop = Land.Name, Outcome = LoopOutcome.Passes };
+        }
+
+        var land = run.Steps.Count - 1;
+        var limit = Land.Limit!.Value;
+        var highest = run.Steps.Where(IsResolve).Select(step => step.Round ?? 0).DefaultIfEmpty(0).Max();
+
+        if (RoundsSinceLastPause(run, land - 1, Land.Name) < limit)
+        {
+            return new LoopDecision
+            {
+                Loop = Land.Name,
+                Outcome = LoopOutcome.Again,
+                Change = ChangeAfter(
+                    run, land - 1, RunStage.Delivery, AddSomeSteps(run, Land.Name, land, highest, 1)),
+            };
+        }
+
+        // The pause carries the round the loop really reached rather than the round of the step before
+        // it, which may be a Check the loop inserted.
+        return AsksThePersonAfter(
+            run,
+            land - 1,
+            Land.Name,
+            $"The branch still conflicts with {run.BaseBranch} after "
+                + $"{RoundsOf(limit, sentenceCase: false)} of resolving it: {FilesNamed(conflicted)}.",
+            highest);
+    }
+
+    /// <summary>What the loop that inserted a pause decides once a person's answer is sealed and moved.</summary>
+    /// <remarks>
+    /// Stop never reaches here: it is a cancel. An answer the loop cannot take returns a warning and no
+    /// change rather than throwing, so nothing more is written: the pause keeps its answered move but
+    /// gets no PauseAnswer. Nothing a step's answer reaches should crash the run.
+    /// </remarks>
+    public static LoopDecision AfterAnswer(Run run, int pause, DecideAnswer answer)
+    {
+        if (answer == DecideAnswer.Stop || !IsPause(run.Steps[pause]))
+        {
+            return LoopDecision.NothingToDo;
+        }
+
+        return run.Steps[pause].Origin switch
+        {
+            RunStepOrigin.ReviewLoop => AfterReviewAnswer(run, pause, answer),
+            RunStepOrigin.CheckLoop => AfterCheckAnswer(run, pause, answer),
+            RunStepOrigin.LandLoop => AfterLandAnswer(run, pause, answer),
+            _ => LoopDecision.NothingToDo,
+        };
+    }
+
+    /// <summary>
+    /// Whether the person at the last Land-loop pause chose Accept, and no Resolve has run since.
+    /// </summary>
+    /// <remarks>
+    /// A Continue at the pause inserts a Resolve, and from then on the run tries the base merge
+    /// again rather than landing unchecked.
+    /// </remarks>
+    public static bool LandPauseAccepted(Run run)
+    {
+        var pause = -1;
+
+        for (var position = run.Steps.Count - 1; position >= 0; position--)
+        {
+            if (run.Steps[position] is { Origin: RunStepOrigin.LandLoop, Kind: RunStepKind.Approve })
+            {
+                pause = position;
+
+                break;
+            }
+        }
+
+        if (pause < 0 || AnswerAt(run.Steps[pause]) != DecideAnswer.Accept)
+        {
+            return false;
+        }
+
+        return !run.Steps
+            .Skip(pause + 1)
+            .Any(IsResolve);
+    }
+
+    /// <summary>The answer a person gave at this step, or null when it has none.</summary>
+    /// <remarks>
+    /// A step stored before <see cref="RunStep.PauseAnswer"/> recorded only whether it was accepted,
+    /// which any step may carry, so that is read when the word is missing; a pause that succeeded
+    /// without it was continued from.
+    /// </remarks>
+    public static DecideAnswer? AnswerAt(RunStep step) =>
+        step.PauseAnswer is { } answer ? answer
+        : step.AcceptedOpenFindings ? DecideAnswer.Accept
+        : IsPause(step) && step.State == RunStepState.Succeeded ? DecideAnswer.Continue
+        : (DecideAnswer?)null;
+
+    /// <summary>Whether a step that ended with this verdict is moved as "fix requested": a Check that said FAIL or BLOCKED.</summary>
+    public static bool EndsAsFixRequested(RunStep step, CheckVerdict? verdict) =>
+        step.Kind == RunStepKind.Check && verdict is CheckVerdict.Fail or CheckVerdict.Blocked;
+
+    private static LoopDecision AfterCheck(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+
+        if (step.Kind != RunStepKind.Check)
+        {
+            return LoopDecision.NothingToDo;
+        }
+
+        var loop = Check.Name;
+        var limit = Check.Limit!.Value;
+
+        if (!EndsAsFixRequested(step, result.CheckVerdict))
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        if (result.CheckVerdict == CheckVerdict.Blocked)
+        {
+            return CheckPausesAfter(
+                run, position, "The check was blocked by something outside the change, so no fix was tried.");
+        }
+
+        // The bound counts from the loop's last pause: the workflow's Check is round 0, and a Check of
+        // round 4 after a pause of round 3 goes again because only one round has passed since it.
+        if (RoundsSinceLastPause(run, position, loop) >= limit)
+        {
+            return CheckPausesAfter(run, position, $"{RoundsOf(limit)} of fixes did not make the check pass.");
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            EndsAsFixRequested = true,
+            SentenceAdded = $"A fix and another {step.Name.ToLowerInvariant()} follow.",
+            Change = ChangeAfter(
+                run, position, step.Stage, AddSomeSteps(run, loop, position, step.RoundIn(loop), 1)),
+        };
+    }
+
+    private static LoopDecision AfterReviewStep(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Review.Name;
+
+        // A step that did not succeed has no flag, no findings and no verdict to read.
+        if (!result.Succeeded)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Ask the person wins over going again, so the pauses are checked before the verdict.
+        if (result.Flag is { } flag)
+        {
+            return AsksThePersonAfter(run, position, loop, $"{flag.Category}: {flag.Question}");
+        }
+
+        if (step.Kind == RunStepKind.Review && result.HadNoProgress)
+        {
+            return AsksThePersonAfter(
+                run,
+                position,
+                loop,
+                "The review repeated an earlier finding, so another round will not change it.");
+        }
+
+        if (result.Verdict != ReviewVerdict.Revise || step.MaxFixes is not { } bound)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Reaching the bound pauses the loop at a Decide step rather than failing the run (#165): the
+        // draft stays open, and nothing after the Review is drawn as skipped.
+        if (RoundsSinceLastPause(run, position, loop) >= bound)
+        {
+            return AsksThePersonAfter(
+                run, position, loop, $"{RoundsOf(bound)} of review did not reach a clean review.");
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            Change = ChangeAfter(
+                run,
+                position,
+                RunStage.Review,
+                AddSomeSteps(run, loop, position, step.RoundIn(loop), 1)),
+        };
+    }
+
+    private static LoopDecision AfterResolve(Run run, int position, AgentStepResult result)
+    {
+        var loop = Land.Name;
+
+        if (!result.Succeeded)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Added only once the Resolve has succeeded, and an ordinary Check, so the check loop takes its
+        // FAIL or BLOCKED the same way it takes every other Check's.
+        var check = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Check);
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Passes,
+            Change = ChangeAfter(
+                run,
+                position,
+                RunStage.Delivery,
+                [
+                    new RunStep
+                    {
+                        Name = check?.Name ?? "Check",
+                        Kind = RunStepKind.Check,
+                        Performer = RunPerformer.Agent,
+                        Agent = check?.Agent,
+                        Model = check?.Model,
+                        Origin = loop,
+                        Round = run.Steps[position].RoundIn(loop),
+                    },
+                ]),
+        };
+    }
+
+    private static LoopDecision AfterReviewAnswer(Run run, int pause, DecideAnswer answer)
+    {
+        var loop = Review.Name;
+
+        if (answer == DecideAnswer.Accept)
+        {
+            return Answered(run, pause, loop, answer, run.Steps[pause].Stage, []);
+        }
+
+        if (!run.Steps.Take(pause).Any(step => step.Kind == RunStepKind.Review))
+        {
+            return NotTaken(loop, "Run {RunId} carried on from a pause with no review before it to answer.");
+        }
+
+        // The waiting Review a Fix's pause left behind is dropped with the answer, and the fresh round
+        // takes its place: the same list as renumbering it, by one rule for both kinds of pause.
+        return Answered(
+            run,
+            pause,
+            loop,
+            answer,
+            RunStage.Review,
+            AddSomeSteps(run, loop, pause, run.Steps[pause].Round ?? 0, 1));
+    }
+
+    private static LoopDecision AfterCheckAnswer(Run run, int pause, DecideAnswer answer)
+    {
+        var loop = Check.Name;
+
+        if (pause - 1 < 0 || run.Steps[pause - 1].Kind != RunStepKind.Check)
+        {
+            return NotTaken(loop, "Run {RunId} carried on from a check pause with no check before it to answer.");
+        }
+
+        var check = run.Steps[pause - 1];
+
+        if (answer == DecideAnswer.Accept)
+        {
+            return Answered(run, pause, loop, answer, run.Steps[pause].Stage, []);
+        }
+
+        // A blocked Check runs no Fix, because the agent cannot fix the machine: it runs again alone,
+        // keeping the pause's round, since the bound counts from the pause (#173).
+        var k = check.CheckVerdict == CheckVerdict.Blocked ? 0 : 1;
+
+        return Answered(
+            run, pause, loop, answer, check.Stage, AddSomeSteps(run, loop, pause, run.Steps[pause].Round ?? 0, k));
+    }
+
+    private static LoopDecision AfterLandAnswer(Run run, int pause, DecideAnswer answer) =>
+        answer == DecideAnswer.Accept
+            ? Answered(run, pause, Land.Name, answer, run.Steps[pause].Stage, [])
+            : Answered(
+                run,
+                pause,
+                Land.Name,
+                answer,
+                RunStage.Delivery,
+                AddSomeSteps(run, Land.Name, pause, run.Steps[pause].Round ?? 0, 1));
+
+    private static LoopDecision Answered(
+        Run run,
+        int pause,
+        RunStepOrigin loop,
+        DecideAnswer answer,
+        RunStage stage,
+        IReadOnlyList<RunStep> added) =>
+        new()
+        {
+            Loop = loop,
+            Outcome = answer == DecideAnswer.Continue ? LoopOutcome.Again : LoopOutcome.Passes,
+            Change = ChangeAfter(run, pause, stage, added) with
+            {
+                Answer = answer,
+                DropsTheLoopsWaitingSteps = true,
+            },
+        };
+
+    private static LoopDecision NotTaken(RunStepOrigin loop, string warning) =>
+        new() { Loop = loop, Outcome = LoopOutcome.Passes, NotTakenWarning = warning };
+
+    private static LoopDecision AsksThePersonAfter(
+        Run run,
+        int position,
+        RunStepOrigin loop,
+        string reason,
+        int? round = null)
+    {
+        var step = run.Steps[position];
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.AskThePerson,
+            Change = ChangeAfter(
+                run,
+                position,
+                step.Stage,
+                [
+                    new RunStep
+                    {
+                        Name = PauseName,
+                        Kind = RunStepKind.Approve,
+                        Performer = RunPerformer.Person,
+                        Detail = reason,
+                        Origin = loop,
+                        Round = round ?? step.RoundIn(loop),
+                    },
+                ]) with
+            {
+                AddsAPause = true,
+            },
+        };
+    }
+
+    private static LoopDecision CheckPausesAfter(Run run, int position, string reason) =>
+        AsksThePersonAfter(run, position, Check.Name, reason) with
+        {
+            EndsAsFixRequested = true,
+            SentenceAdded = "A person decides how to go on.",
+        };
+
+    private static LoopChange ChangeAfter(
+        Run run,
+        int position,
+        RunStage stage,
+        IReadOnlyList<RunStep> added) =>
+        new()
+        {
+            InsertAfterPosition = position,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = run.Steps[position].Kind,
+            Stage = stage,
+            Added = added,
+        };
+
+    /// <summary>A Fix, or a Resolve, copying its agent and model from the nearest Edit before a position.</summary>
+    private static RunStep FixOf(Run run, int position, string name, RunStepOrigin loop, int round)
+    {
+        var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
+
+        // An ordinary Edit named Fix: there is no Fix kind, and none is needed.
+        return new RunStep
+        {
+            Name = name,
+            Kind = RunStepKind.Edit,
+            Performer = Workflow.PerformerOf(RunStepKind.Edit),
+            Agent = edit?.Agent,
+            Model = edit?.Model,
+            Origin = loop,
+            Round = round,
+        };
+    }
+
+    /// <summary>A fresh Review or Check, restating the nearest one at or before a position.</summary>
+    private static RunStep JudgeOf(Run run, int position, RunStepKind kind, RunStepOrigin loop, int round)
+    {
+        var judge = run.Steps.Take(position + 1).LastOrDefault(step => step.Kind == kind)
+            ?? throw new InvalidOperationException($"The run has no {kind} at or before position {position} to copy.");
+
+        return new RunStep
+        {
+            Name = judge.Name,
+            Kind = kind,
+            Performer = judge.Performer,
+            Agent = judge.Agent,
+            Model = judge.Model,
+            MaxFixes = kind == RunStepKind.Review ? judge.MaxFixes : null,
+            Origin = loop,
+            Round = round,
+        };
+    }
+
+    private static bool IsResolve(RunStep step) =>
+        step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
+
+    /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>
+    private static string FilesNamed(IReadOnlyList<string> files)
+    {
+        var named = string.Join(", ", files.Take(5));
+
+        return files.Count > 5 ? $"{named}, and {files.Count - 5} more" : named;
+    }
+
+    /// <summary>A number of rounds as a sentence begins it, as "Five rounds".</summary>
+    private static string RoundsOf(int count, bool sentenceCase = true)
+    {
+        string[] words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+
+        var number = count >= 0 && count < words.Length ? words[count] : count.ToString(CultureInfo.InvariantCulture);
+
+        if (!sentenceCase)
+        {
+            number = char.ToLowerInvariant(number[0]) + number[1..];
+        }
+
+        return count == 1 ? $"{number} round" : $"{number} rounds";
+    }
+}

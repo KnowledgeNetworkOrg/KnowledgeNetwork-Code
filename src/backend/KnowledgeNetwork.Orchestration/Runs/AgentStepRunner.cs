@@ -54,8 +54,8 @@ public sealed record AgentStepResult
     /// <summary>
     /// A pause the step raised by ending its reply with a <c>FLAG:</c> line, or null when it did
     /// not. Carries the category the reply named (an unknown one read as <c>ambiguous</c>) and the
-    /// one question it asked. Reported for a Review or a Fix, and read by the coordinator, which is
-    /// the only thing that turns it into a pause.
+    /// one question it asked. Reported for a Review or a Fix; only the review loop turns it into a
+    /// pause (<see cref="LoopRules"/>).
     /// </summary>
     public Flag? Flag { get; init; }
 
@@ -347,12 +347,10 @@ public sealed class AgentStepRunner(
         // The run handed over carries this step already marked with its outcome, built here from
         // the verdict rather than read back from the store, so the page shows the step being
         // committed as succeeded, fix requested, failed, or interrupted when the allowance ran out,
-        // rather than still running. A Check that said FAIL or BLOCKED is fix requested whether it
-        // goes round, pauses at the loop's bound, or pauses at once on a block (#195, #173): either
-        // way the run moves past it.
+        // rather than still running. Which ending is fix requested is the check loop's to say, the
+        // same as when the coordinator moves the step.
         var outcome = verdict.Succeeded ? RunStepState.Succeeded
-            : CheckLoop.GoesRound(run, position, checkVerdict) || CheckLoop.Pauses(run, position, checkVerdict)
-                ? RunStepState.FixRequested
+            : LoopRules.EndsAsFixRequested(step, checkVerdict) ? RunStepState.FixRequested
             : watched.Outcome == AgentOutcome.OutOfAllowance ? RunStepState.Interrupted
             : RunStepState.Failed;
 
@@ -700,7 +698,7 @@ public sealed class AgentStepRunner(
     private static string LabelOf(RunStep step) => step switch
     {
         { Kind: RunStepKind.Approve } =>
-            $"Pause after round {step.Round ?? 0}: the person chose {(step.AcceptedOpenFindings ? "Accept" : "Continue")}",
+            $"Pause after round {step.Round ?? 0}: the person chose {(LoopRules.AnswerAt(step) == DecideAnswer.Accept ? "Accept" : "Continue")}",
         { Origin: RunStepOrigin.Workflow, Kind: RunStepKind.Review } => "Review, round 0 (the workflow's own)",
         { Kind: RunStepKind.Review } => $"Review, round {step.Round ?? 0}",
         { Kind: RunStepKind.Edit } => $"Fix, round {step.Round ?? 0}",

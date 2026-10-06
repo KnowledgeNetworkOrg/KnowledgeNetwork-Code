@@ -632,7 +632,7 @@ public sealed class RunCoordinatorTests
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.True(decide.AcceptedOpenFindings);
+            Assert.Equal(DecideAnswer.Accept, decide.PauseAnswer);
             Assert.True(landing.WasAsked);
 
             // No Fix or Review was inserted after the pause: the next step is straight to Check.
@@ -712,7 +712,7 @@ public sealed class RunCoordinatorTests
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.True(decide.AcceptedOpenFindings);
+            Assert.Equal(DecideAnswer.Accept, decide.PauseAnswer);
 
             // The waiting Review that the fixer's flag left behind is gone: the next step is Check.
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
@@ -985,7 +985,7 @@ public sealed class RunCoordinatorTests
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
             Assert.Equal(RunState.Finished, finished.State);
-            Assert.True(finished.Steps[decideAt].AcceptedOpenFindings);
+            Assert.Equal(DecideAnswer.Accept, finished.Steps[decideAt].PauseAnswer);
             Assert.True(landing.WasAsked);
 
             await coordinator.DiscardAsync(started.Id);
@@ -1015,7 +1015,7 @@ public sealed class RunCoordinatorTests
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
             Assert.Equal(RunState.Finished, finished.State);
-            Assert.True(finished.Steps[decideAt].AcceptedOpenFindings);
+            Assert.Equal(DecideAnswer.Accept, finished.Steps[decideAt].PauseAnswer);
             Assert.Equal(count, finished.Steps.Count);
             Assert.True(landing.WasAsked);
 
@@ -1257,6 +1257,32 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task AnswerAsync_ContinueAtAReviewPause_RecordsContinueOnThePause()
+    {
+        // The answer is stored as a word on the pause, in the same write as the steps it adds, so
+        // Continue outlives the process as Accept does.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.Null(Step(waiting, "Decide").PauseAnswer);
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.Continue))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(DecideAnswer.Continue, Step(finished, "Decide").PauseAnswer);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
     public async Task AnswerAsync_Accept_KeepsAWorkflowsSecondReview()
     {
         // Accept drops only the loop's own queued steps, and the pause directly before the second
@@ -1280,7 +1306,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(
                 [("Review", W, null), ("Decide", RL, 0), ("Review", W, null), ("Check", W, null), ("Land", W, null)],
                 Marks(finished));
-            Assert.True(Step(finished, "Decide").AcceptedOpenFindings);
+            Assert.Equal(DecideAnswer.Accept, Step(finished, "Decide").PauseAnswer);
             Assert.Equal(["Plan", "Edit", "Review", "Review", "Check"], steps.Ran.ToArray());
 
             await coordinator.DiscardAsync(started.Id);
@@ -1415,7 +1441,7 @@ public sealed class RunCoordinatorTests
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.Equal(StepEvent.Answer, store.Moves(started.Id).Last(move => move.Position == 2).Event);
-            Assert.False(Step(finished, "Decide").AcceptedOpenFindings);
+            Assert.Null(Step(finished, "Decide").PauseAnswer);
             Assert.Equal(6, finished.Steps.Count);
 
             await coordinator.DiscardAsync(started.Id);
@@ -1466,7 +1492,7 @@ public sealed class RunCoordinatorTests
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
             Assert.Equal(StepEvent.Accept, store.Moves(started.Id).Last(move => move.Position == 2).Event);
-            Assert.True(Step(finished, "Wait here").AcceptedOpenFindings);
+            Assert.Equal(DecideAnswer.Accept, Step(finished, "Wait here").PauseAnswer);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -8501,9 +8527,69 @@ public sealed class RunCoordinatorTests
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.True(decide.AcceptedOpenFindings);
+            Assert.Equal(DecideAnswer.Accept, decide.PauseAnswer);
 
             await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task ResumeAsync_LandPauseAcceptedBeforePauseAnswerExisted_LandsWithoutATrial()
+    {
+        // A run stored before PauseAnswer holds its Accept only in AcceptedOpenFindings. Misread, a
+        // resume would try the base merge again and send the person round the loop they accepted.
+        using var folder = new TempFolder();
+
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"]);
+
+            var accepted = new RunStep
+            {
+                Name = LoopRules.PauseName,
+                Kind = RunStepKind.Approve,
+                Performer = RunPerformer.Person,
+                Stage = RunStage.Delivery,
+                Origin = RunStepOrigin.LandLoop,
+                Round = 3,
+                AcceptedOpenFindings = true,
+            };
+
+            var run = NewStoredRun() with
+            {
+                Directory = folder.Path,
+                Branch = "run/31-the-agent-steps-aaaaaaaa",
+                BaseBranch = "main",
+                BaseCommit = "c0",
+            };
+
+            run = (run with { Steps = [.. run.Steps.Take(5), accepted, run.Steps[5]] })
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Succeeded(2, "Made the change.")
+                .Succeeded(3, "Reviewed the change: PASS.")
+                .Succeeded(4, "The checks passed.")
+                .Succeeded(5, "Accepted.");
+
+            StoredRuns.AddWithMoves(store, run);
+
+            // Failed before it started, so the resume is asked whether to try the base merge first.
+            store.Move(run.Id, 6, StepEvent.Fail, "GitHub could not be reached.", null, current => current);
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+
+            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, ended.State);
+            Assert.True(landing.WasAsked);
+            Assert.Equal(0, baseMerge.Trials);
+
+            await coordinator.DiscardAsync(run.Id);
         });
     }
 

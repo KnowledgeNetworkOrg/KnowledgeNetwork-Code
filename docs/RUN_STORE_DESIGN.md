@@ -562,6 +562,12 @@ table is for many-to-many, and nothing here belongs to more than one run.
 this step's allowance interruption held. It is one more field in the step list, so a row written
 before it reads it as null, and the layout version does not change (§11).
 
+**2026-10-06, #272:** the stored step gains `pauseAnswer`: `Continue` or `Accept`, the answer a
+person gave at a pause. A row written before it reads it as null, and its pause is read from
+`acceptedOpenFindings` (true is Accept) or, failing that, as Continue once it has succeeded. The
+older field is still written with every step, but always false (ADR-009, addendum of 2026-10-06).
+The layout version does not change.
+
 ## 14. Addendum, 2026-09-30 — what each agent step cost (#202)
 
 Each agent step attempt that ran records one row: what it spent in dollars, tokens and turns, how

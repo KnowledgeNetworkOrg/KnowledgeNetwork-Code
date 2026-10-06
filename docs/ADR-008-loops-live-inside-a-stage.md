@@ -324,3 +324,29 @@ Land, the merge open only inside a Resolve, and how a failing Check after a Reso
   reader knows the branch conflicts with the base and the conflict is theirs to resolve.
 - **`STEP_MOVES_SPEC.md`:** §4 gains E6 and E7, A3 gains a Resolve that left a marker; §5 says a
   resumed Resolve merges the base again and a restore closes any merge left open.
+
+## Addendum, 2026-10-06 — the loops are decided in one place (#268)
+
+§2 and §3 describe the loops one at a time, and the code decided each of them in several places.
+`LoopRules` now decides all three, and `RunCoordinator` asks it. What a person sees does not change;
+two sentences above are narrowed and one exception is written down.
+
+- **The three loops are decided by `LoopRules`, from one form each.** A form is plain data fixed in
+  code: the name its steps carry, its limit, the loops that may run inside it, and the steps whose
+  ending it decides. It is never read from settings, because a form a person could write would be
+  a rule a person writes. `LoopRules` only decides: it returns a change, and never touches the
+  store, git, GitHub or a log. The coordinator keeps every write. The `CheckLoop` class and the
+  `PauseAt` named in the addenda above are gone, and an Accept is no longer recorded in
+  `AcceptedOpenFindings` but in `PauseAnswer` (ADR-009, addendum of 2026-10-06).
+- **§2's "never removes or reorders a step" is narrowed.** An answer at a pause drops the waiting
+  steps its own loop inserted directly after it, as ADR-009 §1 allows. ADR-004's addendum of
+  2026-09-27 allowed this for Accept. #268 also does it for Continue at a review pause that a Fix
+  raised: the Review that was waiting behind the pause is dropped, and a Fix and a fresh Review of
+  the next round are added. The list is the same as inserting a Fix and renumbering that Review
+  gave (#271).
+- **A loop may add steps before the step it tests,** not only after a step that ended. The Land loop
+  does: when the walk reaches Land, its Resolve goes directly before it (#271).
+- **A Land that had started, failed and is resumed lands as it stands,** without a fresh trial
+  merge. This is a known exception to "a loop before a step is asked every time that step is about
+  to start". It stays until #194 makes Land's outside work safe to repeat (#270, owner, 2026-10-05;
+  #271).

@@ -734,6 +734,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                     CheckVerdict = step.CheckVerdict,
                     RanWith = step.RanWith,
                     AcceptedOpenFindings = step.AcceptedOpenFindings,
+                    PauseAnswer = step.PauseAnswer,
                     QueueReleasedAt = step.QueueReleasedAt,
                 })
                 .ToList();
@@ -835,9 +836,16 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         /// <summary>
         /// A Decide step's accepted-open-findings flag — an accepted review's open findings, or an
         /// accepted failing Check — or false in every row written before a pause could accept, by
-        /// the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// the same no-upgrade reasoning as <see cref="Agent"/>. No longer written: a pause's answer
+        /// is <see cref="PauseAnswer"/>, and this is read only for rows stored before it.
         /// </summary>
         public bool AcceptedOpenFindings { get; init; }
+
+        /// <summary>
+        /// The answer a person gave at a Decide step, or null — in every row written before it was
+        /// recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public DecideAnswer? PauseAnswer { get; init; }
 
         /// <summary>
         /// When a person released the queue this step's allowance interruption held, or null in every

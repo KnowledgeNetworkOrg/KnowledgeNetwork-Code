@@ -93,6 +93,60 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_StepPauseAnswer_RoundTripsItByName()
+    {
+        // The answer is a word like every other stored word (RUN_STORE_DESIGN.md §5), and rides in
+        // the one JSON step list, so no version change is needed.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[3] = steps[3] with { PauseAnswer = DecideAnswer.Continue };
+        steps[4] = steps[4] with { PauseAnswer = DecideAnswer.Accept };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.Equal(
+            [null, null, null, DecideAnswer.Continue, DecideAnswer.Accept, null],
+            found!.Steps.Select(step => step.PauseAnswer));
+
+        using var connection = Open();
+
+        var stepsText = connection.QuerySingle<string>(
+            "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
+
+        Assert.Contains("\"pauseAnswer\":\"Continue\"", stepsText);
+        Assert.Contains("\"pauseAnswer\":\"Accept\"", stepsText);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutAPauseAnswer_ReadItAsNullAndKeepTheOlderFlag()
+    {
+        // A row written before a pause stored its answer has no such field. It reads as null, and the
+        // flag that row did write is still read, so a pause accepted then stays accepted.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[4] = steps[4] with { AcceptedOpenFindings = true };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "pauseAnswer");
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.All(found!.Steps, step => Assert.Null(step.PauseAnswer));
+        Assert.True(found.Steps[4].AcceptedOpenFindings);
+        Assert.Equal(DecideAnswer.Accept, LoopRules.AnswerAt(found.Steps[4]));
+    }
+
+    [Fact]
     public void Find_IdInOtherCase_FindsRun()
     {
         var store = NewStore();

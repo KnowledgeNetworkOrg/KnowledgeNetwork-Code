@@ -186,14 +186,6 @@ public sealed class RunCoordinator(
     private const int PreparePosition = 0;
 
     /// <summary>
-    /// The label the review loop gives its pause: an approve-kind step, performed by a person, so
-    /// there is no new step kind — just as a Fix is an Edit named Fix. Nothing recognises the pause
-    /// by this name: a pause is an Approve step whose <see cref="RunStep.Origin"/> is not
-    /// <see cref="RunStepOrigin.Workflow"/>.
-    /// </summary>
-    private const string DecideName = "Decide";
-
-    /// <summary>
     /// Working copies, kept beside the runs rather than inside them. Releasing one needs details
     /// — which shared clone it hangs off — that nobody looking at a run should have to see.
     /// </summary>
@@ -1206,7 +1198,7 @@ public sealed class RunCoordinator(
             }
 
             var step = run.Steps[position];
-            var deciding = IsPause(step);
+            var deciding = LoopRules.IsPause(step);
 
             // A pause is answered by its choice, which its move names (ADR-009 §5). Words alone
             // there would be recorded as a plain answer and resolve nothing, leaving the loop
@@ -1772,30 +1764,8 @@ public sealed class RunCoordinator(
     private static ResumeResult ResumeRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
     /// <summary>
-    /// A fresh Check to insert after a step, copying the Check's agent and model (ADR-006) and
-    /// marking it as the round of the check loop it belongs to.
-    /// </summary>
-    private static RunStep CheckOnly(RunStep check, int round) => new()
-    {
-        Name = check.Name,
-        Kind = RunStepKind.Check,
-        Performer = check.Performer,
-        Agent = check.Agent,
-        Model = check.Model,
-        Origin = RunStepOrigin.CheckLoop,
-        Round = round,
-    };
-
-    /// <summary>Whether a step is a pause a loop inserted, recognised by its origin and not its name.</summary>
-    private static bool IsPause(RunStep step) =>
-        step.Kind == RunStepKind.Approve
-        && step.Origin != RunStepOrigin.Workflow;
-
-    /// <summary>
-    /// What answering a pause does to the loop, after the answer has been sealed. Continue starts
-    /// the next round — a Fix and a Review, or a Fix and a Check — and the bound counts from the
-    /// pause, so the person gets a full new bound; Accept ends the loop, leaving the review's Must
-    /// fix findings open, or a failing Check not passed, for the pull request.
+    /// What answering a pause does to the loop, after the answer has been sealed: the loop that
+    /// inserted the pause decides, and its change is applied here in one write.
     /// </summary>
     private void ResolveDecide(string runId, int position, DecideAnswer? answer)
     {
@@ -1810,164 +1780,74 @@ public sealed class RunCoordinator(
             return;
         }
 
-        if (run.Steps[position].Origin == RunStepOrigin.CheckLoop)
+        var decision = LoopRules.AfterAnswer(run, position, answer.Value);
+
+        if (decision.NotTakenWarning is { } warning)
         {
-            ResolveCheckPause(runId, position, run, answer.Value);
+            logger.LogWarning(warning, runId);
 
             return;
         }
 
-        if (run.Steps[position].Origin == RunStepOrigin.LandLoop)
+        if (decision.Change is not { } change)
         {
-            ResolveLandPause(runId, position, run, answer.Value);
-
             return;
         }
 
-        if (answer == DecideAnswer.Accept)
+        runs.Update(runId, current => current.Applying(change));
+
+        LogAfterAnswer(runId, answer.Value, decision);
+    }
+
+    private void LogAfterAnswer(string runId, DecideAnswer answer, LoopDecision decision)
+    {
+        switch (decision.Loop)
         {
-            // Accept ends the loop. When the pause came from a Fix, the Review that was already
-            // queued to re-read it sits directly after the Decide and has nothing left to judge, so
-            // the queued loop steps are dropped and the run moves on to Check with the open findings
-            // noted on the pull request.
-            runs.Update(runId, current => current
-                .RemovingLoopStepsAfter(position)
-                .WithStep(position, step => step with { AcceptedOpenFindings = true }));
+            case RunStepOrigin.ReviewLoop when answer == DecideAnswer.Accept:
+                logger.LogInformation("Run {RunId} accepted its review as it is, with open findings.", runId);
+                break;
 
-            logger.LogInformation("Run {RunId} accepted its review as it is, with open findings.", runId);
+            case RunStepOrigin.ReviewLoop:
+                logger.LogInformation("Run {RunId} carries on from the pause with a Fix and a Review.", runId);
+                break;
 
-            return;
+            case RunStepOrigin.CheckLoop when answer == DecideAnswer.Accept:
+                logger.LogInformation("Run {RunId} accepted its check as it is, without a passing check.", runId);
+                break;
+
+            case RunStepOrigin.CheckLoop when decision.Change?.Added is [{ Kind: RunStepKind.Check }]:
+                logger.LogInformation("Run {RunId} checks again after a blocked check, with no fix.", runId);
+                break;
+
+            case RunStepOrigin.CheckLoop:
+                logger.LogInformation("Run {RunId} carries on from the check pause with a Fix and a Check.", runId);
+                break;
+
+            case RunStepOrigin.LandLoop when answer == DecideAnswer.Accept:
+                logger.LogInformation("Run {RunId} accepted landing without the base merged in.", runId);
+                break;
+
+            case RunStepOrigin.LandLoop:
+                logger.LogInformation("Run {RunId} resolves its conflict again from the pause.", runId);
+                break;
         }
+    }
 
-        var pause = run.Steps[position];
-        var next = (pause.Round ?? 0) + 1;
-
-        // Continue. The step directly after the pause is a Review of the same loop when the pause came
-        // from a Fix — the Review that was already queued to re-read it. The person's answer goes to a
-        // fresh Fix of the next round, and that Review then judges the Fix's work, so a Fix is inserted
-        // before it and the waiting Review is marked with the same round. Anything else means the pause
-        // came from a Review, and the loop carries on with a Fix and then a fresh Review of the next
-        // round; the bound counts from the pause, not from here.
-        if (position + 1 < run.Steps.Count
-            && run.Steps[position + 1] is { Kind: RunStepKind.Review } waiting
-            && waiting.Origin == pause.Origin)
+    private void LogAfterStep(string runId, RunStep step, LoopDecision decision)
+    {
+        if (decision.Outcome == LoopOutcome.AskThePerson)
         {
-            runs.Update(runId, current => current
-                .InsertingAfter(position, RunStage.Review,
-                    [FixAfter(current, position) with { Origin = RunStepOrigin.ReviewLoop, Round = next }])
-                .WithStep(position + 2, step => step with { Round = next }));
-
             logger.LogInformation(
-                "Run {RunId} carries on from the pause with a Fix before the review that was waiting.", runId);
-
-            return;
+                "Run {RunId} pauses at a Decide step after {Position}.", runId, decision.Change!.InsertAfterPosition);
         }
-
-        var review = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Review);
-
-        if (review is null)
+        else if (decision.Outcome == LoopOutcome.Again && decision.Loop == RunStepOrigin.CheckLoop)
         {
-            logger.LogWarning("Run {RunId} carried on from a pause with no review before it to answer.", runId);
-
-            return;
+            logger.LogInformation("Run {RunId} fixes what {Step} found and checks again.", runId, step.Name);
         }
-
-        runs.Update(runId, current => current.InsertingAfter(
-            position, RunStage.Review, ReviewRound(current, position, review, next)));
-
-        logger.LogInformation("Run {RunId} carries on from the pause with a Fix and a Review.", runId);
-    }
-
-    /// <summary>
-    /// What answering a check pause does, after the answer has been sealed: Continue inserts a Fix
-    /// and a Check of the next round after the pause — or, when the Check said BLOCKED, the Check
-    /// alone, in the pause's round (#173) — and Accept drops the loop's waiting steps and marks the
-    /// Decide accepted, so the run moves on to Land without a passing check (#195).
-    /// </summary>
-    /// <remarks>
-    /// The Check it answers is the step directly before the pause. If that is not a Check the pause
-    /// is malformed, which is logged and left alone rather than thrown: nothing a step's answer
-    /// reaches should crash the run.
-    /// </remarks>
-    private void ResolveCheckPause(string runId, int position, Run run, DecideAnswer answer)
-    {
-        if (position - 1 < 0 || run.Steps[position - 1].Kind != RunStepKind.Check)
+        else if (decision.Outcome == LoopOutcome.Again)
         {
-            logger.LogWarning("Run {RunId} carried on from a check pause with no check before it to answer.", runId);
-
-            return;
+            logger.LogInformation("Run {RunId} adds a Fix and another review after {Step}.", runId, step.Name);
         }
-
-        var pause = run.Steps[position];
-        var check = run.Steps[position - 1];
-
-        if (answer == DecideAnswer.Accept)
-        {
-            runs.Update(runId, current => current
-                .RemovingLoopStepsAfter(position)
-                .WithStep(position, step => step with { AcceptedOpenFindings = true }));
-
-            logger.LogInformation("Run {RunId} accepted its check as it is, without a passing check.", runId);
-
-            return;
-        }
-
-        // A blocked Check runs no Fix, because the agent cannot fix the machine. Continue runs the
-        // Check again alone, keeping the pause's round: the bound counts from the pause (#173).
-        if (check.CheckVerdict == CheckVerdict.Blocked)
-        {
-            runs.Update(runId, current => current.InsertingAfter(
-                position, check.Stage, [CheckOnly(check, pause.Round ?? 0)]));
-
-            logger.LogInformation("Run {RunId} checks again after a blocked check, with no fix.", runId);
-
-            return;
-        }
-
-        var round = (pause.Round ?? 0) + 1;
-
-        runs.Update(runId, current => current.InsertingAfter(
-            position, check.Stage, CheckRound(current, position, check, round)));
-
-        logger.LogInformation("Run {RunId} carries on from the check pause with a Fix and a Check.", runId);
-    }
-
-    /// <summary>
-    /// What answering a Land-loop pause does, after the answer has been sealed: Continue inserts
-    /// one Resolve of the next round after the pause, and Accept marks the Decide accepted and
-    /// inserts nothing, so the run lands without trying the base merge again (ADR-008 §3, #167).
-    /// </summary>
-    /// <remarks>
-    /// Stop never reaches here: it is a cancel, met before any pause is resolved. Accept lands the
-    /// branch as it is, and the conflict is resolved on GitHub, which the pull request says.
-    /// </remarks>
-    private void ResolveLandPause(string runId, int position, Run run, DecideAnswer answer)
-    {
-        if (answer == DecideAnswer.Accept)
-        {
-            runs.Update(runId, current => current
-                .WithStep(position, step => step with { AcceptedOpenFindings = true }));
-
-            logger.LogInformation("Run {RunId} accepted landing without the base merged in.", runId);
-
-            return;
-        }
-
-        var pause = run.Steps[position];
-        var round = (pause.Round ?? 0) + 1;
-
-        // The person's words reach the new Resolve as the nearest gate's answer, the way any step
-        // after a pause gets them. Continue grants a fresh bound, so the count starts here.
-        runs.Update(runId, current => current.InsertingAfter(
-            position, RunStage.Delivery,
-            [FixAfter(current, position) with
-            {
-                Name = "Resolve",
-                Origin = RunStepOrigin.LandLoop,
-                Round = round,
-            }]));
-
-        logger.LogInformation("Run {RunId} resolves its conflict again from the pause.", runId);
     }
 
     /// <summary>The step a run is sitting at when a person owes it an answer, or null.</summary>
@@ -2421,17 +2301,11 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            // A Check that said FAIL is the one failed step the tool tries again (ADR-008 §3): it
-            // goes round with a Fix and another Check, or, once its loop has no rounds left, moves
-            // past to a Decide pause (#195). A Check that said BLOCKED moves past to that same
-            // pause at once, with no Fix (#173). Either way it is recorded as RequestFix: not
-            // succeeded, because it found a broken change or a machine block, and not failed,
-            // because a step marked failed anywhere in the list ends the whole run and stops
-            // landing.
-            var checkAgain = CheckLoop.GoesRound(current, position, result.CheckVerdict);
-            var checkPauses = CheckLoop.Pauses(current, position, result.CheckVerdict);
+            // The loop that owns this step decides what its ending means, and why a Check it ends as
+            // fix requested is not Failed (ADR-008 §3).
+            var decision = LoopRules.AfterStepEnded(current, position, result);
 
-            if (!result.Succeeded && !checkAgain && !checkPauses)
+            if (!result.Succeeded && decision.Outcome == LoopOutcome.Passes)
             {
                 logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step.Name, result.Detail);
 
@@ -2452,61 +2326,27 @@ public sealed class RunCoordinator(
             if (Moving(
                     runId,
                     position,
-                    checkAgain || checkPauses ? StepEvent.RequestFix : StepEvent.Finish,
-                    checkPauses
-                        ? $"{result.Detail} A person decides how to go on."
-                        : checkAgain
-                            ? $"{result.Detail} A fix and another {Name(step)} follow."
-                            : result.Detail,
+                    decision.EndsAsFixRequested ? StepEvent.RequestFix : StepEvent.Finish,
+                    decision.SentenceAdded is { } sentence ? $"{result.Detail} {sentence}" : result.Detail,
                     otherChanges: run => run.Recording(
                         position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict)) is null)
             {
                 return;
             }
 
-            // Before the loop decides anything, so a review that ends the run has its findings in
-            // the pull request's description already.
+            // Before the loop's change is applied, so a review that ends the run has its findings in
+            // the pull request's description already, and an open draft already shows the failing
+            // Check before the run stops on it (#195).
             await KeepPullRequestCurrentAsync(runId, position);
 
-            if (checkPauses)
+            if (decision.Change is { } change)
             {
-                // After the draft is updated, so an open draft already shows the failing Check
-                // before the run stops on it (#195).
-                PauseAt(
-                    runId,
-                    position,
-                    result.CheckVerdict == CheckVerdict.Blocked
-                        ? "The check was blocked by something outside the change, so no fix was tried."
-                        : $"{RoundsOf(CheckLoop.MaxFixes)} of fixes did not make the check pass.",
-                    RunStepOrigin.CheckLoop);
+                runs.Update(runId, current => current.Applying(change));
 
-                return;
+                LogAfterStep(runId, step, decision);
             }
 
-            if (checkAgain)
-            {
-                CheckAgain(runId, position);
-            }
-            else if (step.Stage == RunStage.Review && result.Flag is { } flag)
-            {
-                // A pause raised by the reviewer or the fixer in its own words: the Decide step shows
-                // the category and the question, and the loop stops rather than going round.
-                PauseAt(runId, position, $"{flag.Category}: {flag.Question}", RunStepOrigin.ReviewLoop);
-
-                return;
-            }
-            else if (step.Kind == RunStepKind.Review && step.Stage == RunStage.Review && result.HadNoProgress)
-            {
-                PauseAt(
-                    runId,
-                    position,
-                    "The review repeated an earlier finding, so another round will not change it.",
-                    RunStepOrigin.ReviewLoop);
-
-                return;
-            }
-            else if (result.Verdict == ReviewVerdict.Revise
-                && !GoRoundAgain(runId, position))
+            if (decision.Outcome == LoopOutcome.AskThePerson)
             {
                 return;
             }
@@ -2517,17 +2357,6 @@ public sealed class RunCoordinator(
             }
 
             run = walked;
-
-            // A Resolve that succeeded is checked before Land is reached again: an ordinary Check,
-            // so its loop takes a FAIL or a BLOCKED the same way every other Check is taken.
-            if (IsResolve(step) && result.Succeeded)
-            {
-                runs.Update(runId, current => current.InsertingAfter(
-                    position, RunStage.Delivery, [ResolveCheck(current, position, step)]));
-
-                run = runs.Find(runId) ?? run;
-            }
-
             position++;
         }
     }
@@ -2548,7 +2377,7 @@ public sealed class RunCoordinator(
         var land = run.Steps.Count - 1;
 
         // A resumed Land runs as it stands, and a Land the person accepted runs without a trial.
-        if (run.Steps[land].State == RunStepState.Running || LandLoop.LastPauseAccepted(run))
+        if (!LoopRules.TriesBeforeLand(run))
         {
             await LandAsync(runId, attempt);
 
@@ -2589,261 +2418,28 @@ public sealed class RunCoordinator(
             return false;
         }
 
-        if (conflicted.Count == 0)
+        var decision = LoopRules.AfterTrial(run, conflicted);
+
+        if (decision.Change is not { } change)
         {
             await LandAsync(runId, attempt);
 
             return false;
         }
 
-        var resolves = LandLoop.ResolvesSinceLastPause(run);
+        runs.Update(runId, current => current.Applying(change));
 
-        if (resolves < LandLoop.MaxResolves)
+        if (decision.Outcome == LoopOutcome.Again)
         {
-            var round = NextResolveRound(run);
-
-            runs.Update(runId, current => current.InsertingAfter(
-                land - 1, RunStage.Delivery,
-                [FixAfter(current, land) with
-                {
-                    Name = "Resolve",
-                    Origin = RunStepOrigin.LandLoop,
-                    Round = round,
-                }]));
-
             logger.LogInformation(
                 "Run {RunId} resolves its conflict with {Base} before landing.", runId, run.BaseBranch);
 
             return true;
         }
 
-        // The bound is spent: a conflict is the person's to judge. The pause sits directly before
-        // Land, and carries the round the loop really reached rather than the step before it,
-        // which may be a Check the loop inserted.
-        PauseAt(
-            runId,
-            land - 1,
-            $"The branch still conflicts with {run.BaseBranch} after "
-                + $"{RoundsOf(LandLoop.MaxResolves, sentenceCase: false)} "
-                + $"of resolving it: {FilesNamed(conflicted)}.",
-            RunStepOrigin.LandLoop,
-            LastResolveRound(run));
+        logger.LogInformation("Run {RunId} pauses at a Decide step after {Position}.", runId, change.InsertAfterPosition);
 
         return false;
-    }
-
-    /// <summary>The round the next Resolve takes: one past the last one, or 1 when none has run.</summary>
-    private static int NextResolveRound(Run run) => LastResolveRound(run) + 1;
-
-    /// <summary>The highest round among the run's Resolve steps, or 0 when none has run.</summary>
-    private static int LastResolveRound(Run run) =>
-        run.Steps
-            .Where(step => IsResolve(step))
-            .Select(step => step.Round ?? 0)
-            .DefaultIfEmpty(0)
-            .Max();
-
-    /// <summary>A Check to insert after a Resolve, copying the nearest earlier Check's agent and model.</summary>
-    private static RunStep ResolveCheck(Run run, int after, RunStep resolve)
-    {
-        var check = run.Steps.Take(after).LastOrDefault(step => step.Kind == RunStepKind.Check);
-
-        return new RunStep
-        {
-            Name = check?.Name ?? "Check",
-            Kind = RunStepKind.Check,
-            Performer = RunPerformer.Agent,
-            Agent = check?.Agent,
-            Model = check?.Model,
-            Origin = RunStepOrigin.LandLoop,
-            Round = resolve.RoundIn(RunStepOrigin.LandLoop),
-        };
-    }
-
-    /// <summary>Whether a step is a Resolve: an Edit the Land loop inserted.</summary>
-    private static bool IsResolve(RunStep step) =>
-        step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
-
-    /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>
-    private static string FilesNamed(IReadOnlyList<string> files)
-    {
-        var named = string.Join(", ", files.Take(5));
-
-        return files.Count > 5 ? $"{named}, and {files.Count - 5} more" : named;
-    }
-
-    /// <summary>
-    /// The review loop, after a review that asked for changes: a Fix and another Review inserted
-    /// directly after it, or a Decide pause once the loop's bound is used up.
-    /// </summary>
-    /// <remarks>
-    /// ADR-008 §3. The bound is read off the rounds: the review's own round says how many passes have
-    /// happened, its <see cref="Run.RoundsSinceLastPause"/> how many since the last Decide pause, so a
-    /// person who kept answering Continue gets a fresh bound each time and a run resumed partway round
-    /// counts exactly as one that never stopped. A Review without a bound starts no loop, and neither
-    /// does one outside the Review stage: a loop in PlanReview is not decided yet. Each inserted step
-    /// copies its agent and model from the step of its kind before it (ADR-006), so whoever was chosen
-    /// to fix and to review keeps doing so every round.
-    /// <para>
-    /// Reaching the bound pauses the loop at a Decide step rather than failing the run (#165, and
-    /// #171's review): the draft stays open, and the run has not ended, so nothing after the Review
-    /// is drawn as skipped.
-    /// </para>
-    /// </remarks>
-    /// <returns>Whether the run carries on.</returns>
-    private bool GoRoundAgain(string runId, int position)
-    {
-        if (runs.Find(runId) is not { } run)
-        {
-            return false;
-        }
-
-        var review = run.Steps[position];
-
-        if (review is not { MaxFixes: { } bound, Stage: RunStage.Review })
-        {
-            return true;
-        }
-
-        if (run.RoundsSinceLastPause(position, RunStepOrigin.ReviewLoop) >= bound)
-        {
-            logger.LogInformation(
-                "Run {RunId} reached its bound of {Bound} fixes with the review still asking for changes; it pauses.",
-                runId, bound);
-
-            PauseAt(
-                runId,
-                position,
-                $"{RoundsOf(bound)} of review did not reach a clean review.",
-                RunStepOrigin.ReviewLoop);
-
-            return false;
-        }
-
-        var round = review.RoundIn(RunStepOrigin.ReviewLoop) + 1;
-
-        runs.Update(runId, current => current.InsertingAfter(
-            position, RunStage.Review, ReviewRound(current, position, review, round)));
-
-        logger.LogInformation("Run {RunId} goes round the review loop again after {Step}.", runId, review.Name);
-
-        return true;
-    }
-
-    /// <summary>
-    /// A Fix and a fresh Review to insert after a step, each copying its agent and model from the
-    /// step of its kind before it (ADR-006), and both marked as the round of the review loop they
-    /// belong to. The Review keeps the bound of the review it restates.
-    /// </summary>
-    private static RunStep[] ReviewRound(Run run, int after, RunStep review, int round) =>
-    [
-        FixAfter(run, after) with { Origin = RunStepOrigin.ReviewLoop, Round = round },
-        new()
-        {
-            Name = review.Name,
-            Kind = RunStepKind.Review,
-            Performer = review.Performer,
-            Agent = review.Agent,
-            Model = review.Model,
-            MaxFixes = review.MaxFixes,
-            Origin = RunStepOrigin.ReviewLoop,
-            Round = round,
-        },
-    ];
-
-    /// <summary>
-    /// Inserts the pause — an approve-kind step a loop names Decide, performed by a person —
-    /// directly after a step, in that step's stage, and leaves the run waiting at it. The pause
-    /// carries the loop's origin and the round it paused in. The run then waits exactly as it does
-    /// at any approve step (#145): no report, the transcript still live, and only an answer moves it.
-    /// </summary>
-    private void PauseAt(string runId, int position, string reason, RunStepOrigin loop, int? round = null)
-    {
-        runs.Update(runId, current => current
-            .InsertingAfter(position, current.Steps[position].Stage,
-            [
-                new RunStep
-                {
-                    Name = DecideName,
-                    Kind = RunStepKind.Approve,
-                    Performer = RunPerformer.Person,
-                    Detail = reason,
-                    Origin = loop,
-                    Round = round ?? current.Steps[position].RoundIn(loop),
-                },
-            ])
-            .Waiting(position + 1));
-
-        logger.LogInformation("Run {RunId} pauses at a Decide step after {Position}.", runId, position);
-    }
-
-    /// <summary>
-    /// The Check loop, after a Check that said FAIL and still has rounds left: a Fix and another
-    /// Check inserted directly after it, in its stage.
-    /// </summary>
-    /// <remarks>
-    /// ADR-008 §3. The caller has already counted the rounds against <see cref="CheckLoop.MaxFixes"/>;
-    /// once they are used up the Check pauses instead, and never fails the run (#195). The inserted
-    /// Check copies its agent and model from the Check that failed, and both it and the Fix carry the
-    /// check loop's origin and the next round.
-    /// </remarks>
-    private void CheckAgain(string runId, int position)
-    {
-        if (runs.Find(runId) is not { } run)
-        {
-            return;
-        }
-
-        var check = run.Steps[position];
-        var round = check.RoundIn(RunStepOrigin.CheckLoop) + 1;
-
-        runs.Update(runId, current => current.InsertingAfter(position, check.Stage, CheckRound(current, position, check, round)));
-
-        logger.LogInformation("Run {RunId} fixes what {Step} found and checks again.", runId, check.Name);
-    }
-
-    /// <summary>
-    /// A Fix and a fresh Check to insert after a step, copying the Check's agent and model
-    /// (ADR-006) and marking both as the round of the check loop they belong to.
-    /// </summary>
-    private static RunStep[] CheckRound(Run run, int after, RunStep check, int round) =>
-    [
-        FixAfter(run, after) with { Origin = RunStepOrigin.CheckLoop, Round = round },
-        CheckOnly(check, round),
-    ];
-
-    /// <summary>
-    /// A Fix for a loop to insert after a position, copying its agent and model from the nearest
-    /// Edit before it (ADR-006).
-    /// </summary>
-    private static RunStep FixAfter(Run run, int position)
-    {
-        var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
-
-        // An ordinary Edit named Fix: there is no Fix kind, and none is needed.
-        return new()
-        {
-            Name = "Fix",
-            Kind = RunStepKind.Edit,
-            Performer = Workflow.PerformerOf(RunStepKind.Edit),
-            Agent = edit?.Agent,
-            Model = edit?.Model,
-        };
-    }
-
-    /// <summary>A number of review rounds as a sentence begins it, as "Five rounds".</summary>
-    private static string RoundsOf(int count, bool sentenceCase = true)
-    {
-        string[] words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-
-        var number = count >= 0 && count < words.Length ? words[count] : count.ToString(CultureInfo.InvariantCulture);
-
-        if (!sentenceCase)
-        {
-            number = char.ToLowerInvariant(number[0]) + number[1..];
-        }
-
-        return count == 1 ? $"{number} round" : $"{number} rounds";
     }
 
     /// <summary>

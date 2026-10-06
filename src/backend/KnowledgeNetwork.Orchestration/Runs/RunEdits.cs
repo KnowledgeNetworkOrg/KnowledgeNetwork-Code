@@ -55,8 +55,9 @@ public static class RunEdits
     /// Puts new steps directly after a step, each placed in the stage given.
     /// </summary>
     /// <remarks>
-    /// The one way the tool changes a run's list, and only for a loop going round again
-    /// (<c>ADR-008-loops-live-inside-a-stage.md</c> §2). Nothing before the new steps moves, so
+    /// The one way the tool changes a run's list, and only for a loop adding its steps
+    /// (<c>ADR-008-loops-live-inside-a-stage.md</c> §2); <see cref="Applying"/> is its one caller for
+    /// loops. Nothing before the new steps moves, so
     /// every finished step keeps the position its commit and file are addressed by. The stage is
     /// set rather than left to a default, because a default follows the kind, and a Fix is an Edit
     /// that belongs to the stage its loop runs in.
@@ -75,6 +76,53 @@ public static class RunEdits
                 .. run.Steps.Skip(position + 1),
             ],
         };
+    }
+
+    /// <summary>
+    /// Applies what a loop decided, in the order an answer needs: the answer is recorded on the pause,
+    /// the pause's own waiting steps are dropped, the new steps are inserted, and a new pause is
+    /// marked as reached.
+    /// </summary>
+    /// <remarks>
+    /// A change decided on a list that has since changed is refused rather than applied, because its
+    /// position would point at another step. Nothing changes the list between a decision and its
+    /// write today; this makes that a rule the code enforces for the writes #194 joins. It throws as
+    /// the store's <c>Update</c> does for its own rules, and a throw inside <c>Update</c> rolls the
+    /// write back.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The run is not the list the change was decided on.</exception>
+    public static Run Applying(this Run run, LoopChange change)
+    {
+        if (run.Steps.Count != change.StepCountWhenDecided)
+        {
+            throw new InvalidOperationException(
+                $"The change was decided on a run of {change.StepCountWhenDecided} steps, and this one has {run.Steps.Count}.");
+        }
+
+        Within(run, change.InsertAfterPosition);
+
+        if (run.Steps[change.InsertAfterPosition].Kind != change.KindAtInsertPosition)
+        {
+            throw new InvalidOperationException(
+                $"The change was decided on a {change.KindAtInsertPosition} at position {change.InsertAfterPosition}, "
+                + $"and this run has a {run.Steps[change.InsertAfterPosition].Kind} there.");
+        }
+
+        var applied = run;
+
+        if (change.Answer is { } answer)
+        {
+            applied = applied.WithStep(change.InsertAfterPosition, step => step with { PauseAnswer = answer });
+        }
+
+        if (change.DropsTheLoopsWaitingSteps)
+        {
+            applied = applied.RemovingLoopStepsAfter(change.InsertAfterPosition);
+        }
+
+        applied = applied.InsertingAfter(change.InsertAfterPosition, change.Stage, change.Added);
+
+        return change.AddsAPause ? applied.Waiting(change.InsertAfterPosition + 1) : applied;
     }
 
     /// <summary>

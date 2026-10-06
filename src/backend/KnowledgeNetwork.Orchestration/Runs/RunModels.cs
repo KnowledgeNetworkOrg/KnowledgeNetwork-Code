@@ -343,11 +343,25 @@ public sealed record RunStep
     public string? Commit { get; init; }
 
     /// <summary>
+    /// The answer a person gave at this pause: Continue or Accept. Null on every other step, and on a
+    /// pause not yet answered.
+    /// </summary>
+    /// <remarks>
+    /// Read through <see cref="LoopRules.AnswerAt"/>, which also reads the older rows that recorded
+    /// only <see cref="AcceptedOpenFindings"/>.
+    /// </remarks>
+    public DecideAnswer? PauseAnswer { get; init; }
+
+    /// <summary>
     /// On a Decide step a person answered with "Accept as it is": true means the loop ended here as
     /// it was — the review's Must fix findings still open, or the failing Check not passed — either
     /// of which the pull request shows. False for every other step, and for a Decide step the person
     /// continued from or stopped.
     /// </summary>
+    /// <remarks>
+    /// No longer written: <see cref="PauseAnswer"/> records the answer. It is read only for steps
+    /// stored before that field existed.
+    /// </remarks>
     public bool AcceptedOpenFindings { get; init; }
 
     /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
@@ -427,8 +441,8 @@ public sealed record WorkflowStep
     public string? Model { get; init; }
 
     /// <summary>
-    /// On a Review, the most Fix steps its loop may insert before the run fails. Null means a
-    /// REVISE here starts no loop.
+    /// On a Review, the most Fix steps its loop may insert before it pauses at a Decide step (#165).
+    /// Null means a REVISE here starts no loop.
     /// </summary>
     /// <remarks>
     /// A bound rather than a number of rounds: the loop stops at the first clean review, so the
@@ -671,41 +685,6 @@ public sealed record Run
 
             return null;
         }
-    }
-
-    /// <summary>
-    /// How many of a loop's rounds a step has had since that loop's last pause, so the bound counts
-    /// from the pause rather than from the start.
-    /// </summary>
-    /// <remarks>
-    /// The step's round in the loop minus the round the nearest pause of the same loop instance
-    /// paused in, or minus 0 when there is none. The walk starts at the step itself and goes back
-    /// only while the steps are the loop's own, so a workflow step — one the workflow wrote — stops
-    /// it at once and no pause of an earlier loop is counted.
-    /// </remarks>
-    public int RoundsSinceLastPause(int position, RunStepOrigin loop)
-    {
-        var round = Steps[position].RoundIn(loop);
-        var paused = 0;
-
-        for (var at = position; at >= 0; at--)
-        {
-            var step = Steps[at];
-
-            if (step.Origin != loop)
-            {
-                break;
-            }
-
-            if (step.Kind == RunStepKind.Approve)
-            {
-                paused = step.Round ?? 0;
-
-                break;
-            }
-        }
-
-        return round - paused;
     }
 
     public RunState State

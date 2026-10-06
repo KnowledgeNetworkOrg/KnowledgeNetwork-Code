@@ -1883,7 +1883,7 @@ public sealed class AgentStepRunnerTests
                 RunStepKind.Edit,
                 RunStepKind.Land)),
         })
-            .WithStep(5, step => step with { Origin = RunStepOrigin.CheckLoop, Round = CheckLoop.MaxFixes });
+            .WithStep(5, step => step with { Origin = RunStepOrigin.CheckLoop, Round = LoopRules.Check.Limit!.Value });
 
         run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
         run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
@@ -2019,7 +2019,7 @@ public sealed class AgentStepRunnerTests
             Steps = Workflow.NewSteps(Kinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         })
-            .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, Round = CheckLoop.MaxFixes });
+            .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, Round = LoopRules.Check.Limit!.Value });
 
         var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
 

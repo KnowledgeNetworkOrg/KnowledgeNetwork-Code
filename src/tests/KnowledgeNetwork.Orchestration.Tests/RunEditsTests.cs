@@ -111,6 +111,134 @@ public sealed class RunEditsTests
     }
 
     [Fact]
+    public void Applying_AnAnswerDropAndNewSteps_DoesThemInOrder()
+    {
+        // The new steps carry the pause's own origin, so dropping after inserting would drop them.
+        var run = Paused(Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 1));
+
+        var applied = run.Applying(new LoopChange
+        {
+            InsertAfterPosition = 4,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = RunStepKind.Approve,
+            Stage = RunStage.Review,
+            Answer = DecideAnswer.Continue,
+            DropsTheLoopsWaitingSteps = true,
+            Added =
+            [
+                Step("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 2),
+                Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2),
+            ],
+        });
+
+        Assert.Equal(
+            ["Prepare", "Plan", "Edit", "Review", "Decide", "Fix", "Review", "Check", "Land"],
+            applied.Steps.Select(step => step.Name));
+        Assert.Equal(DecideAnswer.Continue, applied.Steps[4].PauseAnswer);
+        Assert.Equal([2, 2], applied.Steps.Skip(5).Take(2).Select(step => step.Round));
+        Assert.All(applied.Steps.Skip(5).Take(2), step => Assert.Equal(RunStage.Review, step.Stage));
+    }
+
+    [Fact]
+    public void Applying_AddedSteps_AreDrawnUnderTheChangesStage()
+    {
+        // A Resolve follows a Check of the review stage yet belongs to Delivery; the neighbour's
+        // stage would misplace it.
+        var run = NewRun();
+
+        var applied = run.Applying(new LoopChange
+        {
+            InsertAfterPosition = 4,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = RunStepKind.Check,
+            Stage = RunStage.Delivery,
+            Added = [Step("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 1)],
+        });
+
+        Assert.Equal(RunStage.Delivery, applied.Steps[5].Stage);
+        Assert.Equal(run.Steps.Count + 1, applied.Steps.Count);
+    }
+
+    [Fact]
+    public void Applying_AChangeThatAddsAPause_MarksItReached()
+    {
+        // Unmarked, a pause the run reached would look like a step still to come, and nobody would
+        // answer it.
+        var run = NewRun();
+
+        var applied = run.Applying(new LoopChange
+        {
+            InsertAfterPosition = 3,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = RunStepKind.Review,
+            Stage = RunStage.Review,
+            AddsAPause = true,
+            Added = [Step("Decide", RunStepKind.Approve, RunStepOrigin.ReviewLoop, 0)],
+        });
+
+        Assert.Equal(RunStepState.Waiting, applied.Steps[4].State);
+        Assert.NotNull(applied.Steps[4].StartedAt);
+        Assert.Null(applied.Steps[5].StartedAt);
+    }
+
+    [Fact]
+    public void Applying_AnAnswerWithNoStepsToAdd_RecordsItAndAddsNothing()
+    {
+        // Accept adds nothing, yet the answer must be stored or a resumed run would act as if it
+        // were not given.
+        var run = Paused(Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 1));
+
+        var applied = run.Applying(new LoopChange
+        {
+            InsertAfterPosition = 4,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = RunStepKind.Approve,
+            Stage = RunStage.Review,
+            Answer = DecideAnswer.Accept,
+        });
+
+        Assert.Equal(DecideAnswer.Accept, applied.Steps[4].PauseAnswer);
+        Assert.Equal(run.Steps.Select(step => step.Name), applied.Steps.Select(step => step.Name));
+        Assert.False(applied.Steps[4].AcceptedOpenFindings);
+    }
+
+    [Fact]
+    public void Applying_RunWithAnotherStepCount_Throws()
+    {
+        // The change was decided on a list that has since changed, so its position would point at
+        // another step.
+        var run = NewRun();
+
+        var change = new LoopChange
+        {
+            InsertAfterPosition = 3,
+            StepCountWhenDecided = run.Steps.Count + 1,
+            KindAtInsertPosition = RunStepKind.Review,
+            Stage = RunStage.Review,
+        };
+
+        Assert.Throws<InvalidOperationException>(() => run.Applying(change));
+    }
+
+    [Fact]
+    public void Applying_StepAtThePositionOfAnotherKind_Throws()
+    {
+        // A change aimed at a step of another kind was decided on another list, and would insert
+        // after or answer the wrong step.
+        var run = NewRun();
+
+        var change = new LoopChange
+        {
+            InsertAfterPosition = 3,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = RunStepKind.Check,
+            Stage = RunStage.Review,
+        };
+
+        Assert.Throws<InvalidOperationException>(() => run.Applying(change));
+    }
+
+    [Fact]
     public void RemovingLoopStepsAfter_WorkflowReviewAfterThePause_KeepsIt()
     {
         // Accept at the first of two workflow Reviews must not drop the second (#183 §4).

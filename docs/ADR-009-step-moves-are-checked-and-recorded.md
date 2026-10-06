@@ -227,6 +227,19 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   the second resume after a failed trial fetch would read the step as started but without a
   starting point, and refuse it.
 
+**Addendum, 2026-10-06, #268.**
+
+- **§1's "only in that step's stage" has an exception.** The Land loop's Resolve and its Check go
+  into Delivery, directly before Land, after a step of another stage. Its pause takes the stage of
+  the step before it (#271).
+- **§6's "loop instance" rule of 2026-09-30 is widened for a loop that runs inside another.** A
+  loop's count walks over the steps of a loop that may run inside it, and counts only its own
+  rounds. Only the Land loop has one, the check loop, so its Resolves are counted across the Checks
+  and pauses the check loop adds between them (#271).
+- **A pause records its answer as a word.** `PauseAnswer` is Continue or Accept, written in the same
+  write as the steps the answer adds. `AcceptedOpenFindings` is no longer written, and is read only
+  for steps stored before `PauseAnswer` (#272).
+
 ## Considered, and not taken
 
 - **A steps table.** The fresh start would make it free to adopt. A run is still read whole, and
