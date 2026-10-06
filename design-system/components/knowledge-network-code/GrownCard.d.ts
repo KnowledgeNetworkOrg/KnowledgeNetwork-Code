@@ -28,7 +28,8 @@ import type { IssueCardRun } from './IssueCard'
  *   card for them.
  * - WHERE IT LIVES: pass `issueUrl` (every card with an issue) and `repository` only when the board
  *   spans more than one repository; the card draws the link. Draw no "on GitHub ↗" pill of your own
- *   under it. No assignees anywhere (owner 2026-10-05: they do not matter).
+ *   under it. Pass `assignees` on every grown card (owner 2026-10-05, superseding "no assignees
+ *   anywhere": the board filters by assignee). The board face draws none.
  */
 export interface GrownCardLink {
   number: number
@@ -45,6 +46,9 @@ export interface GrownCardProps {
   priority?: string
   size?: string
   labels?: string[]
+  /** the issue's assignees, GitHub logins (`BoardCard.assignees`). A row of avatars in the top row, before open and ✕, no text;
+   *  pass every card's, an empty list draws nothing (owner 2026-10-05) */
+  assignees?: string[]
   /** one or two sentences: what the card is about */
   summary?: ReactNode
   /** a run in progress or finished. Its body wins over the other two */

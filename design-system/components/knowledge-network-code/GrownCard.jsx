@@ -1,7 +1,7 @@
 import React from 'react'
 import { MaximizeMark } from '../group/VersionedGroup.jsx' // one square: Windows' maximize (owner 2026-10-04)
 import { Pipeline } from './Pipeline.jsx'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber } from './IssueCard.jsx'
+import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees } from './IssueCard.jsx'
 import { PillButton } from '../chrome/PillButton.jsx'
 import { IconButton } from '../chrome/IconButton.jsx'
 
@@ -28,7 +28,7 @@ export function RepoLabels(fullNames) {
  *  full name in its tooltip, and the button beside it never shrinks. Underlined when lit. */
 export function CardGitHubLink({ href, repository }) {
   const [lit, setLit] = React.useState(false)
-  return <a href={href} target="_blank" rel="noopener noreferrer" title={(repository ? repository + ': ' : '') + 'open the issue on GitHub, in a new tab'} onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ minWidth: 0, display: 'flex', fontSize: 12, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}><span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repository || 'GitHub'}</span>&nbsp;↗</a>
+  return <a href={href} target="_blank" rel="noopener noreferrer" title={(repository ? repository + ': ' : '') + 'open the issue on GitHub, in a new tab'} onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} draggable={false} style={{ userSelect: 'none', WebkitUserSelect: 'none', minWidth: 0, display: 'flex', fontSize: 12, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}><span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repository || 'GitHub'}</span>&nbsp;↗</a>
 }
 /** the foot row: the GitHub link at the left, the card's button at the right. Drawn only if either exists */
 function Foot({ link, children }) {
@@ -65,17 +65,18 @@ function Link({ number, title, where, state }) {
  * the hollow dot, and in place of the run body one line ("Merged as PR #231, closed 3 days ago.")
  * with a link to the pull request. No buttons: nothing on a closed card runs.
  *
- * The bark ring (`CARD_SELECTED`) says it is the selected card; pond would say running. ✕ shrinks it back to its `IssueCard` face.
+ * The bark ring, halo and lift (`CARD_SELECTED`) say it is the selected card, raised off the board; pond would say running. ✕ shrinks it back to its `IssueCard` face.
  *
  * WHERE IT LIVES (owner 2026-10-05, option B): `issueUrl` draws a link at the foot's left, beside
  * ▶ run or stop run: "GitHub ↗", or the repository's name when `repository` is passed. On a blocked
- * or done card, whose foot holds no button, it is the foot alone. No assignees (owner: they do not matter).
+ * or done card, whose foot holds no button, it is the foot alone. `assignees` draw as avatars in
+ * the top row, before open and ✕ (`CardAssignees`, owner 2026-10-05); nothing when nobody is.
  *
  * NO HANDLER, NO BUTTON (owner 2026-10-05): open, ✕, stop run, ▶ run and Change… are drawn only when
  * their handler is passed. A button that does nothing is a fault. The blocked body's locked ▶ run is
  * the one exception: it is drawn disabled on purpose, with its reason.
  */
-export function GrownCard({ number, title, priority, size, labels = [], summary, run, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onStop, onChange, style }) {
+export function GrownCard({ number, title, priority, size, labels = [], assignees = [], summary, run, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onStop, onChange, style }) {
   if (done) run = null
   const open = waitsOn.filter((w) => w.state !== 'done')
   const blocked = !done && open.length > 0
@@ -85,16 +86,21 @@ export function GrownCard({ number, title, priority, size, labels = [], summary,
   const quiet = runIsQuiet(run, now)
   // a card that IS its merged pull request: the done body's link already goes there (owner 2026-10-05)
   const gh = issueUrl && !(done && done.prUrl === issueUrl) ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
+  // open and ✕ touch (gap 0, owner 2026-10-05): each 24px box already carries ~7px of air round its
+  // glyph, so a 4px gap read as far apart. The avatars keep 6px before them.
+  // the assignees sit in the top row, before open and ✕ (owner 2026-10-05: beside the GitHub link
+  // they read as part of it)
+  const who = assignees && assignees.length ? <CardAssignees names={assignees} /> : null
   return (
     <div data-grown="" style={{
       boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 9, padding: 12, borderRadius: 12, fontFamily: 'var(--font-ui)',
       background: blocked ? 'var(--surface-sunken-2)' : 'var(--surface-raised)', border: '1px solid ' + CARD_SELECTED.ring,
-      boxShadow: '0 0 0 1px ' + CARD_SELECTED.ring + ', var(--lift-2)', ...style,
+      boxShadow: CARD_SELECTED.shadow, ...style,
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>
         <span style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}><span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : blocked ? 'blocked' : 'none'} /><CardNumber number={number} /></span>
         {done ? <RunChip state="done" label={done.label} /> : run ? <RunChip state={run.state} label={run.label} /> : blocked ? <BlockedMark>{inReview ? inReview + ' of ' + open.length + ' in review' : 'blocked'}</BlockedMark> : <RunChip state="none" />}</span>
-        {onOpen || onShrink ? <span style={{ marginLeft: 'auto', display: 'flex', gap: 4, alignSelf: 'center' }}>{onOpen ? <IconButton size={24} title="open" onClick={onOpen}><MaximizeMark /></IconButton> : null}{onShrink ? <IconButton size={24} glyphSize={10} title="shrink back to the card" onClick={onShrink} /> : null}</span> : null}
+        {who || onOpen || onShrink ? <span data-top-right="" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 0, alignSelf: 'center' }}>{who ? <span style={{ marginRight: onOpen || onShrink ? 6 : 0 }}>{who}</span> : null}{onOpen ? <IconButton size={24} title="open" onClick={onOpen}><MaximizeMark /></IconButton> : null}{onShrink ? <IconButton size={24} glyphSize={10} title="shrink back to the card" onClick={onShrink} /> : null}</span> : null}
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>

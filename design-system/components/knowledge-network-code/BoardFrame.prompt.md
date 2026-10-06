@@ -1,0 +1,30 @@
+One-line: the board's frame — title row with Refresh, the filter row on its own line, then columns that each scroll on their own.
+
+```jsx
+<BoardFrame
+  title={board.title}
+  meta={summarise(board)}
+  tools={<RefreshButton busy={isRefreshing} onClick={() => load()} />}
+  filters={<FilterRow value={filter} onChange={setFilter} options={FilterOptions(allCards)} />}
+  notice={noMatch ? <NoMatchNote query={FilterWords(filter)} onClear={() => setFilter(EMPTY_FILTER)} /> : null}
+  columns={board.columns.map((c, i) => ({ key: c.name, name: c.name, count: c.cards.length, matches: on ? hits(c) : undefined,
+    children: c.cards.length ? c.cards.map(card => <IssueCard … filter={CardFilterProp(cardOf(card), filter)} />) : <EmptyColumn role={roles[i]} /> }))}
+/>
+```
+
+- **Each column scrolls on its own** (owner 2026-10-05, option B), under its own title. A short column stays short and keeps its cards in view; a long one fills the board's height.
+- **The shell must be a full-height column** with the header `flex: none` and the board `flex: 1; min-height: 0`. A page that scrolls lets a long column grow the page instead.
+- **The title row never scrolls.** A soft shadow shows under a column's title once a card has scrolled beneath it.
+- **The filters have a line of their own**, left-aligned, under the title row (owner 2026-10-05). **Refresh sits alone** at the title row's right end: beside the filters it read as one.
+- **`RefreshButton`** is the original app's button in the system's paint: raised, bordered, the mark and "Refresh"; the mark becomes the spinner while `busy`.
+- **Narrow windows** scroll the row of columns sideways.
+- **A click on the background, or Esc, clears the selection**: pass `onBackgroundClick` and shrink the grown card in it. Cards, buttons, fields and menus never count as background; your own Esc handlers call `preventDefault` so they are not also a deselect.
+- **A card that changes column by itself glides there** (a run, a refresh); the one the person dropped does not: pass it as `placedByHand`. The frame finds cards by your `data-face` / `data-open` wrappers.
+- **A picked card comes into view** with `CardIntoView(cardEl)`: its column scrolls, then the board sideways, only as far as needed. Call it after the render that grows the card.
+- **Every column is one width**, Done included (owner 2026-10-05): boards differ in how many columns they have, so a board that does not fit scrolls sideways.
+- **Columns are drawn only through `columns`**, so a title can never sit over the wrong well.
+- **Column width is 270** (derived: a 250px card, the width the title's three-line cut was judged at).
+
+**Replaces in the app:** `src/frontend/src/pages/BoardPage.tsx` — the page's own `<header>` (title, summary, and the Refresh button with lucide's `RefreshCw`, which `RefreshButton` replaces), the `flex gap-4 overflow-x-auto` row of columns, and the local `Column` component's `<section>` and `<header>`. The page's `p-6` padding goes too. `src/frontend/src/App.tsx`: the shell's `min-h-screen` becomes a full-height column.
+
+**Hosted by:** `src/frontend/src/pages/BoardPage.tsx` at `f40b583`, read 2026-10-05. The board owns its layout; nothing overlaps it except the card popup and the floating undo notice, both above it.

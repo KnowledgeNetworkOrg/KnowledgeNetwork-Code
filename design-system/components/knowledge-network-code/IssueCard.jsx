@@ -55,11 +55,15 @@ export function CardLink({ onClick, children, style }) {
  *  stopped (failed, blocked). Not started is a hollow ring. Red means "cannot move", not "broken":
  *  the pill tells failed from blocked. Blue was not used because pond beside moss could not be
  *  told apart at 7px. Still, never pulsing: the strip carries motion. */
-/** THE SELECTED CARD'S RING (owner 2026-10-04): BARK, not pond. In this app pond means RUNNING
- *  (the strip, the chip, the pipeline's mark), so a pond ring around a clicked card read as "this
- *  one is running". `--border-frame` is the system's "visible on purpose" edge, a neutral that
- *  says only "this is the one". 2px in all, CHOSEN: a 1px border plus a 1px ring, as before. */
-export const CARD_SELECTED = { ring: 'var(--border-frame)' }
+/** THE SELECTED CARD'S RING (owner 2026-10-04; INK since 2026-10-05): a neutral, not a hue. In this
+ *  app pond means RUNNING (the strip, the chip, the pipeline's mark), so a pond ring around a clicked
+ *  card read as "this one is running". It was bark (`--border-frame`) until 2026-10-05, when a card
+ *  picked from the bell was hard to find on a busy board. Ink was tried and read as a hard grey
+ *  outline (owner, same day), so the ring went back to BARK and the card is LIFTED instead: a soft
+ *  halo of the lift's own brown 5px round the ring, and `--lift-2` beneath, so it stands up off the
+ *  flat cards round it. Elevation, not a hue. `shadow` is the whole box-shadow; never rebuild it.
+ *  2px ring (1px border plus 1px ring), 5px halo at 0.10: CHOSEN. */
+export const CARD_SELECTED = { ring: 'var(--border-frame)', shadow: '0 0 0 1px var(--border-frame), 0 0 0 5px rgba(53, 49, 42, 0.10), var(--lift-2)' }
 
 export const STATUS_GROUP = { running: 'go', asks: 'you', ready: 'you', failed: 'stop', blocked: 'stop', none: 'none', done: 'none' }
 export const STATUS_DOT = {
@@ -143,7 +147,7 @@ export function BlockedMark({ children = 'blocked' }) {
 
 export function RunChip({ state = 'none', label }) {
   const p = RUN_CHIP[state] || RUN_CHIP.none
-  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', background: p.wash, color: p.ink }}>{label || p.label}</span>
+  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{label || p.label}</span>
 }
 
 /** the run's line on a board card stops at this many lines and ends in …; the whole line is its
@@ -179,6 +183,51 @@ export function CardRunState(run) {
   if (cur && cur.performer === 'Person' && (run.state === 'Idle' || cur.state === 'Running')) return 'asks'
   if (run.state === 'Finished') return 'ready'
   return 'running'
+}
+
+/** WHICH RUN A CARD DRAWS (2026-10-05, so the app writes this once, not in three places): of the
+ *  app's runs (`fetchRuns()`), the newest by `startedAt` that belongs to this card and is not
+ *  Cancelled, or null. A run belongs to a card by `repository` and `cardNumber` together, the
+ *  app's own rule (`runsFor` in BoardPage.tsx: a run is against a repository, a card is a view of
+ *  an issue), so a draft (no number) never has one. The same as the app's `shownRun(runsFor(...))`.
+ *  The face, the grown card, the bell and the filter row all read the run this returns. */
+export function CardRunOf(card, runs) {
+  if (!card || card.number == null || !runs || !runs.length) return null
+  let best = null, bestAt = -Infinity
+  for (const r of runs) {
+    if (!r || r.state === 'Cancelled' || r.cardNumber !== card.number) continue
+    if (card.repository != null && r.repository !== card.repository) continue
+    const at = new Date(r.startedAt).getTime() || 0
+    if (!best || at > bestAt) { best = r; bestAt = at }
+  }
+  return best
+}
+
+/** WHO THE ISSUE IS ASSIGNED TO (owner 2026-10-05, superseding "no assignees anywhere": the board
+ *  filters by assignee, so the card must say whose it is). Drawn ONLY where the card is expanded: the
+ *  grown card, in its top row beside ✕, and the popup's side column. Never on the board face.
+ *  NO TEXT (owner 2026-10-05): one GitHub avatar per assignee, 20px circles in a row, each with the
+ *  login as its tooltip and alt text; the row says "assigned to …" to assistive tech. An avatar that
+ *  fails to load shows the person mark in its circle instead of a letter. Nothing when nobody is. */
+export const ASSIGNEE_AVATAR = 20
+export function AssigneeAvatarUrl(login) { return 'https://github.com/' + encodeURIComponent(login) + '.png?size=' + ASSIGNEE_AVATAR * 2 }
+function Avatar({ login, src }) {
+  const [broken, setBroken] = React.useState(false)
+  const n = ASSIGNEE_AVATAR
+  return (
+    <span title={login} style={{ userSelect: 'none', WebkitUserSelect: 'none', width: n, height: n, flex: 'none', boxSizing: 'border-box', borderRadius: '50%', overflow: 'hidden', border: '1px solid var(--border-hair)', background: 'var(--surface-sunken-2)', color: 'var(--text-3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {broken ? <PersonMark size={11} /> : <img src={src || AssigneeAvatarUrl(login)} alt={login} width={n} height={n} onError={() => setBroken(true)} draggable={false} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />}
+    </span>
+  )
+}
+export function CardAssignees({ names = [], avatars }) {
+  if (!names || !names.length) return null
+  return <div data-assignees="" role="group" aria-label={'assigned to ' + names.join(', ')} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>{names.map((l) => <Avatar key={l} login={l} src={avatars && avatars[l]} />)}</div>
+}
+
+/** the person mark, drawn: a head and a shoulders arc. 12px, 1.4 stroke, `currentColor`. */
+export function PersonMark({ size = 12 }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" style={{ display: 'block' }}><circle cx="6" cy="4" r="2.2" /><path d="M1.8 10.8a4.2 4.2 0 0 1 8.4 0" /></svg>
 }
 
 /** A BLOCKER REOPENED WHILE THIS CARD RAN (owner 2026-10-04). "Blocked" shows only when a card has
@@ -226,7 +275,8 @@ export function CardChip({ tone = 'plain', quiet = false, children }) {
   if (tone === 'size' && raw && SIZE_WORD[raw.trim().toUpperCase()]) children = SIZE_WORD[raw.trim().toUpperCase()]
   const t = tone === 'priority' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : tone === 'size' ? ['var(--state-selected-wash)', 'var(--text-2)'] : tone === 'blocked' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : ['var(--surface-sunken-2)', 'var(--text-2)']
   if (quiet) { t[0] = 'var(--surface-sunken)'; t[1] = 'var(--text-2)' }
-  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', background: t[0], color: t[1] }}>{children}</span>
+  /* a chip is a tag, not text: a drag across the card skips it (owner 2026-10-05) */
+  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: t[0], color: t[1] }}>{children}</span>
 }
 
 /** the blocked STATUS: a stop sign and "blocked" in an OUTLINED chip, in the status slot where a run's
@@ -234,7 +284,7 @@ export function CardChip({ tone = 'plain', quiet = false, children }) {
  *  a state that asks nothing of you, and a hairline shows on a white card and a greyed one alike.
  *  No count — which cards, and how many, is the grown card's job. */
 function BlockedStatus() {
-  return <span style={{ display: 'inline-flex', alignItems: 'center', boxSizing: 'border-box', height: 18, padding: '1px 6px 0', borderRadius: 5, border: '1px solid var(--border-rule)' }}><BlockedMark /></span>
+  return <span style={{ display: 'inline-flex', alignItems: 'center', boxSizing: 'border-box', height: 18, padding: '1px 6px 0', borderRadius: 5, border: '1px solid var(--border-rule)', userSelect: 'none', WebkitUserSelect: 'none' }}><BlockedMark /></span>
 }
 
 /**
@@ -249,7 +299,7 @@ function BlockedStatus() {
  * the direction): `waits` greys the card (sunken face, dashed edge, muted title, the blocked
  * pill), because a card that waits is blocked; `blocks` stays as it is; a blocker that is DONE is
  * just `unrelated`; `unrelated` fades it. `selected` draws the bark
- * ring (`CARD_SELECTED`; pond would say running). The arrows between cards are the host's to draw; this component only states the relation.
+ * ring with a halo and a lift (`CARD_SELECTED`; pond would say running). The arrows between cards are the host's to draw; this component only states the relation.
  *
  * A card with `onClick` LIGHTS on hover and keyboard focus (owner 2026-10-04): its face steps one
  * shade (`--surface-hover-raised`) and its edge to `--border-strong`; nothing moves. A greyed
@@ -280,16 +330,19 @@ export function IssueCard({ number, title, priority, size, run, blocked = false,
   const sel = relation === 'selected'
   const now = useNow(!!(run && run.state === 'running' && run.lastActivityAt))
   const quiet = runIsQuiet(run, now)
+  /* a click that ENDS a text selection inside the card does not open it (owner 2026-10-05: the
+     card's text can be selected and copied). Keys still open it. */
+  const click = onClick ? (e) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; onClick(e) } : undefined
   return (
-    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={onClick}
+    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click}
       onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(e) } } : undefined}
       {...(onClick ? litEv : null)} data-lit={lit ? '' : undefined}
-      data-relation={relation} style={{
+      data-board-card="" data-relation={relation} style={{
         boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 7, padding: '10px 11px', borderRadius: 12,
         fontFamily: 'var(--font-ui)', cursor: onClick ? 'pointer' : 'default',
         background: waits ? (lit ? 'linear-gradient(var(--surface-hover), var(--surface-hover)) var(--surface-sunken-2)' : 'var(--surface-sunken-2)') : lit && !sel ? 'var(--surface-hover-raised)' : 'var(--surface-raised)',
         border: '1px ' + (waits ? 'dashed' : 'solid') + ' ' + (sel ? CARD_SELECTED.ring : lit ? 'var(--border-strong)' : waits ? 'var(--border-frame)' : 'var(--border-rule)'),
-        boxShadow: sel ? '0 0 0 1px ' + CARD_SELECTED.ring : 'none',
+        boxShadow: sel ? CARD_SELECTED.shadow : 'none',
         opacity: relation === 'unrelated' || miss ? CARD_RELATION.unrelatedOpacity : 1, transition: 'opacity var(--dur-hover) var(--ease-soft), var(--transition-wash)', ...style,
       }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>

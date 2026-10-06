@@ -8,6 +8,12 @@ import { IconButton, useClipped } from './IconButton.jsx'
  *  `leading` is a mark drawn inside the box's left end (the finder's magnifier); it is decorative
  *  and inherits `--text-3`. Sized by `size`: `sm` is the filter's 12px / 5px box, `md` the body
  *  size. Selection is always allowed inside, whatever the pane around it says. */
+/** THE LEADING MARK SITS 1px LOWER THAN CENTRED (owner 2026-10-05: the placeholder did not line up
+ *  with the magnifier). DERIVED: the text's x-height centres exactly on the box (measured in Nunito
+ *  at 12px), but `FindMark`'s ring is drawn at y 5 of its 12px box, 1px above the box's centre,
+ *  because the handle takes the lower right. 1px down puts the ring on the text's centre. */
+export const LEADING_DROP = 1
+
 export function TextInput({ value, onChange, placeholder, leading, clearable = true, size = 'sm', autoFocus = false, inputRef, onKeyDown, ariaLabel, style }) {
   const [focused, setFocused] = React.useState(false)
   const own = React.useRef(null)
@@ -18,7 +24,7 @@ export function TextInput({ value, onChange, placeholder, leading, clearable = t
   const padR = clearable && value ? 26 : 8
   return (
     <div style={{ position: 'relative', ...style }}>
-      {leading ? <span style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', display: 'flex', color: 'var(--text-3)', pointerEvents: 'none' }}>{leading}</span> : null}
+      {leading ? <span data-leading="" style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(calc(-50% + ' + LEADING_DROP + 'px))', display: 'flex', color: 'var(--text-3)', pointerEvents: 'none' }}>{leading}</span> : null}
       <input ref={ref} type="text" value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} placeholder={placeholder} aria-label={ariaLabel || placeholder}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         style={{
@@ -26,7 +32,9 @@ export function TextInput({ value, onChange, placeholder, leading, clearable = t
           padding: padY + 'px ' + padR + 'px ' + padY + 'px ' + padL + 'px',
           border: '1px solid ' + (focused ? 'var(--accent-primary)' : 'var(--border-hair)'), borderRadius: 'var(--radius-md)',
           color: 'var(--text-1)', background: 'var(--surface-raised)', outline: 'none', boxShadow: 'none',
-          userSelect: 'text', WebkitUserSelect: 'text', transition: 'border-color var(--dur-hover) var(--ease-soft)',
+          /* selects only while you are in it: a drag across the page from outside never catches the box
+             or its words (owner 2026-10-05); click in and every selection inside works as before */
+          userSelect: focused ? 'text' : 'none', WebkitUserSelect: focused ? 'text' : 'none', transition: 'border-color var(--dur-hover) var(--ease-soft)',
         }} />
       {clearable && value ? (
         <span style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', display: 'flex' }}>

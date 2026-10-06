@@ -18,9 +18,10 @@ One-line: a card on the board — number, state, status (run chip or "blocked"),
 - **A done blocker** is just `unrelated` (owner 2026-10-04): it fades with the rest, no arrow, and it does not make a card `blocked`. The grown card still lists it, struck through.
 - **The run line stops at 2 lines** (`RUN_LINE_MAX`) and ends in …; the whole text is its tooltip and is in the grown card.
 - **A running card ticks.** Pass `startedAt` and the line ends in a live clock (`RunClock`, m:ss); pass `lastActivityAt` and after 3 minutes of nothing the sweep stops, the clock freezes, and it says "quiet for 6m" in acorn. So motion always means "working right now".
+- **Its text can be selected**: a click that ends a selection inside the card does not open it; keys still do. Chips (priority, size, labels, the run's state, blocked) are tags and are skipped by a selection.
 - **The card itself lights on hover** when it has `onClick` (owner 2026-10-04): face one shade, edge darker, nothing moves. Pass `onClick` and it comes for free.
 - **The card uses the system's buttons** (owner 2026-10-04): text actions are `PillButton`s in lower case (quiet / primary / danger), corner marks are `IconButton`s at 24px. `CardButton` and `CardSquare` are deprecated forwards. `CardLink` (change…). The grown card and the popup header use them; pass `CardButton`s into the popup's footer too.
-- **A selected card has a bark ring**, not pond (`CARD_SELECTED`, owner 2026-10-04): pond means running in this app.
+- **A selected card is raised**: a bark ring, a soft halo and `--lift-2` (`CARD_SELECTED.shadow`; owner 2026-10-05), never pond: pond means running in this app.
 - **While a filter is on** (owner 2026-10-04, option B): pass `filter={{ query }}` to every card. Matches keep full strength with their matching words highlighted; misses fade to 0.22. No ring. Pass `hit` when the filter matches more than the title.
 - **Long titles stop at 3 lines** with … (`TITLE_LINE_MAX`); hover a cut title for the whole of it (owner 2026-10-04).
 - **A filter that matches nothing** gets `NoMatchNote` above the board: “No cards match …” and clear filter. Shown only when the filter is on and nothing matches.

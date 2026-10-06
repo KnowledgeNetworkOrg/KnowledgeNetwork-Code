@@ -25,6 +25,9 @@ export interface TextInputProps {
   /** on the wrapper (width, margin) — never on the input itself */
   style?: Record<string, string | number>
 }
+/** 1 — how far the `leading` mark sits below centre, so `FindMark`'s ring (drawn 1px above its
+ *  box's centre) lines up with the text. DERIVED; re-measure if the leading mark changes */
+export const LEADING_DROP: number
 export function TextInput(props: TextInputProps): JSX.Element
 
 /** A TITLE WITH A FILTER'S HIT MARKED — the element every filtered list draws its names with

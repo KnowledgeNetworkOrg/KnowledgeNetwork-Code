@@ -94,6 +94,7 @@ export function IconButton({
            text glyph used to draw. */
         fontFamily: 'var(--font-ui)', fontSize: markSize, lineHeight: 1,
         cursor: disabled ? 'default' : 'pointer',
+        userSelect: 'none', WebkitUserSelect: 'none',
         /* the fade step, one number: 0.35 is dim enough to read as "nothing to do here"
            beside a full-ink sibling without dropping under AA for the glyph it still
            has to show at a glance (this is presence, not text, so AA's ratio doesn't
@@ -271,7 +272,7 @@ export const Clipped = { useClipped, wrapTip }
 
 /** THE RESIZE HANDLES' TOOLTIP, ONE COPY. Six handles carry it — `NodeChip`'s three and
  *  `VersionedGroup`'s three — and it was typed out at all six until 2026-08-21b. That is exactly
- *  the shape OB-030 was: the same sentence retyped per handle, with a `·` escape in three of
+ *  the shape OB-030 was: the same sentence retyped per handle, with a `\u00b7` escape in three of
  *  them that a JSX string attribute does not process, so 108 tooltips on one card read the escape
  *  out loud. A literal retyped six times is a literal that drifts, and the middot is the character
  *  most likely to be got wrong. `/design-sync` reported the same extraction on their side

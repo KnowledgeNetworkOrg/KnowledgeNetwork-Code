@@ -167,7 +167,7 @@ export const Clipped: { useClipped: typeof useClipped; wrapTip: typeof wrapTip }
 
 /** The resize handles' tooltip, published as one string rather than retyped per handle.
  *  Six handles carry it — NodeChip's three and VersionedGroup's three. It was typed out at all
- *  six until 2026-08-21b, and three of those copies had a · escape that a JSX string
+ *  six until 2026-08-21b, and three of those copies had a \u00b7 escape that a JSX string
  *  attribute does not process (OB-030), so the tooltip read the escape out loud on 108 handles
  *  on one card. A literal retyped six times drifts, and the middot is the character most likely
  *  to be got wrong. Their port reached the same extraction independently (receipts/b319861.md,

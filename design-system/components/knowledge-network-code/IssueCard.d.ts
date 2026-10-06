@@ -22,8 +22,11 @@ import type { StepState } from './StepStrip'
  *   never a list joined by middle dots (owner 2026-10-04). A running run says who, then what:
  *   `agent + ': ' + (STEP_VERB[step] ?? step)` — "claude: implementing". Do not put the elapsed time in it: pass `startedAt` and the card
  *   ticks it at the line's right end.
- * - Keep `lastActivityAt` current from the run's own events. The card stops the sweep and the
- *   clock and says "quiet for Nm" once nothing has happened for `QUIET_AFTER_MS`.
+ * - Pass `lastActivityAt` ONLY IF THE RUN CARRIES IT. The card stops the sweep and the clock and
+ *   says "quiet for Nm" once nothing has happened for `QUIET_AFTER_MS`. Today the app's `Run` has no
+ *   such field, and the board opens no event stream per card (one per open transcript only), so
+ *   leave it out: no card is ever called quiet, which is safe. (Checked 2026-10-05 against
+ *   `api/runs.ts` at `7ea2eda`; turning it on needs a server field; the owner chose to leave it out for now, 2026-10-05.)
  */
 export interface IssueCardRun {
   /** decides the chip: running pond, asks ("needs answer") acorn, failed berry, ready moss */
@@ -89,7 +92,9 @@ export interface IssueCardProps {
    *  See `CardFocusMove` in BoardDrag.d.ts */
   tabIndex?: number
   /** clicking a card grows it. A card with this LIGHTS on hover and keyboard focus (one face step,
-   *  edge to --border-strong); without it the card is inert and does not light */
+   *  edge to --border-strong); without it the card is inert and does not light. A click that ends
+   *  a text selection inside the card does NOT call it: the card's text can be selected and copied
+   *  (owner 2026-10-05). Enter and Space always call it */
   onClick?: (e: unknown) => void
   style?: Record<string, string | number>
 }
@@ -108,6 +113,11 @@ export function CardRunState(run: { state: string; currentPosition?: number | nu
  *  Interrupted and Cancelled → 'cancelled' (neutral: neither says the work is wrong); Waiting →
  *  'skipped' once the run has ended unfinished, else 'next'. Keys of `STEP_PAINT` */
 export function CardStepState(runState: string, step: { state: string; performer?: string }): 'done' | 'fix' | 'running' | 'asks' | 'failed' | 'cancelled' | 'skipped' | 'next'
+/** the run a card draws: of the app's runs, the newest by `startedAt` with this card's `repository`
+ *  and `cardNumber` that is not Cancelled; null for none and for a draft. It IS the app's
+ *  `shownRun(runsFor(card, runs))`: replace those two with it. Pass its result to the card's `run`
+ *  mapping, `FilterCard` and the bell; never choose a card's run yourself */
+export function CardRunOf(card: { number?: number | null; repository?: string | null }, runs: unknown[]): any | null
 /** the acorn line "#77 reopened while this ran.", drawn by `IssueCard` and `GrownCard` from `reopened` */
 export function ReopenedLine(props: { numbers: number[] }): JSX.Element | null
 /** 1 — a done card's title on the board stops at one line. CHOSEN (owner 2026-10-04, B3) */
@@ -119,6 +129,18 @@ export const DONE_TITLE_LINES: number
  *  the columns, under the filter box; `onClear` empties the filter. If your filter searches more
  *  than titles and labels, the second sentence is wrong: say so in an addendum before porting. */
 export function NoMatchNote(props: { query: string; onClear?: () => void }): JSX.Element
+/** WHO IT IS ASSIGNED TO, WITHOUT TEXT (owner 2026-10-05): one GitHub avatar per assignee, 20px
+ *  circles, the login as tooltip and alt; the row reads "assigned to …" to assistive tech. A broken
+ *  image shows the person mark. ONLY on the expanded card: `GrownCard` and the popup's `CardWhere`
+ *  draw it from their `assignees` prop (logins). Never on the board face. `avatars` maps a login
+ *  to an image URL when the host has one; otherwise `AssigneeAvatarUrl(login)` is used */
+export function CardAssignees(props: { names?: string[]; avatars?: Record<string, string> }): JSX.Element | null
+/** GitHub's avatar for a login, at twice `ASSIGNEE_AVATAR` for sharp circles */
+export function AssigneeAvatarUrl(login: string): string
+/** 20 — an avatar's diameter. CHOSEN: one line of the card's 12px meta text with its air */
+export const ASSIGNEE_AVATAR: number
+/** the drawn person mark, 12px, `currentColor` */
+export function PersonMark(props?: { size?: number }): JSX.Element
 /** does this card match the filter? `filter.hit` if given, else the title contains `filter.query`.
  *  True when there is no filter. What `IssueCard` itself uses to decide the fade */
 export function CardFilterHit(title: unknown, filter?: { query?: string; hit?: boolean }): boolean
@@ -142,9 +164,11 @@ export function CardLink(props: { onClick?: () => void; children?: ReactNode; st
  *  started. Pass the STATE; the dot maps it through `STATUS_GROUP`. Drawn by `IssueCard` and
  *  `GrownCard` themselves; export for other places that name a card */
 export function StatusDot(props: { state?: IssueCardRun['state'] | 'blocked'; title?: string }): JSX.Element
-/** the selected card's ring: `--border-frame` (bark). NOT pond: pond means running in this app
- *  (owner 2026-10-04). Used by `IssueCard`'s `selected` relation and `GrownCard` */
-export const CARD_SELECTED: { ring: string }
+/** the selected card: a bark ring (`ring`, `--border-frame`) plus a soft halo and `--lift-2`
+ *  (`shadow`, the whole box-shadow; owner 2026-10-05: raised off the board, so a card picked from
+ *  the bell is easy to find). NOT pond: pond means running in this app. Use `shadow` as is. Used by
+ *  `IssueCard`'s `selected` relation and `GrownCard` */
+export const CARD_SELECTED: { ring: string; shadow: string }
 /** state → group: running go; asks, ready you; failed, blocked stop; none none */
 export const STATUS_GROUP: Record<string, 'go' | 'you' | 'stop' | 'none'>
 /** fill (or ring, for `none`) per GROUP */
