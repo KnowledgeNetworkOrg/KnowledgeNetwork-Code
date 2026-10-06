@@ -720,6 +720,9 @@ export function RestoreMark(): JSX.Element
 /** Maximize, as Windows draws it: one square, the same stroke and 10px box as `RestoreMark`.
  *  The pair: one square makes it bigger, two squares put it back (owner 2026-10-04). */
 export function MaximizeMark(): JSX.Element
+/** Minimize, as Windows draws it: one flat line, the square's width and 1.25px stroke, centred in
+ *  the same 10px box. Goes FIRST, before `MaximizeMark` (owner 2026-10-06). */
+export function MinimizeMark(): JSX.Element
 /** the check as a style object. **If you must spread it, spread the LONGHANDS** —
  *  `borderLeft` and `borderBottom` and nothing else. Written as `border` plus
  *  `borderTop: 'none'` it looks equivalent and is not: React diffs style objects key by

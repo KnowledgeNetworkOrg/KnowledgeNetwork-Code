@@ -150,8 +150,8 @@ export function CardFilterHit(title: unknown, filter?: { query?: string; hit?: b
  *  the one move forward ("▶ run", "merge PR #239", "send answer"), `danger` for "stop run" and
  *  "discard". This name forwards `kind` plain → quiet, primary → primary, stop → danger. */
 export function CardButton(props: { kind?: 'plain' | 'primary' | 'stop'; onClick?: () => void; disabled?: boolean; title?: string; glyph?: string; children?: ReactNode }): JSX.Element
-/** @deprecated use `IconButton` at `size={24}`: the card's corner marks (maximize, ✕ at `glyphSize={10}`)
- *  are icon buttons. This name forwards; a ✕ child becomes the drawn `CloseMark`. */
+/** @deprecated use `IconButton` at `size={24}`: the card's corner marks (`MinimizeMark`, then
+ *  `MaximizeMark`; owner 2026-10-06) are icon buttons. This name forwards; a ✕ child becomes the drawn `CloseMark`. */
 export function CardSquare(props: { title: string; onClick?: () => void; children?: ReactNode }): JSX.Element
 /** the card's number as printed: "#262", or "draft" (italic, UI font) when `number` is absent or
  *  null (owner 2026-10-05). Drawn by `IssueCard`, `GrownCard` and `CardPopup`; use it anywhere else

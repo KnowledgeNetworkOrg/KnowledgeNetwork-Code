@@ -1,5 +1,5 @@
 import React from 'react'
-import { MaximizeMark } from '../group/VersionedGroup.jsx' // one square: Windows' maximize (owner 2026-10-04)
+import { MaximizeMark, MinimizeMark } from '../group/VersionedGroup.jsx' // Windows' minimize then maximize (owner 2026-10-06; was open and ✕)
 import { Pipeline } from './Pipeline.jsx'
 import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees } from './IssueCard.jsx'
 import { PillButton } from '../chrome/PillButton.jsx'
@@ -65,14 +65,16 @@ function Link({ number, title, where, state }) {
  * the hollow dot, and in place of the run body one line ("Merged as PR #231, closed 3 days ago.")
  * with a link to the pull request. No buttons: nothing on a closed card runs.
  *
- * The bark ring, halo and lift (`CARD_SELECTED`) say it is the selected card, raised off the board; pond would say running. ✕ shrinks it back to its `IssueCard` face.
+ * The bark ring, halo and lift (`CARD_SELECTED`) say it is the selected card, raised off the board; pond would say running. MINIMIZE AND MAXIMIZE, IN WINDOWS' ORDER (owner 2026-10-06, replacing ✕): minimize
+ * (one line, `MinimizeMark`) goes first and shrinks it back to its `IssueCard` face; maximize (one
+ * square, `MaximizeMark`) goes second and opens the popup. There is no ✕.
  *
  * WHERE IT LIVES (owner 2026-10-05, option B): `issueUrl` draws a link at the foot's left, beside
  * ▶ run or stop run: "GitHub ↗", or the repository's name when `repository` is passed. On a blocked
  * or done card, whose foot holds no button, it is the foot alone. `assignees` draw as avatars in
- * the top row, before open and ✕ (`CardAssignees`, owner 2026-10-05); nothing when nobody is.
+ * the top row, before minimize and maximize (`CardAssignees`, owner 2026-10-05); nothing when nobody is.
  *
- * NO HANDLER, NO BUTTON (owner 2026-10-05): open, ✕, stop run, ▶ run and Change… are drawn only when
+ * NO HANDLER, NO BUTTON (owner 2026-10-05): minimize, maximize, stop run, ▶ run and Change… are drawn only when
  * their handler is passed. A button that does nothing is a fault. The blocked body's locked ▶ run is
  * the one exception: it is drawn disabled on purpose, with its reason.
  */
@@ -86,9 +88,9 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
   const quiet = runIsQuiet(run, now)
   // a card that IS its merged pull request: the done body's link already goes there (owner 2026-10-05)
   const gh = issueUrl && !(done && done.prUrl === issueUrl) ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
-  // open and ✕ touch (gap 0, owner 2026-10-05): each 24px box already carries ~7px of air round its
+  // minimize and maximize touch (gap 0, owner 2026-10-05): each 24px box already carries ~7px of air round its
   // glyph, so a 4px gap read as far apart. The avatars keep 6px before them.
-  // the assignees sit in the top row, before open and ✕ (owner 2026-10-05: beside the GitHub link
+  // the assignees sit in the top row, before minimize and maximize (owner 2026-10-05: beside the GitHub link
   // they read as part of it)
   const who = assignees && assignees.length ? <CardAssignees names={assignees} /> : null
   return (
@@ -100,7 +102,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>
         <span style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}><span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : blocked ? 'blocked' : 'none'} /><CardNumber number={number} /></span>
         {done ? <RunChip state="done" label={done.label} /> : run ? <RunChip state={run.state} label={run.label} /> : blocked ? <BlockedMark>{inReview ? inReview + ' of ' + open.length + ' in review' : 'blocked'}</BlockedMark> : <RunChip state="none" />}</span>
-        {who || onOpen || onShrink ? <span data-top-right="" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 0, alignSelf: 'center' }}>{who ? <span style={{ marginRight: onOpen || onShrink ? 6 : 0 }}>{who}</span> : null}{onOpen ? <IconButton size={24} title="open" onClick={onOpen}><MaximizeMark /></IconButton> : null}{onShrink ? <IconButton size={24} glyphSize={10} title="shrink back to the card" onClick={onShrink} /> : null}</span> : null}
+        {who || onOpen || onShrink ? <span data-top-right="" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 0, alignSelf: 'center' }}>{who ? <span style={{ marginRight: onOpen || onShrink ? 6 : 0 }}>{who}</span> : null}{onShrink ? <IconButton size={24} title="minimize to the card face" onClick={onShrink}><MinimizeMark /></IconButton> : null}{onOpen ? <IconButton size={24} title="maximize" onClick={onOpen}><MaximizeMark /></IconButton> : null}</span> : null}
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>

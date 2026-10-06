@@ -38,6 +38,12 @@ export function MaximizeMark() {
   return <span style={{ display: 'block', width: 10, height: 10, boxSizing: 'border-box', border: '1.25px solid currentColor', borderRadius: 1.5 }} />
 }
 
+/** MINIMIZE, as Windows draws it (owner 2026-10-06): one flat line, the square's width and its
+ *  1.25px stroke, centred in the same 10px box, so it sits level beside `MaximizeMark`. */
+export function MinimizeMark() {
+  return <span style={{ display: 'flex', alignItems: 'center', width: 10, height: 10 }}><span style={{ display: 'block', width: 10, height: 0, borderTop: '1.25px solid currentColor' }} /></span>
+}
+
 export function RestoreMark() {
   return (
     <span style={{ position: 'relative', width: 10, height: 10, display: 'block' }}>

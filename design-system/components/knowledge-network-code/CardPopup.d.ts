@@ -14,7 +14,7 @@ import type { ReactNode } from 'react'
  *   it when it opens and unmount it when it closes: focus is taken on MOUNT, not on a prop.
  * - There is ONE way back, and three ways to take it: the ✕ close button, Esc, and a scrim click all
  *   call `onShrink` and return to the GROWN card, not the face (owner 2026-10-04: the restore mark
- *   became a ✕; still one button, not two). From the grown card, its ✕ shrinks to the face.
+ *   became a ✕; still one button, not two). From the grown card, its minimize shrinks to the face.
  * - Pick the selected stop (current step, or the card when there is no run) and keep it.
  * - Put the footer's buttons by STATE, the same every time: no run → "Run with … ", Change…,
  *   ▶ Start; needs answer → Stop the run, Send and carry on; ready → Discard, Run again, Merge;
@@ -81,8 +81,9 @@ export interface CardPopupProps {
 export function CardPopup(props: CardPopupProps): JSX.Element
 /** the side column's "on GitHub" block (owner 2026-10-05): the repository's FULL name ("owner/name",
  *  always, even on a one-repository board; the owner on its own line) and "issue #N ↗". Put it at
- *  the top of `aside`. A draft (no `number` or `issueUrl`) draws no link. No assignees */
-export function CardWhere(props: { repository?: string; number?: number | null; issueUrl?: string }): JSX.Element
+ *  the top of `aside`. A draft (no `number` or `issueUrl`) draws no link. `assignees` adds a row of
+ *  avatars under the link, no text (owner 2026-10-05); pass the card's, empty draws nothing */
+export function CardWhere(props: { repository?: string; number?: number | null; issueUrl?: string; assignees?: string[] }): JSX.Element
 /** the header's facts, VALUE FIRST so each reads as a phrase ("$0.28 cost so far"), no dots: `[{ label: 'cost so far', value: '$0.28' }]`. StepDetail's facts stay label first */
 export function CardMeta(props: { facts: Array<{ label: string; value: ReactNode }> }): JSX.Element
 /** "run 2 of 2 ▾": the card's runs, newest first, each `{ n, label, when?, cost? }` ("failed at
