@@ -95,6 +95,14 @@ export const KEEPS_ESCAPE: string
  *  within one column does not animate */
 export const CARD_MOVE: { dur: string; ease: string }
 export const CARD_INTO_VIEW_MARGIN: number
+/** A DRAG ON THE BOARD'S AIR SCROLLS IT (owner 2026-10-06): press where there is no card or
+ *  control, drag, and that column scrolls up and down; no text is selected. Only up and down: a
+ *  drag never moves the board sideways (owner 2026-10-06), and a press in the gap between columns
+ *  does nothing. A drag that starts inside a card still selects its text. Mouse only. The frame does this itself:
+ *  the host passes nothing and must not add its own drag-to-scroll. A press that moves less than
+ *  this many pixels up or down is still a click (and reaches `onBackgroundClick`); a drag past it is not.
+ *  4, CHOSEN */
+export const DRAG_SCROLL_SLOP: number
 /** the board's refresh: a raised, bordered button with `RefreshMark` and "Refresh". `busy` while
  *  the read is on its way: the mark becomes the spinner and the button is disabled; the label
  *  stays. Pass the host's own loading state; never spin it on a timer */

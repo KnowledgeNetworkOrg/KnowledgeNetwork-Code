@@ -19,6 +19,7 @@ One-line: the board's frame — title row with Refresh, the filter row on its ow
 - **`RefreshButton`** is the original app's button in the system's paint: raised, bordered, the mark and "Refresh"; the mark becomes the spinner while `busy`.
 - **Narrow windows** scroll the row of columns sideways.
 - **A click on the background, or Esc, clears the selection**: pass `onBackgroundClick` and shrink the grown card in it. Cards, buttons, fields and menus never count as background; your own Esc handlers call `preventDefault` so they are not also a deselect.
+- **Drag the air to scroll** (owner 2026-10-06): a drag that starts where there is no card or control scrolls that column up and down, and selects nothing. Only up and down: it never moves the board sideways. A drag inside a card still selects its text. Built in: pass nothing, add no drag-to-scroll of your own. Under `DRAG_SCROLL_SLOP` (4px) it is still a click.
 - **A card that changes column by itself glides there** (a run, a refresh); the one the person dropped does not: pass it as `placedByHand`. The frame finds cards by your `data-face` / `data-open` wrappers.
 - **A picked card comes into view** with `CardIntoView(cardEl)`: its column scrolls, then the board sideways, only as far as needed. Call it after the render that grows the card.
 - **Every column is one width**, Done included (owner 2026-10-05): boards differ in how many columns they have, so a board that does not fit scrolls sideways.

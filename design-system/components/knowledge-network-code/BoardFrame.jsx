@@ -111,6 +111,17 @@ export const KEEPS_ESCAPE = 'select, textarea, [contenteditable], input:not([typ
  *  stretch) is background. */
 export const BOARD_INERT_SELECTOR = 'button, a, input, select, textarea, label, summary, [role="button"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="dialog"], [contenteditable], [data-grown], [data-board-card]'
 
+/** A DRAG ON THE BOARD'S AIR SCROLLS IT (owner 2026-10-06): a press anywhere in a column that is
+ *  not a card or a control, then a drag, scrolls that column up and down, like grabbing paper.
+ *  Only up and down (owner 2026-10-06): sideways travel is ignored and the board never moves
+ *  sideways from a drag. It never starts a text selection there (the well is selectable for its
+ *  cards' sake, so the browser used to start one in the gap and catch the nearest card's text). A
+ *  drag that starts INSIDE a card still selects its text. Mouse only: touch and pen already scroll.
+ *  The slop is how far the pointer must move before it counts as a drag rather than a click: under
+ *  it, the click still reaches `onBackgroundClick`; past it, the click that ends the drag does not.
+ *  4px CHOSEN (the common click tolerance). */
+export const DRAG_SCROLL_SLOP = 4
+
 /** A CARD THAT CHANGES COLUMN BY ITSELF TRAVELS THERE (owner 2026-10-05): a run starting, a pull
  *  request opening, a merge, or someone else's move read in on the next refresh. The card glides
  *  from where it was to where it is now, over `--dur-flight` on `--ease-settle` (a whole card
@@ -218,7 +229,8 @@ function useCardMoves(root, placedByHand) {
  *  counts, the filter line and Refresh are chrome, and buttons everywhere (`PillButton`,
  *  `IconButton`) never select their label; nor do chips, the GitHub link or avatars. The search box
  *  selects only while you are typing in it. A press on anything that cannot be selected clears a
- *  selection (`onPress`). */
+ *  selection (`onPress`). A drag that starts on the board's air scrolls instead of selecting
+ *  (`DRAG_SCROLL_SLOP`, owner 2026-10-06). */
 export function BoardFrame({ title, meta, tools, filters, notice, columns = [], scrollRef, onBackgroundClick, placedByHand, style }) {
   const m = BOARD_METRICS
   const frameEl = React.useRef(null)
@@ -244,8 +256,10 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     return () => window.removeEventListener('keydown', key)
   }, [wantsKeys])
   /* a click on the board's background clears the selection (owner 2026-10-05). Not after a drag
-     that selected text, and not on anything in BOARD_INERT_SELECTOR. */
+     that selected text or scrolled a column, and not on anything in BOARD_INERT_SELECTOR. */
+  const panned = React.useRef(false)
   const onBg = onBackgroundClick ? (e) => {
+    if (panned.current) { panned.current = false; return }
     if (e.button !== 0 || e.defaultPrevented) return
     if (e.target.closest && e.target.closest(BOARD_INERT_SELECTOR)) return
     const sel = typeof window !== 'undefined' && window.getSelection && window.getSelection()
@@ -263,8 +277,53 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     if (t && getComputedStyle(t).userSelect !== 'none' && !t.closest('button, a, [role="button"]')) return
     s.removeAllRanges()
   }
+  /* DRAG THE AIR TO SCROLL (DRAG_SCROLL_SLOP): the column under the press scrolls up and down,
+     never sideways. A press on a scrollbar, or outside any column, is left alone. Because the press
+     is prevented (so no selection starts), the two things the browser would have done on it are
+     done here: an old selection is cleared, and focus leaves whatever had it. */
+  const panEnd = React.useRef(null)
+  React.useEffect(() => () => { if (panEnd.current) panEnd.current() }, [])
+  const onPan = (e) => {
+    if (e.button !== 0 || e.shiftKey || e.defaultPrevented) return
+    const t = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement
+    if (!t || !t.closest || t.closest(BOARD_INERT_SELECTOR)) return
+    const col = t.closest('[data-board-scroll] > section')
+    const well = col ? col.querySelector('[data-column-scroll]') : null
+    if (!well) return
+    /* a classic scrollbar sits past clientWidth (React's event has no offsetX, so measure) */
+    if (t === well) { const r = well.getBoundingClientRect(); if (e.clientX - r.left - well.clientLeft >= well.clientWidth) return }
+    e.preventDefault()
+    const sel = window.getSelection && window.getSelection()
+    if (sel && !sel.isCollapsed) sel.removeAllRanges()
+    const had = document.activeElement
+    if (had && had !== document.body && had.blur) had.blur()
+    panned.current = false
+    if (well.scrollHeight <= well.clientHeight) return
+    const y0 = e.clientY, top0 = well.scrollTop
+    const frame = frameEl.current
+    const move = (ev) => {
+      const dy = ev.clientY - y0
+      if (!panned.current && Math.abs(dy) < DRAG_SCROLL_SLOP) return
+      if (!panned.current) { panned.current = true; if (frame) frame.style.cursor = 'grabbing' }
+      well.scrollTop = top0 - dy
+    }
+    const end = () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      window.removeEventListener('blur', up)
+      if (frame) frame.style.cursor = ''
+      panEnd.current = null
+    }
+    /* the click that ends a drag lands on whatever is under the pointer, maybe not the frame: let
+       it reach onBg once, then forget the drag */
+    const up = () => { end(); setTimeout(() => { panned.current = false }, 0) }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    window.addEventListener('blur', up)
+    panEnd.current = end
+  }
   return (
-    <div ref={frameEl} onMouseDown={onPress} onClick={onBg} data-board-frame="" style={{ position: 'relative', userSelect: 'none', WebkitUserSelect: 'none', height: '100%', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...style }}>
+    <div ref={frameEl} onMouseDown={(e) => { onPress(e); onPan(e) }} onClick={onBg} data-board-frame="" style={{ position: 'relative', userSelect: 'none', WebkitUserSelect: 'none', height: '100%', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...style }}>
       <div data-board-title="" style={{ flex: 'none', position: 'relative', zIndex: 4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 10, padding: m.titleTop + 'px ' + m.pad + 'px ' + m.titleBottom + 'px' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 14, rowGap: 2, minWidth: 0, marginRight: 'auto' }}>
           <h2 style={{ margin: 0, fontSize: 18, lineHeight: 1.3, fontWeight: 600, overflowWrap: 'anywhere', userSelect: 'text', WebkitUserSelect: 'text' }}>{title}</h2>
