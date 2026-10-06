@@ -1,7 +1,7 @@
 import React from 'react'
 import { IconButton } from '../chrome/IconButton.jsx'
 import { Caret, CARET_INK } from '../nav/TreeRow.jsx'
-import { StatusDot, CardNumber } from './IssueCard.jsx'
+import { StatusDot, CardNumber, CardAssignees } from './IssueCard.jsx'
 import { PaneScroller, SCROLLER_INSET } from '../chrome/Pane.jsx'
 
 /** where the popup sits over the board, in px from the board area's edges (under the app
@@ -13,6 +13,14 @@ export const CARD_POPUP_INSET = { top: 24, right: 70, bottom: 24, left: 70 }
  *  summary, the done-when list, links, facts). The issue itself is read at full width as the
  *  pipeline's first stop. */
 export const CARD_POPUP_ASIDE = 280
+
+/** THE POPUP'S WIDEST (owner 2026-10-06: on a wide screen it stretched edge to edge, the pipeline's
+ *  stops drifted apart, the body's text stopped at its own measure and left a field of white, and
+ *  "GitHub ↗" sat a screen away from the buttons). 1200, CHOSEN: the body's widest text (68ch) plus
+ *  the 280px side column and their padding, with a little air. Past it the popup keeps 1200 and
+ *  centres itself in the box the host gives it; the dimmed board shows either side. Height is
+ *  untouched: it still fills the box. The host does nothing. */
+export const CARD_POPUP_MAX_WIDTH = 1200
 
 /** BELOW THIS WIDTH THE POPUP STACKS (owner 2026-10-04): the side column moves under the body, and
  *  both scroll as ONE (two scrollers stacked is a trap). 720, CHOSEN: under it the body would be
@@ -39,7 +47,7 @@ const CLOSE_LIFT = 1
  *            Row 2, one quiet line: number, state, chips, then `meta` (owner 2026-10-04: the
  *            chips under the title read messy beside a number above them).
  *            "GitHub ↗" (`issueUrl`) sits at the FOOTER's left (owner 2026-10-04), and
- *            stays there while an old run hides the buttons.
+ *            stays there while an old run hides the buttons. 
  *            `viewing` (an earlier run) adds a banner under it, closed by its own ✕ (back to the
  *            latest run), and HIDES the footer's buttons: an old run
  *            is read-only. Before: ✕ close: back to the grown card (owner 2026-10-04: a close,
@@ -137,14 +145,16 @@ export function RunPicker({ runs = [], current, onPick }) {
 
 /** WHERE THE ISSUE LIVES, FOR THE SIDE COLUMN (owner 2026-10-05): "on GitHub", the repository's full
  *  name with the owner on its own line (a long name breaks at the slash, never mid-word), and the
- *  link to the issue. No assignees (owner: they do not matter). A draft has no issue: no link. */
-export function CardWhere({ repository, number, issueUrl }) {
+ *  link to the issue, then who it is assigned to (`CardAssignees`, owner 2026-10-05). A draft has
+ *  no issue: no link. */
+export function CardWhere({ repository, number, issueUrl, assignees = [] }) {
   const cut = repository ? repository.indexOf('/') : -1
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <span style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text-3)' }}>on GitHub</span>
       {repository ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-2)', display: 'flex', flexDirection: 'column', overflowWrap: 'anywhere' }}>{cut > 0 ? <><span>{repository.slice(0, cut + 1)}</span><span>{repository.slice(cut + 1)}</span></> : <span>{repository}</span>}</span> : null}
       {issueUrl && number != null ? <span style={{ fontSize: 13 }}><IssueLink href={issueUrl} label={'issue #' + number} /></span> : null}
+      <CardAssignees names={assignees} />
     </div>
   )
 }
@@ -164,7 +174,7 @@ export function CardPopup({ number, status, done = false, state, title, chips, m
   }, [])
   return (
     <div {...keys} role="dialog" aria-modal="true" aria-label={(number == null || number === '' ? 'draft' : '#' + number) + ' ' + (typeof title === 'string' ? title : '')} style={{
-      position: 'relative', boxSizing: 'border-box', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
+      position: 'relative', boxSizing: 'border-box', width: '100%', maxWidth: CARD_POPUP_MAX_WIDTH, marginLeft: 'auto', marginRight: 'auto', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
       background: 'var(--surface-paper)', border: '1px solid var(--border-rule)', borderRadius: 18, boxShadow: 'var(--lift-3)', outline: 'none', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...style,
     }}>
       <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', gap: 6, padding: '14px 18px 12px', borderBottom: '1px solid var(--border-hair)' }}>

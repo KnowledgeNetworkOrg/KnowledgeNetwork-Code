@@ -7,7 +7,9 @@ import type { ReactNode } from 'react'
  *
  * WHAT THE HOST MUST DO
  * - Place it over the board with `--scrim` behind it, at `CARD_POPUP_INSET` from the board
- *   area's edges. The popup fills the box it is given.
+ *   area's edges. The popup fills the box it is given, up to `CARD_POPUP_MAX_WIDTH` (1200px) wide;
+ *   in a wider box it centres itself. Do NOT cap or centre it yourself, and do not widen it with
+ *   `style` (owner 2026-10-06: full width on a wide screen left the body's text in a field of white).
  * - THE POPUP OWNS ITS KEYBOARD (owner 2026-10-04): focus moves into it on open, Tab and Shift+Tab
  *   stay inside it, Esc calls `onShrink`, and on close focus returns to what had it before. The
  *   host must NOT add its own Esc handler (it would fire twice) or trap focus a second time. Mount
@@ -16,6 +18,9 @@ import type { ReactNode } from 'react'
  *   call `onShrink` and return to the GROWN card, not the face (owner 2026-10-04: the restore mark
  *   became a ✕; still one button, not two). From the grown card, its minimize shrinks to the face.
  * - Pick the selected stop (current step, or the card when there is no run) and keep it.
+ * - A CARD WITH NO RUN STILL GETS A FULL PIPELINE (owner 2026-10-06): the steps ▶ start would run,
+ *   greyed, from the workflow and the current settings (`Pipeline`'s host rule). They cannot be
+ *   clicked (owner 2026-10-06): the card stop stays selected until the run starts.
  * - Put the footer's buttons by STATE, the same every time: no run → "Run with … ", Change…,
  *   ▶ Start; needs answer → Stop the run, Send and carry on; ready → Discard, Run again, Merge;
  *   failed → Discard, Retry from <step>; DONE (the issue is closed) → a quiet "reopen" (owner 2026-10-04),
@@ -94,6 +99,9 @@ export function RunPicker(props: { runs: Array<{ n: number; label: ReactNode; wh
 export const CARD_POPUP_INSET: { top: number; right: number; bottom: number; left: number }
 /** 280px. CHOSEN narrow: the side column holds only short things */
 export const CARD_POPUP_ASIDE: number
+/** 1200px — the popup's widest; past it, it centres in the host's box. CHOSEN (owner 2026-10-06): the
+ *  body's widest text plus the side column, with air. Height still fills the box */
+export const CARD_POPUP_MAX_WIDTH: number
 /** 720 — below this width the popup STACKS: the side column moves under the body and both scroll as
  *  one; the footer's buttons wrap. CHOSEN (owner 2026-10-04): under it the body beside a 280px column
  *  would be too narrow for a log line. The popup measures itself; the host does nothing, and must not

@@ -22,8 +22,11 @@ function useReducedMotion() {
  *  ring grows from the mark's edge to 4px beyond it. `stopMin` 112, CHOSEN: the narrowest a stop
  *  gets before the rail scrolls instead ("plan-review" at 12.5px and a two-line detail fit).
  *  `scrollStep` 0.7, CHOSEN: an arrow click moves 70% of the visible width, so one stop stays in
- *  view from before. */
-export const PIPELINE_METRICS = { mark: 22, rail: 2, miniDot: 12, pulse: 4, stopMin: 112, scrollStep: 0.7 }
+ *  view from before. `stopMax` 200, CHOSEN (owner 2026-10-06): the widest a stop gets, so a short
+ *  pipeline (the card alone, or the card and a few steps) sits at its natural size in the middle
+ *  of the band instead of one stop stretching across it; six steps plus the card still fill a
+ *  1200px popup's band edge to edge at ~165px each. */
+export const PIPELINE_METRICS = { mark: 22, rail: 2, miniDot: 12, pulse: 4, stopMin: 112, stopMax: 200, scrollStep: 0.7 }
 
 /** the selected stop's held wash, and the hovered stop's lighter one. Translucent, so the rail
  *  shows through. No rule under the selected stop (owner 2026-10-04). */
@@ -80,6 +83,18 @@ function Mark({ state, size, reduce, active = true }) {
  *
  * `variant="mini"` draws dots only, no labels, no card stop and no clicks — the grown card's
  * picture of the same run.
+ *
+ * BEFORE A RUN (owner 2026-10-06, option A of `ideas/kn-code-norun-popup.html`): the host passes
+ * the steps ▶ start WOULD run, read from the workflow as it stands now, every one `state: 'next'`.
+ * Nothing new here draws them: a planned step is a step that has not started.
+ *
+ * A STEP THAT HAS NOT STARTED CANNOT BE CLICKED (owner 2026-10-06: there is nothing in it to read).
+ * A `'next'` stop is locked: `aria-disabled`, out of the Tab order, no hover wash, the default
+ * cursor, "not started yet" on hover, and `onSelect` never fires for it. NOT the `disabled`
+ * attribute, deliberately: a disabled button fires no mouse events, so its tooltip never shows in
+ * some browsers and a hover held when it locks is never released. It still draws in full, so the
+ * run's shape is visible. The one exception is a `'next'` stop the host has already SELECTED: it
+ * stays enabled and drawn as selected, so the band never shows a selection you cannot see.
  */
 export function Pipeline({ steps = [], selected, onSelect, variant = 'full', cardStop = true, cardLabel = 'what was asked', active = true, style }) {
   const reduce = useReducedMotion()
@@ -101,7 +116,7 @@ export function Pipeline({ steps = [], selected, onSelect, variant = 'full', car
   // the rail INTO stop i is moss once stop i has started; the card stop never lights its own
   const lit = (i) => i > 0 && i < stops.length && started(stops[i].state) && stops[i].state !== CARD_STOP
   return <PipelineScroller selected={selected} style={style}>
-      {stops.map((s, i) => <Stop key={s.key || s.name} s={s} first={i === 0} last={i === stops.length - 1} railIn={lit(i)} railOut={lit(i + 1)} on={(s.key || s.name) === selected} onSelect={onSelect} reduce={reduce} active={active} />)}
+      {stops.map((s, i) => { const k = s.key || s.name; return <Stop key={k} s={s} first={i === 0} last={i === stops.length - 1} railIn={lit(i)} railOut={lit(i + 1)} on={k === selected} locked={s.state === 'next' && k !== selected} onSelect={onSelect} reduce={reduce} active={active} /> })}
     </PipelineScroller>
 }
 
@@ -147,24 +162,24 @@ function PipelineScroller({ selected, style, children }) {
     <div style={{ position: 'relative', fontFamily: 'var(--font-ui)', ...style }}>
       {edge.l ? arrow('left') : null}
       <div ref={box} onScroll={measure} style={{ overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
-        <div role="tablist" aria-label="Run steps" style={{ display: 'flex', alignItems: 'stretch', minWidth: 'min-content' }}>{children}</div>
+        <div role="tablist" aria-label="Run steps" style={{ display: 'flex', alignItems: 'stretch', justifyContent: 'center', minWidth: 'min-content' }}>{children}</div>
       </div>
       {edge.r ? arrow('right') : null}
     </div>
   )
 }
 
-function Stop({ s, first, last, railIn, railOut, on, onSelect, reduce, active }) {
+function Stop({ s, first, last, railIn, railOut, on, locked, onSelect, reduce, active }) {
   const M = PIPELINE_METRICS
   const key = s.key || s.name
   const later = s.state === 'next'
-  const [hover, ev] = useLit(false)
+  const [hover, ev] = useLit(locked)
   const top = 8 + M.mark / 2 - M.rail / 2
   const rail = (side, moss) => <span aria-hidden="true" style={{ position: 'absolute', top, height: M.rail, [side]: 0, width: '50%', background: moss ? 'var(--accent-primary)' : 'var(--border-rule)' }} />
   return (
-    <button type="button" role="tab" aria-selected={on} onClick={() => onSelect && onSelect(key)} {...ev} style={{
-      flex: '1 0 ' + M.stopMin + 'px', minWidth: M.stopMin, position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7, padding: '8px 4px 10px',
-      font: 'inherit', textAlign: 'center', cursor: 'pointer', border: 0, borderRadius: 10,
+    <button type="button" role="tab" aria-selected={on} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} title={locked ? 'not started yet' : undefined} onMouseDown={locked ? (e) => e.preventDefault() : undefined} onClick={() => !locked && onSelect && onSelect(key)} {...ev} style={{
+      flex: '1 0 ' + M.stopMin + 'px', minWidth: M.stopMin, maxWidth: M.stopMax, position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7, padding: '8px 4px 10px',
+      font: 'inherit', textAlign: 'center', cursor: locked ? 'default' : 'pointer', border: 0, borderRadius: 10, color: 'inherit',
       background: on ? PIPELINE_WASH.selected : hover ? PIPELINE_WASH.hover : 'transparent', transition: 'var(--transition-wash)',
     }}>
       {first ? null : rail('left', railIn)}
