@@ -420,6 +420,10 @@ another machine" is out of scope by definition, including as a reason for pushin
 to push is that GitHub is where the person already looks, and that the local copy is
 deletable by design.
 
+**Narrowed 2026-10-07 by `ADR-011-a-runs-lasting-record-is-its-pull-request.md`:** the tool is
+now internal, and a finished run is read from GitHub on any computer. Each run still has one
+writer, the computer that ran it.
+
 
 ## Addendum, 2026-09-24 — asked between two steps, never inside one
 

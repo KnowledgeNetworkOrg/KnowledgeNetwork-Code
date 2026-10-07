@@ -1,6 +1,8 @@
 # ADR-005 — What a run holds, and when it lets go
 
-Decided 2026-09-16. Status: **accepted; the cards are #90 and #91.**
+Decided 2026-09-16. Status: **accepted; the cards are #90 and #91.** **Amended 2026-10-07 by
+`ADR-011-a-runs-lasting-record-is-its-pull-request.md`:** *the row stays* no longer holds once a
+pull request has merged, wherever it merged.
 
 This record fills a gap rather than reversing anything. `MODULES_DESIGN.md` §3 decided that
 releasing a working copy is unconditional *"and whatever sequences a run decides whether to call
@@ -74,8 +76,10 @@ With these, every way a run can end has an owner.
 - **The tool deletes GitHub branches itself** rather than relying on the repository setting, which
   may be off anywhere. (It was turned on here on 2026-09-17, after this was decided. That changes
   nothing: the tool still cannot assume it.)
-- **The row stays.** A released run stays on the run board. Clearing its working-copy folder on
-  the row is the whole record that it holds nothing: no new column, and nothing stored "in case".
+- ~~**The row stays.** A released run stays on the run board.~~ **Superseded 2026-10-07 by ADR-011
+  for a merged pull request:** the row goes once GitHub has the run. Clearing its working-copy
+  folder on the row is the whole record that it holds nothing: no new column, and nothing stored
+  "in case".
 - **No timer.** Startup and the run board opening are the only triggers. Expiry is measured in
   days and is checked only at startup.
 
@@ -95,8 +99,9 @@ on GitHub keeps what the attempt produced.
 
 ## What is deliberately not here
 
-- **Deleting a stored run.** Whether a row is ever deleted, and by age, count or hand, stays open
-  in epic #67. Releasing holdings does not answer it.
+- ~~**Deleting a stored run.** Whether a row is ever deleted, and by age, count or hand, stays open
+  in epic #67. Releasing holdings does not answer it.~~ **Answered 2026-10-07 by ADR-011:** the
+  row goes once its pull request merges.
 - **Archiving cards.** Always a person's choice, one card at a time (#86).
 - **Shrinking what a run costs.** Sharing downloaded packages or build output between working
   copies is a different lever, and a riskier one, because isolation is the point of a working copy.
@@ -126,7 +131,8 @@ keep its row.
 **What it does not change.** A run whose pull request merges elsewhere — on GitHub, by another
 person, or before the tool looks — is still handled by the #90 path: its holdings are released at
 startup or when the board opens, and its row stays, exactly as decided above. The reversal is
-scoped to the button.
+scoped to the button. **Since 2026-10-07 (ADR-011):** no longer scoped. A merge made anywhere
+deletes the row, once GitHub has the run.
 
 **Why.** The problem this record opened with is that nobody presses Discard on a run that went
 well. Leaving the row behind after a merge the tool itself performed would rebuild that problem for

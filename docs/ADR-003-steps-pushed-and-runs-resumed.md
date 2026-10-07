@@ -57,7 +57,9 @@ the repository merged with merge commits and so a run's step commits survived in
 Neither half holds now. The repository squash-merges, which replaces a whole pull request with
 one commit, and `main`'s past was rebuilt to match (issue #108). A merged run's step commits
 now live only on its pull request's page. Where a run's record should live instead is being
-decided; everything else in this record stands.
+decided; everything else in this record stands. **Decided 2026-10-07 in
+`ADR-011-a-runs-lasting-record-is-its-pull-request.md`:** in the pull request's ref and its
+description.
 
 ### 2. A run is a lineage: one working copy, one branch, one row
 
