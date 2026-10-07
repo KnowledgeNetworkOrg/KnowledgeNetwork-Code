@@ -17,24 +17,54 @@ export const CARD_DROP_REASONS = {
   open: 'merge or discard its run first',
   /** GitHub can't be reached: nothing moves until it is back */
   offline: 'GitHub can’t be reached',
+  /** ▶ run was just pressed and the start is held for undo: there is no run to stop yet, and the way out is undo */
+  starting: 'its run is about to start',
+  /** a run in its plan or review stage, stopped for a person: an answer or a decision moves it on, not a drag */
+  waiting: 'its run is waiting on you',
+}
+
+/** The run stages whose card stays put even while the run waits on a person. */
+const HELD_STAGES = ['Plan', 'PlanReview', 'Review']
+
+/**
+ * Whether a card may be picked up at all, reorders included: not while its run is going, nor
+ * while the run sits in its plan or review stage waiting on a person. `run.stage` is the stage of
+ * the run's current step. A closed card's run is spent. Null when it may; else the reason.
+ */
+export function CardPickRefusal(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }): string | null {
+  const closed = card && (card.state === 'CLOSED' || card.state === 'MERGED')
+  const run = !closed && card && card.run ? card.run : null
+  if (!run) return null
+  if (run.state === 'running') return CARD_DROP_REASONS.running
+  if ((run.state === 'asks' || run.state === 'paused') && run.stage && HELD_STAGES.includes(run.stage)) return CARD_DROP_REASONS.waiting
+  return null
 }
 
 /**
  * The drag rule, as code, and the only place it lives:
  *
- *   same column           always allowed: a reorder
- *   a card with a run     never leaves its column: "stop the run first" while it runs, "merge or
- *                         discard first" otherwise. Runs move their own cards
+ *   a run on the card     never picked up, so not even reordered (`CardPickRefusal`)
+ *   same role             always allowed: a reorder, or a move between two columns of one role
+ *   a start held for undo refused: "its run is about to start" (`opts.starting`)
+ *   a card with a run     never leaves its role: "stop its run first" while it runs, "merge or
+ *                         discard its run first" otherwise. Runs move their own cards
+ *   a closed card         its last run is spent and counts as no run, so a merged card leaves Done
  *   into progress/review  refused: work starts from ▶ run
  *   backlog ↔ done        allowed: into Done closes the issue, out of Done reopens it
  *
- * `offline` means GitHub can't be reached, so every move, reorders included, is refused. Returns
+ * `offline` means GitHub can't be reached, so every move, reorders included, is refused. The
+ * popup's reopen asks it too, as `CardDropVerdict(card, 'done', 'backlog', opts)`. Returns
  * `{ ok, reason }`; `reason` is one of `CARD_DROP_REASONS` when refused.
  */
-export function CardDropVerdict(card: { run?: { state?: string } | null }, from: CardColumnRole, to: CardColumnRole, opts?: { offline?: boolean }): { ok: boolean; reason?: string } {
+export function CardDropVerdict(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }, from: CardColumnRole, to: CardColumnRole, opts?: { offline?: boolean; starting?: boolean }): { ok: boolean; reason?: string } {
   if (opts && opts.offline) return { ok: false, reason: CARD_DROP_REASONS.offline }
+  // A card already in hand when its run took it, so the drop is refused too.
+  const held = CardPickRefusal(card)
+  if (held) return { ok: false, reason: held }
   if (from === to) return { ok: true }
-  const run = card && card.run && card.run.state && card.run.state !== 'none' ? card.run : null
+  if (opts && opts.starting) return { ok: false, reason: CARD_DROP_REASONS.starting }
+  const closed = card && (card.state === 'CLOSED' || card.state === 'MERGED')
+  const run = !closed && card && card.run && card.run.state && card.run.state !== 'none' ? card.run : null
   if (run) return { ok: false, reason: run.state === 'running' ? CARD_DROP_REASONS.running : CARD_DROP_REASONS.open }
   if (to === 'progress' || to === 'review') return { ok: false, reason: CARD_DROP_REASONS.run }
   return { ok: true }

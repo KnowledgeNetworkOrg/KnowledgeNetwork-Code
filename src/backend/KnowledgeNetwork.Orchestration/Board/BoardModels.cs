@@ -24,6 +24,9 @@ public sealed record BoardCard
     /// <summary>OPEN / CLOSED / MERGED as GitHub reports it. Null for draft items.</summary>
     public string? State { get; init; }
 
+    /// <summary>True when the card is a pull request rather than an issue.</summary>
+    public bool IsPullRequest { get; init; }
+
     /// <summary>owner/name of the repository the card belongs to. Null for draft items.</summary>
     public string? Repository { get; init; }
 
@@ -120,4 +123,27 @@ public sealed record ProjectBoard
 
     /// <summary>Column shown for cards that are on the project but have no Status set.</summary>
     public const string NoStatusColumnName = "No Status";
+
+    /// <summary>
+    /// The name this board gives the column of cards with no Status: <see cref="NoStatusColumnName"/>
+    /// unless one of <see cref="StatusOptions"/> has it, in any case.
+    /// </summary>
+    /// <remarks>
+    /// Kept apart from every option because a column is chosen by name, so a shared one would draw
+    /// the option's cards in both columns and let a drop into either set the option.
+    /// </remarks>
+    public string UnsetColumnName => UnsetColumnNameAmong(StatusOptions);
+
+    /// <summary>The <see cref="UnsetColumnName"/> of a board with these options.</summary>
+    public static string UnsetColumnNameAmong(IReadOnlyList<string> statusOptions)
+    {
+        var name = NoStatusColumnName;
+
+        while (statusOptions.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            name += " (unset)";
+        }
+
+        return name;
+    }
 }

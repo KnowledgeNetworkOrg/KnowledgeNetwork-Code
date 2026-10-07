@@ -1,11 +1,24 @@
 import type { Page } from '@playwright/test'
-import { UNDO_MS, face, grown } from './support/board'
-import { decidingRun, pausedRun } from './support/data'
-import { expect, test } from './support/test'
+import { REFRESH_MS, UNDO_MS, column, dialog, face, grown, openPopup } from './support/board'
+import {
+  askingRun,
+  board,
+  cancelledRun,
+  card,
+  CARD_TITLE,
+  decidingRun,
+  failedRun,
+  mergeableRun,
+  pausedRun,
+  progress,
+  run,
+  workflow,
+} from './support/data'
+import { expect, test, type App } from './support/test'
 
 // Press ▶ run on the card, then Start in the panel that opens where the card was.
-async function startFromBoard(page: Page) {
-  await face(page).click()
+async function startFromBoard(page: Page, title = CARD_TITLE) {
+  await page.getByRole('button', { name: title }).click()
   await grown(page).getByRole('button', { name: /run/ }).click()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
 }
@@ -121,4 +134,726 @@ test('Cancel run on a paused run’s card asks first, says its draft pull reques
   await cancel.click()
 
   await expect.poll(() => app.sent('POST', '/api/runs/run-1/cancel')).toHaveLength(1)
+})
+
+/** Pick a card up by the pointer and carry it over a point in a column, still held. */
+async function carryCard(page: Page, title: string, into: string, y = 60) {
+  const from = await page.getByRole('button', { name: title }).boundingBox()
+  const to = await column(page, into).boundingBox()
+  if (from === null || to === null) throw new Error('the card or its column is not on the page')
+
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + to.width / 2, to.y + y, { steps: 8 })
+}
+
+/** Drag a card by the pointer from its middle to a point in a column, and let go. */
+async function dragCard(page: Page, title: string, into: string, y = 60) {
+  await carryCard(page, title, into, y)
+  await page.mouse.up()
+}
+
+/** How far down a column, from its top, a drop lands just below a card already there. */
+async function below(page: Page, title: string, into: string) {
+  const under = await page.getByRole('button', { name: title }).boundingBox()
+  const well = await column(page, into).boundingBox()
+  if (under === null || well === null) throw new Error('the card or its column is not on the page')
+
+  return under.y - well.y + under.height + 10
+}
+
+const backlogBoard = () => board({ Backlog: [card({ status: 'Backlog' })], 'In progress': [], Done: [] })
+
+const inColumn = (page: Page, name: string) => column(page, name).getByRole('button', { name: CARD_TITLE })
+
+test('Dragging a backlog card into In progress is refused and sends nothing', async ({ page, app }) => {
+  // Work starts from ▶ run, never a drag, so the card must come back with no write to GitHub.
+  app.board = backlogBoard()
+  await app.open()
+
+  await carryCard(page, CARD_TITLE, 'In progress')
+  await expect(page.getByText('only a run moves cards here')).toBeVisible()
+  await page.mouse.up()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')).toEqual([])
+  await expect(inColumn(page, 'Backlog')).toBeVisible()
+})
+
+test('Dragging a card into Done moves it and closes the issue', async ({ page, app }) => {
+  // Done takes a card with no open run; the issue behind it is closed as completed.
+  app.board = backlogBoard()
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await app.settle()
+
+  const moves = app.sent('POST', '/api/board/items/card-a/move')
+  expect(moves).toHaveLength(1)
+  expect(moves[0].body).toMatchObject({ status: 'Done', after: null })
+
+  expect(app.sent('POST', '/api/board/close').map((call) => call.body)).toEqual([{ itemId: 'card-a' }])
+})
+
+test('Dragging a card out of Done moves it back and reopens the issue', async ({ page, app }) => {
+  // A card taken out of Done is work again, so the issue it closed opens with it.
+  app.board = board({ Backlog: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Backlog')
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')[0]?.body).toMatchObject({ status: 'Backlog' })
+  expect(app.sent('POST', '/api/board/reopen')).toHaveLength(1)
+})
+
+test('Dragging a card below another in its column reorders it and leaves its column alone', async ({
+  page,
+  app,
+}) => {
+  // A reorder is a place in the column, not a change of column, so only the position is sent.
+  const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
+  app.board = board({ Backlog: [card({ status: 'Backlog' }), second], 'In progress': [], Done: [] })
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Backlog', await below(page, 'Second card', 'Backlog'))
+  await app.settle()
+
+  const moves = app.sent('POST', '/api/board/items/card-a/move')
+  expect(moves).toHaveLength(1)
+  expect(moves[0].body).toEqual({ status: null, after: 'card-b' })
+  expect(app.sent('POST', '/api/board/close')).toEqual([])
+})
+
+test('Esc during a pointer drag puts the card back, and the release after it drops nothing', async ({
+  page,
+  app,
+}) => {
+  // Esc is the way out of a drag begun by mistake; neither the release nor a later click may drop it.
+  app.board = backlogBoard()
+  await app.open()
+
+  await carryCard(page, CARD_TITLE, 'Done')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.mouse.click(5, 5)
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')).toEqual([])
+  await expect(inColumn(page, 'Backlog')).toBeVisible()
+})
+
+test('Space, the arrows and Space again move a card by keyboard, and say where it went', async ({
+  page,
+  app,
+}) => {
+  // The keyboard drag answers to the same rule as the pointer, and says the outcome aloud.
+  app.board = backlogBoard()
+  await app.open()
+
+  await face(page).focus()
+  await page.keyboard.press(' ')
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByText('only a run moves cards here')).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press(' ')
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')[0]?.body).toMatchObject({ status: 'Done' })
+  await expect(page.getByText('moved to Done')).toBeAttached()
+})
+
+test('A move GitHub refuses puts the card back and says so where it can be read, in plain words', async ({
+  page,
+  app,
+}) => {
+  // The notice has to be on screen, and the card where GitHub still has it. The reason is the
+  // plain cause: GitHub's command output is never a reason.
+  app.board = backlogBoard()
+  app.answer('POST', '/api/board/items/card-a/move', {
+    status: 502,
+    json: { error: 'The GitHub CLI exited with code 1: gh: HTTP 502' },
+  })
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await app.settle()
+
+  await expect(page.getByText(/Couldn.t move #101 to Done\./)).toBeInViewport({ ratio: 1 })
+  await expect(page.getByText(/GitHub didn.t take the change\./)).toBeInViewport({ ratio: 1 })
+  await expect(page.getByText(/exited with code/)).toHaveCount(0)
+  await expect(inColumn(page, 'Backlog')).toBeVisible()
+  expect(app.sent('POST', '/api/board/close')).toEqual([])
+})
+
+test('With GitHub unreachable the band shows, a drag sends nothing, and ▶ run is gone', async ({
+  page,
+  app,
+}) => {
+  // Two failed reads in a row while a board is on screen mean GitHub is away; changes wait.
+  app.board = backlogBoard()
+  await app.open()
+  // Let the first good read land: the band is for a board that is already on screen going away.
+  await expect(face(page)).toBeVisible()
+
+  app.answer('GET', '/api/board', () => ({ status: 502, json: { error: 'GitHub did not answer.' } }))
+
+  const refresh = page.getByRole('button', { name: 'Refresh' })
+  await refresh.click()
+  await expect(refresh).toBeEnabled()
+  // One miss is a blip, so nothing is said yet.
+  await expect(page.getByText('Could not read the board')).toHaveCount(0)
+  await refresh.click()
+  await expect(refresh).toBeEnabled()
+
+  await expect(page.getByText(/GitHub can.t be reached/).first()).toBeVisible()
+  await expect(page.getByText('Could not read the board')).toHaveCount(0)
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await app.settle()
+  expect(app.sent('POST', '/api/board/items/card-a/move')).toEqual([])
+
+  await face(page).click()
+  await expect(grown(page)).toBeVisible()
+  await expect(grown(page).getByRole('button', { name: /run/ })).toHaveCount(0)
+})
+
+test('A card dropped after one still saving stays after it once the first save lands', async ({ page, app }) => {
+  // A save that lands keeps its move's turn; drawn out of turn, the second card jumps to the top.
+  const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
+  const done = card({ itemId: 'card-x', number: 103, title: 'Third card', status: 'Done', state: 'CLOSED' })
+  app.board = board({ Backlog: [card({ status: 'Backlog' }), second], 'In progress': [], Done: [done] })
+  let land = () => {}
+  let landLater = () => {}
+  const landed = new Promise<void>((resolve) => (land = resolve))
+  const landedLater = new Promise<void>((resolve) => (landLater = resolve))
+  app.answer('POST', '/api/board/items/card-a/move', () => landed.then(() => ({ status: 204 })))
+  app.answer('POST', '/api/board/items/card-b/move', () => landedLater.then(() => ({ status: 204 })))
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done', await below(page, 'Third card', 'Done'))
+  await dragCard(page, 'Second card', 'Done', await below(page, CARD_TITLE, 'Done'))
+  expect(app.sent('POST', '/api/board/items/card-b/move')[0]?.body).toEqual({ status: 'Done', after: 'card-a' })
+
+  land()
+  await app.settle()
+
+  await expect(column(page, 'Done').locator('[data-slot]')).toContainText(['Third card', CARD_TITLE, 'Second card'])
+  landLater()
+})
+
+test('Trying a failed close again asks the rule again, and a card whose run started is not closed', async ({
+  page,
+  app,
+}) => {
+  // A run may start on the card while the notice waits; closing its issue then would end work under way.
+  app.board = backlogBoard()
+  app.answer('POST', '/api/board/close', { status: 502, json: { error: 'GitHub refused the close.' } })
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await app.settle()
+  await expect(page.getByText(/Couldn.t close #101\./)).toBeVisible()
+
+  app.runs = [run('Working', progress(workflow(), 2))]
+  await page.clock.runFor(5_000)
+  await app.settle()
+  await page.getByRole('button', { name: 'try again' }).click()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/close')).toHaveLength(1)
+  await expect(page.getByText('stop its run first')).toBeVisible()
+})
+
+test('A move that fails during the undo notice waits behind it, and the start is still held', async ({
+  page,
+  app,
+}) => {
+  // The undo notice holds a run until it ends, so a notice that comes in meanwhile must not end it.
+  const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
+  app.board = board({ Backlog: [card({ status: 'Backlog' }), second], 'In progress': [], Done: [] })
+  let refuse = () => {}
+  const refused = new Promise<void>((resolve) => (refuse = resolve))
+  app.answer('POST', '/api/board/items/card-b/move', () =>
+    refused.then(() => ({ status: 502, json: { error: 'GitHub refused the move.' } })),
+  )
+  await app.open()
+
+  await dragCard(page, 'Second card', 'Done')
+  await startFromBoard(page)
+  await expect(startNotice(page)).toBeVisible()
+
+  refuse()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/runs')).toEqual([])
+  await expect(startNotice(page)).toBeVisible()
+  await expect(page.getByText(/Couldn.t move #102/)).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'undo' }).click()
+  await expect(page.getByText(/Couldn.t move #102 to Done\./)).toBeVisible()
+  expect(app.sent('POST', '/api/runs')).toEqual([])
+})
+
+test('Trying again a move that reached GitHub after all does not close a card whose run started', async ({
+  page,
+  app,
+}) => {
+  // The move's answer was lost but GitHub took it; the close it still owes asks the rule like a drop.
+  app.board = backlogBoard()
+  app.answer('POST', '/api/board/items/card-a/move', () => {
+    app.board = board({ Backlog: [], 'In progress': [], Done: [card({ status: 'Done' })] })
+    app.runs = [run('Working', progress(workflow(), 2))]
+    return { status: 502, json: { error: 'GitHub did not answer.' } }
+  })
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await app.settle()
+  await page.clock.runFor(5_000)
+  await app.settle()
+  await expect(inColumn(page, 'Done')).toBeVisible()
+
+  await page.getByRole('button', { name: 'try again' }).click()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/close')).toEqual([])
+  await expect(page.getByText('stop its run first')).toBeVisible()
+})
+
+test('A move that fails during the undo notice still shows once a second ▶ run takes the notice', async ({
+  page,
+  app,
+}) => {
+  // The second ▶ run replaces the undo notice, not the notice waiting behind it: the card snapped back.
+  const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
+  const third = card({ itemId: 'card-c', number: 103, title: 'Third card', status: 'Backlog' })
+  app.board = board({ Backlog: [card({ status: 'Backlog' }), second, third], 'In progress': [], Done: [] })
+  let refuse = () => {}
+  const refused = new Promise<void>((resolve) => (refuse = resolve))
+  app.answer('POST', '/api/board/items/card-c/move', () =>
+    refused.then(() => ({ status: 502, json: { error: 'GitHub refused the move.' } })),
+  )
+  await app.open()
+
+  await dragCard(page, 'Third card', 'Done')
+  await startFromBoard(page)
+  await expect(startNotice(page)).toBeVisible()
+  refuse()
+  await app.settle()
+
+  await startFromBoard(page, 'Second card')
+  await expect(page.getByRole('status').filter({ hasText: 'Started #102' })).toBeVisible()
+  await expect(page.getByText(/Couldn.t move #103/)).toHaveCount(0)
+
+  const secondNotice = page.getByRole('status').filter({ hasText: 'Started #102' })
+  for (let past = 0; (await secondNotice.count()) > 0 && past < UNDO_MS + 500; past += 100) {
+    await page.clock.runFor(100)
+    await app.settle()
+  }
+  await expect(page.getByText(/Couldn.t move #103 to Done\./)).toBeVisible()
+})
+
+test('Trying a close again a second time still asks the rule, after a move that reached GitHub', async ({
+  page,
+  app,
+}) => {
+  // The card arrived in Done from Backlog, so each try at its close is still a drop into Done.
+  app.board = backlogBoard()
+  let moves = 0
+  app.answer('POST', '/api/board/items/card-a/move', () => {
+    app.board = board({ Backlog: [], 'In progress': [], Done: [card({ status: 'Done' })] })
+    moves += 1
+    return moves === 1 ? { status: 502, json: { error: 'GitHub did not answer.' } } : { status: 204 }
+  })
+  app.answer('POST', '/api/board/close', { status: 502, json: { error: 'GitHub refused the close.' } })
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await app.settle()
+  await page.clock.runFor(5_000)
+  await app.settle()
+  await page.getByRole('button', { name: 'try again' }).click()
+  await app.settle()
+  await expect(page.getByText(/Couldn.t close #101\./)).toBeVisible()
+  expect(app.sent('POST', '/api/board/close')).toHaveLength(1)
+
+  app.runs = [run('Working', progress(workflow(), 2))]
+  await page.clock.runFor(5_000)
+  await app.settle()
+  await page.getByRole('button', { name: 'try again' }).click()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/close')).toHaveLength(1)
+  await expect(page.getByText('stop its run first')).toBeVisible()
+})
+
+/** Two failed reads in a row while the board is on screen: GitHub is away. */
+async function goOffline(page: Page, app: App) {
+  await expect(face(page)).toBeVisible()
+  app.answer('GET', '/api/board', () => ({ status: 502, json: { error: 'GitHub did not answer.' } }))
+
+  const refresh = page.getByRole('button', { name: 'Refresh' })
+  await refresh.click()
+  await expect(refresh).toBeEnabled()
+  await refresh.click()
+  await expect(refresh).toBeEnabled()
+  await expect(page.getByText(/GitHub can.t be reached/).first()).toBeVisible()
+}
+
+test('A card whose ▶ run is held for undo is refused a move out, because its run is about to start', async ({
+  page,
+  app,
+}) => {
+  // There is no run to stop yet, and the way out is undo, so the pill says the run is coming.
+  app.board = backlogBoard()
+  await app.open()
+
+  await startFromBoard(page)
+  await expect(startNotice(page)).toBeVisible()
+  // Only a card's face is picked up, so the card grown for ▶ run shrinks first.
+  await page.keyboard.press('Escape')
+  await expect(grown(page)).toHaveCount(0)
+
+  await carryCard(page, CARD_TITLE, 'Done')
+  await expect(page.getByText('its run is about to start')).toBeVisible()
+  await expect(page.getByText('stop its run first')).toHaveCount(0)
+  await page.mouse.up()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')).toEqual([])
+})
+
+test('A closed card leaves Done though its run still reads ready, since its run is spent', async ({ page, app }) => {
+  // A merged pull request leaves its run Finished; the card's issue is closed, so the run is over.
+  app.board = board({ Backlog: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [mergeableRun()]
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Backlog')
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')[0]?.body).toMatchObject({ status: 'Backlog' })
+  expect(app.sent('POST', '/api/board/reopen')).toHaveLength(1)
+})
+
+test('A card with a run moves between two columns of one role, and nothing closes', async ({ page, app }) => {
+  // Columns are compared by role on purpose: Backlog and Ready are both backlog.
+  app.board = board({ Backlog: [card({ status: 'Backlog' })], Ready: [], 'In progress': [], Done: [] })
+  app.runs = [failedRun()]
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Ready')
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')[0]?.body).toMatchObject({ status: 'Ready' })
+  expect(app.sent('POST', '/api/board/close')).toEqual([])
+})
+
+test('A card whose run was cancelled stays in its column until its run is dealt with', async ({ page, app }) => {
+  // A cancelled run stays on its card until it is discarded, or retried into its stage again.
+  app.board = backlogBoard()
+  app.runs = [cancelledRun()]
+  await app.open()
+
+  await carryCard(page, CARD_TITLE, 'Done')
+  await expect(page.getByText('merge or discard its run first')).toBeVisible()
+  await page.mouse.up()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')).toEqual([])
+  await expect(inColumn(page, 'Backlog')).toBeVisible()
+})
+
+for (const [who, made, reason] of [
+  ['going', () => run('Working', progress(workflow(), 2)), 'stop its run first'],
+  ['waiting on a person in its plan stage', askingRun, 'its run is waiting on you'],
+  ['paused in its review stage', pausedRun, 'its run is waiting on you'],
+] as const) {
+  test(`A card whose run is ${who} can't be picked up, not even to reorder`, async ({ page, app }) => {
+    // The run has the card: only the run moves it on, and the keyboard is told why.
+    const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
+    app.board = board({ Backlog: [card({ status: 'Backlog' }), second], 'In progress': [], Done: [] })
+    app.runs = [made()]
+    await app.open()
+
+    await face(page).focus()
+    await page.keyboard.press(' ')
+    await expect(page.getByText(`refused: ${reason}`)).toBeAttached()
+
+    await dragCard(page, CARD_TITLE, 'Backlog', await below(page, 'Second card', 'Backlog'))
+    await app.settle()
+
+    expect(app.sent('POST', '/api/board/items/card-a/move')).toEqual([])
+    await expect(column(page, 'Backlog').locator('[data-slot]')).toContainText([CARD_TITLE, 'Second card'])
+  })
+}
+
+test('Space held down picks a card up once, and its repeats neither drop it nor pick it up again', async ({
+  page,
+  app,
+}) => {
+  // A held key repeats; only a fresh press drops the card.
+  app.board = backlogBoard()
+  await app.open()
+
+  await face(page).focus()
+  await page.keyboard.down(' ')
+  await page.keyboard.down(' ')
+  await page.keyboard.up(' ')
+  await page.keyboard.press('ArrowRight')
+
+  await expect(page.getByText('only a run moves cards here')).toBeVisible()
+  await expect(page.getByText(/put back in/)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+})
+
+test('The popup’s reopen waits for the card’s move, then moves it back and reopens the issue', async ({
+  page,
+  app,
+}) => {
+  // A reopen while the drop into Done still saves would race its move and close on GitHub.
+  app.board = backlogBoard()
+  let land = () => {}
+  const landed = new Promise<void>((resolve) => (land = resolve))
+  app.answer('POST', '/api/board/items/card-a/move', () => landed.then(() => ({ status: 204 })))
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  // The guard against the drag's own click lifts on the next turn of the clock.
+  await page.clock.runFor(1)
+  await openPopup(page)
+
+  const reopen = dialog(page).getByRole('button', { name: 'reopen' })
+  await expect(reopen).toBeDisabled()
+  await expect(reopen).toHaveAttribute('title', 'Its move is still saving.')
+  await expect(dialog(page).getByRole('button', { name: 'archive' })).toBeDisabled()
+
+  land()
+  await expect.poll(() => app.sent('POST', '/api/board/close')).toHaveLength(1)
+  await expect(reopen).toBeEnabled()
+  await reopen.click()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move').at(-1)?.body).toMatchObject({ status: 'Backlog' })
+  expect(app.sent('POST', '/api/board/reopen')).toHaveLength(1)
+})
+
+test('With GitHub unreachable the popup’s reopen is refused with the drag rule’s reason', async ({ page, app }) => {
+  // The reopen is a drag out of Done, so it asks the same rule and says its reason.
+  app.board = board({ Backlog: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  await app.open()
+  await goOffline(page, app)
+
+  await openPopup(page)
+  const reopen = dialog(page).getByRole('button', { name: 'reopen' })
+  await expect(reopen).toBeDisabled()
+  await expect(reopen).toHaveAttribute('title', 'GitHub can’t be reached')
+})
+
+test('The popup’s reopen is refused while a ▶ run start is held for undo, with the drag rule’s reason', async ({
+  page,
+  app,
+}) => {
+  // Not offline only: the reopen asks the drag rule, so any of its reasons holds it back.
+  app.board = backlogBoard()
+  await app.open()
+
+  await startFromBoard(page)
+  await expect(startNotice(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(grown(page)).toHaveCount(0)
+
+  // Closed on GitHub meanwhile, and read back in Done.
+  app.board = board({ Backlog: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(inColumn(page, 'Done')).toBeVisible()
+
+  await openPopup(page)
+  const reopen = dialog(page).getByRole('button', { name: 'reopen' })
+  await expect(reopen).toBeDisabled()
+  await expect(reopen).toHaveAttribute('title', 'its run is about to start')
+})
+
+test('A start the server refuses says why in its own words, and try again waits while GitHub is away', async ({
+  page,
+  app,
+}) => {
+  // The refusal replaces the undo notice that said the run began; a status code is never a reason.
+  app.board = backlogBoard()
+  app.answer('POST', '/api/runs', { status: 400, json: { error: 'This card already has a run going.' } })
+  await app.open()
+
+  await startFromBoard(page)
+  await expect(startNotice(page)).toBeVisible()
+  for (let past = 0; app.sent('POST', '/api/runs').length === 0 && past < UNDO_MS + 500; past += 100) {
+    await page.clock.runFor(100)
+    await app.settle()
+  }
+
+  const refusal = page.getByRole('alert').filter({ hasText: 'Could not start #101' })
+  await expect(refusal).toBeVisible()
+  await expect(refusal).toContainText('This card already has a run going.')
+  await expect(refusal).not.toContainText(/\b400\b/)
+  await expect(refusal.getByRole('button', { name: 'try again' })).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await goOffline(page, app)
+  await expect(refusal).toBeVisible()
+  await expect(refusal.getByRole('button', { name: 'try again' })).toHaveCount(0)
+})
+
+test('A failed move waiting behind the undo notice is still shown after another card is dropped', async ({
+  page,
+  app,
+}) => {
+  // The waiting notice has not been seen, and its card has already snapped back.
+  const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
+  const third = card({ itemId: 'card-c', number: 103, title: 'Third card', status: 'Backlog' })
+  app.board = board({ Backlog: [card({ status: 'Backlog' }), second, third], 'In progress': [], Done: [] })
+  let refuse = () => {}
+  const refused = new Promise<void>((resolve) => (refuse = resolve))
+  app.answer('POST', '/api/board/items/card-b/move', () =>
+    refused.then(() => ({ status: 502, json: { error: 'GitHub refused the move.' } })),
+  )
+  await app.open()
+
+  await dragCard(page, 'Second card', 'Done')
+  await startFromBoard(page)
+  await expect(startNotice(page)).toBeVisible()
+  refuse()
+  await app.settle()
+
+  await dragCard(page, 'Third card', 'Done')
+  await app.settle()
+  expect(app.sent('POST', '/api/board/items/card-c/move')).toHaveLength(1)
+
+  await page.getByRole('button', { name: 'undo' }).click()
+  await expect(page.getByText(/Couldn.t move #102 to Done\./)).toBeVisible()
+})
+
+test('A card archived while its move settles is not brought back by that move', async ({ page, app }) => {
+  // GitHub no longer has the card, so the move drawn ahead of the reads has nothing to draw.
+  app.board = backlogBoard()
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await expect.poll(() => app.sent('POST', '/api/board/close')).toHaveLength(1)
+
+  app.board = board({ Backlog: [], 'In progress': [], Done: [] })
+  await face(page).click()
+  await grown(page).getByRole('button', { name: 'archive' }).click()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/archive')).toHaveLength(1)
+  await expect(face(page)).toHaveCount(0)
+})
+
+test('A pointer drag ends when the window loses focus, and the release after it drops nothing', async ({
+  page,
+  app,
+}) => {
+  // The release can be lost to another window, so the card goes back rather than following the pointer.
+  app.board = backlogBoard()
+  await app.open()
+
+  await carryCard(page, CARD_TITLE, 'Done')
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.mouse.up()
+  await app.settle()
+
+  expect(app.sent('POST', '/api/board/items/card-a/move')).toEqual([])
+  await expect(inColumn(page, 'Backlog')).toBeVisible()
+})
+
+for (const [who, made] of [
+  ['a paused run', pausedRun],
+  ['a run waiting at a gate', () => ({ ...askingRun(), pullRequestNumber: 12 })],
+] as const) {
+  test(`With GitHub unreachable the cancel of ${who} waits, in the popup and on the Runs page`, async ({
+    page,
+    app,
+  }) => {
+    // No agent is going, and its cancel would close the draft on GitHub, which cannot be reached.
+    app.board = backlogBoard()
+    app.runs = [made()]
+    await app.open()
+    await goOffline(page, app)
+
+    await openPopup(page)
+    const cancel = dialog(page).getByRole('button', { name: 'cancel run' })
+    await expect(cancel).toBeDisabled()
+    await expect(cancel).toHaveAttribute('title', 'GitHub can’t be reached')
+    await page.keyboard.press('Escape')
+
+    await page.getByRole('link', { name: /Runs/ }).click()
+    await expect(page.locator('article').getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+  })
+}
+
+test('A save-failed notice already shown stays when another card is dropped', async ({ page, app }) => {
+  // The notice stays until it is dealt with, and its try again is the failed card's only one.
+  const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
+  const third = card({ itemId: 'card-c', number: 103, title: 'Third card', status: 'Backlog' })
+  app.board = board({ Backlog: [card({ status: 'Backlog' }), second, third], 'In progress': [], Done: [] })
+  app.answer('POST', '/api/board/close', { status: 502, json: { error: 'GitHub refused the close.' } })
+  await app.open()
+
+  await dragCard(page, CARD_TITLE, 'Done')
+  await app.settle()
+  await expect(page.getByText(/Couldn.t close #101\./)).toBeVisible()
+
+  await dragCard(page, 'Third card', 'Backlog', 10)
+  await app.settle()
+  expect(app.sent('POST', '/api/board/items/card-c/move')).toHaveLength(1)
+  await expect(page.getByText(/Couldn.t close #101\./)).toBeVisible()
+})
+
+test('A reopen GitHub refuses says the plain cause in the popup, never the command’s output', async ({
+  page,
+  app,
+}) => {
+  // The popup's reopen is the drag out of Done's two writes, and words a failure the same way.
+  app.board = board({ Backlog: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.answer('POST', '/api/board/reopen', {
+    status: 502,
+    json: { error: 'The GitHub CLI exited with code 1: gh: HTTP 502' },
+  })
+  await app.open()
+
+  await openPopup(page)
+  await dialog(page).getByRole('button', { name: 'reopen' }).click()
+
+  await expect(dialog(page).getByText(/GitHub didn.t take the change\./)).toBeVisible()
+  await expect(dialog(page).getByText(/exited with code/)).toHaveCount(0)
+})
+
+test('With GitHub unreachable the Runs page holds back retry and discard', async ({ page, app }) => {
+  // Both write to GitHub; the board's word that it is away stands on the Runs page too.
+  app.board = backlogBoard()
+  app.runs = [failedRun()]
+  await app.open()
+  await goOffline(page, app)
+
+  await page.getByRole('link', { name: /Runs/ }).click()
+  const runCard = page.locator('article')
+  await expect(runCard.getByRole('button', { name: 'Retry', exact: true })).toBeDisabled()
+  await expect(runCard.getByRole('button', { name: 'Discard', exact: true })).toBeDisabled()
+})
+
+test('GitHub coming back while the Runs page shows gives retry and discard back there', async ({ page, app }) => {
+  // The board out of sight keeps reading, so its word on GitHub does not go stale on the Runs page.
+  app.board = backlogBoard()
+  app.runs = [failedRun()]
+  await app.open()
+  await goOffline(page, app)
+
+  await page.getByRole('link', { name: /Runs/ }).click()
+  const retry = page.locator('article').getByRole('button', { name: 'Retry', exact: true })
+  await expect(retry).toBeDisabled()
+
+  app.answer('GET', '/api/board', () => ({ json: app.board }))
+  await page.clock.runFor(REFRESH_MS)
+  await app.settle()
+  await expect(retry).toBeEnabled()
 })

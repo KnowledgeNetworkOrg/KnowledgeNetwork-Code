@@ -1,11 +1,31 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.GitHub;
 
 /// <summary>Raised when the GitHub CLI fails, times out, or returns something unparseable.</summary>
-public sealed class GitHubCliException(string message, Exception? inner = null)
-    : Exception(message, inner);
+public sealed class GitHubCliException(
+    string message,
+    Exception? inner = null,
+    bool notFound = false,
+    IReadOnlyList<string>? notFoundIds = null)
+    : Exception(message, inner)
+{
+    /// <summary>
+    /// True when GitHub answered that a node the query named does not exist, such as a deleted
+    /// item, rather than failing to answer at all.
+    /// </summary>
+    public bool NotFound { get; } = notFound;
+
+    /// <summary>The ids GitHub said it could not find, when its sentence names them.</summary>
+    /// <remarks>
+    /// What tells apart the nodes of a mutation that names several: GitHub's error carries the
+    /// mutation's path for each of its inputs, and only the sentence says which id it was.
+    /// </remarks>
+    public IReadOnlyList<string> NotFoundIds { get; } = notFoundIds ?? [];
+}
 
 /// <summary>
 /// Runs the GitHub CLI and hands back its standard output.
@@ -25,7 +45,7 @@ public interface IGhCliRunner
     Task<string> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken = default);
 }
 
-public sealed class GhCliRunner(IProcessRunner processes, ILogger<GhCliRunner> logger) : IGhCliRunner
+public sealed partial class GhCliRunner(IProcessRunner processes, ILogger<GhCliRunner> logger) : IGhCliRunner
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
@@ -56,10 +76,67 @@ public sealed class GhCliRunner(IProcessRunner processes, ILogger<GhCliRunner> l
             logger.LogWarning(
                 "gh exited with {ExitCode}: {Stderr}", result.ExitCode, result.StandardError.Trim());
 
+            var notFound = ReadNotFoundErrors(result.StandardOutput);
+
             throw new GitHubCliException(
-                $"The GitHub CLI exited with code {result.ExitCode}: {result.StandardError.Trim()}");
+                $"The GitHub CLI exited with code {result.ExitCode}: {result.StandardError.Trim()}",
+                notFound: notFound is not null,
+                notFoundIds: notFound);
         }
 
         return result.StandardOutput;
     }
+
+    /// <summary>
+    /// The ids named by the <c>NOT_FOUND</c> errors in a failed <c>gh api graphql</c>'s answer, or
+    /// null when it has none.
+    /// </summary>
+    /// <remarks>
+    /// Read from the answer rather than the sentence: gh exits 1 on any GraphQL error, prints the
+    /// whole answer to standard output, and puts only the error's message on standard error.
+    /// </remarks>
+    private static IReadOnlyList<string>? ReadNotFoundErrors(string output)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("errors", out var errors)
+                || errors.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var notFound = errors.EnumerateArray()
+                .Where(error => error.ValueKind == JsonValueKind.Object
+                                && error.TryGetProperty("type", out var type)
+                                && type.ValueKind == JsonValueKind.String
+                                && type.GetString() == "NOT_FOUND")
+                .ToList();
+
+            if (notFound.Count == 0)
+            {
+                return null;
+            }
+
+            // GitHub says "Could not resolve to a node with the global id of 'PVTI_...'".
+            return
+            [
+                .. notFound
+                    .Select(error => error.TryGetProperty("message", out var message)
+                                     && message.ValueKind == JsonValueKind.String
+                        ? message.GetString() ?? ""
+                        : "")
+                    .SelectMany(message => QuotedId().Matches(message).Select(match => match.Groups[1].Value)),
+            ];
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    [GeneratedRegex("'([^']+)'")]
+    private static partial Regex QuotedId();
 }

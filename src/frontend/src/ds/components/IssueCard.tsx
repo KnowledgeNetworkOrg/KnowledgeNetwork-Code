@@ -230,13 +230,13 @@ export interface CardRunRef {
   startedAt?: string | number | null
 }
 
-/** The run a card draws: of the app's runs, the newest by `startedAt` that belongs to this card (by `repository` and `cardNumber`), in any state, since a cancelled run stays on its card; null for none and for a draft. */
+/** The run a card draws: of the app's runs, the newest by `startedAt` that belongs to this card (by `repository` and `cardNumber`), in any state, since a cancelled run stays on its card until it is discarded; null for none, for a draft, and for a card with no `repository`. */
 export function CardRunOf<T extends CardRunRef>(card: { number?: number | null; repository?: string | null }, runs: readonly T[]): T | null {
-  if (!card || card.number == null || !runs || !runs.length) return null
+  if (!card || card.number == null || card.repository == null || !runs || !runs.length) return null
   let best: T | null = null, bestAt = -Infinity
   for (const r of runs) {
     if (!r || r.cardNumber !== card.number) continue
-    if (card.repository != null && r.repository !== card.repository) continue
+    if (r.repository !== card.repository) continue
     const at = r.startedAt ? new Date(r.startedAt).getTime() || 0 : 0
     if (!best || at > bestAt) { best = r; bestAt = at }
   }

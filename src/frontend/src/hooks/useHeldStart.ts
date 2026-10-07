@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BoardCard } from '../api/board'
+import { reasonOf } from '../api/http'
 import { startRun, type Run } from '../api/runs'
 
 /** An agent and the model it runs with. */
@@ -24,6 +25,7 @@ export interface HeldStart {
 /** A start the server refused after the notice had already said it began. */
 export interface RefusedStart {
   start: HeldStart
+  /** The server's own refusal sentence, or the plain cause (`reasonOf`). */
   message: string
 }
 
@@ -87,7 +89,7 @@ export function useHeldStart(runs: Run[], onStarted: () => void) {
       onStarted()
     } catch (caught) {
       setSent((all) => all.filter((one) => one.id !== start.id))
-      setRefused({ start, message: caught instanceof Error ? caught.message : String(caught) })
+      setRefused({ start, message: reasonOf(caught) })
     }
   }
 
@@ -108,8 +110,6 @@ export function useHeldStart(runs: Run[], onStarted: () => void) {
     const next = { id: ++heldCount.current, card, choice }
     heldStart.current = next
     setHeld(next)
-    // Only this card's refusal is answered by starting it again; another card's stays until seen.
-    setRefused((last) => (last?.start.card.itemId === card.itemId ? null : last))
   }
 
   const undo = (id: number) => {

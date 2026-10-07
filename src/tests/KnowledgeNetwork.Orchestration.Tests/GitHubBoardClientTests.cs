@@ -89,11 +89,70 @@ public sealed class GitHubBoardClientTests
         Assert.Empty(board.Columns[1].Cards);
     }
 
+    [Fact]
+    public async Task GetBoardAsync_Always_AsksForTheContentType()
+    {
+        // Without it no card could ever be marked as a pull request.
+        var gh = new PretendGh(BoardResponse());
+
+        await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Contains(gh.Args, argument => argument.StartsWith("query=")
+            && argument.Contains("__typename"));
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_PullRequestCard_IsMarkedAsPullRequest()
+    {
+        // The board offers to close and reopen issues only, so it has to know which cards are not.
+        var gh = new PretendGh(BoardResponse(types: ["Issue", "PullRequest"]));
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.False(board.Columns[0].Cards[0].IsPullRequest);
+        Assert.True(board.Columns[0].Cards[1].IsPullRequest);
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_OptionNamedNoStatus_DrawsEachCardOnce()
+    {
+        // A real option of that name once shared its column with the unset cards, so its own cards
+        // were drawn there and again in the option's column.
+        var gh = new PretendGh(BoardResponse(options: ["no status", "Done"], statuses: [null, "no status"]));
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Equal(["No Status (unset)", "no status", "Done"], board.Columns.Select(column => column.Name));
+        Assert.Equal(["First"], board.Columns[0].Cards.Select(card => card.Title));
+        Assert.Equal(["Second"], board.Columns[1].Cards.Select(card => card.Title));
+        Assert.Equal(board.UnsetColumnName, board.Columns[0].Name);
+    }
+
     /// <summary>
     /// One GitHub answer, under <c>data.user.projectV2</c>, carrying two cards and the archived
-    /// count GitHub reports. A method rather than a constant so a test can pick the count.
+    /// count GitHub reports. A method rather than a constant so a test can pick the count, the
+    /// Status options, and each card's Status, where null leaves it unset.
     /// </summary>
-    private static string BoardResponse(int archivedCount = 7) => $$"""
+    private static string BoardResponse(
+        int archivedCount = 7,
+        IReadOnlyList<string>? types = null,
+        IReadOnlyList<string>? options = null,
+        IReadOnlyList<string?>? statuses = null)
+    {
+        var first = types is null ? "Issue" : types[0];
+        var second = types is null ? "Issue" : types[1];
+        var optionNodes = string.Join(
+            ", ",
+            (options ?? ["Backlog", "Done"]).Select((name, index) => $$"""{ "id": "option{{index}}", "name": "{{name}}" }"""));
+
+        string StatusNodes(int card) => (statuses ?? ["Backlog", "Backlog"])[card] is { } status
+            ? $$"""{ "name": "{{status}}", "field": { "name": "Status" } }"""
+            : "";
+
+        return $$"""
         {
           "data": {
             "user": {
@@ -104,10 +163,7 @@ public sealed class GitHubBoardClientTests
                 "field": {
                   "id": "PVTSSF_status",
                   "name": "Status",
-                  "options": [
-                    { "id": "f75ad846", "name": "Backlog" },
-                    { "id": "aa11bb22", "name": "Done" }
-                  ]
+                  "options": [{{optionNodes}}]
                 },
                 "archived": { "totalCount": {{archivedCount}} },
                 "items": {
@@ -115,12 +171,9 @@ public sealed class GitHubBoardClientTests
                   "nodes": [
                     {
                       "id": "PVTI_card1",
-                      "fieldValues": {
-                        "nodes": [
-                          { "name": "Backlog", "field": { "name": "Status" } }
-                        ]
-                      },
+                      "fieldValues": { "nodes": [{{StatusNodes(0)}}] },
                       "content": {
+                        "__typename": "{{first}}",
                         "number": 1,
                         "title": "First",
                         "state": "OPEN",
@@ -132,12 +185,9 @@ public sealed class GitHubBoardClientTests
                     },
                     {
                       "id": "PVTI_card2",
-                      "fieldValues": {
-                        "nodes": [
-                          { "name": "Backlog", "field": { "name": "Status" } }
-                        ]
-                      },
+                      "fieldValues": { "nodes": [{{StatusNodes(1)}}] },
                       "content": {
+                        "__typename": "{{second}}",
                         "number": 2,
                         "title": "Second",
                         "state": "CLOSED",
@@ -154,4 +204,5 @@ public sealed class GitHubBoardClientTests
           }
         }
         """;
+    }
 }

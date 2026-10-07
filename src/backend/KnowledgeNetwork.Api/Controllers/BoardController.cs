@@ -55,23 +55,33 @@ public class BoardController(
     /// <summary>Archives a card, taking it off the board without touching its issue.</summary>
     /// <remarks>
     /// No cancellation token, as with the merge: a caller hanging up must not cancel a change
-    /// GitHub may already have made.
+    /// GitHub may already have made. The card is named in a JSON body, here and in the close and the
+    /// reopen, for the reason <see cref="BoardItemRequest"/> gives.
     /// </remarks>
-    [HttpPost("items/{itemId}/archive")]
+    [HttpPost("archive")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<IActionResult> Archive(string itemId)
+    public async Task<IActionResult> Archive([FromBody] BoardItemRequest request)
     {
+        var itemId = request.ItemId;
+
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return BadRequest(new { error = "Nothing was archived: no card was named." });
+        }
+
         try
         {
             if (!await boardWriter.ArchiveAsync(itemId))
             {
-                return NotFound(new
-                {
-                    error = "Nothing was archived: no card was named, or the configured project has no Status field.",
-                });
+                return NotFound(new { error = "Nothing was archived: the configured project has no Status field." });
             }
+        }
+        catch (BoardCardNotFoundException)
+        {
+            return NotFound(new { error = "Nothing was archived: that card is no longer on the board." });
         }
         catch (ProjectBoardNotFoundException ex)
         {
@@ -83,6 +93,146 @@ public class BoardController(
 
             // The failure is upstream of us — an unauthenticated CLI, a network problem, a bad
             // query — so report it as a gateway failure rather than an internal error.
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>Moves a card to a column, and to a place in it, because a person dropped it there.</summary>
+    /// <remarks>
+    /// No cancellation token, as with the archive: a caller hanging up must not cancel a change
+    /// GitHub may already have made.
+    /// </remarks>
+    [HttpPost("items/{itemId}/move")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> Move(string itemId, [FromBody] MoveCardRequest request)
+    {
+        if (request.Status is not null && string.IsNullOrWhiteSpace(request.Status))
+        {
+            return BadRequest(new { error = "Nothing was moved: the column's name was blank." });
+        }
+
+        try
+        {
+            if (!await boardWriter.MoveAsync(itemId, request.Status, request.After))
+            {
+                return NotFound(new
+                {
+                    error = "Nothing was moved: that column is no longer a Status option on GitHub, "
+                            + "or the configured project has no Status field.",
+                });
+            }
+        }
+        catch (BoardCardNotFoundException ex) when (ex.IsAfterCard)
+        {
+            // The card itself is there; the board changed under the drop, and a fresh one settles it.
+            return Conflict(new { error = "Nothing was moved: the card it was dropped after is no longer on the board." });
+        }
+        catch (BoardCardNotFoundException)
+        {
+            return NotFound(new { error = "Nothing was moved: that card is no longer on the board." });
+        }
+        catch (ProjectBoardNotFoundException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not move card {ItemId} on the project board.", itemId);
+
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>Closes the issue behind a card.</summary>
+    [HttpPost("close")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> CloseIssue([FromBody] BoardItemRequest request)
+    {
+        var itemId = request.ItemId;
+
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return BadRequest(new { error = "Nothing was closed: no card was named." });
+        }
+
+        try
+        {
+            if (!await boardWriter.CloseIssueAsync(itemId))
+            {
+                return NotFound(new
+                {
+                    error = "Nothing was closed: that card is not an issue on this board, "
+                            + "or the configured project has no Status field.",
+                });
+            }
+        }
+        catch (BoardCardNotFoundException)
+        {
+            return NotFound(new { error = "Nothing was closed: that card is no longer on the board." });
+        }
+        catch (ProjectBoardNotFoundException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not close the issue behind card {ItemId} on GitHub.", itemId);
+
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>Reopens the issue behind a card.</summary>
+    [HttpPost("reopen")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> ReopenIssue([FromBody] BoardItemRequest request)
+    {
+        var itemId = request.ItemId;
+
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return BadRequest(new { error = "Nothing was reopened: no card was named." });
+        }
+
+        try
+        {
+            if (!await boardWriter.ReopenIssueAsync(itemId))
+            {
+                return NotFound(new
+                {
+                    error = "Nothing was reopened: that card is not an issue on this board, "
+                            + "or the configured project has no Status field.",
+                });
+            }
+        }
+        catch (BoardCardNotFoundException)
+        {
+            return NotFound(new { error = "Nothing was reopened: that card is no longer on the board." });
+        }
+        catch (ProjectBoardNotFoundException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not reopen the issue behind card {ItemId} on GitHub.", itemId);
+
             return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
         }
 

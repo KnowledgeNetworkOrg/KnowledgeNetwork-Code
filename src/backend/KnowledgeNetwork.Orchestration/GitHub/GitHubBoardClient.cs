@@ -72,6 +72,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
                     }
                   }
                   content {
+                    __typename
                     ... on Issue {
                       number title state url
                       repository { nameWithOwner }
@@ -378,6 +379,9 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
                 : null,
             Title = content.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
             State = content.TryGetProperty("state", out var state) ? state.GetString() : null,
+            // An issue and a pull request carry the same fields, so only the type tells them apart.
+            IsPullRequest = content.TryGetProperty("__typename", out var type)
+                            && string.Equals(type.GetString(), "PullRequest", StringComparison.Ordinal),
             Url = content.TryGetProperty("url", out var url) ? url.GetString() : null,
             Repository = content.TryGetProperty("repository", out var repository)
                          && repository.ValueKind == JsonValueKind.Object
@@ -448,16 +452,21 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
         IReadOnlyList<BoardCard> cards,
         IReadOnlyList<string> statusOptions)
     {
-        var byStatus = cards.ToLookup(
-            card => card.Status ?? ProjectBoard.NoStatusColumnName,
-            StringComparer.OrdinalIgnoreCase);
+        // Unset cards are kept out of the lookup, which a real option may share a name with.
+        var byStatus = cards
+            .Where(card => card.Status is not null)
+            .ToLookup(card => card.Status!, StringComparer.OrdinalIgnoreCase);
 
         var columns = new List<BoardColumn>();
-        var unplaced = byStatus[ProjectBoard.NoStatusColumnName].ToList();
+        var unplaced = cards.Where(card => card.Status is null).ToList();
 
         if (unplaced.Count > 0)
         {
-            columns.Add(new BoardColumn { Name = ProjectBoard.NoStatusColumnName, Cards = unplaced });
+            columns.Add(new BoardColumn
+            {
+                Name = ProjectBoard.UnsetColumnNameAmong(statusOptions),
+                Cards = unplaced,
+            });
         }
 
         foreach (var option in statusOptions)
@@ -465,10 +474,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
             columns.Add(new BoardColumn { Name = option, Cards = byStatus[option].ToList() });
         }
 
-        var known = new HashSet<string>(statusOptions, StringComparer.OrdinalIgnoreCase)
-        {
-            ProjectBoard.NoStatusColumnName,
-        };
+        var known = new HashSet<string>(statusOptions, StringComparer.OrdinalIgnoreCase);
 
         foreach (var group in byStatus.Where(group => !known.Contains(group.Key)))
         {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { StepDetail } from '../ds/components'
+import { CARD_DROP_REASONS, StepDetail } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
 import { answerRun, isDecision, type Run, type StepWords } from '../api/runs'
 import {
@@ -35,6 +35,7 @@ export function StepStop({
   words,
   wordsError,
   readOnly,
+  offline,
   onAnswered,
 }: {
   run: Run
@@ -47,6 +48,8 @@ export function StepStop({
   wordsError: string | null
   /** An older run, or a closed card: nothing here can be answered. */
   readOnly: boolean
+  /** GitHub can't be reached: an answer would set the run pushing, so it is refused here. */
+  offline: boolean
   onAnswered: () => void
 }) {
   const step = run.steps[position]
@@ -69,6 +72,13 @@ export function StepStop({
 
   const send = async (text: string) => {
     setRefusal(null)
+
+    // The answer box has no disabled state, so an answer offline comes back unsent, kept to copy.
+    if (offline) {
+      setRefusal({ message: CARD_DROP_REASONS.offline, text })
+      setRefusals((count) => count + 1)
+      return
+    }
 
     try {
       await answerRun(run.id, text, decision ? 'ContinueWithFeedback' : undefined)

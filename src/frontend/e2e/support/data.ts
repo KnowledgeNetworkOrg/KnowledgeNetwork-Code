@@ -32,6 +32,7 @@ export function card(over: Partial<BoardCard> = {}): BoardCard {
     number: 101,
     title: CARD_TITLE,
     state: 'OPEN',
+    isPullRequest: false,
     repository: 'acme/shop',
     url: 'https://github.com/acme/shop/issues/101',
     status: 'Ready',
@@ -52,6 +53,7 @@ export function board(columns: Record<string, BoardCard[]>): ProjectBoard {
     archivedCount: 0,
     archivedUrl: null,
     columns: Object.entries(columns).map(([name, cards]) => ({ name, cards })),
+    unsetColumnName: 'No Status',
     fetchedAt: before(0),
   }
 }

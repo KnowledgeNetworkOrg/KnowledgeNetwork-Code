@@ -23,13 +23,14 @@ import {
   XCircle,
 } from 'lucide-react'
 import clsx from 'clsx'
-import { Notice, Spinner } from '../ds/components'
+import { CARD_DROP_REASONS, Notice, Spinner } from '../ds/components'
 import {
   STAGES,
   STAGE_LABEL,
   STAGE_PURPOSE,
   answerRun,
   canCancel,
+  cancelWaitsOffline,
   canDiscard,
   canResume,
   canRetry,
@@ -79,6 +80,7 @@ export function RunsPage({
   hasLoaded,
   onChanged,
   onMerged,
+  offline = false,
 }: {
   runs: Run[]
   /** The runs waiting to start, or null until the first poll has answered. */
@@ -89,6 +91,8 @@ export function RunsPage({
   onChanged: () => void
   /** After a merge, with the card's project item: the board draws it closed before GitHub does. */
   onMerged: (itemId: string) => void
+  /** GitHub can't be reached, as the board last read: what writes to it waits until it is back. */
+  offline?: boolean
 }) {
   const [expanded, setExpanded] = useState<string | null>(null)
 
@@ -134,6 +138,7 @@ export function RunsPage({
             onToggle={(id) => setExpanded((current) => (current === id ? null : id))}
             onChanged={onChanged}
             onMerged={onMerged}
+            offline={offline}
           />
         ))}
       </div>
@@ -412,6 +417,7 @@ function StepColumn({
   onToggle,
   onChanged,
   onMerged,
+  offline,
 }: {
   stage: RunColumn
   runs: Run[]
@@ -420,6 +426,8 @@ function StepColumn({
   onToggle: (id: string) => void
   onChanged: () => void
   onMerged: (itemId: string) => void
+  /** GitHub can't be reached, as the board last read: what writes to it waits until it is back. */
+  offline: boolean
 }) {
   return (
     <section className="flex w-80 shrink-0 flex-col rounded-xl bg-sunken">
@@ -446,6 +454,7 @@ function StepColumn({
               onToggle={() => onToggle(run.id)}
               onChanged={onChanged}
               onMerged={onMerged}
+              offline={offline}
             />
           ))
         )}
@@ -461,6 +470,7 @@ function RunCard({
   onToggle,
   onChanged,
   onMerged,
+  offline,
 }: {
   run: Run
   cardHeldByOtherRun: boolean
@@ -468,6 +478,8 @@ function RunCard({
   onToggle: () => void
   onChanged: () => void
   onMerged: (itemId: string) => void
+  /** GitHub can't be reached, as the board last read: what writes to it waits until it is back. */
+  offline: boolean
 }) {
   const [isDiscarding, setIsDiscarding] = useState(false)
   const [discardError, setDiscardError] = useState<string | null>(null)
@@ -647,6 +659,7 @@ function RunCard({
             position={gate}
             words={words}
             wordsError={wordsError}
+            offline={offline}
             onAnswered={onChanged}
           />
         )}
@@ -657,8 +670,8 @@ function RunCard({
           <button
             type="button"
             onClick={() => void merge()}
-            disabled={isMerging}
-            title="Merge this run's pull request and clear the run away"
+            disabled={isMerging || offline}
+            title={offline ? CARD_DROP_REASONS.offline : "Merge this run's pull request and clear the run away"}
             className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-ink-inverse transition-colors hover:bg-primary-ink disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
           >
             {isMerging ? <Spinner size={13} /> : <GitMerge size={13} />}
@@ -748,14 +761,21 @@ function RunCard({
           </button>
 
           <div className="flex items-center gap-3">
+            {/* A going run stays cancellable offline; a paused one, or one at a gate, has no agent
+                going, and its cancel closes the draft on GitHub, so it waits. */}
             {canCancel(run) && (
               <button
                 type="button"
                 onClick={() => setIsConfirmingCancel(true)}
+                disabled={offline && cancelWaitsOffline(run)}
                 title={
-                  run.state === 'Working' ? 'End the agent now and keep what it has done' : 'End this run here'
+                  offline && cancelWaitsOffline(run)
+                    ? CARD_DROP_REASONS.offline
+                    : run.state === 'Working'
+                      ? 'End the agent now and keep what it has done'
+                      : 'End this run here'
                 }
-                className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1"
+                className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1 disabled:opacity-50"
               >
                 <Ban size={13} />
                 Cancel
@@ -779,8 +799,8 @@ function RunCard({
               <button
                 type="button"
                 onClick={() => void retry()}
-                disabled={isMoving}
-                title="Retry this run from the step that ended it"
+                disabled={isMoving || offline}
+                title={offline ? CARD_DROP_REASONS.offline : 'Retry this run from the step that ended it'}
                 className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1 disabled:opacity-50"
               >
                 {isMoving ? <Spinner size={13} /> : <RotateCcw size={13} />}
@@ -792,8 +812,12 @@ function RunCard({
               <button
                 type="button"
                 onClick={() => setIsConfirmingDiscard(true)}
-                disabled={isDiscarding || isMoving}
-                title="Forget this run, undo what it published and delete its working copy"
+                disabled={isDiscarding || isMoving || offline}
+                title={
+                  offline
+                    ? CARD_DROP_REASONS.offline
+                    : 'Forget this run, undo what it published and delete its working copy'
+                }
                 className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-danger disabled:opacity-50"
               >
                 <Trash2 size={13} />
@@ -871,6 +895,7 @@ function AnswerWindow({
   position,
   words,
   wordsError,
+  offline,
   onAnswered,
 }: {
   run: Run
@@ -879,6 +904,8 @@ function AnswerWindow({
   /** The run's words, or null while they are being read. */
   words: StepWords[] | null
   wordsError: string | null
+  /** GitHub can't be reached: an answer that carries the run on waits; Pause writes nothing there. */
+  offline: boolean
   /** Called once the answer is taken, so the board stops drawing a run that is no longer waiting. */
   onAnswered: () => void
 }) {
@@ -984,8 +1011,8 @@ function AnswerWindow({
       <button
         type="button"
         onClick={() => void send(deciding ? 'ContinueWithFeedback' : undefined)}
-        disabled={isSending || answer.trim().length === 0}
-        title={deciding ? 'Another round, carrying your words' : undefined}
+        disabled={isSending || answer.trim().length === 0 || offline}
+        title={offline ? CARD_DROP_REASONS.offline : deciding ? 'Another round, carrying your words' : undefined}
         className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-walk px-3 py-1.5 text-xs font-medium text-ink-inverse transition-colors hover:bg-ink-walk disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
       >
         {isSending ? <Spinner size={13} /> : <Send size={13} />}
@@ -998,8 +1025,10 @@ function AnswerWindow({
           <button
             type="button"
             onClick={() => void send('ContinueWithoutResolution')}
-            disabled={isSending}
-            title="End the loop with the problem still open and carry the run on"
+            disabled={isSending || offline}
+            title={
+              offline ? CARD_DROP_REASONS.offline : 'End the loop with the problem still open and carry the run on'
+            }
             className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rule bg-raised px-3 py-1.5 text-xs font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:cursor-not-allowed disabled:opacity-60"
           >
             Continue without resolution

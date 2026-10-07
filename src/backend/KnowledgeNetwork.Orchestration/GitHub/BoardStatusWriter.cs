@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -5,7 +7,23 @@ using Microsoft.Extensions.Options;
 namespace KnowledgeNetwork.Orchestration.GitHub;
 
 /// <summary>
-/// Changes a card on the project board: moves it to a column, or archives it.
+/// Raised when GitHub has no card a move or an archive named, such as one deleted on GitHub since
+/// the board was drawn. Nothing was changed.
+/// </summary>
+public sealed class BoardCardNotFoundException(string itemId, bool isAfterCard, Exception? inner = null)
+    : Exception($"GitHub has no card {itemId}.", inner)
+{
+    public string ItemId { get; } = itemId;
+
+    /// <summary>
+    /// True when the missing card is the one a drop landed after, rather than the card being moved.
+    /// </summary>
+    public bool IsAfterCard { get; } = isAfterCard;
+}
+
+/// <summary>
+/// Changes a card on the project board: moves it to a column and a place in it, archives it, or
+/// closes and reopens the issue behind it.
 /// </summary>
 /// <remarks>
 /// <b>This is the tool writing to somebody's board, which is a different kind of act from
@@ -36,11 +54,64 @@ public interface IBoardStatusWriter
     /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
     Task<bool> MoveAsync(string itemId, string statusName, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Puts one card at a place in a column, because a person dropped it there.
+    /// </summary>
+    /// <param name="statusName">
+    /// The column it lands in: null when it stays in its own column, and the board's
+    /// <see cref="ProjectBoard.UnsetColumnName"/> to clear its Status.
+    /// </param>
+    /// <param name="afterItemId">
+    /// The card it lands after, or null for the top of the column. Unlike
+    /// <see cref="MoveAsync(string, string, CancellationToken)"/>, this always writes the order: a
+    /// run moving its own card has no opinion about it.
+    /// </param>
+    /// <remarks>
+    /// The place is written before the column, so a failed column write leaves the card in its own
+    /// column rather than moved and reported as not moved; its place there may have changed.
+    /// </remarks>
+    /// <returns>
+    /// False when no card was named, the project has no Status field, or the column is not one of
+    /// its options. The board still draws a column for a status that has stopped being an option,
+    /// so a drop into one from another column is refused here.
+    /// </returns>
+    /// <exception cref="BoardCardNotFoundException">
+    /// GitHub has no such card, or no card <paramref name="afterItemId"/>, and nothing was changed.
+    /// </exception>
+    /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
+    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
+    Task<bool> MoveAsync(
+        string itemId,
+        string? statusName,
+        string? afterItemId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Archives one card; it can be restored from the project's archived items on GitHub.</summary>
     /// <returns>False when no card was named, or the project has no Status field.</returns>
+    /// <exception cref="BoardCardNotFoundException">GitHub has no such card.</exception>
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
     /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
     Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default);
+
+    /// <summary>Closes the issue behind a card as completed.</summary>
+    /// <returns>
+    /// False when no card was named, the project has no Status field, or the card is not an issue
+    /// on it.
+    /// </returns>
+    /// <exception cref="BoardCardNotFoundException">GitHub has no such card.</exception>
+    /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
+    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
+    Task<bool> CloseIssueAsync(string itemId, CancellationToken cancellationToken = default);
+
+    /// <summary>Reopens the issue behind a card.</summary>
+    /// <returns>
+    /// False when no card was named, the project has no Status field, or the card is not an issue
+    /// on it.
+    /// </returns>
+    /// <exception cref="BoardCardNotFoundException">GitHub has no such card.</exception>
+    /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
+    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
+    Task<bool> ReopenIssueAsync(string itemId, CancellationToken cancellationToken = default);
 }
 
 public sealed class BoardStatusWriter(
@@ -64,10 +135,41 @@ public sealed class BoardStatusWriter(
         }
         """;
 
+    private const string ClearMutationTemplate = """
+        mutation($project: ID!, $item: ID!, $field: ID!) {
+          clearProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field }) {
+            projectV2Item { id }
+          }
+        }
+        """;
+
     private const string ArchiveMutationTemplate = """
         mutation($project: ID!, $item: ID!) {
           archiveProjectV2Item(input: { projectId: $project, itemId: $item }) {
             item { id }
+          }
+        }
+        """;
+
+    // GitHub reads a missing afterId as the top, so `after` is left out rather than sent empty.
+    private const string PositionMutationTemplate = """
+        mutation($project: ID!, $item: ID!, $after: ID) {
+          updateProjectV2ItemPosition(input: { projectId: $project, itemId: $item, afterId: $after }) {
+            clientMutationId
+          }
+        }
+        """;
+
+    private const string ItemQueryTemplate = """
+        query($item: ID!) {
+          node(id: $item) {
+            ... on ProjectV2Item {
+              project { id }
+              content {
+                __typename
+                ... on Issue { number repository { nameWithOwner } }
+              }
+            }
           }
         }
         """;
@@ -78,7 +180,8 @@ public sealed class BoardStatusWriter(
         int ProjectNumber,
         string ProjectId,
         string FieldId,
-        IReadOnlyList<BoardStatusOption> Options);
+        IReadOnlyList<BoardStatusOption> Options,
+        string UnsetColumnName);
 
     /// <summary>
     /// The last answer, kept so that moving or archiving several cards costs one board read rather
@@ -88,7 +191,7 @@ public sealed class BoardStatusWriter(
     /// Safe to hold because it is identifiers rather than content: which project, which field,
     /// which options. Renaming a column changes its name and not its id, so a stale entry moves
     /// cards to the right place under an old name. Only a column added since would be missed, and
-    /// that case re-reads before giving up.
+    /// that case re-reads before giving up. A person's drop into a column reads afresh instead.
     /// </remarks>
     private StatusField? _known;
 
@@ -105,6 +208,275 @@ public sealed class BoardStatusWriter(
             return false;
         }
 
+        var (field, option) = await FindAsync(statusName, cancellationToken);
+
+        if (field is null || option is null)
+        {
+            return false;
+        }
+
+        await SetStatusAsync(field, itemId, option, cancellationToken);
+
+        return true;
+    }
+
+    public async Task<bool> MoveAsync(
+        string itemId,
+        string? statusName,
+        string? afterItemId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(itemId) || statusName is not null && string.IsNullOrWhiteSpace(statusName))
+        {
+            return false;
+        }
+
+        // Resolved once, so the place and the column are written to the same project. A drop into a
+        // column names it as the board drew it just now, so the options are read fresh: matched
+        // against an older read, a column renamed and another given its old name would send the
+        // card into the renamed one, and GitHub would take it without a word. A person drops one
+        // card at a time, so the read is cheap. A reorder names no column and needs only the project.
+        var field = await ResolveAsync(reread: statusName is not null, cancellationToken);
+
+        if (field is null)
+        {
+            return false;
+        }
+
+        // The column of cards with no Status is drawn by this tool and so is reached by clearing.
+        var clears = string.Equals(statusName?.Trim(), field.UnsetColumnName, StringComparison.OrdinalIgnoreCase);
+        var option = statusName is null || clears ? null : Find(field, statusName);
+
+        if (statusName is not null && option is null && !clears)
+        {
+            logger.LogWarning(
+                "The board offers no column called '{Status}', so the card was left where it was.",
+                statusName);
+
+            return false;
+        }
+
+        await PlaceAsync(field, itemId, afterItemId, cancellationToken);
+
+        if (option is not null)
+        {
+            await SetStatusAsync(field, itemId, option, cancellationToken);
+        }
+        else if (clears)
+        {
+            await gh.RunAsync(
+                [
+                    "api", "graphql",
+                    "-f", $"project={field.ProjectId}",
+                    "-f", $"item={itemId}",
+                    "-f", $"field={field.FieldId}",
+                    "-f", $"query={ClearMutationTemplate}",
+                ],
+                cancellationToken);
+
+            logger.LogInformation("Cleared the Status of card {ItemId}.", itemId);
+        }
+
+        return true;
+    }
+
+    public Task<bool> CloseIssueAsync(string itemId, CancellationToken cancellationToken = default) =>
+        IssueCommandAsync("close", itemId, ["--reason", "completed"], cancellationToken);
+
+    public Task<bool> ReopenIssueAsync(string itemId, CancellationToken cancellationToken = default) =>
+        IssueCommandAsync("reopen", itemId, [], cancellationToken);
+
+    public async Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return false;
+        }
+
+        var field = await ResolveAsync(reread: false, cancellationToken);
+
+        if (field is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            await gh.RunAsync(
+                [
+                    "api", "graphql",
+                    "-f", $"project={field.ProjectId}",
+                    "-f", $"item={itemId}",
+                    "-f", $"query={ArchiveMutationTemplate}",
+                ],
+                cancellationToken);
+        }
+        catch (GitHubCliException ex) when (ex.NotFoundIds.Contains(itemId))
+        {
+            throw Gone(itemId, isAfterCard: false, ex);
+        }
+
+        logger.LogInformation("Archived card {ItemId}.", itemId);
+
+        return true;
+    }
+
+    private async Task PlaceAsync(
+        StatusField field,
+        string itemId,
+        string? afterItemId,
+        CancellationToken cancellationToken)
+    {
+        List<string> args =
+        [
+            "api", "graphql",
+            "-f", $"project={field.ProjectId}",
+            "-f", $"item={itemId}",
+            "-f", $"query={PositionMutationTemplate}",
+        ];
+
+        if (!string.IsNullOrWhiteSpace(afterItemId))
+        {
+            args.AddRange(["-f", $"after={afterItemId}"]);
+        }
+
+        try
+        {
+            await gh.RunAsync(args, cancellationToken);
+        }
+        // Two cards are named here, so only the id in GitHub's sentence says which one is gone. A
+        // NOT_FOUND naming neither, such as the project's, stays GitHub's own failure.
+        catch (GitHubCliException ex) when (ex.NotFoundIds.Contains(itemId))
+        {
+            throw Gone(itemId, isAfterCard: false, ex);
+        }
+        catch (GitHubCliException ex) when (afterItemId is not null && ex.NotFoundIds.Contains(afterItemId))
+        {
+            throw Gone(afterItemId, isAfterCard: true, ex);
+        }
+
+        logger.LogInformation("Placed card {ItemId} after {AfterItemId}.", itemId, afterItemId ?? "the top");
+    }
+
+    private BoardCardNotFoundException Gone(string itemId, bool isAfterCard, GitHubCliException inner)
+    {
+        logger.LogWarning("GitHub has no card {ItemId}, so nothing was changed.", itemId);
+
+        return new BoardCardNotFoundException(itemId, isAfterCard, inner);
+    }
+
+    private async Task SetStatusAsync(
+        StatusField field,
+        string itemId,
+        BoardStatusOption option,
+        CancellationToken cancellationToken)
+    {
+        await gh.RunAsync(
+            [
+                "api", "graphql",
+                "-f", $"project={field.ProjectId}",
+                "-f", $"item={itemId}",
+                "-f", $"field={field.FieldId}",
+                "-f", $"option={option.Id}",
+                "-f", $"query={MutationTemplate}",
+            ],
+            cancellationToken);
+
+        logger.LogInformation("Moved card {ItemId} to {Status}.", itemId, option.Name);
+    }
+
+    private async Task<bool> IssueCommandAsync(
+        string verb,
+        string itemId,
+        IReadOnlyList<string> extra,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)
+            || await ResolveAsync(reread: false, cancellationToken) is not { } field
+            || await FindIssueAsync(field, itemId, cancellationToken) is not { } issue)
+        {
+            return false;
+        }
+
+        await gh.RunAsync(
+            [
+                "issue", verb, issue.Number.ToString(CultureInfo.InvariantCulture),
+                "--repo", issue.Repository,
+                .. extra,
+            ],
+            cancellationToken);
+
+        logger.LogInformation(
+            "Ran `gh issue {Verb}` on {Repository}#{Number}.", verb, issue.Repository, issue.Number);
+
+        return true;
+    }
+
+    /// <summary>
+    /// The issue behind a card, or null unless the card is an issue on the configured project.
+    /// </summary>
+    /// <remarks>
+    /// Asked of GitHub rather than taken from the caller, so that only an item id this board was
+    /// shown can close anything, and never a pull request or a draft.
+    /// </remarks>
+    private async Task<(string Repository, int Number)?> FindIssueAsync(
+        StatusField field,
+        string itemId,
+        CancellationToken cancellationToken)
+    {
+        string json;
+
+        try
+        {
+            json = await gh.RunAsync(
+                [
+                    "api", "graphql",
+                    "-f", $"item={itemId}",
+                    "-f", $"query={ItemQueryTemplate}",
+                ],
+                cancellationToken);
+        }
+        catch (GitHubCliException ex) when (ex.NotFound)
+        {
+            // A deleted or made-up item id names no card, which is not a failure to reach GitHub,
+            // and is said as a move or an archive says it.
+            throw Gone(itemId, isAfterCard: false, ex);
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+
+            var node = document.RootElement.GetProperty("data").GetProperty("node");
+
+            if (node.ValueKind != JsonValueKind.Object
+                || !node.TryGetProperty("project", out var project)
+                || project.ValueKind != JsonValueKind.Object
+                || project.GetProperty("id").GetString() != field.ProjectId
+                || !node.TryGetProperty("content", out var content)
+                || content.ValueKind != JsonValueKind.Object
+                || content.GetProperty("__typename").GetString() != "Issue"
+                || content.GetProperty("repository").GetProperty("nameWithOwner").GetString()
+                    is not { Length: > 0 } repository)
+            {
+                logger.LogWarning("Card {ItemId} is not an issue on the configured project, so it was left alone.", itemId);
+
+                return null;
+            }
+
+            return (repository, content.GetProperty("number").GetInt32());
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new GitHubCliException("GitHub returned a card that could not be read.", ex);
+        }
+    }
+
+    /// <summary>The Status field and the option of that name; either is null when the board offers none.</summary>
+    private async Task<(StatusField? Field, BoardStatusOption? Option)> FindAsync(
+        string statusName,
+        CancellationToken cancellationToken)
+    {
         var field = await ResolveAsync(reread: false, cancellationToken);
         var option = Find(field, statusName);
 
@@ -121,52 +493,9 @@ public sealed class BoardStatusWriter(
             logger.LogWarning(
                 "The board offers no column called '{Status}', so the card was left where it was.",
                 statusName);
-
-            return false;
         }
 
-        await gh.RunAsync(
-            [
-                "api", "graphql",
-                "-f", $"project={field.ProjectId}",
-                "-f", $"item={itemId}",
-                "-f", $"field={field.FieldId}",
-                "-f", $"option={option.Id}",
-                "-f", $"query={MutationTemplate}",
-            ],
-            cancellationToken);
-
-        logger.LogInformation("Moved card {ItemId} to {Status}.", itemId, option.Name);
-
-        return true;
-    }
-
-    public async Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(itemId))
-        {
-            return false;
-        }
-
-        var field = await ResolveAsync(reread: false, cancellationToken);
-
-        if (field is null)
-        {
-            return false;
-        }
-
-        await gh.RunAsync(
-            [
-                "api", "graphql",
-                "-f", $"project={field.ProjectId}",
-                "-f", $"item={itemId}",
-                "-f", $"query={ArchiveMutationTemplate}",
-            ],
-            cancellationToken);
-
-        logger.LogInformation("Archived card {ItemId}.", itemId);
-
-        return true;
+        return (field, option);
     }
 
     /// <summary>
@@ -206,7 +535,8 @@ public sealed class BoardStatusWriter(
                 return null;
             }
 
-            return _known = new StatusField(owner, number, read.ProjectId, fieldId, read.StatusChoices);
+            return _known = new StatusField(
+                owner, number, read.ProjectId, fieldId, read.StatusChoices, read.UnsetColumnName);
         }
         finally
         {

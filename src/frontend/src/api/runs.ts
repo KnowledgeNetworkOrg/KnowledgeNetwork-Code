@@ -324,6 +324,12 @@ export const cancelQuestion = (run: Run) => {
 }
 
 /**
+ * Whether a cancel waits while GitHub can't be reached: a paused run, or one waiting at a gate, has
+ * no agent going, and its cancel closes its draft on GitHub. A going run stays cancellable.
+ */
+export const cancelWaitsOffline = (run: Run) => run.state === 'Paused' || run.state === 'Idle'
+
+/**
  * The server's rule (`RunCoordinator.RetryAsync`), as far as the run's record can say it: ended
  * unfinished, at a step past Prepare, with a working copy, and a step that began recorded where it
  * began (#190). Whether the copy is still on disk only the server knows, so its refusal is the last

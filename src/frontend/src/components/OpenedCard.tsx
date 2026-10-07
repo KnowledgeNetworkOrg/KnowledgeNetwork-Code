@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import {
   CARD_POPUP_INSET,
+  CARD_DROP_REASONS,
   CardBody,
   CardChecklist,
   CardChip,
@@ -17,10 +18,12 @@ import {
   RunChip,
   RunPicker,
 } from '../ds/components'
-import type { BoardCard } from '../api/board'
+import { moveCard, reopenIssue, type BoardCard } from '../api/board'
+import { reasonOf } from '../api/http'
 import {
   answerRun,
   canCancel,
+  cancelWaitsOffline,
   cancellable,
   canDiscard,
   canRetry,
@@ -42,7 +45,7 @@ import { useIssueBody } from '../hooks/useIssueBody'
 import { useRunEvents } from '../hooks/useRunEvents'
 import { useRunWords } from '../hooks/useRunWords'
 import type { RunChoice } from '../hooks/useHeldStart'
-import { ArchiveButton } from './ArchiveButton'
+import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
 import { ConfirmationText, RunChoices } from './RunChoices'
 import { StepStop } from './StepStop'
 import {
@@ -103,6 +106,10 @@ export function OpenedCard({
   prUrl,
   isWaiting,
   hidden,
+  offline,
+  saving,
+  reopenTo,
+  reopenRefusal,
   onShrink,
   onHold,
   onCancel,
@@ -123,6 +130,14 @@ export function OpenedCard({
    * back would hand it, when closed, to the tab that slid there.
    */
   hidden: boolean
+  /** GitHub can't be reached: every button that writes to it is refused at the source. */
+  offline: boolean
+  /** The card's move is still on its way: a reopen or an archive now would race it. */
+  saving: boolean
+  /** The column a reopened card goes back to, or null when it is not sitting in a done column. */
+  reopenTo: string | null
+  /** Why the drag rule refuses taking this card out of Done, offline included, or null when it may go. */
+  reopenRefusal: string | null
   onShrink: () => void
   onHold: (choice: RunChoice | null) => void
   onCancel: (run: Run, report: (title: string, caught: unknown) => void) => Promise<void>
@@ -221,16 +236,18 @@ export function OpenedCard({
   const [retryRefused, setRetryRefused] = useState<{ run: string; attempts: number } | null>(null)
   const [failed, setFailed] = useState<{ title: string; message: string } | null>(null)
 
-  const report = (title: string, caught: unknown) => setFailed({ title, message: messageOf(caught) })
+  // A write to GitHub says the plain cause, as the board's drags do; the run calls say the server's words.
+  const report = (title: string, caught: unknown, wording = messageOf) =>
+    setFailed({ title, message: wording(caught) })
 
-  const act = async (title: string, work: () => Promise<void>) => {
+  const act = async (title: string, work: () => Promise<void>, wording = messageOf) => {
     setBusy(true)
     setFailed(null)
 
     try {
       await work()
     } catch (caught) {
-      report(title, caught)
+      report(title, caught, wording)
     } finally {
       setBusy(false)
     }
@@ -280,6 +297,7 @@ export function OpenedCard({
   }
 
   const merge = (run: Run) => {
+    if (offline) return
     if (!window.confirm(`Merge pull request #${run.pullRequestNumber}? This cannot be undone.`)) return
 
     return act('Could not merge the pull request', async () => {
@@ -289,6 +307,17 @@ export function OpenedCard({
     })
   }
 
+  // The same two writes as a drag out of Done: the card goes back first, then its issue reopens.
+  const reopen = () =>
+    act('Could not reopen the issue', async () => {
+      try {
+        if (reopenTo !== null) await moveCard(card.itemId, reopenTo, null)
+        await reopenIssue(card.itemId)
+      } finally {
+        onChanged(true)
+      }
+    }, reasonOf)
+
   const decide = (run: Run, answer: Exclude<DecideAnswer, 'ContinueWithFeedback'>) =>
     act(answer === 'Pause' ? 'Could not pause the run' : 'Could not continue without resolution', async () => {
       await answerRun(run.id, '', answer)
@@ -296,7 +325,11 @@ export function OpenedCard({
     })
 
   // A start the card has warnings for asks first, in the sheet, as the Run panel does.
-  const start = () => (again ? setSheet('start') : onHold(choice))
+  const start = () => {
+    if (offline) return
+    if (again) setSheet('start')
+    else onHold(choice)
+  }
 
   const pick = (key: string) => setPicked({ run: viewed?.id ?? null, key })
 
@@ -310,22 +343,53 @@ export function OpenedCard({
     if (run !== undefined && run.id !== latest?.id) setSheet(null)
   }
 
+  // A paused run, or one at a gate, has no agent going, and cancelling it closes its draft on
+  // GitHub, so offline it waits like the other writes; a going run stays cancellable.
+  const cancelButton = (run: Run) => {
+    const waits = offline && cancelWaitsOffline(run)
+
+    return (
+      <PillButton
+        tone="danger"
+        disabled={busy || waits}
+        title={waits ? CARD_DROP_REASONS.offline : undefined}
+        onClick={() => void cancel(run)}
+      >
+        cancel run
+      </PillButton>
+    )
+  }
+
   function footerOf(): ReactNode {
     if (isClosed) {
       return (
         <>
           {/* An issue closed on GitHub does not stop a run on it. A closed card cannot answer a
               decision, so cancel is offered there too, which the open card's footer never does. */}
-          {latest !== undefined && cancellable(latest) && (
-            <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
-              cancel run
+          {latest !== undefined && cancellable(latest) && cancelButton(latest)}
+          {!card.isPullRequest && card.number !== null && card.repository !== null && (
+            <PillButton
+              disabled={busy || saving || reopenRefusal !== null}
+              title={
+                reopenRefusal ??
+                (saving
+                  ? SAVING_TITLE
+                  : reopenTo !== null
+                    ? `Reopen this issue and take its card back to ${reopenTo}.`
+                    : 'Reopen this issue.')
+              }
+              onClick={() => void reopen()}
+            >
+              reopen
             </PillButton>
           )}
           <ArchiveButton
             card={card}
+            offline={offline}
+            saving={saving}
             onArchiving={() => setFailed(null)}
             onArchived={onArchived}
-            onFailed={(caught) => report('Could not archive the card', caught)}
+            onFailed={(caught) => report('Could not archive the card', caught, reasonOf)}
           />
         </>
       )
@@ -342,7 +406,13 @@ export function OpenedCard({
                 : 'asking the agents…'}
           </span>
           <PillButton onClick={() => setSheet('change')}>change…</PillButton>
-          <PillButton tone="primary" glyph="▶" disabled={!canStart} onClick={start}>
+          <PillButton
+            tone="primary"
+            glyph="▶"
+            disabled={!canStart || offline}
+            title={offline ? CARD_DROP_REASONS.offline : undefined}
+            onClick={start}
+          >
             start
           </PillButton>
         </>
@@ -350,13 +420,20 @@ export function OpenedCard({
     }
 
     const discardButton = canDiscard(latest) && (
-      <PillButton tone="danger" disabled={busy} onClick={() => void discard(latest)}>
+      <PillButton
+        tone="danger"
+        disabled={busy || offline}
+        title={offline ? CARD_DROP_REASONS.offline : undefined}
+        onClick={() => void discard(latest)}
+      >
         discard
       </PillButton>
     )
 
     switch (state) {
       case 'running':
+        // Live while GitHub is away too: an agent must always be cancellable, though the push of
+        // what it did then fails.
         return (
           canCancel(latest) && (
             <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
@@ -376,16 +453,16 @@ export function OpenedCard({
                 <PillButton disabled={busy} onClick={() => void decide(latest, 'Pause')}>
                   pause run
                 </PillButton>
-                <PillButton disabled={busy} onClick={() => void decide(latest, 'ContinueWithoutResolution')}>
+                <PillButton
+                  disabled={busy || offline}
+                  title={offline ? CARD_DROP_REASONS.offline : undefined}
+                  onClick={() => void decide(latest, 'ContinueWithoutResolution')}
+                >
                   continue without resolution
                 </PillButton>
               </>
             ) : (
-              canCancel(latest) && (
-                <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
-                  cancel run
-                </PillButton>
-              )
+              canCancel(latest) && cancelButton(latest)
             )}
           </>
         )
@@ -394,11 +471,7 @@ export function OpenedCard({
       case 'paused':
         return (
           <>
-            {canCancel(latest) && (
-              <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
-                cancel run
-              </PillButton>
-            )}
+            {canCancel(latest) && cancelButton(latest)}
             <PillButton tone="primary" glyph="▶" disabled={busy} onClick={() => void resume(latest)}>
               resume
             </PillButton>
@@ -411,11 +484,21 @@ export function OpenedCard({
         return (
           <>
             {discardButton}
-            <PillButton glyph="▶" disabled={busy} onClick={() => setSheet('start')}>
+            <PillButton
+              glyph="▶"
+              disabled={busy || offline}
+              title={offline ? CARD_DROP_REASONS.offline : undefined}
+              onClick={() => setSheet('start')}
+            >
               run again
             </PillButton>
             {mergeable && (
-              <PillButton tone="primary" disabled={busy} onClick={() => void merge(latest)}>
+              <PillButton
+                tone="primary"
+                disabled={busy || offline}
+                title={offline ? CARD_DROP_REASONS.offline : undefined}
+                onClick={() => void merge(latest)}
+              >
                 {`merge PR #${latest.pullRequestNumber}`}
               </PillButton>
             )}
@@ -433,12 +516,23 @@ export function OpenedCard({
           <>
             {discardButton}
             {(!retryable || refused) && (
-              <PillButton glyph="▶" disabled={busy} onClick={() => setSheet('start')}>
+              <PillButton
+                glyph="▶"
+                disabled={busy || offline}
+                title={offline ? CARD_DROP_REASONS.offline : undefined}
+                onClick={() => setSheet('start')}
+              >
                 run again
               </PillButton>
             )}
             {retryable && (
-              <PillButton tone="primary" glyph="▶" disabled={busy} onClick={() => void retry(latest)}>
+              <PillButton
+                tone="primary"
+                glyph="▶"
+                disabled={busy || offline}
+                title={offline ? CARD_DROP_REASONS.offline : undefined}
+                onClick={() => void retry(latest)}
+              >
                 {latest.currentStep ? `retry ${latest.currentStep.toLowerCase()}` : 'retry'}
               </PillButton>
             )}
@@ -492,7 +586,13 @@ export function OpenedCard({
         <div className="flex items-center justify-end gap-2">
           <PillButton onClick={() => setSheet(null)}>{sheet === 'start' ? 'cancel' : 'done'}</PillButton>
           {sheet === 'start' && (
-            <PillButton tone="primary" glyph="▶" disabled={!canStart} onClick={() => onHold(choice)}>
+            <PillButton
+              tone="primary"
+              glyph="▶"
+              disabled={!canStart || offline}
+              title={offline ? CARD_DROP_REASONS.offline : undefined}
+              onClick={() => onHold(choice)}
+            >
               {again ? 'run again' : 'start'}
             </PillButton>
           )}
@@ -647,6 +747,7 @@ export function OpenedCard({
             words={words}
             wordsError={wordsError}
             readOnly={viewing || isClosed}
+            offline={offline}
             onAnswered={() => onChanged(false)}
           />
         ) : (

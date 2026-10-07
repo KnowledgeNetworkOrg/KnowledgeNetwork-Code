@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { BrowserRouter as Router, Navigate, useLocation } from 'react-router-dom'
 import { BoardPage } from './pages/BoardPage'
 import { RunsPage } from './pages/RunsPage'
@@ -6,6 +7,7 @@ import { HeldStartNotice } from './components/HeldStartNotice'
 import { Navigation } from './components/Navigation'
 import { useHeldStart } from './hooks/useHeldStart'
 import { useMergedCards } from './hooks/useMergedCards'
+import { NoticeSpot, useNoticeSpot } from './hooks/useNotice'
 import { useRuns } from './hooks/useRuns'
 
 /**
@@ -48,51 +50,78 @@ function Shell() {
   // visit to Settings.
   const starts = useHeldStart(runs.runs, runs.refresh)
   const merges = useMergedCards()
+  const [notices, setNotices] = useState<HTMLDivElement | null>(null)
+  const spot = useNoticeSpot(notices)
+  // The board's reads say whether GitHub is there; the shell's own notices need it too.
+  const [offline, setOffline] = useState(false)
 
   if (!onSettings && index < 0) {
     return <Navigate to="/" replace />
   }
 
   return (
-    <div className="min-h-screen bg-canopy">
-      <Navigation runs={runs.runs} />
+    <NoticeSpot value={spot}>
+      <div className="min-h-screen bg-canopy">
+        <Navigation runs={runs.runs} />
 
-      {onSettings ? (
-        <SettingsPage />
-      ) : (
-        <div className="overflow-x-hidden">
-          <div
-            className="flex transition-transform duration-300 ease-out"
-            style={{ width: '200%', transform: `translateX(-${index * 50}%)` }}
-          >
-            <div className="w-1/2 shrink-0" aria-hidden={showingRuns} inert={showingRuns}>
-              <BoardPage
-                active={!showingRuns}
-                runs={runs.runs}
-                waiting={starts.waiting}
-                onHold={starts.hold}
-                merged={merges.merged}
-                onMerged={merges.add}
-                onRunsChanged={runs.refresh}
-              />
-            </div>
+        {onSettings ? (
+          <SettingsPage />
+        ) : (
+          <div className="overflow-x-hidden">
+            <div
+              className="flex transition-transform duration-300 ease-out"
+              style={{ width: '200%', transform: `translateX(-${index * 50}%)` }}
+            >
+              <div className="w-1/2 shrink-0" aria-hidden={showingRuns} inert={showingRuns}>
+                <BoardPage
+                  active={!showingRuns}
+                  runs={runs.runs}
+                  waiting={starts.waiting}
+                  holding={starts.held?.card.itemId ?? null}
+                  onHold={starts.hold}
+                  merged={merges.merged}
+                  onMerged={merges.add}
+                  onRunsChanged={runs.refresh}
+                  onOffline={setOffline}
+                />
+              </div>
 
-            <div className="w-1/2 shrink-0" aria-hidden={!showingRuns} inert={!showingRuns}>
-              <RunsPage
-                runs={runs.runs}
-                queue={runs.queue}
-                error={runs.error}
-                hasLoaded={runs.hasLoaded}
-                onChanged={runs.refresh}
-                onMerged={merges.add}
-              />
+              <div className="w-1/2 shrink-0" aria-hidden={!showingRuns} inert={!showingRuns}>
+                <RunsPage
+                  runs={runs.runs}
+                  queue={runs.queue}
+                  error={runs.error}
+                  hasLoaded={runs.hasLoaded}
+                  onChanged={runs.refresh}
+                  onMerged={merges.add}
+                  offline={offline}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <HeldStartNotice starts={starts} />
-    </div>
+        {/* The floating notices' one place, bottom centre, outside the sliding pair for the reason
+            the popup is drawn on the body (OpenedCard). */}
+        <div
+          ref={setNotices}
+          style={{
+            position: 'fixed',
+            bottom: 24,
+            left: 0,
+            right: 0,
+            margin: '0 auto',
+            width: 'fit-content',
+            zIndex: 50,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <HeldStartNotice starts={starts} offline={offline} />
+        </div>
+      </div>
+    </NoticeSpot>
   )
 }
 

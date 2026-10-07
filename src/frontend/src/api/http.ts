@@ -7,7 +7,38 @@
  */
 
 /** Thrown with the server's own message wherever there is one. */
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  /** The HTTP status, or null when the API never answered. */
+  readonly status: number | null
+  /** Whether the message is the server's own sentence, not a status line. */
+  readonly written: boolean
+
+  constructor(message: string, status: number | null = null, written = false) {
+    super(message)
+    this.status = status
+    this.written = written
+  }
+}
+
+/**
+ * A failure as a notice's reason: the server's own sentence for a refusal it wrote for people, else
+ * the plain cause. A status code, a stack trace or GitHub's command output is never a reason.
+ */
+export function reasonOf(caught: unknown): string {
+  if (!(caught instanceof ApiError)) return 'The change could not be sent.'
+  if (caught.status === null) return "The app's server didn't answer."
+  if (caught.status < 500) {
+    // A refusal with no sentence for people is a request the server could not read.
+    return caught.written ? caught.message : "The app's server turned the request down."
+  }
+  // The API answers 502 for any GitHub failure, GitHub away or GitHub refusing (a token without
+  // project scope), and which one is not known here. Any other is its own.
+  if (caught.status === 502) {
+    return "GitHub didn't take the change. It may be unreachable, or the token may not be allowed to make it."
+  }
+
+  return "The app's server ran into a problem."
+}
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -21,12 +52,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     // The API reports upstream problems as { error: "..." }; fall back to the status line.
     const body = await response.json().catch(() => null)
-    const message =
-      body && typeof body === 'object' && 'error' in body
-        ? String((body as { error: unknown }).error)
-        : `${response.status} ${response.statusText}`
+    const written = body !== null && typeof body === 'object' && 'error' in body
+    const message = written ? String((body as { error: unknown }).error) : `${response.status} ${response.statusText}`
 
-    throw new ApiError(message)
+    throw new ApiError(message, response.status, written)
   }
 
   // 204 is how a delete answers: no body to parse, and no caller that wants one.

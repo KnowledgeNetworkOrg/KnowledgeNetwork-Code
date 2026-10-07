@@ -3,7 +3,8 @@ using KnowledgeNetwork.Orchestration.Board;
 namespace KnowledgeNetwork.Orchestration.Tests;
 
 /// <summary>
-/// The address of a project's archived items, built from the project's own GitHub address.
+/// What a board works out for itself: the address of its archived items, built from the project's
+/// own GitHub address, and the name of its column of cards with no Status.
 /// </summary>
 public sealed class ProjectBoardTests
 {
@@ -22,12 +23,27 @@ public sealed class ProjectBoardTests
         Assert.Null(Board("").ArchivedUrl);
     }
 
-    private static ProjectBoard Board(string? url) => new()
+    [Fact]
+    public void UnsetColumnName_NoOptionOfThatName_IsNoStatus()
+    {
+        // The usual name, which the board page also knows as the column a drop clears.
+        Assert.Equal(ProjectBoard.NoStatusColumnName, Board(null, ["Backlog", "Done"]).UnsetColumnName);
+    }
+
+    [Fact]
+    public void UnsetColumnName_OptionNamedNoStatus_NamesItApart()
+    {
+        // Columns are told apart by name, ignoring case, so the unset cards' column can't share one.
+        Assert.Equal("No Status (unset)", Board(null, ["NO STATUS", "Done"]).UnsetColumnName);
+    }
+
+    private static ProjectBoard Board(string? url, IReadOnlyList<string>? options = null) => new()
     {
         ProjectId = "PVT_board",
         Title = "A project",
         Url = url,
         Columns = [],
         FetchedAt = DateTimeOffset.UtcNow,
+        StatusChoices = [.. (options ?? []).Select(name => new BoardStatusOption(name, name))],
     };
 }

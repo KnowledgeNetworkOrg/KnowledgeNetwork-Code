@@ -5,7 +5,7 @@
  * a GitHub project board: every card is an issue, pull request or draft item that GitHub already
  * owns.
  */
-import { request } from './http'
+import { postJson, request } from './http'
 
 export interface BoardCard {
   /** The project item's node id — the handle needed to move a card between columns or archive it. */
@@ -15,6 +15,8 @@ export interface BoardCard {
   title: string
   /** OPEN / CLOSED / MERGED as GitHub reports it. */
   state: string | null
+  /** A pull request rather than an issue: only an issue is closed or reopened by a card move. */
+  isPullRequest: boolean
   /** owner/name of the repository this card belongs to. */
   repository: string | null
   url: string | null
@@ -41,6 +43,11 @@ export interface ProjectBoard {
   /** GitHub's archived-items page for the project, or null when its address is unknown. */
   archivedUrl: string | null
   columns: BoardColumn[]
+  /**
+   * The column of cards with no Status: "No Status", unless a Status option has that name. A move to
+   * it clears the card's Status.
+   */
+  unsetColumnName: string
   fetchedAt: string
 }
 
@@ -80,7 +87,27 @@ export const fetchIssueBody = async (repository: string, number: number, signal?
  * draw. A refusal comes back as an ordinary {@link ApiError} carrying the server's sentence.
  */
 export const archiveCard = (itemId: string, signal?: AbortSignal) =>
-  request<void>(`/api/board/items/${encodeURIComponent(itemId)}/archive`, {
-    method: 'POST',
-    signal,
-  })
+  postJson<void>('/api/board/archive', { itemId }, signal)
+
+/**
+ * Moves a card to a column, and to a place in it, because a person dropped it there.
+ *
+ * `status` null keeps the card in its column and only reorders it; `after` is the item the card
+ * lands behind, or null for the top. The server answers with no content: the board is read again to
+ * draw it. A refusal comes back as an ordinary {@link ApiError} carrying the server's sentence.
+ */
+export const moveCard = (itemId: string, status: string | null, after: string | null, signal?: AbortSignal) =>
+  postJson<void>(`/api/board/items/${encodeURIComponent(itemId)}/move`, { status, after }, signal)
+
+/**
+ * Closes a card's issue as completed, when it is dropped into Done. The server finds the issue from
+ * the card itself and refuses anything that is not an issue on this board.
+ * The card goes in a JSON body, here and in reopen and archive, for the reason the server's
+ * `BoardItemRequest` gives.
+ */
+export const closeIssue = (itemId: string, signal?: AbortSignal) =>
+  postJson<void>('/api/board/close', { itemId }, signal)
+
+/** Reopens a card's issue, when it is taken back out of Done or reopened from its popup. */
+export const reopenIssue = (itemId: string, signal?: AbortSignal) =>
+  postJson<void>('/api/board/reopen', { itemId }, signal)
