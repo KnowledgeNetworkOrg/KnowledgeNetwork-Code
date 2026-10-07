@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's states, metrics and helpers beside the components, as its module does. */
 import { isValidElement, useEffect, useState } from 'react'
-import type { CSSProperties, FocusEvent, ReactNode } from 'react'
+import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from 'react'
 import { StepStrip } from './StepStrip'
 import type { StepState } from './StepStrip'
 import { PillButton } from './PillButton'
@@ -90,9 +90,8 @@ export function CardLink({ onClick, children, style }: { onClick?: () => void; c
   return <button type="button" onClick={onClick} {...ev} style={{ border: 0, background: 'none', padding: 0, font: '500 12px var(--font-ui)', color: 'var(--text-accent)', cursor: 'pointer', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, ...(style as CSSProperties) }}>{children}</button>
 }
 
-/** The selected card's ring is bark, not pond: in this app pond means RUNNING, so a pond ring
- *  around a clicked card read as "this one is running". 2px in all, chosen: a 1px border plus a 1px ring. */
-export const CARD_SELECTED = { ring: 'var(--border-frame)' }
+/** The selected card's ring is a soft brown ring with a halo and a lift: pond would read as "running", and a flat ring was hard to find on a busy board. `shadow` is the whole box-shadow. */
+export const CARD_SELECTED: { ring: string; shadow: string } = { ring: 'var(--border-frame)', shadow: '0 0 0 1px var(--border-frame), 0 0 0 5px rgba(53, 49, 42, 0.10), var(--lift-2)' }
 
 /** The dot before a card's number is which GROUP the card is in, as a traffic light, and the pill
  *  beside it says exactly what: green going and nothing for you, amber your turn, red stopped
@@ -177,7 +176,7 @@ export function BlockedMark({ children = 'blocked' }: { children?: ReactNode }) 
 
 export function RunChip({ state = 'none', label }: { state?: IssueCardRun['state'] | 'done'; label?: ReactNode }) {
   const p = RUN_CHIP[state] || RUN_CHIP.none
-  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', background: p.wash, color: p.ink }}>{label || p.label}</span>
+  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{label || p.label}</span>
 }
 
 /** The run's line on a board card stops at this many lines and ends in …; the whole line is its
@@ -206,7 +205,7 @@ export function CardStepState(runState: string, step: { state: string; performer
   return 'next'
 }
 /** Null means there is no run to draw: no run, or only a Cancelled one (pass the newest non-Cancelled). */
-export function CardRunState(run: { state: string; currentPosition?: number | null; steps?: { state: string; performer?: string }[] } | null | undefined): 'running' | 'asks' | 'failed' | 'ready' | null {
+export function CardRunState(run: { state: string; currentPosition?: number | null; steps?: { state?: string; performer?: string }[] } | null | undefined): 'running' | 'asks' | 'failed' | 'ready' | null {
   if (!run || run.state === 'Cancelled') return null
   const steps = run.steps || []
   const cur = run.currentPosition != null ? steps[run.currentPosition] : null
@@ -214,6 +213,50 @@ export function CardRunState(run: { state: string; currentPosition?: number | nu
   if (cur && cur.performer === 'Person' && (run.state === 'Idle' || cur.state === 'Running')) return 'asks'
   if (run.state === 'Finished') return 'ready'
   return 'running'
+}
+
+/** The fields `CardRunOf` reads from the app's run. */
+export interface CardRunRef {
+  state: string
+  cardNumber?: number | null
+  repository?: string | null
+  startedAt?: string | number | null
+}
+
+/** The run a card draws: of the app's runs, the newest by `startedAt` that belongs to this card (by `repository` and `cardNumber`) and is not Cancelled; null for none and for a draft. */
+export function CardRunOf<T extends CardRunRef>(card: { number?: number | null; repository?: string | null }, runs: readonly T[]): T | null {
+  if (!card || card.number == null || !runs || !runs.length) return null
+  let best: T | null = null, bestAt = -Infinity
+  for (const r of runs) {
+    if (!r || r.state === 'Cancelled' || r.cardNumber !== card.number) continue
+    if (card.repository != null && r.repository !== card.repository) continue
+    const at = r.startedAt ? new Date(r.startedAt).getTime() || 0 : 0
+    if (!best || at > bestAt) { best = r; bestAt = at }
+  }
+  return best
+}
+
+/** An avatar's diameter. 20 is chosen: one line of the card's 12px meta text with its air. */
+export const ASSIGNEE_AVATAR = 20
+export function AssigneeAvatarUrl(login: string) { return 'https://github.com/' + encodeURIComponent(login) + '.png?size=' + ASSIGNEE_AVATAR * 2 }
+function Avatar({ login, src }: { login: string; src?: string }) {
+  const [broken, setBroken] = useState(false)
+  const n = ASSIGNEE_AVATAR
+  return (
+    <span title={login} style={{ userSelect: 'none', WebkitUserSelect: 'none', width: n, height: n, flex: 'none', boxSizing: 'border-box', borderRadius: '50%', overflow: 'hidden', border: '1px solid var(--border-hair)', background: 'var(--surface-sunken-2)', color: 'var(--text-3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {broken ? <PersonMark size={11} /> : <img src={src || AssigneeAvatarUrl(login)} alt={login} width={n} height={n} onError={() => setBroken(true)} draggable={false} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />}
+    </span>
+  )
+}
+/** Who the issue is assigned to, with no text: one GitHub avatar per assignee, 20px circles, the login as tooltip and alt; the row reads "assigned to …" to assistive tech. Only the expanded card and the popup draw it. */
+export function CardAssignees({ names = [], avatars }: { names?: string[]; avatars?: Record<string, string> }) {
+  if (!names || !names.length) return null
+  return <div data-assignees="" role="group" aria-label={'assigned to ' + names.join(', ')} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>{names.map((l) => <Avatar key={l} login={l} src={avatars && avatars[l]} />)}</div>
+}
+
+/** The person mark, drawn: a head and a shoulders arc. 12px, 1.4 stroke, `currentColor`. */
+export function PersonMark({ size = 12 }: { size?: number }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" style={{ display: 'block' }}><circle cx="6" cy="4" r="2.2" /><path d="M1.8 10.8a4.2 4.2 0 0 1 8.4 0" /></svg>
 }
 
 /** A blocker that reopened while this card ran. "Blocked" shows only when a card has no run, so a
@@ -256,13 +299,13 @@ export function CardChip({ tone = 'plain', quiet = false, children }: { tone?: '
   const shown = tone === 'size' && raw && SIZE_WORD[raw.trim().toUpperCase()] ? SIZE_WORD[raw.trim().toUpperCase()] : children
   const t = tone === 'priority' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : tone === 'size' ? ['var(--state-selected-wash)', 'var(--text-2)'] : tone === 'blocked' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : ['var(--surface-sunken-2)', 'var(--text-2)']
   if (quiet) { t[0] = 'var(--surface-sunken)'; t[1] = 'var(--text-2)' }
-  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', background: t[0], color: t[1] }}>{shown}</span>
+  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: t[0], color: t[1] }}>{shown}</span>
 }
 
 /** The blocked status is outlined, not filled: a filled chip read too loud for a state that asks
  *  nothing of you, and a hairline shows on a white card and a greyed one alike. No count: which cards, and how many, is the grown card's job. */
 function BlockedStatus() {
-  return <span style={{ display: 'inline-flex', alignItems: 'center', boxSizing: 'border-box', height: 18, padding: '1px 6px 0', borderRadius: 5, border: '1px solid var(--border-rule)' }}><BlockedMark /></span>
+  return <span style={{ display: 'inline-flex', alignItems: 'center', boxSizing: 'border-box', height: 18, padding: '1px 6px 0', borderRadius: 5, border: '1px solid var(--border-rule)', userSelect: 'none', WebkitUserSelect: 'none' }}><BlockedMark /></span>
 }
 
 /**
@@ -298,16 +341,18 @@ export function IssueCard({ number, title, priority, size, run: runProp, blocked
   const sel = relation === 'selected'
   const now = useNow(!!(run && run.state === 'running' && run.lastActivityAt))
   const quiet = runIsQuiet(run, now)
+  // A click that ends a text selection inside the card does not open it: the card's text can be selected and copied. Keys still open it.
+  const click = onClick ? (e: MouseEvent<HTMLDivElement>) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; onClick(e) } : undefined
   return (
-    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={onClick}
+    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click}
       onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(e) } } : undefined}
       {...(onClick ? litEv : undefined)} data-lit={lit ? '' : undefined}
-      data-relation={relation} style={{
+      data-board-card="" data-relation={relation} style={{
         boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 7, padding: '10px 11px', borderRadius: 12,
         fontFamily: 'var(--font-ui)', cursor: onClick ? 'pointer' : 'default',
         background: waits ? (lit ? 'linear-gradient(var(--surface-hover), var(--surface-hover)) var(--surface-sunken-2)' : 'var(--surface-sunken-2)') : lit && !sel ? 'var(--surface-hover-raised)' : 'var(--surface-raised)',
         border: '1px ' + (waits ? 'dashed' : 'solid') + ' ' + (sel ? CARD_SELECTED.ring : lit ? 'var(--border-strong)' : waits ? 'var(--border-frame)' : 'var(--border-rule)'),
-        boxShadow: sel ? '0 0 0 1px ' + CARD_SELECTED.ring : 'none',
+        boxShadow: sel ? CARD_SELECTED.shadow : 'none',
         opacity: relation === 'unrelated' || miss ? CARD_RELATION.unrelatedOpacity : 1, transition: 'opacity var(--dur-hover) var(--ease-soft), var(--transition-wash)', ...(style as CSSProperties),
       }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>

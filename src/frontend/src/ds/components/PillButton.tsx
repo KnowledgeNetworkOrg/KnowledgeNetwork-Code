@@ -65,6 +65,8 @@ export function PillButton({ tone = 'quiet', size = 'md', glyph, disabled, selec
         fontFamily: 'var(--font-ui)', fontSize: size === 'sm' ? 'var(--fs-caption)' : 'var(--fs-body)',
         fontWeight: 'var(--fw-semibold)', lineHeight: 'var(--lh-snug)',
         cursor: disabled ? 'not-allowed' : 'pointer',
+        // A button's label is never caught in a drag-selection.
+        userSelect: 'none', WebkitUserSelect: 'none',
         opacity: disabled ? 'var(--opacity-disabled)' : 1,
         transition: 'var(--transition-wash)', whiteSpace: 'nowrap',
       }}

@@ -78,6 +78,7 @@ export function IconButton({
         color: hot && !disabled ? hotInk : restInk,
         fontFamily: 'var(--font-ui)', fontSize: markSize, lineHeight: 1,
         cursor: disabled ? 'default' : 'pointer',
+        userSelect: 'none', WebkitUserSelect: 'none',
         opacity: !shown ? 0 : disabled ? 0.35 : 1, pointerEvents: !shown ? 'none' : disabled ? 'none' : 'auto',
         transition: 'opacity var(--dur-fade) var(--ease-soft), var(--transition-wash)',
         ...restStyle,

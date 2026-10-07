@@ -10,15 +10,16 @@ export { IconButton, useClipped, wrapTip } from './IconButton'
 export type { IconButtonProps } from './IconButton'
 export { PillButton } from './PillButton'
 export type { PillButtonProps } from './PillButton'
-export { MatchTitle, matchParts } from './TextInput'
-export type { MatchTitleProps } from './TextInput'
+export { TextInput, MatchTitle, matchParts, leadStart, MatchMath, LEADING_DROP } from './TextInput'
+export type { TextInputProps, MatchTitleProps } from './TextInput'
+export { FindMark } from './FindMark'
 export { Caret, CARET_INK } from './TreeRow'
 export type { CaretProps } from './TreeRow'
 export { PaneScroller, SCROLLER_INSET } from './Pane'
 export type { PaneScrollerProps } from './Pane'
 export { DropLine, DropRefusal, VERDICT_METRICS } from './DropVerdict'
 export type { DropLineProps, DropRefusalProps } from './DropVerdict'
-export { MaximizeMark } from './VersionedGroup'
+export { MaximizeMark, MinimizeMark, Check, checkStyle } from './VersionedGroup'
 export { StepStrip, STEP_PAINT, STRIP_METRICS, SWEEP } from './StepStrip'
 export type { StepState, StepStripStep, StepStripProps } from './StepStrip'
 export { EmptyColumn, EMPTY_COLUMN_WORDS, EMPTY_COLUMN_MIN, CardPlaceholder, BoardLoading, SavingLine, BoardStates } from './BoardStates'
@@ -26,9 +27,9 @@ export type { BoardStatesApi } from './BoardStates'
 export {
   IssueCard, TITLE_LINE_MAX, DONE_TITLE_LINES, RUN_LINE_MAX, CardRunState, CardStepState, ReopenedLine, NoMatchNote, CardFilterHit,
   CardLink, StatusDot, CARD_SELECTED, STATUS_GROUP, STATUS_DOT, BlockedMark, RunChip, CardChip, STEP_VERB, SIZE_WORD, RUN_CHIP,
-  CARD_RELATION, QUIET_AFTER_MS, RunClock, runIsQuiet, useLit, CardNumber,
+  CARD_RELATION, QUIET_AFTER_MS, RunClock, runIsQuiet, useLit, CardNumber, CardRunOf, CardAssignees, AssigneeAvatarUrl, ASSIGNEE_AVATAR, PersonMark,
 } from './IssueCard'
-export type { IssueCardRun, IssueCardProps, CardFilter } from './IssueCard'
+export type { IssueCardRun, IssueCardProps, CardFilter, CardRunRef } from './IssueCard'
 export { Pipeline, PIPELINE_METRICS, PIPELINE_WASH, CARD_STOP } from './Pipeline'
 export type { PipelineStep, PipelineProps } from './Pipeline'
 export { StepDetail, STEP_DETAIL_SHOWN, STEP_ANSWER_ROWS, STEP_EVENT_DETAIL_MAX } from './StepDetail'
@@ -37,9 +38,23 @@ export { CardBody, ParseCardBody, CardSectionSize, CardChecklist, CardDoneWhen, 
 export type { CardBodyProps, CardBodyBlock } from './CardBody'
 export { GrownCard, CardGitHubLink, RepoLabels } from './GrownCard'
 export type { GrownCardLink, GrownCardProps } from './GrownCard'
-export { CardPopup, CardMeta, CardWhere, RunPicker, CARD_POPUP_INSET, CARD_POPUP_ASIDE, CARD_POPUP_STACK_AT } from './CardPopup'
+export { CardPopup, CardMeta, CardWhere, OpenedAt, RunPicker, CARD_POPUP_INSET, CARD_POPUP_ASIDE, CARD_POPUP_MAX_WIDTH, CARD_POPUP_STACK_AT } from './CardPopup'
 export type { CardPopupProps, RunPickerProps } from './CardPopup'
 export { UndoNotice, UNDO_MS, GitHubUnreachable, SaveFailedNotice } from './UndoNotice'
 export type { UndoNoticeProps } from './UndoNotice'
 export { BoardDrag, CardDropVerdict, CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, CardFocusMove, ColumnRoles } from './BoardDrag'
 export type { CardColumnRole, BoardDragApi } from './BoardDrag'
+export {
+  NeedsYou, NeedsYouItems, NeedsYouList, BellButton, BellMark, SortMark, NeedsYouKind, NeedsYouSince, NeedsYouEntry, WaitingFor,
+  NEEDS_YOU_STATES, NEEDS_YOU_METRICS, DIGIT_DROP,
+} from './NeedsYou'
+export type { NeedsYouKindName, NeedsYouItem, NeedsYouRun, NeedsYouCard, NeedsYouStep } from './NeedsYou'
+export {
+  FilterRow, FilterCard, EMPTY_FILTER, FilterIsOn, BoardFilterHit, CardFilterProp, FilterWords, FilterOptions, FILTER_METRICS, BoardFilters,
+} from './BoardFilters'
+export type { BoardFilter, FilterableCard, FilterCardInput, BoardFiltersApi } from './BoardFilters'
+export {
+  BoardFrame, BOARD_METRICS, BOARD_STUCK_SHADOW, RefreshButton, RefreshMark, ColumnCount, CardIntoView, CARD_INTO_VIEW_MARGIN,
+  KEEPS_ESCAPE, BOARD_INERT_SELECTOR, DRAG_SCROLL_SLOP, CARD_MOVE,
+} from './BoardFrame'
+export type { BoardFrameColumn, BoardFrameProps } from './BoardFrame'
