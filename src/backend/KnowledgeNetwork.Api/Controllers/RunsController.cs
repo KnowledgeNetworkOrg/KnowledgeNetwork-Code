@@ -235,7 +235,7 @@ public class RunsController(
     }
 
     /// <summary>
-    /// Cancels a run that is working, or waiting at a person's step.
+    /// Cancels a run that is working, waiting at a person's step, or paused.
     /// </summary>
     /// <remarks>
     /// OK rather than accepted, because by the time this answers the agent has been ended and the
@@ -266,11 +266,40 @@ public class RunsController(
     }
 
     /// <summary>
-    /// Resumes an ended run from the step that ended it, as its next attempt.
+    /// Retries an ended run from the step that ended it, as its next attempt.
     /// </summary>
     /// <remarks>
     /// Accepted rather than OK, like an answer: the steps it carries on into take minutes. No
     /// cancellation token, like the cancel: a browser hanging up must not leave it half recorded.
+    /// </remarks>
+    [HttpPost("{id}/retry")]
+    [ProducesResponseType(typeof(Run), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Retry(string id)
+    {
+        var result = await runs.RetryAsync(id);
+
+        if (result is null)
+        {
+            return NotFound(new { error = $"There is no run called '{id}'." });
+        }
+
+        if (!result.Succeeded)
+        {
+            return Conflict(new { error = result.Detail });
+        }
+
+        // The run itself, so the page can draw it carrying on without waiting for a poll.
+        return Accepted(runs.Find(id));
+    }
+
+    /// <summary>
+    /// Resumes a run paused at a decision, bringing its three choices back.
+    /// </summary>
+    /// <remarks>
+    /// The run comes back waiting at its decision again. No cancellation token, like the cancel: a
+    /// browser hanging up must not leave it half recorded.
     /// </remarks>
     [HttpPost("{id}/resume")]
     [ProducesResponseType(typeof(Run), StatusCodes.Status202Accepted)]
@@ -290,7 +319,6 @@ public class RunsController(
             return Conflict(new { error = result.Detail });
         }
 
-        // The run itself, so the page can draw it carrying on without waiting for a poll.
         return Accepted(runs.Find(id));
     }
 

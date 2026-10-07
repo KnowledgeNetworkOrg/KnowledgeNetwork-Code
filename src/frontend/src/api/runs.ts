@@ -63,10 +63,12 @@ export type RunStepState =
   | 'Failed'
   | 'Interrupted'
   | 'Cancelled'
+  | 'Paused'
 
 /**
  * What a whole run amounts to. `Queued` is a run that is stored and whose Prepare has not begun:
  * it waits for a slot (#200), and the board draws it under "Waiting to start", not in a column.
+ * `Paused` is a run resting at a decision: still live and not ended, with a Resume and a Cancel.
  */
 export type RunState =
   | 'Working'
@@ -75,6 +77,7 @@ export type RunState =
   | 'Finished'
   | 'Cancelled'
   | 'Interrupted'
+  | 'Paused'
   | 'Queued'
 
 /**
@@ -141,10 +144,10 @@ export interface RunStep {
    */
   ranWith: StepRanWith | null
   state: RunStepState
-  /** How many times the step has been started: 1 until a resume (#74). */
+  /** How many times the step has been started: 1 until a retry (#74). */
   attempt: number
   /**
-   * The commit the working copy stood at when the current attempt started: where a resume goes
+   * The commit the working copy stood at when the current attempt started: where a retry goes
    * back to. Null for Prepare, a person's step, and a step that never started. Not shown yet.
    */
   startCommit: string | null
@@ -152,8 +155,15 @@ export interface RunStep {
   finishedAt: string | null
   /** One sentence: what this step did, or why it could not. Never raw output. */
   detail: string | null
+  /** What a person's step was asking when it was cancelled, which a retry puts back as `detail`. Not shown. */
+  askedWhenCancelled: string | null
   /** The commit this step ended on, once it has written one. */
   commit: string | null
+  /**
+   * The answer a person gave at this decision, or null on every other step and on a decision not
+   * yet answered. `Decision` on the server.
+   */
+  decision: DecideAnswer | null
   /** The agent's own id for this conversation, when an agent performed this step. */
   sessionId: string | null
   /** When a person released the queue this step's allowance interruption held. Not shown yet. */
@@ -252,16 +262,15 @@ export interface StepWords {
 export const mostRecentFirst = (runs: Run[]) =>
   [...runs].sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
 
-/** The run a card stands on: a run a person cancelled says nothing about where the card stands now. */
-export const shownRun = (runs: Run[]) =>
-  mostRecentFirst(runs.filter((run) => run.state !== 'Cancelled')).at(0)
+/** The run a card stands on: the newest, cancelled runs included, since they stay on the card. */
+export const shownRun = (runs: Run[]) => mostRecentFirst(runs).at(0)
 
 /**
- * A pause is an approve step a loop inserted, recognised by its origin and not its name — the same
- * way a Fix is an Edit named "Fix". It is the one gate a person answers with three choices rather
- * than one; a workflow's own approve step is answered with words alone.
+ * A decision is an approve step a loop inserted, recognised by its origin and not its name — the
+ * same way a Fix is an Edit named "Fix". It is the one gate a person answers with three choices
+ * rather than one; a workflow's own approve step is answered with words alone.
  */
-export const isDecidePause = (step: RunStep) => step.kind === 'Approve' && step.origin !== 'Workflow'
+export const isDecision = (step: RunStep) => step.kind === 'Approve' && step.origin !== 'Workflow'
 
 /**
  * The position of the gate the run waits at, as the engine itself decides it
@@ -283,18 +292,44 @@ export const gateOf = (run: Run): number | null => {
 
 /**
  * The server's own rule (`RunCoordinator.Uncancellable`): any run not ended whose last step has not
- * started. That includes one stuck between steps (C4), which Discard refuses.
+ * started. That includes a paused run and one stuck between steps (C4), which Discard refuses.
  */
-export const canCancel = (run: Run) =>
-  !ended(run.state) && run.steps.at(-1)?.state === 'Waiting'
+export const cancellable = (run: Run) => !ended(run.state) && run.steps.at(-1)?.state === 'Waiting'
 
 /**
- * The server's rule (`RunCoordinator.ResumeAsync`), as far as the run's record can say it: ended
+ * Whether the page offers Cancel. A run waiting at a decision is left out: a decision offers exactly
+ * its three choices, and a person who wants to cancel pauses first (D4, D8). A closed card cannot
+ * answer, so it offers `cancellable` instead.
+ */
+export const canCancel = (run: Run) => {
+  if (!cancellable(run)) return false
+
+  const gate = gateOf(run)
+  return gate === null || !isDecision(run.steps[gate])
+}
+
+/** What cancelling does, in the words the board and the run page both ask with. */
+export const cancelQuestion = (run: Run) => {
+  if (run.state === 'Queued') return 'Cancel this run? It never starts.'
+
+  const draft = run.pullRequestNumber === null ? '' : ' Its draft pull request is closed.'
+
+  if (run.state === 'Working') {
+    return `Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.${draft}`
+  }
+
+  return gateOf(run) !== null
+    ? `Cancel this run? It ends here instead of waiting for an answer.${draft}`
+    : `Cancel this run? Nothing is working on it now, so it simply ends here.${draft}`
+}
+
+/**
+ * The server's rule (`RunCoordinator.RetryAsync`), as far as the run's record can say it: ended
  * unfinished, at a step past Prepare, with a working copy, and a step that began recorded where it
  * began (#190). Whether the copy is still on disk only the server knows, so its refusal is the last
  * word; the page never works out the starting point.
  */
-export const canResume = (run: Run) => {
+export const canRetry = (run: Run) => {
   const step = run.currentPosition === null ? undefined : run.steps[run.currentPosition]
   const began = step !== undefined && step.performer !== 'Person' && step.startedAt !== null
 
@@ -306,6 +341,9 @@ export const canResume = (run: Run) => {
     !(began && !step.startCommit)
   )
 }
+
+/** The server's rule (`RunCoordinator.ResumeAsync`): only a paused run is resumed. */
+export const canResume = (run: Run) => run.state === 'Paused'
 
 /** The server refuses to discard a run that has not come to rest; Cancel comes first. */
 export const canDiscard = (run: Run) => ended(run.state)
@@ -371,8 +409,15 @@ export const cancelRun = (id: string, signal?: AbortSignal) =>
   request<Run>(`/api/runs/${id}/cancel`, { method: 'POST', signal })
 
 /**
- * Resumes an ended run from the step that ended it. A refusal is an {@link ApiError} carrying the
+ * Retries an ended run from the step that ended it. A refusal is an {@link ApiError} carrying the
  * server's sentence.
+ */
+export const retryRun = (id: string, signal?: AbortSignal) =>
+  request<Run>(`/api/runs/${id}/retry`, { method: 'POST', signal })
+
+/**
+ * Resumes a paused run: the decision goes back to waiting, with its three choices. A refusal is an
+ * {@link ApiError} carrying the server's sentence.
  */
 export const resumeRun = (id: string, signal?: AbortSignal) =>
   request<Run>(`/api/runs/${id}/resume`, { method: 'POST', signal })
@@ -403,9 +448,10 @@ export const fetchRunWords = (id: string, signal?: AbortSignal) =>
  * page refreshes the run instead of waiting for the answer. A run that is not waiting comes back
  * as an ordinary {@link ApiError} carrying the server's sentence.
  *
- * At a pause (an approve step a loop inserted, recognised by its origin rather than its name) the
- * answer carries which of the three it was — continue, accept, or stop — rather than leaving the
- * server to read the words back. An ordinary approve step is answered with words alone.
+ * At a decision (an approve step a loop inserted, recognised by its origin rather than its name)
+ * the answer carries which of the three it was — continue with feedback, continue without
+ * resolution, or pause — rather than leaving the server to read the words back. An ordinary
+ * approve step is answered with words alone.
  */
 export const answerRun = (
   id: string,
@@ -414,8 +460,8 @@ export const answerRun = (
   signal?: AbortSignal,
 ) => postJson<Run>(`/api/runs/${id}/answer`, { words, answer }, signal)
 
-/** The three answers a person may give at a Decide pause. Mirrors the backend's `DecideAnswer`. */
-export type DecideAnswer = 'Continue' | 'Accept' | 'Stop'
+/** The three answers a person may give at a decision. Mirrors the backend's `DecideAnswer`. */
+export type DecideAnswer = 'ContinueWithFeedback' | 'ContinueWithoutResolution' | 'Pause'
 
 /** The runs waiting to start, and why they wait. Mirrors the backend's `RunQueue`. */
 export interface RunQueue {

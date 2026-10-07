@@ -187,7 +187,7 @@ public sealed class RunEventHubTests
     [Fact]
     public async Task Reopen_ClosedRun_DeliversWhatIsPublishedNext()
     {
-        // A resumed run's transcript was closed at its ending. Reopening lets the next attempt's
+        // A retried run's transcript was closed at its ending. Reopening lets the next attempt's
         // events through again, and the backlog from before the ending is kept.
         var hub = new RunEventHub();
         const string runId = "ffffffff";

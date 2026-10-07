@@ -71,8 +71,9 @@ public interface IRunEventHub
     /// backlog. Does nothing on a stream that is still open.
     /// </summary>
     /// <remarks>
-    /// For a resumed run (#74), whose transcript was closed at its ending. Watchers the close ended
-    /// stay ended: the page watches again when it sees the new attempt.
+    /// For a retried run (#74), whose transcript was closed at its ending, and for a run answered
+    /// after a restart, which closed every transcript. Watchers the close ended stay ended: the
+    /// page watches again when it sees the new attempt.
     /// </remarks>
     void Reopen(string runId);
 

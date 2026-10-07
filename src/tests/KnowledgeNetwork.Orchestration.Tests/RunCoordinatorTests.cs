@@ -376,7 +376,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ReviewNeverClean_PausesAtADecideAfterTheFifthFix()
+    public async Task StartAsync_ReviewNeverClean_WaitsAtADecideAfterTheFifthFix()
     {
         // Five is a ceiling, not a target. Reaching it asks a person rather than failing the run
         // (#165, #171): the draft stays open, and nothing after the review is skipped.
@@ -405,7 +405,7 @@ public sealed class RunCoordinatorTests
             Assert.NotNull(decide.StartedAt);
             Assert.Contains("Five rounds of review did not reach a clean review.", decide.Detail);
 
-            // The bound pauses rather than failing: the run has not ended, so nothing after the review
+            // The bound asks the person rather than failing: the run has not ended, so nothing after the review
             // is drawn as skipped, and the draft is not closed — the last review's findings stay on
             // an open, readable draft.
             Assert.Equal(RunState.Idle, waiting.State);
@@ -420,9 +420,9 @@ public sealed class RunCoordinatorTests
     public async Task StartAsync_InsertedFixFails_StopsAtItsPosition()
     {
         // An inserted step is an ordinary step with a position of its own, so a run that failed
-        // at one is sitting exactly there — which is the position resuming a run (#74) continues
+        // at one is sitting exactly there — which is the position retrying a run (#74) continues
         // from. The steps the loop inserted are stored with the run, stage and bound included, so
-        // a resumed run counts its rounds from the same list.
+        // a retried run counts its rounds from the same list.
         var fixes = 0;
         var reviews = 0;
 
@@ -458,8 +458,8 @@ public sealed class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_ReviewRaisesAFlag_InsertsADecideAndWaits()
     {
-        // A flag from the reviewer pauses the loop: a Decide step, performed by a person, directly
-        // after the review, and the run is idle until they answer.
+        // A flag from the reviewer stops the loop to ask: a Decide step, performed by a person,
+        // directly after the review, and the run is idle until they answer.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
@@ -489,7 +489,7 @@ public sealed class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_ReviewReportsNoProgress_InsertsADecideAndWaits()
     {
-        // A repeat review that marks a finding `(again)` pauses the loop rather than going round:
+        // A repeat review that marks a finding `(again)` asks the person rather than going round:
         // another round would not change it.
         await WithFreshStore(async store =>
         {
@@ -515,10 +515,11 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_Continue_CarriesOnWithAFixAndReview()
+    public async Task AnswerAsync_ContinueWithFeedback_CarriesOnWithAFixAndReview()
     {
-        // Continue is the answer box itself: the person's words are sealed to the Decide step, and
-        // the loop carries on with a Fix and then a fresh Review, so a clean review lets the run land.
+        // Continue with feedback is the answer box itself: the person's words are sealed to the
+        // Decide step, and the loop carries on with a Fix and then a fresh Review, so a clean review
+        // lets the run land.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
@@ -531,7 +532,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.Continue);
+            var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback);
 
             Assert.NotNull(answer);
             Assert.True(answer.Succeeded);
@@ -557,11 +558,12 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_Continue_RestartsTheBoundCount()
+    public async Task AnswerAsync_ContinueWithFeedback_RestartsTheBoundCount()
     {
-        // After a pause the bound counts fixes from the pause, not from the start: with a bound of
-        // two, a run that had already used both of its fixes pauses, and continuing with one fresh
-        // fix must not hit the bound again — it goes round once more before the next pause.
+        // After a decision the bound counts fixes from the decision, not from the start: with a
+        // bound of two, a run that had already used both of its fixes asks the person, and continuing
+        // with one fresh fix must not hit the bound again — it goes round once more before the next
+        // decision.
         await WithFreshStore(async store =>
         {
             var steps = Reviewing(ReviewVerdict.Revise);
@@ -582,19 +584,19 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue);
+            await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback);
 
             // A second Decide is the bound being reached again: one fresh fix and review round ran
             // before it, which is what restarting the count means.
             await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
 
-            var paused = store.Find(started.Id)!;
+            var waiting = store.Find(started.Id)!;
 
-            var firstDecide = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
-            var lastDecide = paused.Steps.ToList().FindLastIndex(step => step.Name == "Decide");
+            var firstDecide = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var lastDecide = waiting.Steps.ToList().FindLastIndex(step => step.Name == "Decide");
 
-            var fixes = paused.Steps.Skip(firstDecide + 1).Take(lastDecide - firstDecide - 1)
+            var fixes = waiting.Steps.Skip(firstDecide + 1).Take(lastDecide - firstDecide - 1)
                 .Count(step => step.Name == "Fix");
 
             Assert.Equal(2, fixes);
@@ -604,10 +606,11 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_Accept_EndsTheLoopAndNotesOpenFindings()
+    public async Task AnswerAsync_ContinueWithoutResolution_EndsTheLoopAndNotesOpenFindings()
     {
-        // Accept as it is ends the loop: no Fix or Review follows, the run moves on to Check and
-        // lands, and the Decide step records that the findings were accepted open.
+        // Continue without resolution ends the loop: no Fix or Review follows, the run moves on to
+        // Check and lands, and the Decide step records the answer, which is what lists the findings
+        // left open.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
@@ -620,7 +623,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept);
+            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution);
 
             Assert.NotNull(answer);
             Assert.True(answer.Succeeded);
@@ -632,10 +635,10 @@ public sealed class RunCoordinatorTests
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.Equal(DecideAnswer.Accept, decide.PauseAnswer);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, decide.Decision);
             Assert.True(landing.WasAsked);
 
-            // No Fix or Review was inserted after the pause: the next step is straight to Check.
+            // No Fix or Review was inserted after the decision: the next step is straight to Check.
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
             Assert.Equal(RunStepKind.Check, finished.Steps[decideAt + 1].Kind);
 
@@ -644,9 +647,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_FromAFixersFlag_ContinuesWithAFixBeforeTheWaitingReview()
+    public async Task AnswerAsync_FromAFixersFlag_ContinueWithFeedbackInsertsAFixBeforeTheWaitingReview()
     {
-        // A flag raised by the fixer pauses the loop between the fix and the review that was already
+        // A flag raised by the fixer stops the loop between the fix and the review that was already
         // queued to re-read it. Continuing sends the person's answer to a fresh Fix, and that waiting
         // review then judges the Fix's work, so a Fix is inserted before it rather than nothing.
         await WithFreshStore(async store =>
@@ -661,7 +664,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.Continue);
+            var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback);
 
             Assert.NotNull(answer);
             Assert.True(answer.Succeeded);
@@ -684,10 +687,11 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_FromAFixersFlag_AcceptSkipsToCheck()
+    public async Task AnswerAsync_FromAFixersFlag_ContinueWithoutResolutionSkipsToCheck()
     {
-        // Accepting a fixer-raised flag ends the loop: the review queued to re-read the fix is
-        // dropped, and the run moves straight on to Check rather than running that queued review.
+        // Continuing without resolution at a fixer-raised flag ends the loop: the review queued to
+        // re-read the fix is dropped, and the run moves straight on to Check rather than running
+        // that queued review.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingFixOnce();
@@ -700,7 +704,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept);
+            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution);
 
             Assert.NotNull(answer);
             Assert.True(answer.Succeeded);
@@ -712,7 +716,7 @@ public sealed class RunCoordinatorTests
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.Equal(DecideAnswer.Accept, decide.PauseAnswer);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, decide.Decision);
 
             // The waiting Review that the fixer's flag left behind is gone: the next step is Check.
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
@@ -724,11 +728,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_Stop_CancelsTheRun()
+    public async Task AnswerAsync_Pause_RestsTheRunWithoutCancellingIt()
     {
-        // Stop is this run's cancel, given at the pause: the run is cancelled rather than failed or
-        // discarded, so it stays on the board with its working copy, and its draft pull request is
-        // closed rather than left open on GitHub with no run to close it.
+        // Pause is not a cancel: the run rests, still live, with its working copy and draft kept.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
@@ -742,37 +744,285 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Stop);
+            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause);
 
             Assert.NotNull(answer);
             Assert.True(answer.Succeeded);
 
-            // The run is still there, ended, rather than forgotten — and its working copy is kept.
-            var cancelled = store.Find(started.Id);
+            var paused = store.Find(started.Id);
 
-            Assert.NotNull(cancelled);
-            Assert.Equal(RunState.Cancelled, cancelled.State);
-            Assert.Equal(RunStepState.Cancelled, State(cancelled, "Decide"));
-            Assert.StartsWith(RunEdits.CancelledByAPerson, Step(cancelled, "Decide").Detail);
-            Assert.Equal(RunStepState.Waiting, State(cancelled, "Land"));
+            Assert.NotNull(paused);
+            Assert.Equal(RunState.Paused, paused.State);
+            Assert.Equal(RunStepState.Paused, State(paused, "Decide"));
+            Assert.Equal(RunStepState.Waiting, State(paused, "Land"));
             Assert.Empty(workspaces.Released);
 
             // A person's step has no agent to end and nothing of its own to commit.
             Assert.Empty(steps.CancelledAt);
 
-            // The draft the run opened before its review is closed rather than orphaned.
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+            Assert.Null(pullRequests.Closed);
+
+            // A paused run is still live, so Discard refuses it until it is cancelled.
+            var refused = await coordinator.DiscardAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+
+            await coordinator.CancelAsync(started.Id);
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_PauseThenResume_WaitsAtTheDecisionAgain()
+    {
+        // Resume puts the decision back to waiting, so the person can answer it as before.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingOnce();
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store, steps, person, new PretendLanding(), new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
+
+            var resumed = await coordinator.ResumeAsync(started.Id);
+
+            Assert.NotNull(resumed);
+            Assert.True(resumed.Succeeded);
+            Assert.Equal(RunStepState.Waiting, State(store.Find(started.Id)!, "Decide"));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             await coordinator.DiscardAsync(started.Id);
         });
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueAtACheckPause_InsertsAFixAndACheckOfTheNextRound()
+    public async Task CancelAsync_PausedRun_CancelsFromPausedAndClosesTheDraft()
     {
-        // Continue at a check pause inserts a Fix and a Check of the next round after the pause,
-        // each carrying the check loop's origin and round, and copying agent and model as the
-        // loop's own insertion does.
+        // A paused run is still live, so Cancel ends it as any other cancel does (D8): the draft closes.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingOnce();
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
+            Assert.Equal(RunState.Paused, store.Find(started.Id)!.State);
+
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var result = await coordinator.CancelAsync(started.Id);
+            var run = store.Find(started.Id)!;
+
+            Assert.True(result!.Succeeded);
+            Assert.Equal(RunState.Cancelled, run.State);
+            Assert.Equal(
+                (decideAt, RunStepState.Paused, StepEvent.Cancel, RunStepState.Cancelled),
+                Tuples(store.Moves(run.Id))[^1]);
+            Assert.NotNull(pullRequests.Closed);
+
+            await coordinator.DiscardAsync(run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task ResumeAsync_UnknownRun_ReturnsNull()
+    {
+        // The controller turns null into a 404.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            Assert.Null(await coordinator.ResumeAsync("nope"));
+        });
+    }
+
+    [Fact]
+    public async Task ResumeAsync_WorkingRun_Refuses()
+    {
+        // Only a paused run is resting, so a run that is working has nothing to resume.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            var run = NewStoredRun();
+            store.Add(run);
+
+            await AssertResumeRefusedAsync(coordinator, store, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task ResumeAsync_FailedRun_Refuses()
+    {
+        // A failed run has ended: Retry brings it back, and Resume must not do it by another name.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store);
+
+            var run = NewStoredRun().Failed(0, "Preparing the working copy failed.");
+            StoredRuns.AddWithMoves(store, run);
+
+            await AssertResumeRefusedAsync(coordinator, store, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task ResumeAsync_RunWaitingAtADecision_Refuses()
+    {
+        // A decision that was never paused already offers its three choices, so there is nothing to
+        // put back.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            await AssertResumeRefusedAsync(coordinator, store, started.Id);
+
+            Assert.Equal(RunStepState.Waiting, State(store.Find(started.Id)!, "Decide"));
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_PausedRun_Refuses()
+    {
+        // A paused run has not ended, so Retry must not reopen its draft: only Resume leaves Paused.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var paused = await PausedAtADecide(coordinator, store);
+            var before = store.Moves(paused.Id).Count;
+
+            var result = await coordinator.RetryAsync(paused.Id);
+
+            Assert.NotNull(result);
+            Assert.False(result.Succeeded);
+            Assert.Contains("has not ended", result.Detail);
+            Assert.Equal(before, store.Moves(paused.Id).Count);
+            Assert.Equal(RunState.Paused, store.Find(paused.Id)!.State);
+
+            await Cleared(coordinator, paused.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_PausedRun_Refuses()
+    {
+        // A paused decision is not waiting, so an answer must wait for Resume rather than seal it.
+        await WithFreshStore(async store =>
+        {
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), person, new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var paused = await PausedAtADecide(coordinator, store);
+            var before = store.Moves(paused.Id).Count;
+
+            var answer = await coordinator.AnswerAsync(paused.Id, "Go on.", DecideAnswer.ContinueWithFeedback);
+
+            Assert.NotNull(answer);
+            Assert.False(answer.Succeeded);
+            Assert.Contains("not waiting for a person", answer.Detail);
+            Assert.Empty(person.Answered);
+            Assert.Equal(before, store.Moves(paused.Id).Count);
+            Assert.Equal(RunState.Paused, store.Find(paused.Id)!.State);
+
+            await Cleared(coordinator, paused.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_RunCancelledWhilePaused_ReturnsToItsDecision()
+    {
+        // A run cancelled while paused comes back to its decision, not to a step it never ran.
+        await WithFreshStore(async store =>
+        {
+            var steps = FlaggingOnce();
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+
+            var (id, decideAt) = await PausedCancelledAndRetried(coordinator, store);
+            var run = store.Find(id)!;
+
+            Assert.Equal(RunState.Idle, run.State);
+            Assert.Equal(RunStepState.Waiting, run.Steps[decideAt].State);
+            Assert.Equal(2, run.Steps[decideAt].Attempt);
+            Assert.NotNull(run.Steps[decideAt].StartedAt);
+            Assert.Equal("scope: Is this too broad?", run.Steps[decideAt].Detail);
+            Assert.Equal(
+                [
+                    (decideAt, RunStepState.Waiting, StepEvent.Pause, RunStepState.Paused),
+                    (decideAt, RunStepState.Paused, StepEvent.Cancel, RunStepState.Cancelled),
+                    (decideAt, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Waiting),
+                ],
+                Tuples(store.Moves(id)).Where(move => move.Position == decideAt));
+            Assert.Equal(("someone/some-repo", 50), pullRequests.Reopened);
+            Assert.Equal(["Plan", "Edit", "Review"], steps.Ran.ToArray());
+
+            await Cleared(coordinator, id);
+        });
+    }
+
+    [Theory]
+    [InlineData(DecideAnswer.ContinueWithFeedback, StepEvent.ContinueWithFeedback, RunStepState.Succeeded, RunState.Finished)]
+    [InlineData(DecideAnswer.ContinueWithoutResolution, StepEvent.ContinueWithoutResolution, RunStepState.Succeeded, RunState.Finished)]
+    [InlineData(DecideAnswer.Pause, StepEvent.Pause, RunStepState.Paused, RunState.Paused)]
+    public async Task AnswerAsync_DecisionRetriedAfterAPauseAndACancel_TakesEachChoice(
+        DecideAnswer answer, StepEvent recorded, RunStepState to, RunState ends)
+    {
+        // The retried decision is the one the person left, so each choice must work from there.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var (id, decideAt) = await PausedCancelledAndRetried(coordinator, store);
+
+            Assert.True((await coordinator.AnswerAsync(id, "Words.", answer))!.Succeeded);
+
+            var ended = await WaitUntil(store, id, run => run.State == ends || run.State == RunState.Failed);
+
+            Assert.Equal(ends, ended.State);
+            Assert.Equal(
+                (decideAt, RunStepState.Waiting, recorded, to),
+                Tuples(store.Moves(id)).Where(move => move.Position == decideAt).Last());
+
+            await Cleared(coordinator, id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ContinueWithFeedbackAtACheckDecision_InsertsAFixAndACheckOfTheNextRound()
+    {
+        // Continue with feedback at a check decision inserts a Fix and a Check of the next round
+        // after the decision, each carrying the check loop's origin and round, and copying agent and
+        // model as the loop's own insertion does.
         await WithFreshStore(async store =>
         {
             var steps = Checking(
@@ -784,10 +1034,10 @@ public sealed class RunCoordinatorTests
                 store, steps, person, landing, new PretendWorkspaces(), new DefaultWorkflowSource());
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
-            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Keep going.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Keep going.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -795,8 +1045,8 @@ public sealed class RunCoordinatorTests
 
             var fix = finished.Steps[decideAt + 1];
             var check = finished.Steps[decideAt + 2];
-            var failingCheck = paused.Steps[decideAt - 1];
-            var editBefore = paused.Steps.Take(decideAt).Last(step => step.Kind == RunStepKind.Edit);
+            var failingCheck = waiting.Steps[decideAt - 1];
+            var editBefore = waiting.Steps.Take(decideAt).Last(step => step.Kind == RunStepKind.Edit);
 
             Assert.Equal(("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 4), (fix.Name, fix.Kind, fix.Origin, fix.Round));
             Assert.Equal((editBefore.Agent, editBefore.Model), (fix.Agent, fix.Model));
@@ -812,10 +1062,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueAtACheckPause_RestartsTheBoundCount()
+    public async Task AnswerAsync_ContinueWithFeedbackAtACheckDecision_RestartsTheBoundCount()
     {
-        // Continue grants a fresh three fixes: the run pauses again after three more, at a Decide
-        // of round 6, rather than at the bound it had already reached.
+        // Continue with feedback grants a fresh three fixes: the run asks again after three more, at
+        // a Decide of round 6, rather than at the bound it had already reached.
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
@@ -825,24 +1075,24 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue);
+            await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback);
 
-            var paused = await WaitUntil(
+            var waiting = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
 
-            var decideAt = paused.Steps.ToList().FindLastIndex(step => step.Name == "Decide");
-            var decide = paused.Steps[decideAt];
+            var decideAt = waiting.Steps.ToList().FindLastIndex(step => step.Name == "Decide");
+            var decide = waiting.Steps[decideAt];
 
             Assert.Equal(RunStepOrigin.CheckLoop, decide.Origin);
             Assert.Equal(6, decide.Round);
-            Assert.Equal(RunState.Idle, paused.State);
+            Assert.Equal(RunState.Idle, waiting.State);
 
             await Cleared(coordinator, started.Id);
         });
     }
 
     [Fact]
-    public async Task StartAsync_CheckSaysBlocked_PausesWithoutAFix()
+    public async Task StartAsync_CheckSaysBlocked_WaitsAtADecideWithoutAFix()
     {
         // A Check blocked by the machine runs no Fix: the run goes straight to the check loop's
         // Decide, whatever the round, because no fix can help.
@@ -855,13 +1105,13 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), NoReviewList());
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var checkAt = paused.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
-            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var checkAt = waiting.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.Equal(RunStepState.FixRequested, paused.Steps[checkAt].State);
-            Assert.Equal(CheckVerdict.Blocked, paused.Steps[checkAt].CheckVerdict);
+            Assert.Equal(RunStepState.FixRequested, waiting.Steps[checkAt].State);
+            Assert.Equal(CheckVerdict.Blocked, waiting.Steps[checkAt].CheckVerdict);
             Assert.Equal(
                 [
                     (checkAt, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
@@ -871,12 +1121,12 @@ public sealed class RunCoordinatorTests
 
             // The Decide sits directly after the Check: no Fix was inserted between them.
             Assert.Equal(checkAt + 1, decideAt);
-            Assert.Equal(RunStepOrigin.CheckLoop, paused.Steps[decideAt].Origin);
-            Assert.Equal(0, paused.Steps[decideAt].Round);
+            Assert.Equal(RunStepOrigin.CheckLoop, waiting.Steps[decideAt].Origin);
+            Assert.Equal(0, waiting.Steps[decideAt].Round);
             Assert.Equal(
                 "The check was blocked by something outside the change, so no fix was tried.",
-                paused.Steps[decideAt].Detail);
-            Assert.Equal(RunState.Idle, paused.State);
+                waiting.Steps[decideAt].Detail);
+            Assert.Equal(RunState.Idle, waiting.State);
             Assert.False(landing.WasAsked);
 
             await Cleared(coordinator, started.Id);
@@ -886,8 +1136,8 @@ public sealed class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_CheckEnds_RecordsItsVerdict()
     {
-        // The Check's answer is stored on its step, so a restart can tell a blocked pause from a
-        // failed one without reading the Check's words back.
+        // The Check's answer is stored on its step, so a restart can tell a decision raised by a
+        // blocked Check from one raised by a failed one without reading the Check's words back.
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
@@ -907,10 +1157,11 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueAfterABlockedCheck_RunsOnlyTheCheckAgain()
+    public async Task AnswerAsync_ContinueWithFeedbackAfterABlockedCheck_RunsOnlyTheCheckAgain()
     {
-        // Continue after a blocked Check inserts the Check alone, with no Fix and the pause's round,
-        // so the bound counts from the pause; the re-check then passes and the run lands.
+        // Continue with feedback after a blocked Check inserts the Check alone, with no Fix and the
+        // decision's round, so the bound counts from the decision; the re-check then passes and the
+        // run lands.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -922,7 +1173,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -939,9 +1190,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueAfterABlockedCheckThatThenFails_GetsThreeFixes()
+    public async Task AnswerAsync_ContinueWithFeedbackAfterABlockedCheckThatThenFails_GetsThreeFixes()
     {
-        // The re-check keeps the pause's round, so the bound counts from the pause: three Fixes
+        // The re-check keeps the decision's round, so the bound counts from the decision: three Fixes
         // answer it before a second Decide, exactly as a Check that failed at round zero would.
         await WithFreshStore(async store =>
         {
@@ -951,23 +1202,23 @@ public sealed class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
-            await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.Continue);
+            await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.ContinueWithFeedback);
 
-            var paused = await WaitUntil(
+            var waiting = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
 
-            Assert.Equal(3, paused.Steps.Count(step => step.Name == "Fix"));
-            Assert.Equal(RunState.Idle, paused.State);
+            Assert.Equal(3, waiting.Steps.Count(step => step.Name == "Fix"));
+            Assert.Equal(RunState.Idle, waiting.State);
 
             await Cleared(coordinator, started.Id);
         });
     }
 
     [Fact]
-    public async Task AnswerAsync_AcceptAfterABlockedCheck_Lands()
+    public async Task AnswerAsync_ContinueWithoutResolutionAfterABlockedCheck_Lands()
     {
-        // Accept ends the loop as it is: the Decide records the accepted findings and the run walks
-        // on to Land without a passing check.
+        // Continue without resolution ends the loop as it is: the Decide records the answer and the
+        // run walks on to Land without a passing check.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -977,15 +1228,15 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), NoReviewList());
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
-            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
             Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(DecideAnswer.Accept, finished.Steps[decideAt].PauseAnswer);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, finished.Steps[decideAt].Decision);
             Assert.True(landing.WasAsked);
 
             await coordinator.DiscardAsync(started.Id);
@@ -993,10 +1244,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_AcceptAtACheckPause_Lands()
+    public async Task AnswerAsync_ContinueWithoutResolutionAtACheckDecision_Lands()
     {
-        // Accept ends the loop as it is: the Decide records the accepted findings, nothing is
-        // inserted, and the run walks on to Land and finishes without a passing check.
+        // Continue without resolution ends the loop as it is: the Decide records the answer, nothing
+        // is inserted, and the run walks on to Land and finishes without a passing check.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -1006,16 +1257,16 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource());
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
-            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
-            var count = paused.Steps.Count;
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var count = waiting.Steps.Count;
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
             Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(DecideAnswer.Accept, finished.Steps[decideAt].PauseAnswer);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, finished.Steps[decideAt].Decision);
             Assert.Equal(count, finished.Steps.Count);
             Assert.True(landing.WasAsked);
 
@@ -1024,10 +1275,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_StopAtACheckPause_CancelsTheRun()
+    public async Task AnswerAsync_PauseAtACheckDecision_RestsTheRunWithoutCancellingIt()
     {
-        // Stop at a check pause is the review pause's Stop: the Decide is cancelled, the draft and
-        // the transcript are closed, and the board is not told the run failed.
+        // Pause at a check decision closes nothing and tells the board nothing, as at any decision.
         await WithFreshStore(async store =>
         {
             var reporter = new PretendReporter();
@@ -1045,17 +1295,24 @@ public sealed class RunCoordinatorTests
 
             var toldBefore = reporter.Told.ToList();
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Stop))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
 
-            var cancelled = store.Find(started.Id)!;
+            var paused = store.Find(started.Id)!;
 
-            Assert.Equal(RunState.Cancelled, cancelled.State);
-            Assert.Equal(RunStepState.Cancelled, State(cancelled, "Decide"));
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-            Assert.Contains(started.Id, events.Closed);
-            // The reporter is not called by the Stop at all (#195): a cancel moves no card.
+            Assert.Equal(RunState.Paused, paused.State);
+            Assert.Equal(RunStepState.Paused, State(paused, "Decide"));
+            Assert.Null(pullRequests.Closed);
+            Assert.DoesNotContain(started.Id, events.Closed);
+            // The reporter is not called by a pause at all: it moves no card.
             Assert.Equal(toldBefore, reporter.Told);
 
+            // A paused run is still live, so Discard refuses it until it is cancelled.
+            var refused = await coordinator.DiscardAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+
+            await coordinator.CancelAsync(started.Id);
             await coordinator.DiscardAsync(started.Id);
         });
     }
@@ -1063,8 +1320,8 @@ public sealed class RunCoordinatorTests
     [Fact]
     public async Task CancelAsync_WaitingAtADecide_CancelsTheRun()
     {
-        // The pause is a person's step like any gate: Cancel reaches it as well as Stop does, and
-        // leaves the run cancelled, not failed.
+        // The decision is a person's step like any gate: Cancel reaches it, and leaves the run
+        // cancelled, not failed.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
@@ -1093,8 +1350,8 @@ public sealed class RunCoordinatorTests
             Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
             Assert.Contains(started.Id, events.Closed);
 
-            // Nothing answers a cancelled pause afterwards.
-            var answer = await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.Continue);
+            // Nothing answers a cancelled decision afterwards.
+            var answer = await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback);
 
             Assert.NotNull(answer);
             Assert.False(answer.Succeeded);
@@ -1119,7 +1376,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ReviewNeverClean_PausesAtRoundFiveWithAMarkedDecide()
+    public async Task StartAsync_ReviewNeverClean_WaitsAtRoundFiveWithAMarkedDecide()
     {
         await WithFreshStore(async store =>
         {
@@ -1148,9 +1405,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_Continue_KeepsCountingRounds()
+    public async Task AnswerAsync_ContinueWithFeedback_KeepsCountingRounds()
     {
-        // The rounds go on counting across a pause; only the bound counts from the pause.
+        // The rounds go on counting across a decision; only the bound counts from the decision.
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
@@ -1160,9 +1417,9 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
-            var paused = await WaitUntil(
+            var waiting = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
 
             Assert.Equal(
@@ -1176,17 +1433,17 @@ public sealed class RunCoordinatorTests
                     ("Decide", RL, 4),
                     ("Check", W, null), ("Land", W, null),
                 ],
-                Marks(paused));
+                Marks(waiting));
 
             await Cleared(coordinator, started.Id);
         });
     }
 
     [Fact]
-    public async Task AnswerAsync_FromAFixersFlag_ContinueMarksTheNewFixAndTheWaitingReviewAsTheNextRound()
+    public async Task AnswerAsync_FromAFixersFlag_ContinueWithFeedbackMarksTheNewFixAndTheWaitingReviewAsTheNextRound()
     {
         // The Review queued behind the flagging Fix is moved to the new round with the Fix inserted
-        // before it; left at round 1 it would repeat the pause's round.
+        // before it; left at round 1 it would repeat the decision's round.
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
@@ -1204,7 +1461,7 @@ public sealed class RunCoordinatorTests
                 ],
                 Marks(waiting));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -1223,7 +1480,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_FirstReviewRaisesAFlag_PausesAtRoundZero()
+    public async Task StartAsync_FirstReviewRaisesAFlag_WaitsAtADecideAtRoundZero()
     {
         // The workflow's own Review raised the flag, before the loop's first round.
         await WithFreshStore(async store =>
@@ -1239,7 +1496,7 @@ public sealed class RunCoordinatorTests
                 [("Review", W, null), ("Decide", RL, 0), ("Check", W, null), ("Land", W, null)],
                 Marks(waiting));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -1257,10 +1514,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueAtAReviewPause_RecordsContinueOnThePause()
+    public async Task AnswerAsync_ContinueWithFeedbackAtAReviewDecision_RecordsTheAnswerOnTheDecision()
     {
-        // The answer is stored as a word on the pause, in the same write as the steps it adds, so
-        // Continue outlives the process as Accept does.
+        // The answer is stored as a word on the decision, in the same write as the steps it adds, so
+        // Continue with feedback outlives the process as Continue without resolution does.
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
@@ -1270,23 +1527,24 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.Null(Step(waiting, "Decide").PauseAnswer);
+            Assert.Null(Step(waiting, "Decide").Decision);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
-            Assert.Equal(DecideAnswer.Continue, Step(finished, "Decide").PauseAnswer);
+            Assert.Equal(DecideAnswer.ContinueWithFeedback, Step(finished, "Decide").Decision);
 
             await coordinator.DiscardAsync(started.Id);
         });
     }
 
     [Fact]
-    public async Task AnswerAsync_Accept_KeepsAWorkflowsSecondReview()
+    public async Task AnswerAsync_ContinueWithoutResolution_KeepsAWorkflowsSecondReview()
     {
-        // Accept drops only the loop's own queued steps, and the pause directly before the second
-        // Review has none: the workflow's second Review still runs (#183 §4).
+        // Continue without resolution drops only the loop's own queued steps, and the decision
+        // directly before the second Review has none: the workflow's second Review still runs
+        // (#183 §4).
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
@@ -1298,7 +1556,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -1306,7 +1564,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(
                 [("Review", W, null), ("Decide", RL, 0), ("Review", W, null), ("Check", W, null), ("Land", W, null)],
                 Marks(finished));
-            Assert.Equal(DecideAnswer.Accept, Step(finished, "Decide").PauseAnswer);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, Step(finished, "Decide").Decision);
             Assert.Equal(["Plan", "Edit", "Review", "Review", "Check"], steps.Ran.ToArray());
 
             await coordinator.DiscardAsync(started.Id);
@@ -1314,11 +1572,11 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueWithTwoReviewsOnTheList_InsertsAFullRound()
+    public async Task AnswerAsync_ContinueWithFeedbackWithTwoReviewsOnTheList_InsertsAFullRound()
     {
-        // A workflow Review directly after the pause is not the loop's queued Review, so Continue
-        // starts a full new round after the pause rather than inserting only a Fix before it
-        // (#183 §4).
+        // A workflow Review directly after the decision is not the loop's queued Review, so Continue
+        // with feedback starts a full new round after the decision rather than inserting only a Fix
+        // before it (#183 §4).
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -1330,7 +1588,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -1338,7 +1596,7 @@ public sealed class RunCoordinatorTests
 
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            // The loop's round 1 sits between the pause and the workflow's own second Review, which
+            // The loop's round 1 sits between the decision and the workflow's own second Review, which
             // is still there and still a workflow step.
             Assert.Equal(
                 [
@@ -1361,10 +1619,11 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_AcceptWithTwoWorkflowReviews_KeepsTheWorkflowReview()
+    public async Task AnswerAsync_ContinueWithoutResolutionWithTwoWorkflowReviews_KeepsTheWorkflowReview()
     {
-        // With two Reviews on the workflow's list, Accept drops only the loop's own queued steps: the
-        // workflow's second Review is kept, so the run still reaches it (#183 §4).
+        // With two Reviews on the workflow's list, Continue without resolution drops only the loop's
+        // own queued steps: the workflow's second Review is kept, so the run still reaches it
+        // (#183 §4).
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -1376,7 +1635,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -1390,7 +1649,7 @@ public sealed class RunCoordinatorTests
                 (finished.Steps[decideAt + 1].Kind, finished.Steps[decideAt + 1].Origin));
             Assert.True(landing.WasAsked);
 
-            // Accept drops only the loop's own queued Review; the workflow's second Review keeps its
+            // Only the loop's own queued Review is dropped; the workflow's second Review keeps its
             // Workflow origin and no round.
             Assert.Equal(
                 [
@@ -1413,18 +1672,17 @@ public sealed class RunCoordinatorTests
     public static TheoryData<DecideAnswer?> EveryChoice() => new()
     {
         null,
-        DecideAnswer.Continue,
-        DecideAnswer.Accept,
-        DecideAnswer.Stop,
+        DecideAnswer.ContinueWithFeedback,
+        DecideAnswer.ContinueWithoutResolution,
+        DecideAnswer.Pause,
     };
 
     [Theory]
     [MemberData(nameof(EveryChoice))]
     public async Task AnswerAsync_AtAWorkflowStepNamedDecide_IsAnOrdinaryAnswer(DecideAnswer? choice)
     {
-        // A pause is recognised by its origin and never by its name, so a workflow's own step named
-        // Decide takes words alone, and a choice sent with them changes nothing: Stop there must not
-        // cancel the run.
+        // A decision is known by its origin, not its name, so Pause sent to a workflow's own Decide
+        // must not rest the run.
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
@@ -1441,7 +1699,7 @@ public sealed class RunCoordinatorTests
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.Equal(StepEvent.Answer, store.Moves(started.Id).Last(move => move.Position == 2).Event);
-            Assert.Null(Step(finished, "Decide").PauseAnswer);
+            Assert.Null(Step(finished, "Decide").Decision);
             Assert.Equal(6, finished.Steps.Count);
 
             await coordinator.DiscardAsync(started.Id);
@@ -1449,10 +1707,11 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueWithNoReviewBeforeThePause_WalksOn()
+    public async Task AnswerAsync_ContinueWithFeedbackWithNoReviewBeforeTheDecision_WalksOn()
     {
-        // A pause with no review before it has no round to start. Continue says so and carries on
-        // rather than throwing, which is what stranded a run at a workflow's own Decide (#183 §2).
+        // A decision with no review before it has no round to start. Continue with feedback says so
+        // and carries on rather than throwing, which is what stranded a run at a workflow's own
+        // Decide (#183 §2).
         await WithFreshStore(async store =>
         {
             var logger = new RecordingLogger<RunCoordinator>();
@@ -1461,9 +1720,9 @@ public sealed class RunCoordinatorTests
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), PlanThenApprove("Approve"), logger: logger);
 
-            var started = await PausedByHand(coordinator, store, "Decide");
+            var started = await AtADecisionByHand(coordinator, store, "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
@@ -1476,23 +1735,23 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_PauseWithAnotherName_IsStillAPause()
+    public async Task AnswerAsync_DecisionWithAnotherName_IsStillADecision()
     {
-        // A pause is recognised by its origin and never by its name.
+        // A decision is recognised by its origin and never by its name.
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), PlanThenApprove("Approve"));
 
-            var started = await PausedByHand(coordinator, store, "Wait here");
+            var started = await AtADecisionByHand(coordinator, store, "Wait here");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Take it as it is.", DecideAnswer.Accept))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Take it as it is.", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
-            Assert.Equal(StepEvent.Accept, store.Moves(started.Id).Last(move => move.Position == 2).Event);
-            Assert.Equal(DecideAnswer.Accept, Step(finished, "Wait here").PauseAnswer);
+            Assert.Equal(StepEvent.ContinueWithoutResolution, store.Moves(started.Id).Last(move => move.Position == 2).Event);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, Step(finished, "Wait here").Decision);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1501,8 +1760,8 @@ public sealed class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_SecondReviewLoop_CountsItsOwnRounds()
     {
-        // Each workflow Review starts a loop of its own, so the second restarts at round 1 and pauses
-        // after its own two rounds, whatever the first loop used.
+        // Each workflow Review starts a loop of its own, so the second restarts at round 1 and asks
+        // the person after its own two rounds, whatever the first loop used.
         await WithFreshStore(async store =>
         {
             var steps = Reviewing(
@@ -1515,9 +1774,9 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
-            var paused = await WaitUntil(
+            var waiting = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
 
             Assert.Equal(
@@ -1533,7 +1792,7 @@ public sealed class RunCoordinatorTests
                     ("Decide", RL, 2),
                     ("Check", W, null), ("Land", W, null),
                 ],
-                Marks(paused));
+                Marks(waiting));
 
             await Cleared(coordinator, started.Id);
         });
@@ -1842,9 +2101,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_CheckNeverPasses_PausesAfterTheThirdFixIsChecked()
+    public async Task StartAsync_CheckNeverPasses_WaitsAtADecideAfterTheThirdFixIsChecked()
     {
-        // Three fixes, then the Check after the third pauses the run at a Decide rather than failing
+        // Three fixes, then the Check after the third stops the run at a Decide rather than failing
         // it (#195): every Check is fix requested, the Decide carries the check loop's origin and
         // round, the run is idle, and the draft and transcript stay open.
         await WithFreshStore(async store =>
@@ -1989,7 +2248,7 @@ public sealed class RunCoordinatorTests
                 ]));
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
             Assert.Equal(
                 [
@@ -2001,7 +2260,7 @@ public sealed class RunCoordinatorTests
                     ("Decide", RL, 2),
                     ("Land", W, null),
                 ],
-                Marks(paused, 4));
+                Marks(waiting, 4));
 
             await Cleared(coordinator, started.Id);
         });
@@ -2027,7 +2286,7 @@ public sealed class RunCoordinatorTests
     public async Task StartAsync_WorkflowCheckEditCheck_GetsAFullCheckLoop()
     {
         // The workflow's Edit between two Checks is not a round the Check loop spent, so the second
-        // Check gets all three Fixes, then pauses at its bound (#195).
+        // Check gets all three Fixes, then asks the person at its bound (#195).
         await WithFreshStore(async store =>
         {
             var steps = Checking(CheckVerdict.Pass, CheckVerdict.Fail);
@@ -2044,12 +2303,12 @@ public sealed class RunCoordinatorTests
                     RunStepKind.Land)));
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
             Assert.Equal(
                 ["Plan", "Check", "Edit", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"],
                 steps.Ran.ToArray());
-            Assert.Equal(RunState.Idle, paused.State);
+            Assert.Equal(RunState.Idle, waiting.State);
             Assert.False(landing.WasAsked);
 
             await Cleared(coordinator, started.Id);
@@ -2197,11 +2456,11 @@ public sealed class RunCoordinatorTests
     }
 
     /// <summary>
-    /// A resume puts a person's step back to waiting, where it can be answered again
-    /// (<c>STEP_MOVES_SPEC.md</c> §2). The store's resume stands in for the one #74 builds.
+    /// A retry puts a person's step back to waiting, where it can be answered again
+    /// (<c>STEP_MOVES_SPEC.md</c> §2). The store's retry stands in for the one #74 builds.
     /// </summary>
     [Fact]
-    public async Task AnswerAsync_PersonsStepResumedAfterACancel_AnswersIt()
+    public async Task AnswerAsync_PersonsStepRetriedAfterACancel_AnswersIt()
     {
         await WithFreshStore(async store =>
         {
@@ -2217,7 +2476,7 @@ public sealed class RunCoordinatorTests
             var approve = reached.Steps.Select(step => step.Name).ToList().IndexOf("Approve");
 
             Assert.True((await coordinator.CancelAsync(started.Id))!.Succeeded);
-            Assert.IsType<MoveResult.Moved>(store.Move(started.Id, approve, StepEvent.Resume));
+            Assert.IsType<MoveResult.Moved>(store.Move(started.Id, approve, StepEvent.Retry));
 
             var answer = await coordinator.AnswerAsync(started.Id, "Go ahead.");
 
@@ -2226,7 +2485,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(
                 [
                     (approve, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
-                    (approve, RunStepState.Cancelled, StepEvent.Resume, RunStepState.Waiting),
+                    (approve, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Waiting),
                     (approve, RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded),
                 ],
                 Tuples(store.Moves(started.Id)).Where(move => move.Position == approve));
@@ -2402,7 +2661,7 @@ public sealed class RunCoordinatorTests
     {
         // A cancel is an ending, not a fault: Edit reads cancelled with its sentence, nothing after
         // it will happen, nothing is published, and the working copy stays for a person to look
-        // inside — and for a resume to start from.
+        // inside — and for a retry to start from.
         await WithFreshStore(async store =>
         {
             var steps = new WaitingSteps(store, "Edit");
@@ -3001,11 +3260,59 @@ public sealed class RunCoordinatorTests
     ]);
 
     /// <summary>
+    /// Starts a run on <see cref="FlaggingOnce"/>'s steps, waits for its Decide, and answers it with
+    /// Pause, so the run rests there. The coordinator must be built with those steps.
+    /// </summary>
+    private static async Task<Run> PausedAtADecide(RunCoordinator coordinator, SqliteRunStore store)
+    {
+        var started = await coordinator.StartAsync(Request());
+        await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+        Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
+
+        return store.Find(started.Id)!;
+    }
+
+    /// <summary>
+    /// Pauses a run at its Decide, cancels it and retries it, as a person would, so it waits at that
+    /// decision again. Built with <see cref="FlaggingOnce"/>'s steps, like <see cref="PausedAtADecide"/>.
+    /// </summary>
+    private static async Task<(string Id, int DecideAt)> PausedCancelledAndRetried(
+        RunCoordinator coordinator, SqliteRunStore store)
+    {
+        var paused = await PausedAtADecide(coordinator, store);
+        var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
+        // The pass that reached the decision has to come to rest before a cancel and a retry follow it.
+        await WaitUntilNoneWorking(coordinator);
+
+        Assert.True((await coordinator.CancelAsync(paused.Id))!.Succeeded);
+
+        var retried = await coordinator.RetryAsync(paused.Id);
+
+        Assert.True(retried!.Succeeded, retried.Detail);
+
+        return (paused.Id, decideAt);
+    }
+
+    /// <summary>Checks that Resume is refused for a run that is not paused, and writes nothing.</summary>
+    private static async Task AssertResumeRefusedAsync(RunCoordinator coordinator, SqliteRunStore store, string id)
+    {
+        var before = store.Moves(id).Count;
+        var result = await coordinator.ResumeAsync(id);
+
+        Assert.NotNull(result);
+        Assert.False(result.Succeeded);
+        Assert.Contains("not paused", result.Detail);
+        Assert.Equal(before, store.Moves(id).Count);
+    }
+
+    /// <summary>
     /// Starts a run on <see cref="PlanThenApprove"/>, waits at its Approve, and makes that step a
-    /// review loop's pause at round 0 named <paramref name="name"/>. No state moves, so the store
+    /// review loop's decision at round 0 named <paramref name="name"/>. No state moves, so the store
     /// allows it.
     /// </summary>
-    private static async Task<Run> PausedByHand(RunCoordinator coordinator, SqliteRunStore store, string name)
+    private static async Task<Run> AtADecisionByHand(RunCoordinator coordinator, SqliteRunStore store, string name)
     {
         var started = await coordinator.StartAsync(Request());
         await WaitUntil(store, started.Id, run => run.Steps[2].StartedAt is not null);
@@ -3593,7 +3900,7 @@ public sealed class RunCoordinatorTests
                 {
                     Succeeded = false,
                     Detail = "Interrupted because the account's allowance ran out. Nothing is wrong "
-                        + "with the work; resume the run once the allowance resets.",
+                        + "with the work; retry the run once the allowance resets.",
                     Outcome = AgentOutcome.OutOfAllowance,
                 }
                 : PretendSteps.Fine(step));
@@ -3635,7 +3942,7 @@ public sealed class RunCoordinatorTests
                 {
                     Succeeded = false,
                     Detail = "Interrupted because the account's allowance ran out. Nothing is wrong "
-                        + "with the work; resume the run once the allowance resets.",
+                        + "with the work; retry the run once the allowance resets.",
                     Outcome = AgentOutcome.OutOfAllowance,
                 }
                 : PretendSteps.Fine(step));
@@ -3671,7 +3978,7 @@ public sealed class RunCoordinatorTests
                 {
                     Succeeded = false,
                     Detail = "Interrupted because the account's allowance ran out. Nothing is wrong "
-                        + "with the work; resume the run once the allowance resets.",
+                        + "with the work; retry the run once the allowance resets.",
                     Outcome = AgentOutcome.OutOfAllowance,
                 }
                 : PretendSteps.Fine(step));
@@ -3691,7 +3998,7 @@ public sealed class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            // The draft is left open for a resume to pick up, and the step's sentence says so.
+            // The draft is left open for a retry to pick up, and the step's sentence says so.
             Assert.Null(pullRequests.Closed);
             Assert.EndsWith("Its draft pull request was left open.", Step(stopped, "Edit").Detail);
             Assert.Contains(stopped.Id, events.Closed);
@@ -3847,7 +4154,7 @@ public sealed class RunCoordinatorTests
     public async Task Dispose_TrialInFlight_InterruptsLandWithoutReportingIt()
     {
         // The tool stopping while the trial runs records Land as interrupted, so the run stays
-        // resumable rather than sitting as an idle run nothing can pick up.
+        // retryable rather than sitting as an idle run nothing can pick up.
         await WithFreshStore(async store =>
         {
             var reporter = new PretendReporter();
@@ -4524,7 +4831,7 @@ public sealed class RunCoordinatorTests
 
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var answering = coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue);
+            var answering = coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback);
 
             await start.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -5985,7 +6292,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_CheckFailsWithNoRoundsLeft_RecordsRequestFixAndPauses()
+    public async Task StartAsync_CheckFailsWithNoRoundsLeft_RecordsRequestFixAndWaitsAtADecide()
     {
         // E3: the last round's Check moves past with a RequestFix rather than a Fail, and a Decide
         // follows it; every Check before it asked for a fix too.
@@ -5996,13 +6303,13 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), NoReviewList());
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            var last = paused.Steps.Count - 3;
+            var last = waiting.Steps.Count - 3;
             var moves = store.Moves(started.Id);
 
-            Assert.Equal(RunStepKind.Check, paused.Steps[last].Kind);
-            Assert.Equal(RunStepState.FixRequested, paused.Steps[last].State);
+            Assert.Equal(RunStepKind.Check, waiting.Steps[last].Kind);
+            Assert.Equal(RunStepState.FixRequested, waiting.Steps[last].State);
             Assert.Equal(
                 [
                     (last, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
@@ -6010,14 +6317,14 @@ public sealed class RunCoordinatorTests
                 ],
                 Tuples(moves).Where(move => move.Position == last));
 
-            var earlierChecks = Enumerable.Range(0, last).Where(position => paused.Steps[position].Kind == RunStepKind.Check).ToList();
+            var earlierChecks = Enumerable.Range(0, last).Where(position => waiting.Steps[position].Kind == RunStepKind.Check).ToList();
 
             Assert.Equal(3, earlierChecks.Count);
             Assert.All(earlierChecks, position => Assert.Contains(
                 (position, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested), Tuples(moves)));
 
             Assert.DoesNotContain(moves, move => move.Event == StepEvent.Fail);
-            Assert.Equal(RunState.Idle, paused.State);
+            Assert.Equal(RunState.Idle, waiting.State);
 
             await Cleared(coordinator, started.Id);
         });
@@ -6125,7 +6432,7 @@ public sealed class RunCoordinatorTests
     public async Task Dispose_WhileTheStartingPointIsRead_InterruptsTheStepBeforeItBegan(int position, string name)
     {
         // C3 again: the stopping cut the read short, so the step never starts, rather than
-        // starting with no starting point and nothing to resume it from.
+        // starting with no starting point and nothing to retry it from.
         await WithFreshStore(async store =>
         {
             var reporter = new PretendReporter();
@@ -6323,6 +6630,114 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task EndInterruptedRunsAsync_PausedRun_LeavesItPausedAndStartsNothing()
+    {
+        // A paused run rests on purpose, so a restart must not read it as cut off or start anything
+        // from it.
+        await WithFreshStore(async store =>
+        {
+            string id;
+
+            using (var before = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource()))
+            {
+                id = (await PausedAtADecide(before, store)).Id;
+
+                await WaitUntilNoneWorking(before);
+            }
+
+            var movesBefore = store.Moves(id).Count;
+
+            // A second coordinator on the same store is what the tool looks like after a restart.
+            var reporter = new PretendReporter();
+            var steps = new PretendSteps(PretendSteps.Fine);
+
+            using var after = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter);
+
+            await after.EndInterruptedRunsAsync();
+
+            var kept = store.Find(id)!;
+
+            Assert.Equal(RunState.Paused, kept.State);
+            Assert.Equal(RunStepState.Paused, kept.Steps.Single(step => step.State == RunStepState.Paused).State);
+            Assert.DoesNotContain(store.Moves(id), move => move.Event == StepEvent.Interrupt);
+            Assert.Equal(movesBefore, store.Moves(id).Count);
+            Assert.Empty(steps.Ran);
+            Assert.Empty(reporter.Told);
+            Assert.Equal(0, after.Queue().Working);
+
+            await Cleared(after, id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_AfterTheRestartClosedTheTranscript_ReopensItBeforeTheNextPass()
+    {
+        // A restart closes every transcript and a closed one drops what is published, so an answer
+        // reopens it first.
+        await WithFreshStore(async store =>
+        {
+            var hub = new PretendEventHub();
+            var raised = false;
+            var reopenedWhenTheFixRan = -1;
+
+            var steps = new PretendSteps(step =>
+            {
+                if (step == "Fix")
+                {
+                    reopenedWhenTheFixRan = hub.Reopened.Count;
+                }
+
+                if (step != "Review")
+                {
+                    return PretendSteps.Fine(step);
+                }
+
+                if (!raised)
+                {
+                    raised = true;
+
+                    return PretendSteps.Fine(step) with
+                    {
+                        Verdict = ReviewVerdict.Revise,
+                        Flag = new Flag { Category = "scope", Question = "Is this too broad?" },
+                    };
+                }
+
+                return PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass };
+            });
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), events: hub);
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            // What the tool does as it starts: every transcript is closed, this run's included.
+            await coordinator.EndInterruptedRunsAsync();
+
+            Assert.Contains(started.Id, hub.Closed);
+            Assert.DoesNotContain(started.Id, hub.Reopened);
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Contains(started.Id, hub.Reopened);
+
+            // Reopened before the Fix the answer asked for ran, not after it.
+            Assert.Equal(1, reopenedWhenTheFixRan);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
     public async Task CancelAsync_BetweenTwoSteps_RecordsCancelFromWaiting()
     {
         // D2: charged to the step the run was about to take.
@@ -6404,13 +6819,12 @@ public sealed class RunCoordinatorTests
     }
 
     [Theory]
-    [InlineData(DecideAnswer.Continue, StepEvent.Continue, RunStepState.Succeeded)]
-    [InlineData(DecideAnswer.Accept, StepEvent.Accept, RunStepState.Succeeded)]
-    [InlineData(DecideAnswer.Stop, StepEvent.Cancel, RunStepState.Cancelled)]
+    [InlineData(DecideAnswer.ContinueWithFeedback, StepEvent.ContinueWithFeedback, RunStepState.Succeeded)]
+    [InlineData(DecideAnswer.ContinueWithoutResolution, StepEvent.ContinueWithoutResolution, RunStepState.Succeeded)]
+    [InlineData(DecideAnswer.Pause, StepEvent.Pause, RunStepState.Paused)]
     public async Task AnswerAsync_AtADecide_RecordsTheAnswerItself(DecideAnswer answer, StepEvent recorded, RunStepState to)
     {
-        // A pause's move names the answer, so the choice outlives the process (ADR-009 §5). Stop is
-        // a cancel.
+        // A decision's move names the answer, so the choice outlives the process (ADR-009 §5).
         await WithFreshStore(async store =>
         {
             using var coordinator = Coordinated(
@@ -6418,26 +6832,27 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource());
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
-            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
             Assert.True((await coordinator.AnswerAsync(started.Id, "Words.", answer))!.Succeeded);
 
-            await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Cancelled);
+            await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Cancelled or RunState.Paused);
 
             Assert.Equal(
                 [(decideAt, RunStepState.Waiting, recorded, to)],
                 Tuples(store.Moves(started.Id)).Where(move => move.Position == decideAt));
 
+            await coordinator.CancelAsync(started.Id);
             await coordinator.DiscardAsync(started.Id);
         });
     }
 
     [Fact]
-    public async Task AnswerAsync_PauseWithoutAChoice_RefusesAndKeepsWaiting()
+    public async Task AnswerAsync_DecisionWithoutAChoice_RefusesAndKeepsWaiting()
     {
-        // A pause's move names its choice, so words alone there are refused rather than recorded as
-        // an answer that carries the loop neither on nor out.
+        // A decision's move names its choice, so words alone there are refused rather than recorded
+        // as an answer that carries the loop neither on nor out.
         await WithFreshStore(async store =>
         {
             var person = new PretendPersonSteps();
@@ -6447,14 +6862,14 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource());
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
-            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
             var answer = await coordinator.AnswerAsync(started.Id, "Words.");
 
             Assert.NotNull(answer);
             Assert.False(answer.Succeeded);
-            Assert.Contains("This run is paused: choose continue, accept or stop.", answer.Detail);
+            Assert.Contains("This run is at a decision: choose continue with feedback, continue without resolution or pause.", answer.Detail);
 
             Assert.Empty(person.Answered);
             Assert.Equal(RunStepState.Waiting, store.Find(started.Id)!.Steps[decideAt].State);
@@ -6465,7 +6880,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task Dispose_WhileAPauseIsAnswered_AppliesTheChoiceAndInterruptsTheNextStep()
+    public async Task Dispose_WhileADecisionIsAnswered_AppliesTheChoiceAndInterruptsTheNextStep()
     {
         // The tool stopping as the answer is sealed still lets the work after it begin: the choice
         // is applied, so the Fix it asked for is there, and that Fix is interrupted before it began.
@@ -6480,10 +6895,10 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), events: events);
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
-            var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
@@ -6500,9 +6915,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_FailedEdit_GoesBackToItsStartingPointAsAttemptTwo()
+    public async Task RetryAsync_FailedEdit_GoesBackToItsStartingPointAsAttemptTwo()
     {
-        // The branch reads starting point → failed commit → Resume commit, with nothing reset.
+        // The branch reads starting point → failed commit → Retry commit, with nothing reset.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -6528,7 +6943,7 @@ public sealed class RunCoordinatorTests
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.True(result.Succeeded);
@@ -6541,14 +6956,14 @@ public sealed class RunCoordinatorTests
             Assert.Equal(2, Step(store.Find(run.Id)!, "Edit").Attempt);
             Assert.Contains(2, steps.RanAt);
 
-            // The branch reads starting point → failed commit → Resume commit, whose tree equals the
+            // The branch reads starting point → failed commit → Retry commit, whose tree equals the
             // starting point's, and the old tip is an ancestor of the new one.
-            var resume = await RevAsync(repository, "HEAD");
+            var retry = await RevAsync(repository, "HEAD");
 
-            Assert.Equal(failed, await RevAsync(repository, $"{resume}^"));
+            Assert.Equal(failed, await RevAsync(repository, $"{retry}^"));
             Assert.Equal(
                 await RevAsync(repository, $"{start}^{{tree}}"),
-                await RevAsync(repository, $"{resume}^{{tree}}"));
+                await RevAsync(repository, $"{retry}^{{tree}}"));
             Assert.True((await repository.Git.TryRunAsync(
                 repository.Path, ["merge-base", "--is-ancestor", failed, "HEAD"])).Succeeded);
 
@@ -6556,20 +6971,20 @@ public sealed class RunCoordinatorTests
             Assert.False(File.Exists(Path.Combine(repository.Path, "src", "Reader.cs")));
             Assert.Equal("start\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "README.md")));
 
-            // The move is Failed → Running and records the Resume commit.
-            var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Resume);
+            // The move is Failed → Running and records the Retry commit.
+            var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Retry);
 
             Assert.Equal(
-                (2, RunStepState.Failed, StepEvent.Resume, RunStepState.Running),
+                (2, RunStepState.Failed, StepEvent.Retry, RunStepState.Running),
                 (move.Position, move.FromState, move.Event, move.ToState));
-            Assert.Equal(resume, move.BranchCommit);
+            Assert.Equal(retry, move.BranchCommit);
 
             await coordinator.DiscardAsync(run.Id);
         });
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_InterruptedEditWithAnUncommittedFile_CommitsItBeforeGoingBack()
+    public async Task RetryAsync_InterruptedEditWithAnUncommittedFile_CommitsItBeforeGoingBack()
     {
         // What an interrupted attempt left is committed under its own outcome and attempt, never thrown away.
         using var repository = await TempRepository.NewAsync();
@@ -6597,13 +7012,13 @@ public sealed class RunCoordinatorTests
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
             Assert.Equal(RunState.Finished, ended.State);
 
-            Assert.Equal("Resume edit #31 — The agent steps — attempt 2", await SubjectOfAsync(repository, "HEAD"));
+            Assert.Equal("Retry edit #31 — The agent steps — attempt 2", await SubjectOfAsync(repository, "HEAD"));
 
             var leftTrailers = await TrailersOfAsync(repository, "HEAD^");
 
@@ -6612,11 +7027,11 @@ public sealed class RunCoordinatorTests
             Assert.Equal("1", leftTrailers["Attempt"]);
             Assert.Equal("card", leftTrailers["Cause"]);
 
-            var resumeTrailers = await TrailersOfAsync(repository, "HEAD");
+            var retryTrailers = await TrailersOfAsync(repository, "HEAD");
 
-            Assert.Equal("2", resumeTrailers["Attempt"]);
-            Assert.Equal("person", resumeTrailers["Cause"]);
-            Assert.Equal(start, resumeTrailers["Step-Base"]);
+            Assert.Equal("2", retryTrailers["Attempt"]);
+            Assert.Equal("person", retryTrailers["Cause"]);
+            Assert.Equal(start, retryTrailers["Step-Base"]);
 
             Assert.Equal(
                 "Left behind by edit #31 — The agent steps — attempt 1",
@@ -6627,9 +7042,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_FailedCheck_ResumesAtTheCheckAndLeavesTheEditAlone()
+    public async Task RetryAsync_FailedCheck_RetriesAtTheCheckAndLeavesTheEditAlone()
     {
-        // A resume goes back only to the ended step's own starting point.
+        // A retry goes back only to the ended step's own starting point.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -6653,7 +7068,7 @@ public sealed class RunCoordinatorTests
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
@@ -6668,9 +7083,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_FailedFixTheReviewLoopAdded_KeepsItsOriginAndRound()
+    public async Task RetryAsync_FailedFixTheReviewLoopAdded_KeepsItsOriginAndRound()
     {
-        // A resumed run counts its loop exactly as one that never stopped.
+        // A retried run counts its loop exactly as one that never stopped.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -6721,29 +7136,30 @@ public sealed class RunCoordinatorTests
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
             Assert.Equal(RunState.Finished, ended.State);
 
-            var resumed = store.Find(run.Id)!;
+            var retried = store.Find(run.Id)!;
 
-            Assert.Equal(8, resumed.Steps.Count);
+            Assert.Equal(8, retried.Steps.Count);
 
-            var resumedFix = resumed.Steps[4];
+            var retriedFix = retried.Steps[4];
 
             Assert.Equal(("Fix", RunStepOrigin.ReviewLoop, (int?)1, 2),
-                (resumedFix.Name, resumedFix.Origin, resumedFix.Round, resumedFix.Attempt));
+                (retriedFix.Name, retriedFix.Origin, retriedFix.Round, retriedFix.Attempt));
 
             await coordinator.DiscardAsync(run.Id);
         });
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_ResumedReviewAtTheBound_PausesAsIfItNeverStopped()
+    public async Task RetryAsync_RetriedReviewAtTheBound_AddsTheDecisionAsIfItNeverStopped()
     {
-        // The loop counts from the marks, so a review resumed at its last round pauses rather than adding one.
+        // The loop counts from the marks, so a review retried at its last round asks the person
+        // rather than adding one.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -6795,16 +7211,16 @@ public sealed class RunCoordinatorTests
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var paused = await WaitUntil(store, run.Id, current => current.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, run.Id, current => current.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.Equal(RunState.Idle, paused.State);
+            Assert.Equal(RunState.Idle, waiting.State);
 
-            // No new Fix or Review was inserted: one Decide sits directly after the resumed Review.
-            Assert.Equal(11, paused.Steps.Count);
+            // No new Fix or Review was inserted: one Decide sits directly after the retried Review.
+            Assert.Equal(11, waiting.Steps.Count);
 
-            var decide = paused.Steps[8];
+            var decide = waiting.Steps[8];
 
             Assert.Equal(("Decide", RunStepOrigin.ReviewLoop, (int?)2),
                 (decide.Name, decide.Origin, decide.Round));
@@ -6815,9 +7231,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_FailedLand_LandsWithoutRunningAnAgentStep()
+    public async Task RetryAsync_FailedLand_LandsWithoutRunningAnAgentStep()
     {
-        // A resumed Land has nothing to walk.
+        // A retried Land has nothing to walk.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -6843,7 +7259,7 @@ public sealed class RunCoordinatorTests
                 store, steps, new PretendPersonSteps(), landing,
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
@@ -6858,9 +7274,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_StepCancelledBeforeItBegan_RunsItWithoutGoingBack()
+    public async Task RetryAsync_StepCancelledBeforeItBegan_RunsItWithoutGoingBack()
     {
-        // A step that never began changed nothing, so there is nothing to restore and no Resume commit.
+        // A step that never began changed nothing, so there is nothing to restore and no Retry commit.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -6881,7 +7297,7 @@ public sealed class RunCoordinatorTests
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
@@ -6890,10 +7306,10 @@ public sealed class RunCoordinatorTests
             // Nothing was committed: HEAD is where it was, and the move recorded it.
             Assert.Equal(start, await RevAsync(repository, "HEAD"));
 
-            var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Resume);
+            var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Retry);
 
             Assert.Equal(
-                (2, RunStepState.Cancelled, StepEvent.Resume, RunStepState.Running),
+                (2, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Running),
                 (move.Position, move.FromState, move.Event, move.ToState));
             Assert.Equal(start, move.BranchCommit);
 
@@ -6904,7 +7320,7 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_CancelledPause_WaitsForAnAnswerAgain()
+    public async Task RetryAsync_CancelledDecision_WaitsForAnAnswerAgain()
     {
         // A person's step goes back to waiting, and no agent runs until it is answered.
         using var repository = await TempRepository.NewAsync();
@@ -6912,7 +7328,7 @@ public sealed class RunCoordinatorTests
         var start = await RevAsync(repository, "HEAD");
         var baseSteps = Workflow.Default.NewSteps();
 
-        RunStep pause = new()
+        RunStep decision = new()
         {
             Name = "Decide",
             Kind = RunStepKind.Approve,
@@ -6940,7 +7356,7 @@ public sealed class RunCoordinatorTests
             [
                 baseSteps[0], baseSteps[1], baseSteps[2],
                 baseSteps[3] with { MaxFixes = 2 },
-                pause, waitingReview, baseSteps[4], baseSteps[5],
+                decision, waitingReview, baseSteps[4], baseSteps[5],
             ],
         };
 
@@ -6962,18 +7378,18 @@ public sealed class RunCoordinatorTests
                 store, steps, person, new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var resumed = store.Find(run.Id)!;
-            var decide = Step(resumed, "Decide");
+            var retried = store.Find(run.Id)!;
+            var decide = Step(retried, "Decide");
 
             Assert.Equal(RunStepState.Waiting, decide.State);
             Assert.NotNull(decide.StartedAt);
             Assert.Equal(2, decide.Attempt);
             Assert.Empty(steps.Ran);
 
-            // Continue is taken, and the loop carries on from the pause.
-            Assert.True((await coordinator.AnswerAsync(run.Id, "Go again.", DecideAnswer.Continue))!.Succeeded);
+            // Continue with feedback is taken, and the loop carries on from the decision.
+            Assert.True((await coordinator.AnswerAsync(run.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
@@ -6986,9 +7402,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_RunWithAPullRequest_ReopensIt()
+    public async Task RetryAsync_RunWithAPullRequest_ReopensIt()
     {
-        // A failure or a cancel closed the run's draft; resuming the same run reopens it.
+        // A failure or a cancel closed the run's draft; retrying the same run reopens it.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -7009,7 +7425,7 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(),
                 commits: repository.Commits, pullRequests: pullRequests);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             Assert.Equal(("someone/some-repo", 50), pullRequests.Reopened);
 
@@ -7020,7 +7436,7 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_RunWithoutAPullRequest_ReopensNothing()
+    public async Task RetryAsync_RunWithoutAPullRequest_ReopensNothing()
     {
         // A run with no draft gets one only as a fresh run would: here, never.
         using var repository = await TempRepository.NewAsync();
@@ -7051,7 +7467,7 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(),
                 commits: repository.Commits, pullRequests: pullRequests);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             Assert.Null(pullRequests.Reopened);
             Assert.Null(pullRequests.Asked);
@@ -7063,9 +7479,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_EditBeforeTheDraftPoint_OpensNoDraftEarly()
+    public async Task RetryAsync_EditBeforeTheDraftPoint_OpensNoDraftEarly()
     {
-        // A resume stands where a fresh run stood, so a step before the draft point opens no draft.
+        // A retry stands where a fresh run stood, so a step before the draft point opens no draft.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -7077,13 +7493,13 @@ public sealed class RunCoordinatorTests
 
             var pullRequests = new PretendPullRequests();
 
-            // Edit holds, so the resumed walk cannot reach the draft point before the assertion.
+            // Edit holds, so the retried walk cannot reach the draft point before the assertion.
             using var coordinator = Coordinated(
                 store, new WaitingSteps(store, "Edit"), new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(),
                 commits: repository.Commits, pullRequests: pullRequests);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             Assert.Null(pullRequests.Asked);
 
@@ -7093,9 +7509,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_EndedRun_ReportsStartedAndReopensTheTranscript()
+    public async Task RetryAsync_EndedRun_ReportsStartedAndReopensTheTranscript()
     {
-        // Resuming is work happening again, for the board and the transcript alike.
+        // Retrying is work happening again, for the board and the transcript alike.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -7113,7 +7529,7 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(),
                 reporter, events, repository.Commits);
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             Assert.Contains(RunMoment.Started, reporter.Told);
             Assert.Contains(run.Id, events.Reopened);
@@ -7125,21 +7541,21 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_UnknownRun_ReturnsNull()
+    public async Task RetryAsync_UnknownRun_ReturnsNull()
     {
         // The controller turns null into a 404.
         await WithFreshStore(async store =>
         {
             using var coordinator = NewCoordinator(store);
 
-            Assert.Null(await coordinator.ResumeAsync("nope"));
+            Assert.Null(await coordinator.RetryAsync("nope"));
         });
     }
 
     [Fact]
-    public async Task ResumeAsync_WorkingRun_Refuses()
+    public async Task RetryAsync_WorkingRun_Refuses()
     {
-        // A run that is still working has nothing to resume.
+        // A run that is still working has nothing to retry.
         await WithFreshStore(async store =>
         {
             using var coordinator = NewCoordinator(store);
@@ -7148,7 +7564,7 @@ public sealed class RunCoordinatorTests
             store.Add(run);
 
             var before = store.Moves(run.Id).Count;
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
@@ -7158,7 +7574,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_RunWaitingAtAPersonsStep_Refuses()
+    public async Task RetryAsync_RunWaitingAtAPersonsStep_Refuses()
     {
         // A run waiting for a person has not ended.
         await WithFreshStore(async store =>
@@ -7179,7 +7595,7 @@ public sealed class RunCoordinatorTests
             StoredRuns.AddWithMoves(store, run);
 
             var before = store.Moves(run.Id).Count;
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
@@ -7189,7 +7605,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_FinishedRun_Refuses()
+    public async Task RetryAsync_FinishedRun_Refuses()
     {
         // A finished run has nothing to go back to.
         await WithFreshStore(async store =>
@@ -7200,7 +7616,7 @@ public sealed class RunCoordinatorTests
             StoredRuns.AddWithMoves(store, run);
 
             var before = store.Moves(run.Id).Count;
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
@@ -7210,7 +7626,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_RunEndedAtPrepare_Refuses()
+    public async Task RetryAsync_RunEndedAtPrepare_Refuses()
     {
         // Prepare has no working copy to go back to.
         await WithFreshStore(async store =>
@@ -7221,7 +7637,7 @@ public sealed class RunCoordinatorTests
             StoredRuns.AddWithMoves(store, run);
 
             var before = store.Moves(run.Id).Count;
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
@@ -7231,7 +7647,7 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_WorkingCopyGone_Refuses()
+    public async Task RetryAsync_WorkingCopyGone_Refuses()
     {
         // With the working copy gone, only running the card again can help.
         await WithFreshStore(async store =>
@@ -7255,7 +7671,7 @@ public sealed class RunCoordinatorTests
             StoredRuns.AddWithMoves(store, run);
 
             var before = store.Moves(run.Id).Count;
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
@@ -7265,7 +7681,7 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_StartedStepWithNoStartCommit_Refuses()
+    public async Task RetryAsync_StartedStepWithNoStartCommit_Refuses()
     {
         // A step whose starting point was never read (#190) is refused rather than guessed at.
         using var repository = await TempRepository.NewAsync();
@@ -7290,7 +7706,7 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
 
             var before = store.Moves(run.Id).Count;
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
@@ -7301,9 +7717,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_ResumeCommitFails_PutsTheFilesBackAndResumesCleanlyNextTime()
+    public async Task RetryAsync_RetryCommitFails_PutsTheFilesBackAndRetriesCleanlyNextTime()
     {
-        // A half-done go-back must not be committed by the next resume as the ended attempt's leftovers.
+        // A half-done go-back must not be committed by the next retry as the ended attempt's leftovers.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -7325,23 +7741,23 @@ public sealed class RunCoordinatorTests
 
             var commits = new FailingCommits(repository.Commits)
             {
-                FailWrite = request => request.Subject.StartsWith("Resume", StringComparison.Ordinal),
+                FailWrite = request => request.Subject.StartsWith("Retry", StringComparison.Ordinal),
             };
 
             using var coordinator = Coordinated(
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: commits);
 
-            var refused = await coordinator.ResumeAsync(run.Id);
+            var refused = await coordinator.RetryAsync(run.Id);
 
             Assert.False(refused!.Succeeded);
             Assert.True(File.Exists(Path.Combine(repository.Path, "src", "Reader.cs")));
             Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.Event == StepEvent.Resume);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.Event == StepEvent.Retry);
 
             commits.FailWrite = null;
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
@@ -7353,7 +7769,7 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_ReadingHeadFails_RefusesWithoutMoving()
+    public async Task RetryAsync_ReadingHeadFails_RefusesWithoutMoving()
     {
         // A git failure is a refusal the person can read, not a bare error from the API.
         using var repository = await TempRepository.NewAsync();
@@ -7373,7 +7789,7 @@ public sealed class RunCoordinatorTests
                 commits: new FailingCommits(new PretendCommits()) { FailHead = true });
 
             var before = store.Moves(run.Id).Count;
-            var result = await coordinator.ResumeAsync(run.Id);
+            var result = await coordinator.RetryAsync(run.Id);
 
             Assert.NotNull(result);
             Assert.False(result.Succeeded);
@@ -7382,9 +7798,9 @@ public sealed class RunCoordinatorTests
     }
 
     [NeedsGitFact]
-    public async Task ResumeAsync_ReopenRefused_ResumesAnyway()
+    public async Task RetryAsync_ReopenRefused_RetriesAnyway()
     {
-        // GitHub refusing to reopen a draft an interrupt left open must not stop a resume already moved.
+        // GitHub refusing to reopen a draft an interrupt left open must not stop a retry already moved.
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -7403,7 +7819,7 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits,
                 pullRequests: new PretendPullRequests { RefuseReopen = "Pull request is already open." });
 
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
             var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
 
@@ -7414,10 +7830,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_WorkingCopyCannotBeRebuilt_Refuses()
+    public async Task RetryAsync_WorkingCopyCannotBeRebuilt_Refuses()
     {
         // A run that recorded no branch cannot have its working copy rebuilt after a restart.
-        var directory = Directory.CreateTempSubdirectory("kn-resume-").FullName;
+        var directory = Directory.CreateTempSubdirectory("kn-retry-").FullName;
 
         try
         {
@@ -7434,7 +7850,7 @@ public sealed class RunCoordinatorTests
                 StoredRuns.AddWithMoves(store, run);
 
                 var before = store.Moves(run.Id).Count;
-                var result = await coordinator.ResumeAsync(run.Id);
+                var result = await coordinator.RetryAsync(run.Id);
 
                 Assert.NotNull(result);
                 Assert.False(result.Succeeded);
@@ -7575,6 +7991,35 @@ public sealed class RunCoordinatorTests
 
             await Cleared(coordinator, first.Id);
             await Cleared(coordinator, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task Queue_RunPausedAtADecision_HoldsNoSlot()
+    {
+        // A paused run rests, so under the run limit it must not keep another run waiting (#200).
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Limited(store, FlaggingOnce(), Limit(1));
+
+            var first = await PausedAtADecide(coordinator, store);
+
+            await WaitUntilNoneWorking(coordinator);
+
+            var queue = coordinator.Queue();
+
+            Assert.Equal(0, queue.Working);
+            Assert.Empty(queue.Waiting);
+
+            // With the one slot free, a second run starts at once and walks to its end.
+            var second = await coordinator.StartAsync(Request());
+            var finished = await WaitUntil(store, second.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(RunState.Paused, store.Find(first.Id)!.State);
+
+            await Cleared(coordinator, first.Id);
+            await Discarded(coordinator, second.Id);
         });
     }
 
@@ -7766,7 +8211,7 @@ public sealed class RunCoordinatorTests
             Assert.Equal(RunState.Finished, finished.State);
 
             // The mark sits on the step that held the queue, so the same run running out again after
-            // a resume holds it again.
+            // a retry holds it again.
             Assert.NotNull(store.Find(holder.Id)!.Steps[1].QueueReleasedAt);
             Assert.False(coordinator.Queue().Held);
 
@@ -8025,10 +8470,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ReleaseQueue_SameRunRunsOutAgainAfterAResume_HoldsTheQueueAgain()
+    public async Task ReleaseQueue_SameRunRunsOutAgainAfterARetry_HoldsTheQueueAgain()
     {
         // The release is marked on the step, and only a release later than the allowance move ends
-        // the hold: a second running out, after the resume, is a new move and holds it again.
+        // the hold: a second running out, after the retry, is a new move and holds it again.
         await WithFreshStore(store =>
         {
             var holder = HoldingRun(store);
@@ -8039,7 +8484,7 @@ public sealed class RunCoordinatorTests
             Assert.True(coordinator.ReleaseQueue());
             Assert.False(coordinator.Queue().Held);
 
-            Assert.IsType<MoveResult.Moved>(store.Move(holder.Id, 1, StepEvent.Resume));
+            Assert.IsType<MoveResult.Moved>(store.Move(holder.Id, 1, StepEvent.Retry));
             Assert.IsType<MoveResult.Moved>(
                 store.Move(holder.Id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out."));
 
@@ -8108,7 +8553,7 @@ public sealed class RunCoordinatorTests
         WithFreshStore(store =>
         {
             // The run board asks every few seconds; an interrupted run's ending cannot change until it
-            // is resumed, so reading its whole history on every ask is work thrown away.
+            // is retried, so reading its whole history on every ask is work thrown away.
             var holder = HoldingRun(store);
             var counting = new CountingStore(store);
 
@@ -8227,9 +8672,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ConflictAfterThreeResolves_PausesBeforeLand()
+    public async Task StartAsync_ConflictAfterThreeResolves_WaitsAtADecideBeforeLand()
     {
-        // Three is the bound: a conflict after three Resolves pauses at a Decide directly before
+        // Three is the bound: a conflict after three Resolves stops at a Decide directly before
         // Land rather than resolving again, and the reason names the files.
         await WithFreshStore(async store =>
         {
@@ -8241,12 +8686,12 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.Equal(RunState.Idle, paused.State);
-            Assert.Equal(3, paused.Steps.Count(step => step.Name == "Resolve"));
+            Assert.Equal(RunState.Idle, waiting.State);
+            Assert.Equal(3, waiting.Steps.Count(step => step.Name == "Resolve"));
 
-            var decide = paused.Steps.Single(step => step.Name == "Decide");
+            var decide = waiting.Steps.Single(step => step.Name == "Decide");
 
             Assert.Equal(RunStepKind.Approve, decide.Kind);
             Assert.Equal(RunPerformer.Person, decide.Performer);
@@ -8318,7 +8763,7 @@ public sealed class RunCoordinatorTests
     public async Task StartAsync_FetchFails_StopsWithoutLanding()
     {
         // The conflict could not be checked, so nothing is published: the same shape as a failed
-        // push, and a resume tries the trial again.
+        // push, and a retry tries the trial again.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -8340,9 +8785,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_FailedLandWhoseTrialCouldNotFetch_TriesTheTrialAgain()
+    public async Task RetryAsync_FailedLandWhoseTrialCouldNotFetch_TriesTheTrialAgain()
     {
-        // The trial's fetch failed, so Land never started. Resuming does not publish unchecked: it
+        // The trial's fetch failed, so Land never started. Retrying does not publish unchecked: it
         // tries the base merge again, finds the conflict, and inserts a Resolve.
         await WithFreshStore(async store =>
         {
@@ -8371,22 +8816,22 @@ public sealed class RunCoordinatorTests
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
                 new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
 
-            var result = await second.ResumeAsync(id);
+            var result = await second.RetryAsync(id);
 
             Assert.True(result!.Succeeded, result.Detail);
 
-            var resumed = await WaitUntil(
+            var retried = await WaitUntil(
                 store,
                 id,
                 current => current.Steps.Any(step => step.Name == "Resolve") || current.State is RunState.Finished);
 
-            var move = store.Moves(id).Single(one => one.Event == StepEvent.Resume);
+            var move = store.Moves(id).Single(one => one.Event == StepEvent.Retry);
 
             Assert.Equal(
-                (5, RunStepState.Failed, StepEvent.Resume, RunStepState.Waiting),
+                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
                 (move.Position, move.FromState, move.Event, move.ToState));
 
-            Assert.Contains(resumed.Steps, step => step.Name == "Resolve");
+            Assert.Contains(retried.Steps, step => step.Name == "Resolve");
             Assert.Equal(3, baseMerge.Trials);
             Assert.True(landing.WasAsked);
 
@@ -8395,9 +8840,9 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task ResumeAsync_FailedLandWhoseTrialCouldNotFetchTwice_StillTriesTheTrialAgain()
+    public async Task RetryAsync_FailedLandWhoseTrialCouldNotFetchTwice_StillTriesTheTrialAgain()
     {
-        // The first resume's fetch failed too, so Land still never started. A second resume must
+        // The first retry's fetch failed too, so Land still never started. A second retry must
         // still put it back to waiting and try the trial, not publish unchecked.
         await WithFreshStore(async store =>
         {
@@ -8419,12 +8864,12 @@ public sealed class RunCoordinatorTests
                 Assert.Null(Step(stopped, "Land").StartedAt);
             }
 
-            // The fetch fails again on the first resume, and Land still never starts.
+            // The fetch fails again on the first retry, and Land still never starts.
             using (var second = Coordinated(
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
                 new PretendWorkspaces(), new DefaultWorkflowSource(), events: events, baseMerge: baseMerge))
             {
-                Assert.True((await second.ResumeAsync(id))!.Succeeded);
+                Assert.True((await second.RetryAsync(id))!.Succeeded);
 
                 var stopped = await WaitUntil(store, id, run => run.State is RunState.Failed);
 
@@ -8435,27 +8880,27 @@ public sealed class RunCoordinatorTests
 
             baseMerge.RefuseFetch = false;
 
-            // The second resume has a start time to clear and no starting point: it must still go
+            // The second retry has a start time to clear and no starting point: it must still go
             // back to waiting and run the trial, then insert a Resolve before Land.
             using var third = Coordinated(
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
                 new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
 
-            Assert.True((await third.ResumeAsync(id))!.Succeeded);
+            Assert.True((await third.RetryAsync(id))!.Succeeded);
 
-            var resumed = await WaitUntil(
+            var retried = await WaitUntil(
                 store,
                 id,
                 current => current.Steps.Any(step => step.Name == "Resolve") || current.State is RunState.Finished);
 
-            var moves = store.Moves(id).Where(one => one.Event == StepEvent.Resume).ToList();
+            var moves = store.Moves(id).Where(one => one.Event == StepEvent.Retry).ToList();
 
             Assert.Equal(2, moves.Count);
             Assert.All(moves, move => Assert.Equal(
-                (5, RunStepState.Failed, StepEvent.Resume, RunStepState.Waiting),
+                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
                 (move.Position, move.FromState, move.Event, move.ToState)));
 
-            Assert.Contains(resumed.Steps, step => step.Name == "Resolve");
+            Assert.Contains(retried.Steps, step => step.Name == "Resolve");
             Assert.Equal(4, baseMerge.Trials);
             Assert.True(landing.WasAsked);
 
@@ -8464,10 +8909,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueAtALandPause_InsertsOneResolveOfTheNextRound()
+    public async Task AnswerAsync_ContinueWithFeedbackAtALandDecision_InsertsOneResolveOfTheNextRound()
     {
-        // Continue at a Land pause inserts one Resolve of the next round directly after the Decide,
-        // and the count starts again, so the person gets a full new bound.
+        // Continue with feedback at a Land decision inserts one Resolve of the next round directly
+        // after the Decide, and the count starts again, so the person gets a full new bound.
         await WithFreshStore(async store =>
         {
             var baseMerge = new PretendBaseMerge(["README.md"]);
@@ -8481,13 +8926,13 @@ public sealed class RunCoordinatorTests
 
             await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.Continue))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
-            var resumed = await WaitUntil(
+            var continued = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide") == 2);
 
-            var firstDecideAt = resumed.Steps.ToList().FindIndex(step => step.Name == "Decide");
-            var resolve = resumed.Steps[firstDecideAt + 1];
+            var firstDecideAt = continued.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var resolve = continued.Steps[firstDecideAt + 1];
 
             Assert.Equal(
                 ("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 4),
@@ -8499,10 +8944,10 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_AcceptAtALandPause_LandsWithoutATrial()
+    public async Task AnswerAsync_ContinueWithoutResolutionAtALandDecision_LandsWithoutATrial()
     {
-        // Accept lands the branch as it is: the Decide records the accepted findings, and Land runs
-        // without trying the base merge again, because the conflict is resolved on GitHub.
+        // Continue without resolution lands the branch as it is: the Decide records the answer, and
+        // Land runs without trying the base merge again, because the conflict is resolved on GitHub.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -8513,10 +8958,10 @@ public sealed class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
 
             var started = await coordinator.StartAsync(Request());
-            var paused = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
             var trials = baseMerge.Trials;
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Accept))!.Succeeded);
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
 
             var finished = await WaitUntil(
                 store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
@@ -8527,69 +8972,9 @@ public sealed class RunCoordinatorTests
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.Equal(DecideAnswer.Accept, decide.PauseAnswer);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, decide.Decision);
 
             await coordinator.DiscardAsync(started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task ResumeAsync_LandPauseAcceptedBeforePauseAnswerExisted_LandsWithoutATrial()
-    {
-        // A run stored before PauseAnswer holds its Accept only in AcceptedOpenFindings. Misread, a
-        // resume would try the base merge again and send the person round the loop they accepted.
-        using var folder = new TempFolder();
-
-        await WithFreshStore(async store =>
-        {
-            var landing = new PretendLanding();
-            var baseMerge = new PretendBaseMerge(["README.md"]);
-
-            var accepted = new RunStep
-            {
-                Name = LoopRules.PauseName,
-                Kind = RunStepKind.Approve,
-                Performer = RunPerformer.Person,
-                Stage = RunStage.Delivery,
-                Origin = RunStepOrigin.LandLoop,
-                Round = 3,
-                AcceptedOpenFindings = true,
-            };
-
-            var run = NewStoredRun() with
-            {
-                Directory = folder.Path,
-                Branch = "run/31-the-agent-steps-aaaaaaaa",
-                BaseBranch = "main",
-                BaseCommit = "c0",
-            };
-
-            run = (run with { Steps = [.. run.Steps.Take(5), accepted, run.Steps[5]] })
-                .Succeeded(0, "Copied the repository and cut a branch.")
-                .Succeeded(1, "Wrote a plan.")
-                .Succeeded(2, "Made the change.")
-                .Succeeded(3, "Reviewed the change: PASS.")
-                .Succeeded(4, "The checks passed.")
-                .Succeeded(5, "Accepted.");
-
-            StoredRuns.AddWithMoves(store, run);
-
-            // Failed before it started, so the resume is asked whether to try the base merge first.
-            store.Move(run.Id, 6, StepEvent.Fail, "GitHub could not be reached.", null, current => current);
-
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
-
-            Assert.True((await coordinator.ResumeAsync(run.Id))!.Succeeded);
-
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
-
-            Assert.Equal(RunState.Finished, ended.State);
-            Assert.True(landing.WasAsked);
-            Assert.Equal(0, baseMerge.Trials);
-
-            await coordinator.DiscardAsync(run.Id);
         });
     }
 
@@ -8919,7 +9304,7 @@ public sealed class RunCoordinatorTests
 
     /// <summary>
     /// Steps whose first Review raises a flag, then every later Review passes, so a test can watch a
-    /// run pause and then answer it.
+    /// run wait at a decision and then answer it.
     /// </summary>
     private static PretendSteps FlaggingOnce(string category = "scope", string question = "Is this too broad?")
     {
@@ -8949,7 +9334,7 @@ public sealed class RunCoordinatorTests
 
     /// <summary>
     /// Steps whose first Fix raises a flag while the first Review hands back a REVISE that starts the
-    /// loop, so a test can watch the loop pause on the fixer rather than the reviewer, then answer.
+    /// loop, so a test can watch the loop stop on the fixer rather than the reviewer, then answer.
     /// Every later Review passes and every later Fix just goes fine.
     /// </summary>
     private static PretendSteps FlaggingFixOnce()
@@ -9180,7 +9565,7 @@ public sealed class RunCoordinatorTests
     {
         Succeeded = false,
         Detail = "Interrupted because the account's allowance ran out. Nothing is wrong "
-            + "with the work; resume the run once the allowance resets.",
+            + "with the work; retry the run once the allowance resets.",
         Outcome = AgentOutcome.OutOfAllowance,
     };
 

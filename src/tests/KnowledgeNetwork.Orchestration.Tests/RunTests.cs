@@ -41,6 +41,16 @@ public sealed class RunTests
     }
 
     [Fact]
+    public void State_StepPaused_IsPausedAndNotEnded()
+    {
+        // A paused run rests and is still live: a Resume moves it, and Discard refuses it.
+        var paused = NewRun().Succeeded(0, "a").Paused(1);
+
+        Assert.Equal(RunState.Paused, paused.State);
+        Assert.False(paused.State.IsEnded());
+    }
+
+    [Fact]
     public void FinishedAt_StepInterrupted_IsWhenItWasInterrupted()
     {
         // An interrupted run has ended, like a failed one.

@@ -368,7 +368,7 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_CheckSaysBlocked_CommitsItsRecordAsFixRequested()
     {
         // A blocked Check moves past like a failed one the loop will carry on from: fix requested,
-        // not failed, so the run pauses at a Decide rather than ending.
+        // not failed, so the run reaches a Decide rather than ending.
         using var repository = await TempRepository.NewAsync();
 
         var result = await Run(repository, ScriptedAgent.Saying("BLOCKED: no SDK"), RunStepKind.Check);
@@ -457,7 +457,7 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_OutOfAllowance_RecordsTheStepAsInterrupted()
     {
-        // The run record sealed on the branch shows the step interrupted, so a resume and a person
+        // The run record sealed on the branch shows the step interrupted, so a retry and a person
         // reading the branch see the same ending the board does.
         using var repository = await TempRepository.NewAsync();
 
@@ -635,7 +635,7 @@ public sealed class AgentStepRunnerTests
     public async Task RecordCancelAsync_AgentLeftAChange_CommitsItCancelledAndAsksForAPush()
     {
         // Nothing an attempt did is thrown away (ADR-003): what the agent left when it was ended is
-        // committed with the step marked cancelled, and pushed, so a resume has a checkpoint.
+        // committed with the step marked cancelled, and pushed, so a retry has a checkpoint.
         using var repository = await TempRepository.NewAsync();
 
         await repository.WriteAsync("src/Reader.cs", "// half written when it was cancelled\n");
@@ -927,7 +927,7 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_SecondAttempt_WritesAttemptTwoAndCausePerson()
     {
-        // A resumed step's commit says which attempt it is and that a person caused it (ADR-003 §4).
+        // A retried step's commit says which attempt it is and that a person caused it (ADR-003 §4).
         using var repository = await TempRepository.NewAsync();
 
         var run = NewRun(repository.Path).WithStep(1, step => step with { Attempt = 2 });
@@ -950,7 +950,7 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RecordCancelAsync_SecondAttempt_WritesAttemptTwoAndCausePerson()
     {
-        // A cancel of a resumed step records the attempt it ended and that a person caused it.
+        // A cancel of a retried step records the attempt it ended and that a person caused it.
         using var repository = await TempRepository.NewAsync();
 
         await repository.WriteAsync("src/Reader.cs", "half written\n");
@@ -1211,7 +1211,7 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_ReviewRaisesAFlag_ReturnsTheCategoryAndQuestion()
     {
         // A FLAG line on its own is read the way a verdict is: the category it named and the one
-        // question it asked travel back so the coordinator can pause on them.
+        // question it asked travel back so the coordinator can put them to the person.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying(
@@ -1242,7 +1242,7 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_FlagSaysNone_ReturnsNoFlag()
     {
         // The flag is one item in a numbered list of what to reply with, and a reply that fills in
-        // every item writes it even when nothing is stuck. Read as a flag, that would pause a
+        // every item writes it even when nothing is stuck. Read as a flag, that would stop a
         // healthy loop to ask the person a question nobody asked.
         using var repository = await TempRepository.NewAsync();
 
@@ -1299,7 +1299,7 @@ public sealed class AgentStepRunnerTests
     {
         // The `(again)` mark only means anything on a Must fix finding. One in the Optional list, an
         // assumption or a scope note is the reviewer's own phrasing, not a signal the loop stalled,
-        // and a passing review carrying one must not pause the loop as though nothing had changed.
+        // and a passing review carrying one must not make the loop ask as though nothing had changed.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying(
@@ -1863,10 +1863,10 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_FixAfterACheckPause_SendsTheFixAfterCheckPromptWithTheAnswer()
+    public async Task RunAsync_FixAfterACheckDecision_SendsTheFixAfterCheckPromptWithTheAnswer()
     {
         // A Fix after a check-loop Decide answers the failing Check, handed both that Check's words
-        // and the person's answer at the pause, exactly as a Fix after a Check always is (#195).
+        // and the person's answer at the decision, exactly as a Fix after a Check always is (#195).
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
 
@@ -2011,7 +2011,7 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_CheckFailsAtItsBound_CommitsItsRecordAsFixRequested()
     {
         // #195: a Check that said FAIL with its loop's bound used up is recorded as fix requested
-        // too, because the run moves past it to a Decide pause rather than failing.
+        // too, because the run moves past it to a Decide rather than failing.
         using var repository = await TempRepository.NewAsync();
 
         var run = (NewRun(repository.Path) with
@@ -2427,9 +2427,9 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_TwoPauses_SendsTheOlderPausesWordsInTheThread()
+    public async Task RunAsync_TwoDecisions_SendsTheOlderDecisionsWordsInTheThread()
     {
-        // Only the nearest gate's answer travels as the person's answer. An older pause's words are
+        // Only the nearest gate's answer travels as the person's answer. An older decision's words are
         // what the person said then, and reach later rounds inside the thread, once.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
@@ -2471,25 +2471,63 @@ public sealed class AgentStepRunnerTests
         var prompt = Assert.Single(reviewer.Prompts);
         var thread = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
 
-        Assert.Contains("<entry step=\"Pause after round 0: the person chose Continue\">", prompt);
+        Assert.Contains("<entry step=\"Decision after round 0: the person chose Continue with feedback\">", prompt);
         Assert.Equal(1, CountOf("The first answer: keep the reader.", prompt));
         Assert.True(
             prompt.IndexOf("The first answer", StringComparison.Ordinal) > thread,
-            "the older pause's words are inside the thread");
+            "the older decision's words are inside the thread");
 
-        Assert.Contains("<entry step=\"Pause after round 1: the person chose Continue\">", prompt);
+        Assert.Contains("<entry step=\"Decision after round 1: the person chose Continue with feedback\">", prompt);
         Assert.Equal(1, CountOf("The second answer: one more try.", prompt));
         Assert.True(
             prompt.IndexOf("The second answer", StringComparison.Ordinal) < thread,
-            "the nearest pause's words travel as the person's answer, before the thread");
+            "the nearest decision's words travel as the person's answer, before the thread");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_DecisionWithNoStoredChoice_NamesNoChoiceInTheThread()
+    {
+        // A decision sealed before its choice was written (#194) has none to read back, and the
+        // reviewer must not be told the person chose Continue with feedback.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 0 })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
+        run = await BeforeTheFixAsync(repository, run);
+        run = await AnsweredAsync(repository, run, 4, "Keep the reader.", choice: null);
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed"));
+
+        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        await RanAsync(repository, run, 6, reviewer);
+
+        var prompt = Assert.Single(reviewer.Prompts);
+
+        Assert.Contains("<entry step=\"Decision after round 0\">", prompt);
+        Assert.DoesNotContain("Decision after round 0: the person chose", prompt);
     }
 
     [NeedsGitFact]
     public async Task RunAsync_FixAfterAFlaggedFix_SendsTheFlaggedFixInItsThread()
     {
-        // A Fix that raised a flag and was answered with Continue is skipped when the next Fix finds
-        // the review it answers, but what it said is not lost: it is in the thread, beside the pause,
-        // and the review it skipped to is handed once, as the review.
+        // A Fix that raised a flag and was answered with Continue with feedback is skipped when the
+        // next Fix finds the review it answers, but what it said is not lost: it is in the thread,
+        // beside the decision, and the review it skipped to is handed once, as the review.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
         var run = (NewRun(repository.Path) with
@@ -2524,7 +2562,7 @@ public sealed class AgentStepRunnerTests
 
         Assert.Contains("<entry step=\"Fix, round 1\">", prompt);
         Assert.Contains("may I change the promised test?", prompt);
-        Assert.Contains("<entry step=\"Pause after round 1: the person chose Continue\">", prompt);
+        Assert.Contains("<entry step=\"Decision after round 1: the person chose Continue with feedback\">", prompt);
         Assert.DoesNotContain("<entry step=\"Review, round 0 (the workflow's own)\">", prompt);
         Assert.Equal(1, CountOf("src/Reader.cs:2 does not buffer.", prompt));
         Assert.True(
@@ -2599,7 +2637,7 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_ThreadEntryThatCannotBeRead_SaysSoAndRunsWithoutIt()
     {
         // A read that fails outright, not one that comes back empty, still never blocks a step:
-        // the pause's words are named as unreadable, logged, and the review runs on.
+        // the decision's words are named as unreadable, logged, and the review runs on.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
         var run = (NewRun(repository.Path) with
@@ -2645,7 +2683,7 @@ public sealed class AgentStepRunnerTests
 
         var prompt = Assert.Single(reviewer.Prompts);
 
-        Assert.Contains("Pause after round 0: the person chose Continue", prompt);
+        Assert.Contains("Decision after round 0: the person chose Continue with feedback", prompt);
         Assert.Contains("(Its words could not be read.)", prompt);
         Assert.DoesNotContain("Keep the old reader.", prompt);
         Assert.Contains("src/Reader.cs:3 still allocates.", prompt);
@@ -2677,12 +2715,12 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_AfterAPause_SendsThePausesChoice()
+    public async Task RunAsync_AfterADecision_SendsTheDecisionsChoice()
     {
-        // A person's Continue reaches every later round, not only the step directly after it. Its
-        // words are handed once, as the person's answer; the thread says where it fell. The round-1
-        // Fix directly after the pause has nothing else earlier to read, so it is handed no thread
-        // at all: a thread of only that pointer would say nothing new.
+        // A person's Continue with feedback reaches every later round, not only the step directly
+        // after it. Its words are handed once, as the person's answer; the thread says where it fell.
+        // The round-1 Fix directly after the decision has nothing else earlier to read, so it is
+        // handed no thread at all: a thread of only that pointer would say nothing new.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
         var run = (NewRun(repository.Path) with
@@ -2723,17 +2761,17 @@ public sealed class AgentStepRunnerTests
 
         var prompt = Assert.Single(reviewer.Prompts);
 
-        Assert.Contains("<entry step=\"Pause after round 0: the person chose Continue\">", prompt);
+        Assert.Contains("<entry step=\"Decision after round 0: the person chose Continue with feedback\">", prompt);
         Assert.Contains("(Handed to you above, as the person's answer.)", prompt);
         Assert.Equal(1, CountOf(answer, prompt));
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_AfterAWordlessPause_SendsTheFirstFixNoThread()
+    public async Task RunAsync_AfterAWordlessDecision_SendsTheFirstFixNoThread()
     {
-        // A Continue with no words leaves no answer to hand on, and the pause alone says nothing
-        // the round-1 Fix needs: it is running, so the person continued. It keeps the first
-        // round's prompt rather than a thread of one empty pause.
+        // Continue with feedback sent with no words leaves no answer to hand on, and the decision alone
+        // says nothing the round-1 Fix needs: it is running, so the person continued. It keeps the
+        // first round's prompt rather than a thread of one empty decision.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
         var run = (NewRun(repository.Path) with
@@ -2876,7 +2914,7 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_FixAfterReviewWithAGateBefore_SendsTheAnswer()
     {
         // PromptAsync builds a Fix after a Review in a return of its own, so the answer has to be
-        // passed there too. This is the review loop's pause: a Decide gate between a Review and
+        // passed there too. This is the review loop's Decide: a gate between a Review and
         // its Fix.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
@@ -2913,10 +2951,11 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_FixAfterAFixThatFlagged_SendsTheFixPrompt()
     {
-        // A Fix that raised a flag and was answered with Continue has the new Fix inserted after it,
-        // so the nearest earlier agent step is the flagging Fix — itself an Edit — rather than the
-        // Review. The new Fix must still answer the Review: it is handed the Review's Must fix
-        // findings, not the flagging Fix's words, and it is judged as a fix that may change nothing.
+        // A Fix that raised a flag and was answered with Continue with feedback has the new Fix
+        // inserted after it, so the nearest earlier agent step is the flagging Fix — itself an Edit —
+        // rather than the Review. The new Fix must still answer the Review: it is handed the Review's
+        // Must fix findings, not the flagging Fix's words, and it is judged as a fix that may change
+        // nothing.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
         var run = NewRun(repository.Path) with
@@ -3198,7 +3237,12 @@ public sealed class AgentStepRunnerTests
     /// The run with a person's answer sealed at a gate, marked the way the coordinator marks an
     /// answered gate before it carries on.
     /// </summary>
-    private static async Task<Run> AnsweredAsync(TempRepository repository, Run run, int position, string words)
+    private static async Task<Run> AnsweredAsync(
+        TempRepository repository,
+        Run run,
+        int position,
+        string words,
+        DecideAnswer? choice = DecideAnswer.ContinueWithFeedback)
     {
         var answered = await new PersonStepRunner(repository.Commits, Record, NullLogger<PersonStepRunner>.Instance)
             .AnswerAsync(run, position, words);
@@ -3207,7 +3251,8 @@ public sealed class AgentStepRunnerTests
 
         return run
             .Succeeded(position, answered.Detail)
-            .Recording(position, answered.Commit, sessionId: null);
+            .Recording(position, answered.Commit, sessionId: null)
+            .WithStep(position, step => step with { Decision = LoopRules.IsDecision(step) ? choice : null });
     }
 
     /// <summary>
@@ -3774,7 +3819,7 @@ public sealed class AgentStepRunnerTests
     public async Task RunAsync_ResolveLeavesAMarker_FailsAndUndoesTheMerge()
     {
         // A marker left behind fails the step as an Edit that changed nothing does, and its merge is
-        // undone, so no half-resolved merge is ever committed. Resume runs the Resolve again.
+        // undone, so no half-resolved merge is ever committed. Retry runs the Resolve again.
         using var repository = await ConflictingAsync("ours\n", "theirs\n");
 
         var agent = ScriptedAgent.Editing(

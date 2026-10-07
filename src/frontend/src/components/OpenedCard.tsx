@@ -21,15 +21,17 @@ import type { BoardCard } from '../api/board'
 import {
   answerRun,
   canCancel,
+  cancellable,
   canDiscard,
-  canResume,
+  canRetry,
   cardHeldByOtherRun,
   discardRun,
   discardSentence,
   ended,
   gateOf,
-  isDecidePause,
+  isDecision,
   mergeRun,
+  retryRun,
   resumeRun,
   shownRun,
   type DecideAnswer,
@@ -91,7 +93,7 @@ function useHeaderBottom() {
  * A card opened over the board: its issue and its run as a pipeline, one stop at a time, and the
  * buttons the card's state allows.
  *
- * The board owns when it opens and what a start or a stop means; this owns which run and which stop
+ * The board owns when it opens and what a start or a cancel means; this owns which run and which stop
  * the reader is looking at, and says what went wrong where they are looking.
  */
 export function OpenedCard({
@@ -103,7 +105,7 @@ export function OpenedCard({
   hidden,
   onShrink,
   onHold,
-  onStop,
+  onCancel,
   onChanged,
   onMerged,
   onArchived,
@@ -123,7 +125,7 @@ export function OpenedCard({
   hidden: boolean
   onShrink: () => void
   onHold: (choice: RunChoice | null) => void
-  onStop: (run: Run, report: (title: string, caught: unknown) => void) => Promise<void>
+  onCancel: (run: Run, report: (title: string, caught: unknown) => void) => Promise<void>
   /** After a run changed; `withBoard` when the card itself may have moved or closed. */
   onChanged: (withBoard: boolean) => void
   /** After a merge: the card is drawn closed before GitHub says so. */
@@ -235,26 +237,32 @@ export function OpenedCard({
   }
 
   // The board asks first and sends the cancel; the popup shows it on its way and clears its old notice.
-  const stop = async (run: Run) => {
+  const cancel = async (run: Run) => {
     setBusy(true)
     setFailed(null)
 
     try {
-      await onStop(run, report)
+      await onCancel(run, report)
     } finally {
       setBusy(false)
     }
   }
 
-  const resume = (run: Run) =>
+  const retry = (run: Run) =>
     act('Could not retry the run', async () => {
       try {
-        await resumeRun(run.id)
+        await retryRun(run.id)
       } catch (caught) {
         setRetryRefused({ run: run.id, attempts: attemptsOf(run) })
         throw caught
       }
 
+      onChanged(false)
+    })
+
+  const resume = (run: Run) =>
+    act('Could not resume the run', async () => {
+      await resumeRun(run.id)
       onChanged(false)
     })
 
@@ -281,17 +289,11 @@ export function OpenedCard({
     })
   }
 
-  const decide = (run: Run, answer: Exclude<DecideAnswer, 'Continue'>) => {
-    // Stopping ends the run for good, so it asks first, as the Runs page does.
-    if (answer === 'Stop' && !window.confirm('Stop this run? It is cancelled and will not move again.')) {
-      return
-    }
-
-    return act(answer === 'Stop' ? 'Could not stop the run' : 'Could not accept the change', async () => {
+  const decide = (run: Run, answer: Exclude<DecideAnswer, 'ContinueWithFeedback'>) =>
+    act(answer === 'Pause' ? 'Could not pause the run' : 'Could not continue without resolution', async () => {
       await answerRun(run.id, '', answer)
       onChanged(false)
     })
-  }
 
   // A start the card has warnings for asks first, in the sheet, as the Run panel does.
   const start = () => (again ? setSheet('start') : onHold(choice))
@@ -312,10 +314,11 @@ export function OpenedCard({
     if (isClosed) {
       return (
         <>
-          {/* An issue closed on GitHub does not stop a run on it; this is the one place left to. */}
-          {latest !== undefined && canCancel(latest) && (
-            <PillButton tone="danger" disabled={busy} onClick={() => void stop(latest)}>
-              stop run
+          {/* An issue closed on GitHub does not stop a run on it. A closed card cannot answer a
+              decision, so cancel is offered there too, which the open card's footer never does. */}
+          {latest !== undefined && cancellable(latest) && (
+            <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
+              cancel run
             </PillButton>
           )}
           <ArchiveButton
@@ -356,37 +359,51 @@ export function OpenedCard({
       case 'running':
         return (
           canCancel(latest) && (
-            <PillButton tone="danger" disabled={busy} onClick={() => void stop(latest)}>
-              stop run
+            <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
+              cancel run
             </PillButton>
           )
         )
 
       case 'asks': {
         const gate = gateOf(latest)
-        const pause = gate !== null && isDecidePause(latest.steps[gate])
+        const decision = gate !== null && isDecision(latest.steps[gate])
 
         return (
           <>
-            {pause ? (
+            {decision ? (
               <>
-                <PillButton tone="danger" disabled={busy} onClick={() => void decide(latest, 'Stop')}>
-                  stop run
+                <PillButton disabled={busy} onClick={() => void decide(latest, 'Pause')}>
+                  pause run
                 </PillButton>
-                <PillButton disabled={busy} onClick={() => void decide(latest, 'Accept')}>
-                  accept as it is
+                <PillButton disabled={busy} onClick={() => void decide(latest, 'ContinueWithoutResolution')}>
+                  continue without resolution
                 </PillButton>
               </>
             ) : (
               canCancel(latest) && (
-                <PillButton tone="danger" disabled={busy} onClick={() => void stop(latest)}>
-                  stop run
+                <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
+                  cancel run
                 </PillButton>
               )
             )}
           </>
         )
       }
+
+      case 'paused':
+        return (
+          <>
+            {canCancel(latest) && (
+              <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
+                cancel run
+              </PillButton>
+            )}
+            <PillButton tone="primary" glyph="▶" disabled={busy} onClick={() => void resume(latest)}>
+              resume
+            </PillButton>
+          </>
+        )
 
       case 'ready': {
         const mergeable = latest.pullRequestNumber !== null && latest.state === 'Finished'
@@ -406,20 +423,22 @@ export function OpenedCard({
         )
       }
 
-      case 'failed': {
-        const retry = canResume(latest)
+      case 'failed':
+      case 'interrupted':
+      case 'cancelled': {
+        const retryable = canRetry(latest)
         const refused = retryRefused?.run === latest.id && retryRefused.attempts === attemptsOf(latest)
 
         return (
           <>
             {discardButton}
-            {(!retry || refused) && (
+            {(!retryable || refused) && (
               <PillButton glyph="▶" disabled={busy} onClick={() => setSheet('start')}>
                 run again
               </PillButton>
             )}
-            {retry && (
-              <PillButton tone="primary" glyph="▶" disabled={busy} onClick={() => void resume(latest)}>
+            {retryable && (
+              <PillButton tone="primary" glyph="▶" disabled={busy} onClick={() => void retry(latest)}>
                 {latest.currentStep ? `retry ${latest.currentStep.toLowerCase()}` : 'retry'}
               </PillButton>
             )}

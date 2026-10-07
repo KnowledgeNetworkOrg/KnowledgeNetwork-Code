@@ -9,8 +9,8 @@ import { MatchTitle, matchParts } from './TextInput'
 import { SavingLine } from './BoardStates'
 
 export interface IssueCardRun {
-  /** decides the chip: running pond, asks ("needs answer") acorn, failed berry, ready moss */
-  state: 'running' | 'asks' | 'failed' | 'ready' | 'none'
+  /** decides the chip: running pond, asks ("needs answer") acorn, paused acorn, failed berry, ready moss, interrupted and cancelled neutral (neither says anything is wrong with the work) */
+  state: 'running' | 'asks' | 'paused' | 'failed' | 'interrupted' | 'cancelled' | 'ready' | 'none'
   /** the chip's word when it should not be the state's ("PR #239") */
   label?: string
   /** every step, in order, for the strip */
@@ -64,10 +64,13 @@ export interface IssueCardProps {
 /** The status chip per run state: running pond, needs-answer acorn (caution in this app), failed
  *  berry, ready-to-judge moss, no runs neutral. `done` is a closed issue, neutral at every size.
  *  `label` is the word the chip says when the caller gives none. */
-export const RUN_CHIP: Record<'running' | 'asks' | 'failed' | 'ready' | 'none' | 'done', { wash: string; ink: string; label: string }> = {
+export const RUN_CHIP: Record<'running' | 'asks' | 'paused' | 'failed' | 'interrupted' | 'cancelled' | 'ready' | 'none' | 'done', { wash: string; ink: string; label: string }> = {
   running: { wash: 'var(--state-selected-wash)', ink: 'var(--pond-600)', label: 'running' },
   asks: { wash: 'var(--accent-walk-wash)', ink: 'var(--text-walk)', label: 'needs answer' },
+  paused: { wash: 'var(--accent-walk-wash)', ink: 'var(--text-walk)', label: 'paused' },
   failed: { wash: 'var(--state-danger-wash)', ink: 'var(--state-danger)', label: 'failed' },
+  interrupted: { wash: 'var(--surface-sunken-2)', ink: 'var(--text-2)', label: 'interrupted' },
+  cancelled: { wash: 'var(--surface-sunken-2)', ink: 'var(--text-2)', label: 'cancelled' },
   ready: { wash: 'var(--accent-primary-wash)', ink: 'var(--accent-primary-ink)', label: 'ready to judge' },
   none: { wash: 'var(--surface-sunken-2)', ink: 'var(--text-2)', label: 'no runs yet' },
   done: { wash: 'var(--surface-sunken)', ink: 'var(--text-2)', label: 'done' },
@@ -97,7 +100,7 @@ export const CARD_SELECTED: { ring: string; shadow: string } = { ring: 'var(--bo
  *  beside it says exactly what: green going and nothing for you, amber your turn, red stopped
  *  (red means "cannot move", not "broken"), a hollow ring not started. Blue was not used because
  *  pond beside moss could not be told apart at 7px. */
-export const STATUS_GROUP: Record<string, 'go' | 'you' | 'stop' | 'none'> = { running: 'go', asks: 'you', ready: 'you', failed: 'stop', blocked: 'stop', none: 'none', done: 'none' }
+export const STATUS_GROUP: Record<string, 'go' | 'you' | 'stop' | 'none'> = { running: 'go', asks: 'you', paused: 'you', ready: 'you', failed: 'stop', interrupted: 'none', cancelled: 'none', blocked: 'stop', none: 'none', done: 'none' }
 export const STATUS_DOT: Record<'go' | 'you' | 'stop' | 'none', { fill?: string; ring?: string }> = {
   go: { fill: 'var(--accent-primary)' },
   you: { fill: 'var(--accent-walk)' },
@@ -199,17 +202,21 @@ export function CardStepState(runState: string, step: { state: string; performer
   if (s === 'Succeeded') return 'done'
   if (s === 'FixRequested') return 'fix'
   if (s === 'Running') return step?.performer === 'Person' ? 'asks' : 'running'
+  if (s === 'Paused') return 'paused'
   if (s === 'Failed') return 'failed'
   if (s === 'Interrupted' || s === 'Cancelled') return 'cancelled'
   if (s === 'Waiting' && ended) return 'skipped'
   return 'next'
 }
-/** Null means there is no run to draw: no run, or only a Cancelled one (pass the newest non-Cancelled). */
-export function CardRunState(run: { state: string; currentPosition?: number | null; steps?: { state?: string; performer?: string }[] } | null | undefined): 'running' | 'asks' | 'failed' | 'ready' | null {
-  if (!run || run.state === 'Cancelled') return null
+/** Null means there is no run to draw. A failed, interrupted or cancelled run stays, sharing one footer but not one chip. */
+export function CardRunState(run: { state: string; currentPosition?: number | null; steps?: { state?: string; performer?: string }[] } | null | undefined): 'running' | 'asks' | 'paused' | 'failed' | 'interrupted' | 'cancelled' | 'ready' | null {
+  if (!run) return null
   const steps = run.steps || []
   const cur = run.currentPosition != null ? steps[run.currentPosition] : null
-  if (run.state === 'Failed' || run.state === 'Interrupted') return 'failed'
+  if (run.state === 'Failed') return 'failed'
+  if (run.state === 'Interrupted') return 'interrupted'
+  if (run.state === 'Cancelled') return 'cancelled'
+  if (run.state === 'Paused') return 'paused'
   if (cur && cur.performer === 'Person' && (run.state === 'Idle' || cur.state === 'Running')) return 'asks'
   if (run.state === 'Finished') return 'ready'
   return 'running'
@@ -223,12 +230,12 @@ export interface CardRunRef {
   startedAt?: string | number | null
 }
 
-/** The run a card draws: of the app's runs, the newest by `startedAt` that belongs to this card (by `repository` and `cardNumber`) and is not Cancelled; null for none and for a draft. */
+/** The run a card draws: of the app's runs, the newest by `startedAt` that belongs to this card (by `repository` and `cardNumber`), in any state, since a cancelled run stays on its card; null for none and for a draft. */
 export function CardRunOf<T extends CardRunRef>(card: { number?: number | null; repository?: string | null }, runs: readonly T[]): T | null {
   if (!card || card.number == null || !runs || !runs.length) return null
   let best: T | null = null, bestAt = -Infinity
   for (const r of runs) {
-    if (!r || r.state === 'Cancelled' || r.cardNumber !== card.number) continue
+    if (!r || r.cardNumber !== card.number) continue
     if (card.repository != null && r.repository !== card.repository) continue
     const at = r.startedAt ? new Date(r.startedAt).getTime() || 0 : 0
     if (!best || at > bestAt) { best = r; bestAt = at }

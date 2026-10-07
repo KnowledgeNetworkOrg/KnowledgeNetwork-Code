@@ -407,8 +407,8 @@ stays disposable. A person glancing at the fleet reads the first. A person or a 
 judging a result reads the first two. Nobody needs to have watched.
 
 Two consequences are now rules. **Every step is pushed as it finishes**, not only the last, so
-the branch on GitHub is never more than one step behind. And **a run resumes in place**: a
-failure, a stop or a restart ends an attempt, not the run, and the same run continues from its
+the branch on GitHub is never more than one step behind. And **a run is retried in place**: a
+failure, a cancel or a restart ends an attempt, not the run, and a retry continues the same run from its
 last checkpoint on the same branch.
 
 ### One computer, one person, one running copy of the tool

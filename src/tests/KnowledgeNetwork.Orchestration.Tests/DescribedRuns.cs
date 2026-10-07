@@ -52,4 +52,8 @@ internal static class DescribedRuns
             FinishedAt = DateTimeOffset.UtcNow,
             Detail = detail,
         });
+
+    /// <summary>Marks a decision a person rested the run at: still live, and not ended.</summary>
+    public static Run Paused(this Run run, int position) =>
+        run.WithStep(position, step => step with { State = RunStepState.Paused });
 }

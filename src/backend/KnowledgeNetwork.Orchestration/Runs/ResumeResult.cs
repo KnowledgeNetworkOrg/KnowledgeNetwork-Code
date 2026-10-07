@@ -1,10 +1,9 @@
 namespace KnowledgeNetwork.Orchestration.Runs;
 
-/// <summary>What resuming an ended run amounted to.</summary>
+/// <summary>What resuming a paused run amounted to.</summary>
 /// <remarks>
-/// A run that cannot be resumed — one that has not ended, a finished one, one whose working copy is
-/// gone — is a refusal rather than a failure: the resume did not apply, and the run is left exactly
-/// as it was. A run that resumed answers with a sentence about the attempt that has begun.
+/// A run that cannot be resumed — one that is not paused — is a refusal rather than a failure: the
+/// resume did not apply, and the run is left exactly as it was.
 /// </remarks>
 public sealed record ResumeResult
 {

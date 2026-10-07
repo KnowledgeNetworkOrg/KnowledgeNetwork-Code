@@ -140,7 +140,7 @@ public sealed class AgentPromptsTests
     [Fact]
     public void For_EditAfterReviewWithAnAnswer_ReturnsFixPromptWithIt()
     {
-        // A pause in the review loop sits between a Review and its Fix, and the Fix still answers
+        // A decision in the review loop sits between a Review and its Fix, and the Fix still answers
         // the review: the gate is a person's step, so the nearest agent step is still the Review.
         Assert.Equal(
             AgentPrompts.Fix(Brief, "the plan", "the review", "the answer"),
@@ -419,9 +419,9 @@ public sealed class AgentPromptsTests
             "the thread sits between the plan and the previous step");
         Assert.True(first < second, "the thread runs oldest first");
 
-        // An older pause's words in the thread never outweigh the person's latest.
+        // An older decision's words in the thread never outweigh the person's latest.
         Assert.Contains(
-            "What the person said at a later pause, or in an answer above, outweighs what they said at"
+            "What the person said at a later decision, or in an answer above, outweighs what they said at"
             + " an earlier one.",
             prompt);
     }
@@ -485,7 +485,7 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Review_ThreadOverTheLimit_LeavesOutTheOldestAndSaysSo()
     {
-        // A loop continued past a pause can outgrow what a reviewer should read beside the change.
+        // A loop continued past a decision can outgrow what a reviewer should read beside the change.
         // The newest entries are kept, since each later review restates any finding still open.
         var thread = Enumerable.Range(1, 12)
             .Select(round => new AgentPrompts.ThreadEntry(
@@ -569,7 +569,7 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Fix_WithAnAnswer_CarriesItBetweenThePlanAndTheReview()
     {
-        // The pause's answer travels on this: a Fix after a Decide step is handed what the person
+        // The decision's answer travels on this: a Fix after a Decide step is handed what the person
         // said, next to the plan it overrides, before the findings it answers.
         var prompt = AgentPrompts.Fix(
             Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Leave finding 1.");
@@ -876,8 +876,8 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Fix_Always_MentionsTheFlagAndTheScopeHeading()
     {
-        // The two things a Fix is told about a pause: the FLAG line with the fixed category list,
-        // and the heading under which a non-blocking scope observation is written.
+        // The two things a Fix is told about raising a decision: the FLAG line with the fixed
+        // category list, and the heading under which a non-blocking scope observation is written.
         var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.");
 
         Assert.Contains("FLAG:", prompt);
@@ -889,7 +889,7 @@ public sealed class AgentPromptsTests
     public void Review_Always_MentionsTheFlagTheScopeHeadingAndTheAgainMark()
     {
         // A Review gets the same two, and the `(again)` mark a repeat review uses on a finding it
-        // has already raised, which is what pauses the loop on no progress.
+        // has already raised, which is what makes the loop ask the person on no progress.
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
         Assert.Contains("FLAG:", prompt);

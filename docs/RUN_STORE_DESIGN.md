@@ -240,6 +240,14 @@ the whole reason for the next three rules.
 3. **A row the store cannot read is skipped and logged, never fatal.** One damaged list must not
    blank the board.
 
+**2026-10-06, #305:** the words follow the code's rename, and the database was wiped rather than
+mapped, so rule 1 above is set aside once. The step states gain `Paused`; the events gain
+`ContinueWithFeedback`, `ContinueWithoutResolution`, `Pause`, `Resume` (leaving `Paused`) and
+`Retry` (was `Resume`); `Continue` and `Accept` are gone. The step's answer field is `decision`,
+and `pauseAnswer` is gone with it. `acceptedOpenFindings` is no longer written or read. Because an
+old `Resume` row must never be read as un-pausing a run, the layout version goes up by one and an
+older file is refused (§6) instead of being read.
+
 ## 6. Storage details that are decisions
 
 **Dates** are text in the round-trip format (`"O"`) after converting to UTC —
@@ -250,7 +258,12 @@ handler.
 
 **Layout version.** `PRAGMA user_version = 1` at creation. A file reading 0 was never created by
 this store; a file reading higher than the store knows was written by a newer build and is
-refused with a sentence rather than read as if current. No upgrade runner until the first upgrade.
+refused with a sentence rather than read as if current. Since #305 the layout is version 6: a file
+at version 1 to 5 is refused with a sentence telling the person to delete `runs.db` (and its
+`-wal` and `-shm` side files), because the renamed and retired words are not mapped. A file at
+version 0 with no tables is started afresh at version 6; one with tables and no version is
+refused and left alone, since dropping them would lose rows nobody asked to lose. The in-place
+upgrades written for #202 and #89 are gone (§14).
 
 **The database is the only copy.** No in-memory mirror. Reads go to the file; at this scale they
 cost microseconds, and a cache that mirrors a database is a second copy of the same field.
@@ -334,8 +347,8 @@ the same options, read as null or default on any row written before it existed:
 | Field | Holds | From |
 | --- | --- | --- |
 | `kind` | which of the fixed kinds this step is — the word the engine dispatches on. Written from the store's first row, so no row is ever without it | ADR-004 |
-| `attempt` | how many times this step has been started; 1 until a resume | ADR-003 |
-| `commit` | the commit the step ended on, so a resume finds its checkpoint without reading git | ADR-003 |
+| `attempt` | how many times this step has been started; 1 until a retry | ADR-003 |
+| `commit` | the commit the step ended on, so a retry finds its checkpoint without reading git | ADR-003 |
 | `sessionId` | the agent's own session id, kept so a continue-the-session resume could be built later; not read by anything today | ADR-003 |
 
 The same run as in §4, one step further on and with the new fields:
@@ -346,10 +359,11 @@ The same run as in §4, one step further on and with the new fields:
   "startedAt": "…", "finishedAt": "…", "detail": "Wrote a plan in 3 steps.", "durationSeconds": 212.4 }
 ```
 
-**The restart rule is keyed on the performer** (§7, note added above). **Resume updates the
-row in place** — the step goes back to `Running` with `attempt` one higher and every later step
-back to `Waiting` — because a run is a lineage and its branch is the append-only record. Nothing
-about `Update` changes: it is still one immediate transaction applying a pure function.
+**The restart rule is keyed on the performer** (§7, note added above). **Retry updates the
+row in place** (*Resume* until 2026-10-06, #305) — the step goes back to `Running` with `attempt`
+one higher and every later step back to `Waiting` — because a run is a lineage and its branch is
+the append-only record. Nothing about `Update` changes: it is still one immediate transaction
+applying a pure function.
 
 **Shape C arrives, narrowed.** ADR-004 makes the steps a list a person edits, so the flow
 becomes data after all — but as **one table, `Workflows`**, not the three sketched in §3, and
@@ -387,7 +401,8 @@ Everything else stands.
 below created, in one transaction that ends by setting `user_version = 3`. No row is copied.
 §10's `Workflows` never took version 2: that went to the run's `Agent` column. #202's `StepCosts`
 took version 4, #89's `StartedFromStatus` took version 5, and #77's `Workflows` and #182's event
-table take the versions after it.
+table take the versions after it. *Since #305 (2026-10-06) none of these upgrades runs: only a new
+file is started afresh, at version 6 (§6).*
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
 every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
@@ -398,8 +413,8 @@ grows a field without a version change:
 | --- | --- |
 | `loop` | `Review`, `Check` or `Land`: the loop that inserted the step. Null for a step on the person's list. *Renamed `origin`, never null, by §13* |
 | `round` | which pass of that loop, counted from 1 and restarted by a Continue. Null when `loop` is. *Counts on across a Continue, by §13* |
-| `attempt` | how many times the step has been started, 1 until a resume. Planned in §10 and never built until now |
-| `startCommit` | the commit the working copy stood at when the current attempt moved to `Running`: where a resume goes back to (`STEP_MOVES_SPEC.md` §3). Null for Prepare, a person's step, and a step that never started |
+| `attempt` | how many times the step has been started, 1 until a retry. Planned in §10 and never built until now |
+| `startCommit` | the commit the working copy stood at when the current attempt moved to `Running`: where a retry goes back to (`STEP_MOVES_SPEC.md` §3). Null for Prepare, a person's step, and a step that never started |
 
 **A second table**, appended to and never updated:
 
@@ -423,9 +438,9 @@ CREATE TABLE StepMoves (
 | `Number` | the move's number within its run, from 1: the order the moves happened in |
 | `Position` | the step's position in the run's list. Safe as a key, because the list changes only directly after the step that just finished, before the next one starts, where nothing has moved yet |
 | `FromState`, `ToState` | step states, §5's words |
-| `Event` | `STEP_MOVES_SPEC.md` §1's words: `Start`, `Finish`, `RequestFix`, `Fail`, `Interrupt`, `Cancel`, `Answer`, `Continue`, `Accept`, `Resume` |
+| `Event` | `STEP_MOVES_SPEC.md` §1's words, spelled as the `StepEvent` enum spells them |
 | `MovedAt` | UTC text, as every date is (§6) |
-| `BranchCommit` | on a `Start` or `Resume` move to `Running`, the step's starting point; on a move that ends a step, the commit that attempt ended on, when it made one. Null otherwise. Not `Commit`, which is an SQL keyword |
+| `BranchCommit` | on a `Start` or `Retry` move to `Running`, the step's starting point; on a move that ends a step, the commit that attempt ended on, when it made one. Null otherwise. Not `Commit`, which is an SQL keyword |
 
 The words in `FromState`, `Event` and `ToState` are written by name, as every stored word is (§5),
 never as the enum's number.
@@ -433,7 +448,8 @@ never as the enum's number.
 - **Still no foreign keys, indexes or check constraints** (§4, §5).
 - **A move is made by one store function, and its caller names the event** (ADR-009 §4). `Update`
   is given only a changed copy of the run, and the event cannot be read off the states before and
-  after it — `Waiting → Succeeded` is an `Answer`, a `Continue` or an `Accept`. The function checks
+  after it — `Waiting → Succeeded` is an `Answer`, a `ContinueWithFeedback` or a
+  `ContinueWithoutResolution`. The function checks
   the event against `STEP_MOVES_SPEC.md` §2's table, then writes the step and appends the move in
   one transaction. `Update` stays for changes that move no step, and refuses one that does. It
   also refuses a change to the `Attempt`, `StartCommit`, `StartedAt` or `FinishedAt` of any step
@@ -473,7 +489,7 @@ moves — is the database's. The run as *activity* — the process coordinating 
 memory's. Most "where does this go" confusion is not saying which is meant.
 
 **The boundary.** The database is the account of what happened, complete enough that after a restart
-the board tells the truth and a run can be ended, resumed or discarded with nobody's memory
+the board tells the truth and a run can be ended, retried or discarded with nobody's memory
 consulted. The run's process is the doing — live sessions, streamed words, folder handles, in-flight
 guards — rebuilt or re-earned after a restart, or never important. What was *produced* — the folder,
 the commits, the card, the pull request — lives on disk and GitHub; the database keeps references,
@@ -488,7 +504,7 @@ never copies.
 | diagnostics (#182) | database, its own tables | yes | measurements outlive any run |
 | run state, active stage, current step, durations, a step's previous state | neither — computed | — | recomputed from the steps and the moves on every read |
 | the coordinator's working run | the run's process | no | nothing rests on it; every change is written as it happens |
-| a live agent session | the run's process | no | a resume starts a fresh session (ADR-008 §6) |
+| a live agent session | the run's process | no | a retry starts a fresh session (ADR-008 §6) |
 | streamed words | the run's process, the events hub, bounded per run | no | gone; a tab may still read a finished run's backlog in the same process, never across one |
 | working-copy handles | the run's process | no | rebuilt from the row's folder and branch |
 | an answer being written, a cancel in flight, the stop token | the run's process | no | re-earned; an answer in flight is lost and the step still waits |
@@ -568,6 +584,16 @@ person gave at a pause. A row written before it reads it as null, and its pause 
 older field is still written with every step, but always false (ADR-009, addendum of 2026-10-06).
 The layout version does not change.
 
+**2026-10-06, #305:** `pauseAnswer` is renamed `decision`, and its words are the new
+`ContinueWithFeedback`, `ContinueWithoutResolution` and `Pause`. `acceptedOpenFindings` is retired:
+the field is no longer written or read, and the fallback that read an answered decision as Continue
+is gone. Because the layout version went up for the rename (§5 and §6), no row at an older version
+is read, so the retired field never needs a reading.
+
+**2026-10-06, #305:** the stored step gains `askedWhenCancelled`: what a person's step was asking
+(its `detail`) when a cancel replaced it with the cancel's sentence, so a retry can put the question
+back. A row written without it reads it as null, and the layout version does not change (§11).
+
 ## 14. Addendum, 2026-09-30 — what each agent step cost (#202)
 
 Each agent step attempt that ran records one row: what it spent in dollars, tokens and turns, how
@@ -633,18 +659,20 @@ CREATE TABLE StepCosts (
 );
 ```
 
-**Version 4.** A file at version 3 is upgraded in place: `StepCosts` is created and
-`user_version = 4` set, in one immediate transaction, and every run and every move is kept. This
-is the store's first upgrade that keeps rows, and it is one branch beside `StartAfresh` rather
-than a general upgrade runner. A file at version 0, 1 or 2 still starts afresh, creating all
-three tables and setting version 4. A file above 4 is refused.
+**Versions 4 and 5 are history, no longer run since #305 (2026-10-06).** The store reads only a file
+at version 6, and a new file gets both changes below in its layout (§6).
 
-**Version 5 (2026-10-05, #89).** `Runs` gains a nullable `StartedFromStatus`: the board column
-Discard puts the card back in. A file at version 4 has the column
-added with `ALTER TABLE` and `user_version = 5` set, in one immediate transaction; every run and
-every move is kept, and a run stored before it reads the column as none. A file at version 3 takes
-both upgrades in turn, and one at version 0, 1 or 2 starts afresh at version 5. A file above 5
-is refused.
+**Version 4 (2026-09-30, #202).** A file at version 3 was upgraded in place: `StepCosts` was
+created and `user_version = 4` set, in one immediate transaction, and every run and every move was
+kept. This was the store's first upgrade that kept rows, one branch beside `StartAfresh` rather
+than a general upgrade runner. A file at version 0, 1 or 2 started afresh, creating all three
+tables and setting version 4.
+
+**Version 5 (2026-10-05, #89).** `Runs` gained a nullable `StartedFromStatus`: the board column
+Discard puts the card back in. A file at version 4 had the column added with `ALTER TABLE` and
+`user_version = 5` set, in one immediate transaction; every run and every move was kept, and a run
+stored before it read the column as none. A file at version 3 took both upgrades in turn, and one
+at version 0, 1 or 2 started afresh at version 5.
 
 **The switch.** `Diagnostics:RecordRunActivity` decides whether rows are written: false in
 `appsettings.json`, true in `appsettings.Development.json`, so the owner's `start.cmd` runs record.

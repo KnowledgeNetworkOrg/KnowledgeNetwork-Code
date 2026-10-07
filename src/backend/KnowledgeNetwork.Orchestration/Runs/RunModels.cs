@@ -22,20 +22,20 @@ public enum RunStepKind
 /// Decided 2026-09-28 by <c>ADR-009-step-moves-are-checked-and-recorded.md</c> §6 and its addendum:
 /// a step copied from the workflow when the run started is <see cref="Workflow"/>, and one a loop
 /// inserted — the Fix and Review of the review loop, the Fix and Check of the check loop, the
-/// Resolve and Check of the Land loop, and a Decide pause — says which loop.
+/// Resolve and Check of the Land loop, and a Decide step — says which loop.
 /// </remarks>
 public enum RunStepOrigin
 {
     /// <summary>Copied from the workflow when the run started. The default, and never null.</summary>
     Workflow,
 
-    /// <summary>Inserted by the review loop: a Fix, a Review, or the Decide pause.</summary>
+    /// <summary>Inserted by the review loop: a Fix, a Review, or the Decide step.</summary>
     ReviewLoop,
 
-    /// <summary>Inserted by the check loop: a Fix, a Check, or the Decide pause.</summary>
+    /// <summary>Inserted by the check loop: a Fix, a Check, or the Decide step.</summary>
     CheckLoop,
 
-    /// <summary>Inserted by the Land loop: a Resolve, the Check after it, or the Decide pause.</summary>
+    /// <summary>Inserted by the Land loop: a Resolve, the Check after it, or the Decide step.</summary>
     LandLoop,
 }
 
@@ -75,7 +75,7 @@ public enum RunStepState
 
     /// <summary>
     /// A Check said FAIL or BLOCKED and the run moved past it: a Fix and another Check follow, or,
-    /// once its loop has no rounds left or it was BLOCKED, a Decide pause. This step is not run
+    /// once its loop has no rounds left or it was BLOCKED, a Decide step. This step is not run
     /// again.
     /// </summary>
     /// <remarks>
@@ -100,19 +100,26 @@ public enum RunStepState
     /// has ended.
     /// </summary>
     /// <remarks>
-    /// Only a person ends a step this way: Cancel on the board, or Stop at a pause. A step the
-    /// tool's own stopping cut off is <see cref="Interrupted"/>, because a shutdown is not a
-    /// decision about a run.
+    /// Only a person ends a step this way, by Cancel on the board from a working run or a paused
+    /// one. A step the tool's own stopping cut off is <see cref="Interrupted"/>, because a shutdown
+    /// is not a decision about a run.
     /// </remarks>
     Cancelled,
+
+    /// <summary>
+    /// A person chose Pause run at this decision: the run rests, not ended, until a Resume puts the
+    /// decision back to waiting.
+    /// </summary>
+    Paused,
 }
 
 /// <summary>What happened to a step: the one word a move is made with (<c>docs/STEP_MOVES_SPEC.md</c> §1).</summary>
 /// <remarks>
 /// Stored by name, like every other word (<c>RUN_STORE_DESIGN.md</c> §5). The event cannot be read
 /// off the states before and after a move — <see cref="RunStepState.Waiting"/> to
-/// <see cref="RunStepState.Succeeded"/> is an <see cref="Answer"/>, a <see cref="Continue"/> or an
-/// <see cref="Accept"/> — so the caller names it.
+/// <see cref="RunStepState.Succeeded"/> is an <see cref="Answer"/>, a
+/// <see cref="ContinueWithFeedback"/> or a <see cref="ContinueWithoutResolution"/> — so the caller
+/// names it.
 /// </remarks>
 public enum StepEvent
 {
@@ -124,7 +131,7 @@ public enum StepEvent
 
     /// <summary>
     /// A Check said FAIL or BLOCKED, and the run moved past it: a Fix and another Check follow, or
-    /// a Decide pause.
+    /// a Decide step.
     /// </summary>
     RequestFix,
 
@@ -137,20 +144,26 @@ public enum StepEvent
     /// <summary>The account's usage allowance ran out while an agent's step worked.</summary>
     RunOutOfAllowance,
 
-    /// <summary>A person ended the run: Cancel on the board, or Stop at a pause.</summary>
+    /// <summary>A person ended the run: Cancel on the board, from a working run or a paused one.</summary>
     Cancel,
 
     /// <summary>A person answered a gate.</summary>
     Answer,
 
-    /// <summary>A person answered a pause with Continue.</summary>
-    Continue,
+    /// <summary>A person answered a decision with Continue with feedback.</summary>
+    ContinueWithFeedback,
 
-    /// <summary>A person answered a pause with Accept.</summary>
-    Accept,
+    /// <summary>A person answered a decision with Continue without resolution.</summary>
+    ContinueWithoutResolution,
 
-    /// <summary>A person resumed an ended run (#74).</summary>
+    /// <summary>A person chose Pause run at a decision.</summary>
+    Pause,
+
+    /// <summary>A person resumed a paused run: the decision goes back to waiting.</summary>
     Resume,
+
+    /// <summary>A person retried an ended run (#74).</summary>
+    Retry,
 }
 
 public static class RunStepStates
@@ -180,6 +193,12 @@ public enum RunState
     /// <summary>The work was cut off from outside: the tool stopped, or the allowance ran out. An ending, not a fault.</summary>
     Interrupted,
 
+    /// <summary>
+    /// A person paused the run at a decision. Not ended: a Resume brings the decision's three
+    /// choices back.
+    /// </summary>
+    Paused,
+
     /// <summary>Waiting to start: the run is stored and its Prepare has not begun.</summary>
     Queued,
 }
@@ -188,15 +207,17 @@ public static class RunStates
 {
     /// <summary>
     /// Whether a run in this state has reached an ending, after which nothing moves it again:
-    /// finished, failed, interrupted or cancelled (<c>STEP_MOVES_SPEC.md</c> §1).
+    /// finished, failed, interrupted or cancelled (<c>STEP_MOVES_SPEC.md</c> §1). A paused run is
+    /// not ended: a Resume moves it.
     /// </summary>
     public static bool IsEnded(this RunState state) =>
         state is RunState.Finished or RunState.Failed or RunState.Interrupted or RunState.Cancelled;
 }
 
 /// <summary>
-/// The three answers a person may give at a pause (a Decide step), as a loop waits on them. Carried
-/// beside the words so the coordinator knows which it got rather than having to read the words back.
+/// The three answers a person may give at a decision (a Decide step), as a loop waits on them.
+/// Carried beside the words so the coordinator knows which it got rather than having to read the
+/// words back.
 /// </summary>
 /// <remarks>
 /// An ordinary approve step is answered with just words; only a Decide step picks one of these.
@@ -204,19 +225,19 @@ public static class RunStates
 public enum DecideAnswer
 {
     /// <summary>
-    /// Carry on: the loop inserts its next round after the pause — a Fix and a Review, a Fix and a
-    /// Check, or a Resolve — and the bound restarts.
+    /// Carry on: the loop inserts its next round after the decision — a Fix and a Review, a Fix and
+    /// a Check, or a Resolve — and the bound restarts.
     /// </summary>
-    Continue,
+    ContinueWithFeedback,
 
     /// <summary>
     /// End the loop as it is: the run moves on, the review's open findings or the failing Check
     /// noted on the pull request.
     /// </summary>
-    Accept,
+    ContinueWithoutResolution,
 
-    /// <summary>Cancel the run, as pressing Cancel on it would.</summary>
-    Stop,
+    /// <summary>Rest the run: the loop stops, the draft pull request stays open, and nothing is cancelled.</summary>
+    Pause,
 }
 
 /// <summary>
@@ -302,8 +323,9 @@ public sealed record RunStep
 
     /// <summary>
     /// What a Check step's agent said: PASS, FAIL or BLOCKED. Null for every other step and for a
-    /// Check that said none. Stored so <see cref="RunCoordinator"/> can tell a blocked pause from a
-    /// failed one after a restart, without reading the Check's words back.
+    /// Check that said none. Stored so <see cref="RunCoordinator"/> can tell a decision after a
+    /// blocked Check from one after a failed Check once the tool restarts, without reading the
+    /// Check's words back.
     /// </summary>
     public CheckVerdict? CheckVerdict { get; init; }
 
@@ -316,14 +338,14 @@ public sealed record RunStep
     public RunStepState State { get; init; } = RunStepState.Waiting;
 
     /// <summary>
-    /// How many times the step has been started: 1 until a resume. Every other field of a step is
+    /// How many times the step has been started: 1 until a retry. Every other field of a step is
     /// its current attempt's; the moves keep every attempt's (<c>RUN_STORE_DESIGN.md</c> §11).
     /// </summary>
     public int Attempt { get; init; } = 1;
 
     /// <summary>
     /// The commit the working copy stood at when the current attempt moved to
-    /// <see cref="RunStepState.Running"/>: where a resume goes back to
+    /// <see cref="RunStepState.Running"/>: where a retry goes back to
     /// (<c>docs/STEP_MOVES_SPEC.md</c> §3). Null for Prepare, a person's step, a step that never
     /// started, and one whose read of the working copy failed.
     /// </summary>
@@ -339,30 +361,21 @@ public sealed record RunStep
     /// </summary>
     public string? Detail { get; init; }
 
+    /// <summary>
+    /// What a person's step was asking when it was cancelled: its <see cref="Detail"/> before the
+    /// cancel's sentence replaced it. A retry puts it back, so the step asks again as it did.
+    /// </summary>
+    public string? AskedWhenCancelled { get; init; }
+
     /// <summary>The commit this step ended on, once it has written one.</summary>
     public string? Commit { get; init; }
 
     /// <summary>
-    /// The answer a person gave at this pause: Continue or Accept. Null on every other step, and on a
-    /// pause not yet answered.
+    /// The answer a person gave at this decision: Continue with feedback or Continue without
+    /// resolution. Null on every other step, and on a decision not yet answered. Never Pause: that
+    /// rests the run before anything is recorded.
     /// </summary>
-    /// <remarks>
-    /// Read through <see cref="LoopRules.AnswerAt"/>, which also reads the older rows that recorded
-    /// only <see cref="AcceptedOpenFindings"/>.
-    /// </remarks>
-    public DecideAnswer? PauseAnswer { get; init; }
-
-    /// <summary>
-    /// On a Decide step a person answered with "Accept as it is": true means the loop ended here as
-    /// it was — the review's Must fix findings still open, or the failing Check not passed — either
-    /// of which the pull request shows. False for every other step, and for a Decide step the person
-    /// continued from or stopped.
-    /// </summary>
-    /// <remarks>
-    /// No longer written: <see cref="PauseAnswer"/> records the answer. It is read only for steps
-    /// stored before that field existed.
-    /// </remarks>
-    public bool AcceptedOpenFindings { get; init; }
+    public DecideAnswer? Decision { get; init; }
 
     /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
     public string? SessionId { get; init; }
@@ -441,7 +454,7 @@ public sealed record WorkflowStep
     public string? Model { get; init; }
 
     /// <summary>
-    /// On a Review, the most Fix steps its loop may insert before it pauses at a Decide step (#165).
+    /// On a Review, the most Fix steps its loop may insert before it stops at a Decide step (#165).
     /// Null means a REVISE here starts no loop.
     /// </summary>
     /// <remarks>
@@ -695,6 +708,7 @@ public sealed record Run
             if (Steps.Any(step => step.State == RunStepState.Cancelled)) return RunState.Cancelled;
             if (Steps.Any(step => step.State == RunStepState.Interrupted)) return RunState.Interrupted;
             if (Steps.Any(step => step.State == RunStepState.Failed)) return RunState.Failed;
+            if (Steps.Any(step => step.State == RunStepState.Paused)) return RunState.Paused;
             if (Steps.Any(step => step.State == RunStepState.Running)) return RunState.Working;
             if (Steps.All(step => step.State.IsDone())) return RunState.Finished;
             if (Steps[0].State == RunStepState.Waiting) return RunState.Queued;

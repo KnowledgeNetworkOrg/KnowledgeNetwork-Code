@@ -15,8 +15,8 @@ public static class StepMoveTable
     {
         // Only a person answers. A person's step never runs, so it is never started, never running,
         // and never moved by the tool stopping.
-        (_, StepEvent.Answer or StepEvent.Continue or StepEvent.Accept) when step.Performer != RunPerformer.Person
-            => null,
+        (_, StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution or StepEvent.Pause)
+            when step.Performer != RunPerformer.Person => null,
         (_, StepEvent.Start or StepEvent.Interrupt) when step.Performer == RunPerformer.Person => null,
         (RunStepState.Running, _) when step.Performer == RunPerformer.Person => null,
 
@@ -26,8 +26,12 @@ public static class StepMoveTable
         // Only a Check says FAIL and goes round (ADR-008 §3).
         (_, StepEvent.RequestFix) when step.Kind != RunStepKind.Check => null,
 
+        // Pause and Resume exist only at a loop's own decision.
+        (_, StepEvent.Pause or StepEvent.Resume) when !LoopRules.IsDecision(step) => null,
+
         (RunStepState.Waiting, StepEvent.Start) => RunStepState.Running,
-        (RunStepState.Waiting, StepEvent.Answer or StepEvent.Continue or StepEvent.Accept) => RunStepState.Succeeded,
+        (RunStepState.Waiting, StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution) => RunStepState.Succeeded,
+        (RunStepState.Waiting, StepEvent.Pause) => RunStepState.Paused,
         (RunStepState.Waiting, StepEvent.Cancel) => RunStepState.Cancelled,
         (RunStepState.Waiting, StepEvent.Fail) => RunStepState.Failed,
         (RunStepState.Waiting, StepEvent.Interrupt) => RunStepState.Interrupted,
@@ -41,10 +45,13 @@ public static class StepMoveTable
         // Publishing half of the work is worse than finishing it (#186). It can still be interrupted.
         (RunStepState.Running, StepEvent.Cancel) when step.Kind != RunStepKind.Land => RunStepState.Cancelled,
 
-        // A person's step never runs: it waits until it is answered, so a resume puts it back there.
+        (RunStepState.Paused, StepEvent.Resume) => RunStepState.Waiting,
+        (RunStepState.Paused, StepEvent.Cancel) when LoopRules.IsDecision(step) => RunStepState.Cancelled,
+
+        // A person's step never runs: it waits until it is answered, so a retry puts it back there.
         // A Land step that never started goes back to waiting too, so the trial merge is tried again
         // before it lands and a Resolve can be added in front of it.
-        (RunStepState.Failed or RunStepState.Interrupted or RunStepState.Cancelled, StepEvent.Resume) =>
+        (RunStepState.Failed or RunStepState.Interrupted or RunStepState.Cancelled, StepEvent.Retry) =>
             step.Performer == RunPerformer.Person || (step.Kind == RunStepKind.Land && step.StartedAt is null)
                 ? RunStepState.Waiting
                 : RunStepState.Running,

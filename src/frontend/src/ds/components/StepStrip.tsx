@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
 import { useReducedMotion } from './Spinner'
 
-export type StepState = 'done' | 'running' | 'asks' | 'fix' | 'failed' | 'next' | 'skipped' | 'cancelled'
+export type StepState = 'done' | 'running' | 'asks' | 'paused' | 'fix' | 'failed' | 'next' | 'skipped' | 'cancelled'
 export interface StepStripStep {
   name?: string
   state: StepState
@@ -22,6 +22,7 @@ export const STEP_PAINT: Record<StepState, { fill: string; ink: string; label: s
   done: { fill: 'var(--accent-primary)', ink: 'var(--accent-primary-ink)', label: 'done' },
   running: { fill: 'var(--state-selected)', ink: 'var(--pond-600)', label: 'running' },
   asks: { fill: 'var(--accent-walk)', ink: 'var(--text-walk)', label: 'needs answer' },
+  paused: { fill: 'var(--accent-walk)', ink: 'var(--text-walk)', label: 'paused' },
   fix: { fill: 'var(--accent-walk)', ink: 'var(--text-walk)', label: 'fix requested' },
   failed: { fill: 'var(--state-danger)', ink: 'var(--state-danger)', label: 'failed' },
   next: { fill: 'var(--surface-sunken-2)', ink: 'var(--text-3)', label: 'not started' },

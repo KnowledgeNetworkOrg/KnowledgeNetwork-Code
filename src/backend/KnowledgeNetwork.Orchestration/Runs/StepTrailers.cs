@@ -100,8 +100,9 @@ public static class StepTrailers
     }
 
     /// <summary>
-    /// What caused an attempt: the card for the first, and a person for every resume after it
-    /// (<c>ADR-003</c> §4). <c>retry</c> stays reserved for an automatic retry nobody has built.
+    /// What caused an attempt: the card for the first, and a person for every retry after it
+    /// (<c>ADR-003</c> §4). The cause word <c>retry</c> stays reserved for an automatic one nobody
+    /// has built.
     /// </summary>
     public static string CauseOf(int attempt) => attempt <= 1 ? "card" : "person";
 }

@@ -95,7 +95,9 @@ export function step(
     startedAt: null,
     finishedAt: null,
     detail: null,
+    askedWhenCancelled: null,
     commit: null,
+    decision: null,
     sessionId: null,
     queueReleasedAt: null,
     durationSeconds: null,
@@ -191,6 +193,44 @@ export const askingRun = () => {
 
   return run('Idle', progress(steps, 2, 'Waiting'))
 }
+
+/**
+ * A run whose review loop has stopped to ask. The Decide step is a person's, and a loop put it in
+ * before the Land, so its origin is not the workflow's: that is what makes it a decision.
+ */
+const decisionSteps = (): RunStep[] => [
+  step('Prepare', 'Prepare', 'Plan', 'Tool'),
+  step('Plan', 'Plan', 'Plan', 'Agent'),
+  step('Edit', 'Edit', 'Implementation', 'Agent'),
+  step('Review', 'Review', 'Review', 'Agent', { maxFixes: 3 }),
+  step('Decide', 'Approve', 'Review', 'Person', {
+    origin: 'ReviewLoop',
+    detail: 'The review still asks for a change the fixer could not make.',
+  }),
+  step('Land', 'Land', 'Delivery', 'Tool'),
+]
+
+/** The draft pull request a run has by the time its loop asks: it is opened with the first push. */
+const DRAFT: Partial<Run> = {
+  pullRequestNumber: 12,
+  pullRequestUrl: 'https://github.com/acme/shop/pull/12',
+}
+
+/** A run waiting at a decision, which a person answers with feedback, without resolution, or by pausing. */
+export const decidingRun = (over: Partial<Run> = {}) =>
+  run('Idle', progress(decisionSteps(), 4, 'Waiting'), { ...DRAFT, ...over })
+
+/** The run above after Pause run: resting at its decision, its draft pull request still open. */
+export const pausedRun = (over: Partial<Run> = {}) =>
+  run('Paused', progress(decisionSteps(), 4, 'Paused'), { ...DRAFT, ...over })
+
+/** A run a person cancelled while its edit was working. */
+export const cancelledRun = () =>
+  run('Cancelled', progress(workflow(), 2, 'Cancelled'), { finishedAt: before(30) })
+
+/** A run the tool's stopping cut off at its edit. */
+export const interruptedRun = () =>
+  run('Interrupted', progress(workflow(), 2, 'Interrupted'), { finishedAt: before(30) })
 
 /**
  * A run with two gates after two reviews. `gate` says which the run has reached. Both gates sit in

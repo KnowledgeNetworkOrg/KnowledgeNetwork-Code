@@ -79,19 +79,21 @@ public interface IRunCoordinator
     /// <remarks>
     /// The only way a waiting run moves, and the machine never answers its own gate. The answer is
     /// sealed before anything else happens, so an answer that could not be sealed leaves the run
-    /// waiting rather than half moved. At a Decide pause the answer names which of the three it was
-    /// — continue, accept, or stop — rather than leaving the coordinator to read the words back.
+    /// waiting rather than half moved. At a Decide decision the answer names which of the three it
+    /// was — continue with feedback, continue without resolution, or pause — rather than leaving the
+    /// coordinator to read the words back. Pause rests the run: nothing is sealed and nothing is
+    /// cancelled, and a later <see cref="ResumeAsync"/> brings the three choices back.
     /// </remarks>
     /// <returns>Null if there is no such run; otherwise whether the answer was taken.</returns>
     Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null);
 
     /// <summary>
-    /// Cancels a run that is working, or waiting at a person's step: ends its agent now, and
-    /// commits and pushes what the agent left.
+    /// Cancels a run that is working, waiting at a person's step, or paused at a decision: ends its
+    /// agent now, and commits and pushes what the agent left.
     /// </summary>
     /// <remarks>
     /// A cancel ends the attempt, not the run: the working copy and the branch are kept and no pull
-    /// request is opened, so a later resume (#74) has everything it needs. A run that has ended is
+    /// request is opened, so a later retry (#74) has everything it needs. A run that has ended is
     /// refused, and so is one whose last step has started — publishing is short, and publishing
     /// half the work is worse than finishing it.
     /// <para>
@@ -103,16 +105,27 @@ public interface IRunCoordinator
     Task<CancelResult?> CancelAsync(string id);
 
     /// <summary>
-    /// Resumes an ended run: the same run, working copy and branch, carrying on from the step that
+    /// Retries an ended run: the same run, working copy and branch, carrying on from the step that
     /// ended it, which starts again from its recorded starting point as a fresh agent session.
     /// </summary>
     /// <remarks>
     /// What the ended attempt did is never thrown away: it is already on the branch, or is
-    /// committed and pushed first. A failed, an interrupted and a cancelled run resume the same
+    /// committed and pushed first. A failed, an interrupted and a cancelled run retry the same
     /// way; a person's step goes back to waiting and is answered again. A run that has not ended,
     /// a finished run, and a run whose working copy is gone are refused with a sentence. The
     /// agent's session is not resumed, and nothing is ever reset or force-pushed (<c>ADR-003</c>
     /// rules 2–4; <c>STEP_MOVES_SPEC.md</c> §5).
+    /// </remarks>
+    /// <returns>Null if there is no such run; otherwise whether the run was retried.</returns>
+    Task<RetryResult?> RetryAsync(string id);
+
+    /// <summary>
+    /// Resumes a run paused at a decision: the decision goes back to waiting, with its three
+    /// choices. Nothing is cancelled and no pass starts.
+    /// </summary>
+    /// <remarks>
+    /// A paused run is still live, so it is not retried: only leaving Paused is a resume. A run in
+    /// any other state is refused with a sentence.
     /// </remarks>
     /// <returns>Null if there is no such run; otherwise whether the run was resumed.</returns>
     Task<ResumeResult?> ResumeAsync(string id);
@@ -127,7 +140,7 @@ public interface IRunCoordinator
     /// <remarks>
     /// Only a person does this. The allowance event carries no reset time, so the tool cannot tell
     /// when starting runs would work again. The step that held the queue is marked, so the same run
-    /// running out again after a resume holds it again.
+    /// running out again after a retry holds it again.
     /// </remarks>
     /// <returns>False when the queue is not held.</returns>
     bool ReleaseQueue();
@@ -193,7 +206,7 @@ public sealed class RunCoordinator(
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Runs being answered, cancelled, resumed, merged or discarded right now.
+    /// Runs being answered, cancelled, retried, resumed, merged or discarded right now.
     /// </summary>
     /// <remarks>
     /// A set rather than a count, because one writer at a time is the whole rule. The entry goes as
@@ -215,7 +228,7 @@ public sealed class RunCoordinator(
 
     /// <summary>
     /// The runs that hold a slot: a pass of each is under way. A run waiting at a person's step, a
-    /// queued run and an ended run hold none.
+    /// paused run, a queued run and an ended run hold none.
     /// </summary>
     /// <remarks>
     /// A set of ids, not a count. A pass is Prepare, the agent steps, the gaps between them and Land
@@ -400,11 +413,11 @@ public sealed class RunCoordinator(
     /// <remarks>
     /// The work always begins, even when a cancel or the tool stopping got there first: it meets
     /// the cancelled token itself and records the step it was about to take (STEP_MOVES_SPEC.md §4,
-    /// C3), and after an answer it applies a pause's choice before anything else. A task cancelled
+    /// C3), and after an answer it applies a decision's choice before anything else. A task cancelled
     /// before it began would skip both.
     /// <para>
     /// The run holds a slot from here until the work is at rest, whatever the limit says: an answer
-    /// and a resume are a person's own action and never queue (#200). When the work ends, the slot
+    /// and a retry are a person's own action and never queue (#200). When the work ends, the slot
     /// goes and the next waiting run is offered it.
     /// </para>
     /// </remarks>
@@ -452,7 +465,7 @@ public sealed class RunCoordinator(
     /// The last move of an interrupted run, read once for the step and attempt that ended it.
     /// </summary>
     /// <remarks>
-    /// An interrupted run makes no move until it is resumed, which starts a new attempt, so the
+    /// An interrupted run makes no move until it is retried, which starts a new attempt, so the
     /// move read for one ending stays true for as long as that ending stands. Without this, every
     /// look at the queue would read the whole history of every interrupted run again.
     /// </remarks>
@@ -468,7 +481,7 @@ public sealed class RunCoordinator(
     /// </summary>
     /// <remarks>
     /// Read from the run's last move rather than from its step, because the move is the record that
-    /// the allowance, and not the tool stopping, ended it. A run resumed or discarded stops being
+    /// the allowance, and not the tool stopping, ended it. A run retried or discarded stops being
     /// interrupted or stops existing, which is what ends its hold.
     /// </remarks>
     private List<Hold> HoldingRuns(IReadOnlyList<Run> stored)
@@ -507,7 +520,7 @@ public sealed class RunCoordinator(
             }
         }
 
-        // A run resumed or discarded since is no longer interrupted, and its ending is forgotten.
+        // A run retried or discarded since is no longer interrupted, and its ending is forgotten.
         foreach (var id in _endings.Keys)
         {
             if (!interrupted.Contains(id))
@@ -527,7 +540,7 @@ public sealed class RunCoordinator(
     /// </summary>
     /// <remarks>
     /// Asked whenever room may have appeared or a hold may have ended: a pass ending, a release, a
-    /// discard, the visit after a restart, a resume, and the limit being raised. It never throws,
+    /// discard, the visit after a restart, a retry, a resume, and the limit being raised. It never throws,
     /// because most of those are the tail of other work that must not fail for it. Each run is
     /// started under its <see cref="_writing"/> slot, so a cancel cannot land between the start and
     /// the launch; a run a person is cancelling is skipped, and the cancel decides its fate.
@@ -898,7 +911,7 @@ public sealed class RunCoordinator(
     /// </summary>
     /// <remarks>
     /// The point the run's pull request opens as a draft before (#144): the step before this one
-    /// has been pushed, so there is a branch for the draft to point at, and a person pausing at a
+    /// has been pushed, so there is a branch for the draft to point at, and a person waiting at a
     /// gate has the run's account in front of them. Taken from the run's own list, which is the
     /// snapshot it started with (ADR-004), and never judged per step.
     /// </remarks>
@@ -1198,29 +1211,30 @@ public sealed class RunCoordinator(
             }
 
             var step = run.Steps[position];
-            var deciding = LoopRules.IsPause(step);
+            var deciding = LoopRules.IsDecision(step);
 
-            // A pause is answered by its choice, which its move names (ADR-009 §5). Words alone
+            // A decision is answered by its choice, which its move names (ADR-009 §5). Words alone
             // there would be recorded as a plain answer and resolve nothing, leaving the loop
             // neither carried on nor ended.
             if (deciding && answer is null)
             {
-                return Refused("This run is paused: choose continue, accept or stop.");
+                return Refused("This run is at a decision: choose continue with feedback, continue without resolution or pause.");
             }
 
-            // Stop is a cancel, not an answer: the run is ended rather than carried on, and there is
-            // nothing to seal. The person's words, if any, belong to an answer they did not give.
-            // This request already holds the run's one writer slot, which the cancel needs.
-            if (deciding && answer == DecideAnswer.Stop)
+            // Pause is not an answer to the loop: the run rests where it is, nothing is sealed and
+            // nothing is cancelled. This request already holds the run's one writer slot.
+            if (deciding && answer == DecideAnswer.Pause)
             {
-                var cancelled = await CancelHeldAsync(id);
-
-                return cancelled switch
+                if (Moving(id, position, StepEvent.Pause) is null)
                 {
-                    null => null,
-                    { Succeeded: true } => new AnswerResult { Succeeded = true, Detail = "The run was cancelled at the pause." },
-                    _ => Refused(cancelled.Detail),
-                };
+                    return runs.Find(id) is null
+                        ? null
+                        : Refused("The run had moved on and could not be paused.");
+                }
+
+                logger.LogInformation("Run {RunId} was paused at {Step}.", id, run.Steps[position].Name);
+
+                return new AnswerResult { Succeeded = true, Detail = "The run was paused." };
             }
 
             var attempt = AttemptFor(id);
@@ -1248,10 +1262,10 @@ public sealed class RunCoordinator(
                 return Refused(result.Detail);
             }
 
-            // The caller names the event: at a pause the answer itself, so the choice outlives the
-            // process (ADR-009 §5). Stop was a cancel, and never reaches here.
-            var answered = deciding && answer == DecideAnswer.Continue ? StepEvent.Continue
-                : deciding && answer == DecideAnswer.Accept ? StepEvent.Accept
+            // The caller names the event: at a decision the answer itself, so the choice outlives
+            // the process (ADR-009 §5). Pause rested the run and never reaches here.
+            var answered = deciding && answer == DecideAnswer.ContinueWithFeedback ? StepEvent.ContinueWithFeedback
+                : deciding && answer == DecideAnswer.ContinueWithoutResolution ? StepEvent.ContinueWithoutResolution
                 : StepEvent.Answer;
 
             if (Moving(
@@ -1270,6 +1284,9 @@ public sealed class RunCoordinator(
             // the moment it lands: rebuilt before the run carries on. Both happen after this
             // request returns — the rebuild asks GitHub, and what comes next is an agent's work —
             // so a person who sent an answer is not left holding a browser connection open.
+            // A restart closed every transcript, and this answer's next pass would publish into one.
+            events.Reopen(id);
+
             Launch(
                 id,
                 attempt,
@@ -1465,21 +1482,21 @@ public sealed class RunCoordinator(
     /// <summary>The one sentence a run that cannot be cancelled is told, for the caller to hand on.</summary>
     private static CancelResult CancelRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
-    public async Task<ResumeResult?> ResumeAsync(string id)
+    public async Task<RetryResult?> RetryAsync(string id)
     {
-        // The same one-writer slot an answer and a cancel take, so a resume never races one of
-        // them, or another resume, in the same working copy.
+        // The same one-writer slot an answer and a cancel take, so a retry never races one of
+        // them, or another retry, in the same working copy.
         if (!_writing.TryAdd(id, 0))
         {
             return runs.Find(id) is null
                 ? null
-                : ResumeRefused("This run is already being answered, cancelled or resumed.");
+                : RetryRefused("This run is already being answered, cancelled or retried.");
         }
 
         try
         {
             // Read only with the slot held, so a request that read the run before taking it cannot
-            // resume from a snapshot another answer, cancel or resume has since moved past.
+            // retry from a snapshot another answer, cancel or retry has since moved past.
             if (runs.Find(id) is not { } run)
             {
                 return null;
@@ -1489,18 +1506,18 @@ public sealed class RunCoordinator(
             // not ended; a finished run has nothing to go back to.
             if (!run.State.IsEnded())
             {
-                return ResumeRefused("This run has not ended, so there is nothing to resume.");
+                return RetryRefused("This run has not ended, so there is nothing to retry.");
             }
 
             if (run.State is RunState.Finished)
             {
-                return ResumeRefused("This run has finished, so there is nothing to resume.");
+                return RetryRefused("This run has finished, so there is nothing to retry.");
             }
 
             // The ended step is the run's one step that failed, was interrupted or was cancelled.
             if (run.CurrentPosition is not { } position)
             {
-                return ResumeRefused("This run has no step to resume.");
+                return RetryRefused("This run has no step to retry.");
             }
 
             var step = run.Steps[position];
@@ -1508,17 +1525,17 @@ public sealed class RunCoordinator(
             // Prepare has no working copy to go back to, and neither has a run that never made one.
             if (step.Kind == RunStepKind.Prepare || run.Directory is not { Length: > 0 } directory)
             {
-                return ResumeRefused("This run has no working copy to resume from, so run the card again.");
+                return RetryRefused("This run has no working copy to retry from, so run the card again.");
             }
 
             if (!Directory.Exists(directory))
             {
-                return ResumeRefused("This run's working copy is gone, so run the card again.");
+                return RetryRefused("This run's working copy is gone, so run the card again.");
             }
 
             if ((_workspaces.TryGetValue(id, out var held) ? held : RebuildWorkspace(run)) is null)
             {
-                return ResumeRefused("This run's working copy cannot be rebuilt, so run the card again.");
+                return RetryRefused("This run's working copy cannot be rebuilt, so run the card again.");
             }
 
             // A tool's or an agent's step that started but recorded no starting point cannot be
@@ -1528,14 +1545,14 @@ public sealed class RunCoordinator(
 
             if (wentBack && step.StartCommit is not { Length: > 0 })
             {
-                return ResumeRefused("This step started but recorded no starting point, so it cannot be resumed.");
+                return RetryRefused("This step started but recorded no starting point, so it cannot be retried.");
             }
 
             // The last pass in this process may still be unwinding, and its failure report could
-            // reach the board after this resume reports Started.
+            // reach the board after this retry reports Started.
             if (_attempts.TryGetValue(id, out var resting) && !resting.Work.IsCompleted)
             {
-                return ResumeRefused("This run's last attempt is still coming to rest, so it cannot be resumed yet.");
+                return RetryRefused("This run's last attempt is still coming to rest, so it cannot be retried yet.");
             }
 
             var name = Name(step);
@@ -1561,19 +1578,19 @@ public sealed class RunCoordinator(
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Run {RunId} could not record its resume", id);
+                logger.LogError(ex, "Run {RunId} could not record its retry", id);
 
-                return ResumeRefused(
-                    "What the run left could not be committed, so it was not resumed. Its commits "
-                    + "so far are kept, and it can be resumed again.");
+                return RetryRefused(
+                    "What the run left could not be committed, so it was not retried. Its commits "
+                    + "so far are kept, and it can be retried again.");
             }
 
             // The attempt goes up and the step's fields are cleared; a person's step goes back to Waiting.
-            if (Moving(id, position, StepEvent.Resume, startCommit: head) is not { } moved)
+            if (Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
             {
-                return ResumeRefused(
-                    "The run could not be moved back to the step, so it was not resumed. What it "
-                    + "left is committed, and it can be resumed again.");
+                return RetryRefused(
+                    "The run could not be moved back to the step, so it was not retried. What it "
+                    + "left is committed, and it can be retried again.");
             }
 
             events.Reopen(id);
@@ -1587,7 +1604,7 @@ public sealed class RunCoordinator(
                 catch (Exception ex)
                 {
                     // GitHub may refuse because an interrupt left the draft open, which is not a
-                    // reason to stop a resume that has already made its move.
+                    // reason to stop a retry that has already made its move.
                     logger.LogWarning(ex, "Run {RunId} could not reopen its pull request #{Number}", id, number);
                 }
             }
@@ -1595,7 +1612,7 @@ public sealed class RunCoordinator(
             {
                 // A fresh run stands with only the steps before the ended one behind it, so the
                 // draft is offered at the last step before the boundary, not the ended step itself:
-                // otherwise resuming a step before the boundary would open a draft too early.
+                // otherwise retrying a step before the boundary would open a draft too early.
                 await KeepPullRequestCurrentAsync(id, position - 1);
             }
 
@@ -1603,15 +1620,15 @@ public sealed class RunCoordinator(
 
             if (step.Performer == RunPerformer.Person)
             {
-                logger.LogInformation("Run {RunId} was resumed and waits again at {Step}.", id, step.Name);
+                logger.LogInformation("Run {RunId} was retried and waits again at {Step}.", id, step.Name);
 
-                // No pass of this run will end to say so, and the resume may have ended a hold.
+                // No pass of this run will end to say so, and the retry may have ended a hold.
                 StartWaitingRuns();
 
-                return new ResumeResult
+                return new RetryResult
                 {
                     Succeeded = true,
-                    Detail = $"The run was resumed at {name}; it waits for an answer.",
+                    Detail = $"The run was retried at {name}; it waits for an answer.",
                 };
             }
 
@@ -1619,17 +1636,72 @@ public sealed class RunCoordinator(
 
             Launch(id, next, () => ContinueAsync(id, position, next));
 
-            // Resuming the run that held the queue ends the hold, and the resumed run itself may
-            // take the last slot or go over the limit: a resume never queues.
+            // Retrying the run that held the queue ends the hold, and the retried run itself may
+            // take the last slot or go over the limit: a retry never queues.
             StartWaitingRuns();
 
             logger.LogInformation(
-                "Run {RunId} was resumed at {Step} as attempt {Attempt}.", id, step.Name, attempt + 1);
+                "Run {RunId} was retried at {Step} as attempt {Attempt}.", id, step.Name, attempt + 1);
+
+            return new RetryResult
+            {
+                Succeeded = true,
+                Detail = $"The run was retried at {name} as attempt {attempt + 1}.",
+            };
+        }
+        finally
+        {
+            _writing.TryRemove(id, out _);
+        }
+    }
+
+    public async Task<ResumeResult?> ResumeAsync(string id)
+    {
+        // The same one-writer slot an answer, a cancel and a retry take.
+        if (!_writing.TryAdd(id, 0))
+        {
+            return runs.Find(id) is null
+                ? null
+                : ResumeRefused("This run is already being answered, cancelled or resumed.");
+        }
+
+        try
+        {
+            if (runs.Find(id) is not { } run)
+            {
+                return null;
+            }
+
+            // Only a paused run is resumed: it is still live, so it is not retried, and any other
+            // state is not resting.
+            if (run.State is not RunState.Paused)
+            {
+                return ResumeRefused("This run is not paused, so there is nothing to resume.");
+            }
+
+            var position = run.Steps.ToList().FindIndex(step => step.State == RunStepState.Paused);
+
+            if (position < 0)
+            {
+                return ResumeRefused("This run is not paused, so there is nothing to resume.");
+            }
+
+            // The decision goes back to waiting already reached, so its three choices are offered
+            // again. No pass starts: the run holds no slot while paused, and still holds none.
+            if (Moving(id, position, StepEvent.Resume) is null)
+            {
+                return ResumeRefused("The run could not be moved back to its decision, so it was not resumed.");
+            }
+
+            logger.LogInformation("Run {RunId} was resumed and waits again at {Step}.", id, run.Steps[position].Name);
+
+            // The paused run held no slot, but a hold may have ended while it rested.
+            StartWaitingRuns();
 
             return new ResumeResult
             {
                 Succeeded = true,
-                Detail = $"The run was resumed at {name} as attempt {attempt + 1}.",
+                Detail = $"The run was resumed at {Name(run.Steps[position])}; it waits for an answer.",
             };
         }
         finally
@@ -1654,15 +1726,15 @@ public sealed class RunCoordinator(
                 new StepCommitRequest
                 {
                     Directory = directory,
-                    Subject = $"Resume {name} {AgentStepRunner.Card(run)} — attempt {attempt + 1}",
+                    Subject = $"Retry {name} {AgentStepRunner.Card(run)} — attempt {attempt + 1}",
                     StageEverything = true,
-                    Trailers = ResumeTrailers(run, position, name, step.StartCommit!, attempt + 1),
+                    Trailers = RetryTrailers(run, position, name, step.StartCommit!, attempt + 1),
                 },
                 _stopping.Token);
         }
         catch
         {
-            // Put the files back as the ended attempt left them, or the next resume would commit
+            // Put the files back as the ended attempt left them, or the next retry would commit
             // this restore as that attempt's leftovers.
             await commits.RestoreAsync(directory, tip, CancellationToken.None);
 
@@ -1671,7 +1743,7 @@ public sealed class RunCoordinator(
 
         if (run.Branch is { Length: > 0 } branch)
         {
-            // A push that fails is logged inside PushAsync and does not stop the resume.
+            // A push that fails is logged inside PushAsync and does not stop the retry.
             await commits.PushAsync(directory, branch, _stopping.Token);
         }
     }
@@ -1726,10 +1798,10 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// The trailers on the commit that marks a resume. Written directly rather than through
+    /// The trailers on the commit that marks a retry. Written directly rather than through
     /// <see cref="StepTrailers.For"/> because it is not the end of a step and has no outcome.
     /// </summary>
-    private static IReadOnlyList<KeyValuePair<string, string>> ResumeTrailers(
+    private static IReadOnlyList<KeyValuePair<string, string>> RetryTrailers(
         Run run,
         int position,
         string step,
@@ -1760,18 +1832,21 @@ public sealed class RunCoordinator(
         return trailers;
     }
 
+    /// <summary>The one sentence a run that cannot be retried is told, for the caller to hand on.</summary>
+    private static RetryResult RetryRefused(string detail) => new() { Succeeded = false, Detail = detail };
+
     /// <summary>The one sentence a run that cannot be resumed is told, for the caller to hand on.</summary>
     private static ResumeResult ResumeRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
     /// <summary>
-    /// What answering a pause does to the loop, after the answer has been sealed: the loop that
-    /// inserted the pause decides, and its change is applied here in one write.
+    /// What answering a decision does to the loop, after the answer has been sealed: the loop that
+    /// inserted the decision decides, and its change is applied here in one write.
     /// </summary>
     private void ResolveDecide(string runId, int position, DecideAnswer? answer)
     {
         if (answer is null)
         {
-            // An ordinary approve step, not a pause: nothing to resolve.
+            // An ordinary approve step, not a decision: nothing to resolve.
             return;
         }
 
@@ -1803,16 +1878,16 @@ public sealed class RunCoordinator(
     {
         switch (decision.Loop)
         {
-            case RunStepOrigin.ReviewLoop when answer == DecideAnswer.Accept:
-                logger.LogInformation("Run {RunId} accepted its review as it is, with open findings.", runId);
+            case RunStepOrigin.ReviewLoop when answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution, with its review's open findings.", runId);
                 break;
 
             case RunStepOrigin.ReviewLoop:
-                logger.LogInformation("Run {RunId} carries on from the pause with a Fix and a Review.", runId);
+                logger.LogInformation("Run {RunId} carries on from the decision with a Fix and a Review.", runId);
                 break;
 
-            case RunStepOrigin.CheckLoop when answer == DecideAnswer.Accept:
-                logger.LogInformation("Run {RunId} accepted its check as it is, without a passing check.", runId);
+            case RunStepOrigin.CheckLoop when answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution, without a passing check.", runId);
                 break;
 
             case RunStepOrigin.CheckLoop when decision.Change?.Added is [{ Kind: RunStepKind.Check }]:
@@ -1820,15 +1895,15 @@ public sealed class RunCoordinator(
                 break;
 
             case RunStepOrigin.CheckLoop:
-                logger.LogInformation("Run {RunId} carries on from the check pause with a Fix and a Check.", runId);
+                logger.LogInformation("Run {RunId} carries on from the check decision with a Fix and a Check.", runId);
                 break;
 
-            case RunStepOrigin.LandLoop when answer == DecideAnswer.Accept:
-                logger.LogInformation("Run {RunId} accepted landing without the base merged in.", runId);
+            case RunStepOrigin.LandLoop when answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution, landing without the base merged in.", runId);
                 break;
 
             case RunStepOrigin.LandLoop:
-                logger.LogInformation("Run {RunId} resolves its conflict again from the pause.", runId);
+                logger.LogInformation("Run {RunId} resolves its conflict again from the decision.", runId);
                 break;
         }
     }
@@ -1838,7 +1913,7 @@ public sealed class RunCoordinator(
         if (decision.Outcome == LoopOutcome.AskThePerson)
         {
             logger.LogInformation(
-                "Run {RunId} pauses at a Decide step after {Position}.", runId, decision.Change!.InsertAfterPosition);
+                "Run {RunId} decides at a Decide step after {Position}.", runId, decision.Change!.InsertAfterPosition);
         }
         else if (decision.Outcome == LoopOutcome.Again && decision.Loop == RunStepOrigin.CheckLoop)
         {
@@ -1857,7 +1932,7 @@ public sealed class RunCoordinator(
     /// began waiting is what tells a gate the run has arrived at from one it has not walked to yet
     /// — without it, answering one gate would open the next one early. A run that failed after its
     /// gate is not waiting, and answering it then would be answering something already answered —
-    /// resuming a failed run is a different card.
+    /// retrying a failed run is a different card.
     /// </remarks>
     private static int? WaitingAt(Run run)
     {
@@ -2192,7 +2267,7 @@ public sealed class RunCoordinator(
 
             // Land is the last step. The base branch is tried before it is reached: a conflict
             // inserts a Resolve at this very position, and the walk carries on from it; otherwise
-            // the run lands. A resumed Land, or one the person accepted, lands without a trial.
+            // the run lands. A retried Land, or one continued without resolution, lands without a trial.
             if (position == run.Steps.Count - 1)
             {
                 if (!await LandOrResolveAsync(runId, run, attempt))
@@ -2220,7 +2295,7 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            // A step already Running at the position the walk begins from was started by a resume:
+            // A step already Running at the position the walk begins from was started by a retry:
             // its starting point is recorded and it was already moved, so it is run as it stands
             // rather than read for a starting point and started again. Nothing else reaches a
             // running step here — a fresh run and an answer both continue from a waiting step.
@@ -2244,7 +2319,7 @@ public sealed class RunCoordinator(
                 }
 
                 // So does the tool stopping, which also cut the read short. Starting the step anyway
-                // would record it with no starting point, and nothing could resume it from one.
+                // would record it with no starting point, and nothing could retry it from one.
                 if (_stopping.IsCancellationRequested)
                 {
                     logger.LogInformation(
@@ -2363,7 +2438,7 @@ public sealed class RunCoordinator(
 
     /// <summary>
     /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
-    /// conflicts and rounds are left, and pauses when they are used up (ADR-008 §3, #167).
+    /// conflicts and rounds are left, and stops at a decision when they are used up (ADR-008 §3, #167).
     /// </summary>
     /// <remarks>
     /// The merge is tried on the machine rather than asked of GitHub, which computes
@@ -2376,7 +2451,8 @@ public sealed class RunCoordinator(
     {
         var land = run.Steps.Count - 1;
 
-        // A resumed Land runs as it stands, and a Land the person accepted runs without a trial.
+        // A retried Land runs as it stands, and a Land the person continued without resolution runs
+        // without a trial.
         if (!LoopRules.TriesBeforeLand(run))
         {
             await LandAsync(runId, attempt);
@@ -2392,7 +2468,7 @@ public sealed class RunCoordinator(
         }
         catch (GitCommandException ex)
         {
-            // The same shape as a failed push: nothing was published, and a resume tries again.
+            // The same shape as a failed push: nothing was published, and a retry tries again.
             logger.LogWarning(ex, "Run {RunId} could not check its branch against {Base}", runId, run.BaseBranch);
 
             await StopAsync(
@@ -2406,7 +2482,7 @@ public sealed class RunCoordinator(
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
             // The tool stopping cut the trial short. Recording the Land as interrupted here keeps the
-            // run resumable, exactly as the stop just before Land does when there is no trial.
+            // run retryable, exactly as the stop just before Land does when there is no trial.
             logger.LogInformation("Run {RunId} stopped with the tool while it checked its branch.", runId);
 
             await InterruptBeforeAsync(runId, land);
@@ -2437,7 +2513,7 @@ public sealed class RunCoordinator(
             return true;
         }
 
-        logger.LogInformation("Run {RunId} pauses at a Decide step after {Position}.", runId, change.InsertAfterPosition);
+        logger.LogInformation("Run {RunId} decides at a Decide step after {Position}.", runId, change.InsertAfterPosition);
 
         return false;
     }
@@ -2460,15 +2536,15 @@ public sealed class RunCoordinator(
 
         var land = walked.Steps.Count - 1;
 
-        // A Land step already Running was started by a resume: its starting point is recorded and
+        // A Land step already Running was started by a retry: its starting point is recorded and
         // it was already moved, so landing runs as it stands rather than being started again.
-        var resumed = walked.Steps[land].State == RunStepState.Running;
+        var retried = walked.Steps[land].State == RunStepState.Running;
 
         // Read before the lock, since nothing may be awaited inside one.
-        var startCommit = resumed ? null : await StartingPointAsync(walked, attempt);
+        var startCommit = retried ? null : await StartingPointAsync(walked, attempt);
 
         // The tool stopping cut the read short, and landing is left to begin after the restart.
-        if (!resumed && _stopping.IsCancellationRequested)
+        if (!retried && _stopping.IsCancellationRequested)
         {
             logger.LogInformation("Run {RunId} stopped with the tool before it landed.", runId);
 
@@ -2488,7 +2564,7 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            if (resumed)
+            if (retried)
             {
                 finished = walked;
             }
@@ -2661,7 +2737,7 @@ public sealed class RunCoordinator(
     /// </summary>
     /// <remarks>
     /// The description is the account of the run so far, so it is rebuilt after every step that
-    /// wrote a commit rather than only at the end (#144): at an approval pause the person reads
+    /// wrote a commit rather than only at the end (#144): at an approval gate the person reads
     /// the plan and the reviews as they stand. A read or a write that failed is logged and the
     /// step's own work is untouched — the next step rebuilds it again.
     /// </remarks>
@@ -2812,7 +2888,7 @@ public sealed class RunCoordinator(
             }
 
             // An allowance ending is not the card failing: the work is left where it is and the
-            // board is not told, so a person can resume it once the window resets (#197).
+            // board is not told, so a person can retry it once the window resets (#197).
             if (@event == StepEvent.RunOutOfAllowance)
             {
                 logger.LogInformation(
@@ -2853,7 +2929,7 @@ public sealed class RunCoordinator(
     /// reviewed (#144). An ending at landing is the one exception: the draft is where the run's work
     /// is visible from, and landing's own sentence already says what is and is not published, so it is
     /// left for the person to look at. An interrupt or an allowance ending leaves the draft open for a
-    /// resume to pick up where it was (#197).
+    /// retry to pick up where it was (#197).
     /// </remarks>
     /// <returns>The detail to record, with a sentence about the draft when there was one.</returns>
     private async Task<string> CloseDraftIfAnyAsync(string runId, int position, string detail, StepEvent @event)

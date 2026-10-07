@@ -13,7 +13,7 @@ This record **narrows**:
   append-only truth*, and *the row holds only the current state*. The database now also keeps
   every move a step makes. The branch still keeps each attempt's work.
 - ADR-003's restart rule: a step the tool's stopping ends is `Interrupted`, not `Failed`.
-- ADR-003 rule 3's checkpoint: a resume goes back to the step's recorded starting point.
+- ADR-003 rule 3's checkpoint: a retry goes back to the step's recorded starting point.
 - `ADR-008-loops-live-inside-a-stage.md` §2 and §4: the steps a loop inserts are marked as that
   loop's, instead of being recognised by their kind, stage and name. A Check that goes round is
   `FixRequested`, not `Retried`.
@@ -51,7 +51,7 @@ It **keeps**:
   running step, so it finds none. The run reads as waiting, but no step can be answered, and only
   Cancel, then Discard, is offered (`STEP_MOVES_SPEC.md` §4, C4).
 - **Where a step started is not recorded.** #74 found its checkpoint from the commit of the step
-  before, and had to refuse a resume when that step recorded none.
+  before, and had to refuse a retry when that step recorded none.
 
 ## The decision
 
@@ -73,13 +73,14 @@ It **keeps**:
 ### 2. A step moves only as one table allows
 
 - The table is `STEP_MOVES_SPEC.md` §2. Anything it does not list is refused.
-- **Seven states:** `Waiting`, `Running`, `Succeeded`, `FixRequested`, `Failed`, `Interrupted`,
-  `Cancelled`.
-- **Ten events:** `Start`, `Finish`, `RequestFix`, `Fail`, `Interrupt`, `Cancel`, `Answer`,
-  `Continue`, `Accept`, `Resume`. *Eleven, with `RunOutOfAllowance`, by the addendum of
-  2026-10-02 below.*
-- **Resume is the only move backwards.** It returns a tool's or an agent's step to `Running`, and
-  a person's step to `Waiting`, since a person's step never runs.
+- **Eight states:** `Waiting`, `Running`, `Succeeded`, `FixRequested`, `Failed`, `Interrupted`,
+  `Cancelled`, `Paused`.
+- **Twelve events:** `Start`, `Finish`, `RequestFix`, `Fail`, `Interrupt`, `Cancel`, `Answer`,
+  `ContinueWithFeedback`, `ContinueWithoutResolution`, `Pause`, `Resume`, `Retry`. *Thirteen, with
+  `RunOutOfAllowance`, by the addendum of 2026-10-02 below.*
+- **`Retry` and `Resume` are the only moves backwards.** `Retry` returns a tool's or an agent's
+  step to `Running`, and a person's step to `Waiting`, since a person's step never runs. `Resume`
+  returns a `Paused` decision to `Waiting`, with its three choices back.
 - **The Land step is the only step that cannot be cancelled once it has started.** Publishing
   half of the work is worse than finishing it (#186). It can still be interrupted.
 - **Every word is stored**, so `RUN_STORE_DESIGN.md` §5's rules apply to the events as they do to
@@ -95,7 +96,7 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 - **`Interrupt` and `Interrupted`**, for the tool stopping — a normal shutdown, a crash, or the
   machine switching off. Until now that was `Failed`. It differs from a failure in everything a
   person sees: the board is not told, the draft is left open, nothing is known to be wrong with
-  the work, and the answer is always to resume. The board reads a step's state, not its moves, so
+  the work, and the answer is always to retry. The board reads a step's state, not its moves, so
   only a state of its own keeps it from being drawn as a red failure. A run with an interrupted
   step is itself `Interrupted`.
 - **A stop while the brief is built, when a pass begins, is an interrupt,** not an unreadable card: the
@@ -111,7 +112,8 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
   2. check the move against the table;
   3. write the step and append the move, or refuse.
 - **The caller names the event.** It cannot be worked out from the states before and after:
-  `Waiting → Succeeded` is an `Answer`, a `Continue` or an `Accept`.
+  `Waiting → Succeeded` is an `Answer`, a `ContinueWithFeedback` or a
+  `ContinueWithoutResolution`.
 - Two moves that race are settled by the store: one is written, and the other is refused. A
   refused move ends quietly when it lost a race, and is logged as an error otherwise.
 - A new run is saved with its first step already running, so `Add` makes that first move too —
@@ -126,15 +128,15 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 - A new append-only table, `StepMoves`, holds one row per move (`RUN_STORE_DESIGN.md` §11).
 - A step's previous state is its last move's `FromState`; a step with no moves has never left
   Waiting.
-- A Decide step's move names the answer, `Continue` or `Accept`, so the choice outlives the
-  process (#183 §1).
+- A Decide step's move names the answer, `ContinueWithFeedback`, `ContinueWithoutResolution` or
+  `Pause`, so the choice outlives the process (#183 §1).
 - The step keeps its `State`. It is a copy of its last move's `ToState`, written by the same
   function in the same transaction, and nothing reads the moves to find a step's state.
 - **Every attempt of a tool's or an agent's step records its starting point:** the commit the
   working copy stood at when the step moved to `Running`. The step holds its current attempt's
   as `startCommit`; the move that started each attempt holds that attempt's; a move that ends a
   step holds the commit the step ended on, when it made one.
-- **The starting point is what a resume goes back to** (`STEP_MOVES_SPEC.md` §3). Going back moves
+- **The starting point is what a retry goes back to** (`STEP_MOVES_SPEC.md` §3). Going back moves
   the files, never the record or the branch: the moves are only appended to, and the branch only
   grows (ADR-003 rule 3).
 
@@ -182,7 +184,7 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   the step. The run's state already says that.
 - The page shows a waiting step of an ended run as skipped. The run's record file stops writing
   it too.
-- Resume then has one move backwards, not two: the steps after the resumed one never left
+- Retry then has one move backwards, not two: the steps after the retried one never left
   Waiting.
 - The word is retired. After the fresh start in §8 no row holds it, nor `Retried`.
 
@@ -201,8 +203,8 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - **Running out of allowance ends an agent's step `Running → Interrupted` by a new event,
   `RunOutOfAllowance`.** There are now eleven events.
 - The board is not told, the draft stays open, the step is drawn apart from red, and a person
-  resumes it with #74 once the allowance resets.
-- Resuming without a person is not taken now.
+  retries it with #74 once the allowance resets.
+- Retrying without a person is not taken now.
 - The "Still open" bullets about how running out of allowance is reported are settled by this
   addendum and are marked so below; they are kept as history.
 
@@ -217,15 +219,19 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 
 **Addendum, 2026-10-04, #167.**
 
-- **A Land step that never started resumes to `Waiting`, not `Running`.** §1's "Resume returns a
+- **A Land step that never started retries to `Waiting`, not `Running`.** §2's "`Retry` returns a
   tool's or an agent's step to `Running`" holds for a Land that has started; a Land with no started
   time has no starting point to return to. The walk runs the trial merge while Land waits, and a
   Resolve can only be inserted in front of a waiting Land, so a Land whose trial fetch failed must
-  not resume as `Running`: it waits, and the ordinary `Start` begins it once the trial is clean.
-- **A resume returning a tool's or an agent's step to `Waiting` clears its start time** with its
-  starting point, so the step still reads as never started however often it is resumed. Otherwise
-  the second resume after a failed trial fetch would read the step as started but without a
+  not retry as `Running`: it waits, and the ordinary `Start` begins it once the trial is clean.
+- **A retry returning a tool's or an agent's step to `Waiting` clears its start time** with its
+  starting point, so the step still reads as never started however often it is retried. Otherwise
+  the second retry after a failed trial fetch would read the step as started but without a
   starting point, and refuse it.
+- **A cancel keeps what a person's step was asking, and a retry puts it back** *(2026-10-06, #305)*.
+  The cancel's sentence replaces the step's `Detail`, which at a decision is the reason the loop
+  stopped, so the question is held in `AskedWhenCancelled` until a retry returns the step to
+  `Waiting`.
 
 **Addendum, 2026-10-06, #268.**
 
@@ -239,6 +245,24 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - **A pause records its answer as a word.** `PauseAnswer` is Continue or Accept, written in the same
   write as the steps the answer adds. `AcceptedOpenFindings` is no longer written, and is read only
   for steps stored before `PauseAnswer` (#272).
+
+**Addendum, 2026-10-06, #305.**
+
+- **The three answers are renamed for what they do.** `Continue` becomes
+  `ContinueWithFeedback`, `Accept` becomes `ContinueWithoutResolution`, and a new `Pause` rests the
+  run. The old `Stop` — a cancel at the pause — is gone: a cancel is `Cancel` on the run, offered
+  beside `Resume` on a paused run.
+- **`Paused` is a state, and it is not an ending.** `Waiting → Paused` by `Pause` at a decision;
+  `Paused → Waiting` by `Resume`, with the three choices back; `Paused → Cancelled` by `Cancel`.
+  `IsEnded` stays Finished, Failed, Interrupted and Cancelled, so a paused run still holds no slot
+  and still blocks a new run on its item.
+- **`Resume` is renamed `Retry` for an ended run**, which is the only move that brings back a
+  Failed, Interrupted or Cancelled run. `Resume` now means only leaving `Paused`; `Retry` now means
+  only bringing back an ended one.
+- **§5's stored answer is the step's own `Decision`.** `AcceptedOpenFindings`, the fallback for
+  runs stored before `PauseAnswer`, is retired along with the rule that an answered decision with no
+  word read as `Continue` (#272). The store's layout goes up a version and refuses an older file
+  rather than mapping the old words (`RUN_STORE_DESIGN.md` §5 and §6).
 
 ## Considered, and not taken
 
@@ -300,7 +324,7 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 3. **#194, the stuck run** — a loop's added steps written in the same move as the
    ending that decides them, and the startup visit extended to a run stopped between two steps.
    Nothing waits on it.
-4. **#74** — resume, going back to the recorded starting point, from `Failed`, `Interrupted` or
+4. **#74** — retry, going back to the recorded starting point, from `Failed`, `Interrupted` or
    `Cancelled`.
 5. **#183 and #167**, which build on the marks and the record.
 

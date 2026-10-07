@@ -78,7 +78,7 @@ public sealed class BaseMerge(IGitRunner git, ILogger<BaseMerge> logger) : IBase
             {
                 // Git refused before starting anything — uncommitted edits in files the base also
                 // changed. Reporting "no conflict" then would let a conflicted branch land unchecked,
-                // so this is a failure the caller resumes, the same as a failed fetch.
+                // so this is a failure a retry tries again, the same as a failed fetch.
                 throw new GitCommandException(
                     $"git merge exited with code {started.ExitCode}: {started.StandardError.Trim()}",
                     GitFailures.Classify(started.StandardError),
@@ -137,7 +137,7 @@ public sealed class BaseMerge(IGitRunner git, ILogger<BaseMerge> logger) : IBase
         // Resolve prompt allows. Forgetting the merge alone would leave the base's changes staged and
         // the markers on disk for the next commit to take as ordinary work, so the tracked files go
         // back to HEAD as well. That also drops the agent's edits to tracked files, which a real
-        // abort would keep; they are a failed step's leftovers, and a resumed Resolve merges again.
+        // abort would keep; they are a failed step's leftovers, and a retried Resolve merges again.
         // Both run uncancelled, together: a stop between them would forget the merge and leave its
         // changes staged.
         if ((await git.TryRunAsync(

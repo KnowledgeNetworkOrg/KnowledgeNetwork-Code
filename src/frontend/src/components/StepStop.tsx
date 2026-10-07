@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { StepDetail } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
-import { answerRun, isDecidePause, type Run, type StepWords } from '../api/runs'
+import { answerRun, isDecision, type Run, type StepWords } from '../api/runs'
 import {
   chipOf,
   eventsOf,
@@ -25,8 +25,8 @@ const WORDS_LABEL: Partial<Record<string, string>> = {
  * What one step did, as the popup's body for its stop: who ran it, how long it took, what it is
  * doing or why it failed, what it produced, and its events.
  *
- * A person's step asks here, in the answer box, and Send is the answer. At a pause Send is the
- * Continue answer; Accept and Stop are the footer's.
+ * A person's step asks here, in the answer box, and Send is the answer. At a decision Send is the
+ * Continue with feedback answer; Continue without resolution and Pause run are the footer's.
  */
 export function StepStop({
   run,
@@ -65,13 +65,13 @@ export function StepStop({
     if (refusals > 0) box.current?.querySelector('textarea')?.focus()
   }, [refusals])
 
-  const pause = isDecidePause(step)
+  const decision = isDecision(step)
 
   const send = async (text: string) => {
     setRefusal(null)
 
     try {
-      await answerRun(run.id, text, pause ? 'Continue' : undefined)
+      await answerRun(run.id, text, decision ? 'ContinueWithFeedback' : undefined)
       onAnswered()
     } catch (caught) {
       // The server's own sentence, kept where the person is looking: it is the difference between
@@ -106,12 +106,13 @@ export function StepStop({
                       Your answer, not sent: {refusal.text}
                     </span>
                   </>
-                ) : pause ? (
-                  'Send carries on with your words. You can also accept the change as it is, or stop the run.'
+                ) : decision ? (
+                  'Continue with feedback carries on with your words. You can also continue without resolution, or pause the run.'
                 ) : undefined,
                 who: 'the run',
                 // The server posts no comment for an answer, so the box's own line would be untrue.
                 where: 'Your answer goes to the run, which carries on.',
+                sendLabel: decision ? 'continue with feedback' : undefined,
                 onSend: (text) => void send(text),
               }
             : undefined
@@ -124,6 +125,12 @@ export function StepStop({
         events={eventsOf(step, own)}
       >
         {sentence && <p className="text-[13px] leading-relaxed text-ink-2">{sentence}</p>}
+
+        {state === 'paused' && (
+          <p className="text-[13px] leading-relaxed text-ink-2">
+            The run rests here. Resume brings back its three choices, and cancel ends it.
+          </p>
+        )}
 
         {said && (
           <div className="flex flex-col gap-1.5">

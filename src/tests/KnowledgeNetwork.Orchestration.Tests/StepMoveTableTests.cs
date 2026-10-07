@@ -24,9 +24,9 @@ public sealed class StepMoveTableTests
             [(RunStepState.Running, StepEvent.Interrupt)] = RunStepState.Interrupted,
             [(RunStepState.Running, StepEvent.RunOutOfAllowance)] = RunStepState.Interrupted,
             [(RunStepState.Running, StepEvent.Cancel)] = RunStepState.Cancelled,
-            [(RunStepState.Failed, StepEvent.Resume)] = RunStepState.Running,
-            [(RunStepState.Interrupted, StepEvent.Resume)] = RunStepState.Running,
-            [(RunStepState.Cancelled, StepEvent.Resume)] = RunStepState.Running,
+            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Running,
+            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Running,
+            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Running,
         });
     }
 
@@ -46,28 +46,47 @@ public sealed class StepMoveTableTests
             [(RunStepState.Running, StepEvent.Interrupt)] = RunStepState.Interrupted,
             [(RunStepState.Running, StepEvent.RunOutOfAllowance)] = RunStepState.Interrupted,
             [(RunStepState.Running, StepEvent.Cancel)] = RunStepState.Cancelled,
-            [(RunStepState.Failed, StepEvent.Resume)] = RunStepState.Running,
-            [(RunStepState.Interrupted, StepEvent.Resume)] = RunStepState.Running,
-            [(RunStepState.Cancelled, StepEvent.Resume)] = RunStepState.Running,
+            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Running,
+            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Running,
+            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Running,
         });
     }
 
     [Fact]
     public void To_EveryStateAndEventOnAPersonsStep_AllowsExactlyTheTable()
     {
-        // A person's step is the one that is answered, and it never runs: it waits until it is
-        // answered, so a resume puts it back to waiting, where it can be answered again, and no
-        // move leaves from running. The tool stopping never moves it.
+        // A workflow's own approve step is answered with words alone, so Pause and Resume are
+        // refused on it.
         AssertExactly(PersonStep(), new Dictionary<(RunStepState, StepEvent), RunStepState>
         {
             [(RunStepState.Waiting, StepEvent.Answer)] = RunStepState.Succeeded,
-            [(RunStepState.Waiting, StepEvent.Continue)] = RunStepState.Succeeded,
-            [(RunStepState.Waiting, StepEvent.Accept)] = RunStepState.Succeeded,
+            [(RunStepState.Waiting, StepEvent.ContinueWithFeedback)] = RunStepState.Succeeded,
+            [(RunStepState.Waiting, StepEvent.ContinueWithoutResolution)] = RunStepState.Succeeded,
             [(RunStepState.Waiting, StepEvent.Cancel)] = RunStepState.Cancelled,
             [(RunStepState.Waiting, StepEvent.Fail)] = RunStepState.Failed,
-            [(RunStepState.Failed, StepEvent.Resume)] = RunStepState.Waiting,
-            [(RunStepState.Interrupted, StepEvent.Resume)] = RunStepState.Waiting,
-            [(RunStepState.Cancelled, StepEvent.Resume)] = RunStepState.Waiting,
+            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Waiting,
+            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Waiting,
+            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Waiting,
+        });
+    }
+
+    [Fact]
+    public void To_EveryStateAndEventOnADecision_AllowsExactlyTheTable()
+    {
+        // Pause and Resume exist only at a decision, the approve step a loop inserts.
+        AssertExactly(Decision(), new Dictionary<(RunStepState, StepEvent), RunStepState>
+        {
+            [(RunStepState.Waiting, StepEvent.Answer)] = RunStepState.Succeeded,
+            [(RunStepState.Waiting, StepEvent.ContinueWithFeedback)] = RunStepState.Succeeded,
+            [(RunStepState.Waiting, StepEvent.ContinueWithoutResolution)] = RunStepState.Succeeded,
+            [(RunStepState.Waiting, StepEvent.Pause)] = RunStepState.Paused,
+            [(RunStepState.Waiting, StepEvent.Cancel)] = RunStepState.Cancelled,
+            [(RunStepState.Waiting, StepEvent.Fail)] = RunStepState.Failed,
+            [(RunStepState.Paused, StepEvent.Resume)] = RunStepState.Waiting,
+            [(RunStepState.Paused, StepEvent.Cancel)] = RunStepState.Cancelled,
+            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Waiting,
+            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Waiting,
+            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Waiting,
         });
     }
 
@@ -85,9 +104,9 @@ public sealed class StepMoveTableTests
             [(RunStepState.Running, StepEvent.Finish)] = RunStepState.Succeeded,
             [(RunStepState.Running, StepEvent.Fail)] = RunStepState.Failed,
             [(RunStepState.Running, StepEvent.Interrupt)] = RunStepState.Interrupted,
-            [(RunStepState.Failed, StepEvent.Resume)] = RunStepState.Running,
-            [(RunStepState.Interrupted, StepEvent.Resume)] = RunStepState.Running,
-            [(RunStepState.Cancelled, StepEvent.Resume)] = RunStepState.Running,
+            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Running,
+            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Running,
+            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Running,
         });
     }
 
@@ -137,32 +156,51 @@ public sealed class StepMoveTableTests
     [InlineData(RunStepState.Failed)]
     [InlineData(RunStepState.Interrupted)]
     [InlineData(RunStepState.Cancelled)]
-    public void To_ResumeOfAToolsOrAnAgentsStep_Runs(RunStepState ended)
+    public void To_RetryOfAToolsOrAnAgentsStep_Runs(RunStepState ended)
     {
-        Assert.Equal(RunStepState.Running, StepMoveTable.To(AgentStep() with { State = ended }, StepEvent.Resume));
-        Assert.Equal(RunStepState.Running, StepMoveTable.To(PrepareStep() with { State = ended }, StepEvent.Resume));
+        Assert.Equal(RunStepState.Running, StepMoveTable.To(AgentStep() with { State = ended }, StepEvent.Retry));
+        Assert.Equal(RunStepState.Running, StepMoveTable.To(PrepareStep() with { State = ended }, StepEvent.Retry));
     }
 
     [Theory]
     [InlineData(RunStepState.Failed)]
     [InlineData(RunStepState.Interrupted)]
     [InlineData(RunStepState.Cancelled)]
-    public void To_ResumeOfAPersonsStep_Waits(RunStepState ended)
+    public void To_RetryOfAPersonsStep_Waits(RunStepState ended)
     {
-        Assert.Equal(RunStepState.Waiting, StepMoveTable.To(PersonStep() with { State = ended }, StepEvent.Resume));
+        Assert.Equal(RunStepState.Waiting, StepMoveTable.To(PersonStep() with { State = ended }, StepEvent.Retry));
     }
 
     [Theory]
     [InlineData(RunStepState.Failed)]
     [InlineData(RunStepState.Interrupted)]
     [InlineData(RunStepState.Cancelled)]
-    public void To_ResumeOfALandStepThatNeverStarted_Waits(RunStepState ended)
+    public void To_RetryOfALandStepThatNeverStarted_Waits(RunStepState ended)
     {
         // A Land that never started has no starting point, and its trial merge is tried while it
-        // waits, so a resume puts it back to waiting rather than running.
+        // waits, so a retry puts it back to waiting rather than running.
         Assert.Equal(
             RunStepState.Waiting,
-            StepMoveTable.To(LandStep() with { State = ended, StartedAt = null }, StepEvent.Resume));
+            StepMoveTable.To(LandStep() with { State = ended, StartedAt = null }, StepEvent.Retry));
+    }
+
+    [Fact]
+    public void To_PauseOnAWorkflowApproveStep_Refuses()
+    {
+        // Pause rests the run only at a loop's own decision, never at a workflow's approve step.
+        Assert.Null(StepMoveTable.To(PersonStep(), StepEvent.Pause));
+    }
+
+    [Fact]
+    public void To_ResumeOnAWorkflowApproveStep_Refuses()
+    {
+        Assert.Null(StepMoveTable.To(PersonStep() with { State = RunStepState.Paused }, StepEvent.Resume));
+    }
+
+    [Fact]
+    public void To_PauseOnAPausedDecision_Refuses()
+    {
+        Assert.Null(StepMoveTable.To(Decision() with { State = RunStepState.Paused }, StepEvent.Pause));
     }
 
     private static void AssertExactly(
@@ -198,6 +236,15 @@ public sealed class StepMoveTableTests
 
     private static RunStep PersonStep() =>
         new() { Name = "Approve", Kind = RunStepKind.Approve, Performer = RunPerformer.Person };
+
+    private static RunStep Decision() =>
+        new()
+        {
+            Name = "Decide",
+            Kind = RunStepKind.Approve,
+            Performer = RunPerformer.Person,
+            Origin = RunStepOrigin.ReviewLoop,
+        };
 
     private static RunStep LandStep() =>
         new()

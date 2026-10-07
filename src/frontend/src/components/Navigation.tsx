@@ -15,7 +15,11 @@ import type { Run } from '../api/runs'
 export function Navigation({ runs }: { runs: Run[] }) {
   // Anything not finished and not failed is still somebody's problem, so it is worth a number.
   const live = runs.filter(
-    (run) => run.state === 'Working' || run.state === 'Idle' || run.state === 'Queued',
+    (run) =>
+      run.state === 'Working' ||
+      run.state === 'Idle' ||
+      run.state === 'Paused' ||
+      run.state === 'Queued',
   ).length
 
   return (

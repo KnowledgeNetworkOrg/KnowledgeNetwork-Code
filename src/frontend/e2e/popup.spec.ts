@@ -3,10 +3,14 @@ import { REFRESH_MS, POLL_MS, column, dialog, grown, holdsFocus, maximize, openP
 import {
   askingRun,
   board,
+  cancelledRun,
   card,
+  decidingRun,
   failedRun,
   finishedRun,
+  interruptedRun,
   mergeableRun,
+  pausedRun,
   reviewedRun,
 } from './support/data'
 import { expect, test } from './support/test'
@@ -169,7 +173,7 @@ test('A refused merge shows its notice, and dismissing it keeps focus inside the
 test('A refused retry shows the server’s sentence and offers run again beside retry', async ({ page, app }) => {
   // A working copy gone from disk cannot be retried, and only the server can say so, so the way out appears with its refusal.
   app.runs = [failedRun()]
-  app.answer('POST', '/api/runs/run-1/resume', {
+  app.answer('POST', '/api/runs/run-1/retry', {
     status: 409,
     json: { error: 'The working copy is no longer on disk.' },
   })
@@ -231,3 +235,105 @@ test('With the Runs tab showing, Tab cannot reach the popup, and back on the boa
 
   await expect(holdsFocus(page, dialog(page))).toHaveCount(1)
 })
+
+test('At a decision the popup’s send button reads Continue with feedback, its footer has pause run and continue without resolution, and it has no cancel run', async ({
+  page,
+  app,
+}) => {
+  // The popup is the second place a decision is answered, and it has to offer the same three answers as the run page and no fourth.
+  app.runs = [decidingRun()]
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page).getByRole('button', { name: 'Continue with feedback' })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'pause run', exact: true })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'continue without resolution', exact: true })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: /cancel/ })).toHaveCount(0)
+})
+
+test('In the popup, Continue with feedback sends the typed words with the ContinueWithFeedback answer', async ({
+  page,
+  app,
+}) => {
+  // The popup's answer box sends through its own code, apart from the run page's, so the answer word has to be pinned here too.
+  app.runs = [decidingRun()]
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('textbox', { name: 'Your answer' }).fill('Keep the next parameter and drop the rest.')
+  await dialog(page).getByRole('button', { name: 'Continue with feedback' }).click()
+
+  await expect
+    .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
+    .toEqual([{ words: 'Keep the next parameter and drop the rest.', answer: 'ContinueWithFeedback' }])
+})
+
+for (const { pill, answer } of [
+  { pill: 'continue without resolution', answer: 'ContinueWithoutResolution' },
+  { pill: 'pause run', answer: 'Pause' },
+]) {
+  test(`In the popup, ${pill} sends the ${answer} answer with no words, even from a box with words in it`, async ({
+    page,
+    app,
+  }) => {
+    // The box is for Continue with feedback alone: its words sent with another answer would reach the agent as feedback nobody meant to give.
+    app.runs = [decidingRun()]
+    await app.open()
+    await openPopup(page)
+
+    await dialog(page).getByRole('textbox', { name: 'Your answer' }).fill('Words for a different answer.')
+    await dialog(page).getByRole('button', { name: pill, exact: true }).click()
+
+    await expect
+      .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
+      .toEqual([{ words: '', answer }])
+  })
+}
+
+test('For a paused run the popup’s footer has cancel and resume, no discard and no answer box, and resume asks the server to resume it', async ({
+  page,
+  app,
+}) => {
+  // The run rests at its decision, so the popup must not offer the three answers again, nor Discard, which the server refuses.
+  app.runs = [pausedRun()]
+  await app.open()
+  await openPopup(page)
+
+  const resume = dialog(page).getByRole('button', { name: /resume/ })
+  await expect(resume).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'cancel run', exact: true })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'discard', exact: true })).toHaveCount(0)
+  await expect(dialog(page).getByRole('textbox', { name: 'Your answer' })).toHaveCount(0)
+
+  await resume.click()
+
+  await expect.poll(() => app.sent('POST', '/api/runs/run-1/resume')).toHaveLength(1)
+})
+
+test('A closed card whose run waits at a decision still offers cancel run in its popup', async ({ page, app }) => {
+  // A closed card cannot answer, so without cancel the run would wait there for good with no way out but the file system.
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [decidingRun()]
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page).getByRole('button', { name: 'cancel run' })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: 'pause run' })).toHaveCount(0)
+})
+
+for (const { word, ended } of [
+  { word: 'cancelled', ended: cancelledRun },
+  { word: 'interrupted', ended: interruptedRun },
+]) {
+  test(`A run that was ${word} stays on its card, and the popup offers discard and retry edit`, async ({ page, app }) => {
+    // A run that ended unfinished used to leave its card, so a person could neither bring it back nor clear it away.
+    app.runs = [ended()]
+    await app.open()
+    await openPopup(page)
+
+    await expect(grown(page)).toContainText(word)
+    await expect(dialog(page).getByRole('button', { name: /retry edit/ })).toBeVisible()
+    await expect(dialog(page).getByRole('button', { name: 'discard', exact: true })).toBeVisible()
+    await expect(dialog(page).getByRole('button', { name: /resume/ })).toHaveCount(0)
+  })
+}

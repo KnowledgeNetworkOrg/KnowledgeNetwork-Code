@@ -376,7 +376,7 @@ public sealed class StepCommitsTests
     [NeedsGitFact]
     public async Task RestoreAsync_ChangedAndAddedFiles_MatchesTheCommitAndLeavesHeadAlone()
     {
-        // A resume moves files only: HEAD stays, so the branch keeps every attempt, and ignored folders survive.
+        // A retry moves files only: HEAD stays, so the branch keeps every attempt, and ignored folders survive.
         using var repository = await TempRepository.NewAsync();
 
         await repository.WriteAsync(".gitignore", "ignored/\n");
@@ -425,7 +425,7 @@ public sealed class StepCommitsTests
     public async Task RestoreAsync_MergeInProgress_LeavesNoMergeOpen()
     {
         // A merge left open survives read-tree, and the next commit of any step would then become a
-        // merge. A resume forgets it so a Resolve merges the base again from scratch.
+        // merge. A retry forgets it so a Resolve merges the base again from scratch.
         using var repository = await TempRepository.NewAsync();
 
         await LeaveAMergeOpenAsync(repository);

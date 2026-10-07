@@ -45,24 +45,24 @@ public sealed record AgentStepResult
     /// </summary>
     /// <remarks>
     /// Handed back because the Check loop decides by it (ADR-008): a FAIL goes round, a Fix and
-    /// another Check; once the loop has no rounds left, or the check says BLOCKED, it pauses at a
+    /// another Check; once the loop has no rounds left, or the check says BLOCKED, it stops at a
     /// Decide step. A check with no verdict fails the run at once, since running it again would not
     /// change anything.
     /// </remarks>
     public CheckVerdict? CheckVerdict { get; init; }
 
     /// <summary>
-    /// A pause the step raised by ending its reply with a <c>FLAG:</c> line, or null when it did
+    /// A question the step raised by ending its reply with a <c>FLAG:</c> line, or null when it did
     /// not. Carries the category the reply named (an unknown one read as <c>ambiguous</c>) and the
     /// one question it asked. Reported for a Review or a Fix; only the review loop turns it into a
-    /// pause (<see cref="LoopRules"/>).
+    /// decision (<see cref="LoopRules"/>).
     /// </summary>
     public Flag? Flag { get; init; }
 
     /// <summary>
     /// Whether a repeat review marked one of its Must fix findings with <c>(again)</c>, saying it
     /// repeats a finding raised anywhere in the review thread it was handed (#212). Another round
-    /// will not change it, so the coordinator pauses there rather than sending the loop round.
+    /// will not change it, so the coordinator asks the person rather than sending the loop round.
     /// </summary>
     public bool HadNoProgress { get; init; }
 }
@@ -83,7 +83,7 @@ public static class FlagCategories
             : "ambiguous";
 }
 
-/// <summary>A pause a reviewer or a fixer raised in its reply, read line by line off the reply.</summary>
+/// <summary>A question a reviewer or a fixer raised in its reply, read line by line off the reply.</summary>
 public sealed record Flag
 {
     public required string Category { get; init; }
@@ -147,7 +147,7 @@ public interface IAgentStepRunner
     /// <remarks>
     /// Called once the agent's process is gone and before the run's row records the cancel.
     /// Nothing an attempt did is thrown away (<c>ADR-003-steps-pushed-and-runs-resumed.md</c>), so
-    /// a later resume starts from this commit. <b>Never throws</b> for a commit or a push that
+    /// a later retry starts from this commit. <b>Never throws</b> for a commit or a push that
     /// failed: those are logged, and a cancel is a cancel whether or not its commit could be
     /// written.
     /// </remarks>
@@ -205,7 +205,7 @@ public sealed class AgentStepRunner(
         // the prompt and the rule that judges it cannot disagree. Only a fix answering a review may
         // change nothing: a fix after a check that changes nothing leaves the check to fail again
         // on the same code, so it is judged as an ordinary change. See <see cref="AnsweredBy"/> for
-        // why a fix that raised a flag and was answered with Continue is still read as answering
+        // why a fix that raised a flag and was continued from is still read as answering
         // its review rather than the flagging fix that now sits before it.
         var afterAgentStep = AnsweredBy(run, position)?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
@@ -314,7 +314,7 @@ public sealed class AgentStepRunner(
         // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
         // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
         // other way the agent can stop leaves the merge open too, so it is undone before the step
-        // ends — a resume then runs the Resolve again from a fresh merge.
+        // ends — a retry then runs the Resolve again from a fresh merge.
         if (isResolve)
         {
             if (watched.Outcome == AgentOutcome.Succeeded)
@@ -495,8 +495,8 @@ public sealed class AgentStepRunner(
         // carries an answer only when this finds one, so there is no second rule to disagree with
         // it. Only that gate's answer is handed on as the person's answer, never an older gate's
         // beside it or in its place: an answer the person has since followed with another is not
-        // their latest word. An older pause in the review loop is still in the thread, labelled as
-        // what was said then.
+        // their latest word. An older decision in the review loop is still in the thread, labelled
+        // as what was said then.
         var gate = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Person);
         var answer = await AnswerAsync(run, gate, directory, cancellationToken);
 
@@ -620,9 +620,10 @@ public sealed class AgentStepRunner(
     /// <remarks>
     /// <para>
     /// A step the review loop added walks back through the steps the loop added before it — every
-    /// Fix, Review and pause — and stops at the first step it did not, which is taken too when it is
-    /// the Review that started the loop. A step the workflow wrote is no round of any loop, so the
-    /// walk does not start, and the next loop down a list a person wrote begins a thread of its own.
+    /// Fix, Review and decision — and stops at the first step it did not, which is taken too when
+    /// it is the Review that started the loop. A step the workflow wrote is no round of any loop,
+    /// so the walk does not start, and the next loop down a list a person wrote begins a thread of
+    /// its own.
     /// </para>
     /// <para>
     /// A Review the workflow wrote is handed the nearest earlier Review instead, as it always was,
@@ -630,9 +631,9 @@ public sealed class AgentStepRunner(
     /// before, a Review that left no commit is not handed at all.
     /// </para>
     /// <para>
-    /// A thread of nothing but a pause says nothing new: its answer, if any, is handed above, and
-    /// a step that runs at all was continued. It is handed as no thread at all, so the loop's first
-    /// Fix after a pause on the workflow's own review keeps the first round's prompt.
+    /// A thread of nothing but a decision says nothing new: its answer, if any, is handed above,
+    /// and a step that runs at all was continued. It is handed as no thread at all, so the loop's
+    /// first Fix after a decision on the workflow's own review keeps the first round's prompt.
     /// </para>
     /// <para>
     /// Every step stays a fresh session (ADR-008 §5–6): this is a file the tool assembles from the
@@ -698,7 +699,12 @@ public sealed class AgentStepRunner(
     private static string LabelOf(RunStep step) => step switch
     {
         { Kind: RunStepKind.Approve } =>
-            $"Pause after round {step.Round ?? 0}: the person chose {(LoopRules.AnswerAt(step) == DecideAnswer.Accept ? "Accept" : "Continue")}",
+            $"Decision after round {step.Round ?? 0}" + LoopRules.AnswerAt(step) switch
+            {
+                DecideAnswer.ContinueWithFeedback => ": the person chose Continue with feedback",
+                DecideAnswer.ContinueWithoutResolution => ": the person chose Continue without resolution",
+                _ => "",
+            },
         { Origin: RunStepOrigin.Workflow, Kind: RunStepKind.Review } => "Review, round 0 (the workflow's own)",
         { Kind: RunStepKind.Review } => $"Review, round {step.Round ?? 0}",
         { Kind: RunStepKind.Edit } => $"Fix, round {step.Round ?? 0}",
@@ -715,7 +721,7 @@ public sealed class AgentStepRunner(
     /// A file that is not in its commit reads as nothing rather than throwing
     /// (<see cref="IStepCommits.FileAsync"/>). An agent's file is never empty — a silent agent's
     /// says so — so nothing from one is a lost file, logged and named as one. A person may answer
-    /// with nothing, so nothing from a pause is their answer.
+    /// with nothing, so nothing from a decision is their answer.
     /// </para>
     /// </remarks>
     private async Task<string> ThreadWordsAsync(
@@ -819,7 +825,7 @@ public sealed class AgentStepRunner(
     /// </summary>
     /// <remarks>
     /// Normally a fix sits directly after the Review it answers, so the nearest earlier agent step
-    /// <em>is</em> the Review. A Fix that raised a flag and was answered with Continue breaks that:
+    /// <em>is</em> the Review. A Fix that raised a flag and was continued from breaks that:
     /// the new Fix is inserted after the flagging Fix, so the nearest earlier agent step is that
     /// Fix — itself a Fix, an Edit the review loop added — while the Review the new Fix must still
     /// answer, and whose Must fix findings it must still be handed, sits one step further back. Only
@@ -1274,9 +1280,9 @@ public sealed class AgentStepRunner(
     /// <remarks>
     /// The flag sits in a numbered list of what to reply with, so a reply may number it, bullet it
     /// or wrap it in bold or backticks; those marks are not part of the line, and a flag written
-    /// with them must still pause the loop. The same list tempts a reply to fill in every item, so
-    /// <c>FLAG: none</c> is a step saying it is not stuck, and pausing on it would stop a healthy
-    /// loop to ask the person a question nobody asked.
+    /// with them must still stop the loop at a decision. The same list tempts a reply to fill in
+    /// every item, so <c>FLAG: none</c> is a step saying it is not stuck, and stopping on it would
+    /// halt a healthy loop to ask the person a question nobody asked.
     /// </remarks>
     private static Flag? FlagOf(string message)
     {
@@ -1343,8 +1349,8 @@ public sealed class AgentStepRunner(
     {
         // The mark only means anything on a Must fix finding, and a repeat review is told to put it
         // at the end of one. Reading the whole reply would also match "(again)" in an Optional
-        // finding, an assumption or a scope note, and a passing review would then pause the loop as
-        // though it had made no progress.
+        // finding, an assumption or a scope note, and a passing review would then stop the loop at
+        // a decision as though it had made no progress.
         var inMustFix = false;
 
         foreach (var raw in message.Split('\n'))
@@ -1593,7 +1599,7 @@ public sealed class AgentStepRunner(
     /// The card as a subject names it: <c>#31 — The agent steps</c>, or <c>card</c>.
     /// </summary>
     /// <remarks>
-    /// Shared with the coordinator so a resume's "left behind" and "Resume" commits name the card
+    /// Shared with the coordinator so a retry's "left behind" and "Retry" commits name the card
     /// the way a step's own subject does, rather than a second wording that could drift from it.
     /// </remarks>
     internal static string Card(Run run)
@@ -1619,7 +1625,7 @@ public sealed class AgentStepRunner(
         if (watched.Outcome == AgentOutcome.OutOfAllowance)
         {
             return "Interrupted because the account's allowance ran out. Nothing is wrong with the"
-                + $" work; resume the run once the allowance resets.{recorded}";
+                + $" work; retry the run once the allowance resets.{recorded}";
         }
 
         if (watched.Outcome == AgentOutcome.CouldNotRun)

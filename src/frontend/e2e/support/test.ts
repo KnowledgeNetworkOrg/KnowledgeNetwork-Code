@@ -104,7 +104,7 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       () => ({ body: streamOf(app.events), contentType: 'text/event-stream' }),
     ],
     ['GET', /^\/api\/runs\/[^/]+\/words$/, () => ({ json: [] satisfies StepWords[] })],
-    ['POST', /^\/api\/runs\/[^/]+\/(cancel|resume|answer)$/, runOf],
+    ['POST', /^\/api\/runs\/[^/]+\/(cancel|retry|resume|answer)$/, runOf],
     ['POST', /^\/api\/runs\/[^/]+\/merge$/, () => NO_CONTENT],
     ['DELETE', /^\/api\/runs\/[^/]+$/, () => NO_CONTENT],
     ['GET', /^\/api\/agents$/, () => ({ json: agents() })],

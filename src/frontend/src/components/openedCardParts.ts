@@ -66,6 +66,7 @@ const CHIP_STATE: Partial<Record<StepState, IssueCardRun['state']>> = {
   done: 'ready',
   running: 'running',
   asks: 'asks',
+  paused: 'paused',
   failed: 'failed',
 }
 
@@ -169,6 +170,8 @@ export const runWords = (run: Run) => {
       return 'working'
     case 'Idle':
       return 'waiting for an answer'
+    case 'Paused':
+      return 'paused'
     case 'Finished':
       return run.pullRequestNumber !== null
         ? `finished, pull request #${run.pullRequestNumber}`

@@ -35,7 +35,7 @@ export interface GrownCardProps {
   blocks?: GrownCardLink[]
   /** who a new run would use */
   startWith?: { agent: string; reviewer: string }
-  /** the issue's URL: draws a link at the foot's left, "GitHub ↗", beside ▶ run or stop run. Pass it on every card that has an issue; a draft has none */
+  /** the issue's URL: draws a link at the foot's left, "GitHub ↗", beside ▶ run or cancel run. Pass it on every card that has an issue; a draft has none */
   issueUrl?: string
   /** the repository's label, passed ONLY when the board spans more than one: take it from `RepoLabels(everyRepoOnTheBoard)[thisRepo]`, the name alone ("KnowledgeNetwork-Code") or "owner/name" only where two names clash. Never build it yourself. The link reads it instead of "GitHub". A done card whose `done.prUrl` equals `issueUrl` draws no foot link: the done body links that page. On one line, cut with … when too long, so never wrap or shorten it yourself */
   repository?: string
@@ -43,12 +43,14 @@ export interface GrownCardProps {
   onOpen?: () => void
   onShrink?: () => void
   onRun?: () => void
-  onStop?: () => void
+  onCancel?: () => void
+  /** a paused run's way back to its decision: drawn beside cancel run, only on a run that is paused */
+  onResume?: () => void
   onChange?: () => void
   style?: Record<string, string | number>
   /** the issue is CLOSED on GitHub, never a column name: softer ink, quiet chips, a grey "done" chip, one line and a link to the pull request, and no buttons. `run` and `waitsOn` are ignored */
   done?: { line?: ReactNode; label?: string; prUrl?: string; prLabel?: string; /** what the card cost to finish, all runs; its own line under `line` */ total?: ReactNode }
-  /** blockers that reopened while this card ran: the acorn line under the run's "now", above Stop. The run is not stopped */
+  /** blockers that reopened while this card ran: the acorn line under the run's "now", above Cancel. The run is not cancelled */
   reopened?: number[]
 }
 
@@ -100,7 +102,8 @@ function Foot({ link, children }: { link?: ReactNode; children?: ReactNode }) {
  * A card, clicked: it grows where it sits, taller and never wider, so the columns never move. It
  * shows one of three bodies, by what the card is doing:
  *
- * - a run (`run`): a mini `Pipeline` and what the current step is doing now, with Stop;
+ * - a run (`run`): a mini `Pipeline` and what the current step is doing now, with Cancel, and
+ *   Resume while it is paused;
  * - blocked (`waitsOn` has an open item): what it waits on and what it blocks, and Run locked
  *   with its reason. A done blocker is struck through and does not count;
  * - neither: who will run it (`startWith`), Change… and ▶ Run. This and the popup's footer are
@@ -111,16 +114,16 @@ function Foot({ link, children }: { link?: ReactNode; children?: ReactNode }) {
  * ink as its board face, so opening it never changes its colours. The bark ring, halo and lift
  * (`CARD_SELECTED`) say it is raised, never pond: pond means running in this app.
  *
- * Where it lives: `issueUrl` draws a link at the foot's left, beside ▶ run or stop run, "GitHub ↗"
+ * Where it lives: `issueUrl` draws a link at the foot's left, beside ▶ run or cancel run, "GitHub ↗"
  * or the repository's name when `repository` is passed. On a blocked or done card, whose foot holds
  * no button, it is the foot alone. `assignees` draw as avatars in the top row, before minimize and
  * maximize; nothing when nobody is.
  *
- * No handler, no button: minimize, maximize, stop run, ▶ run and Change… are drawn only when their
- * handler is passed, since a button that does nothing is a fault. The blocked body's locked ▶ run is
- * the one exception: it is drawn disabled on purpose, with its reason.
+ * No handler, no button: minimize, maximize, cancel run, resume, ▶ run and Change… are drawn only
+ * when their handler is passed, since a button that does nothing is a fault. The blocked body's
+ * locked ▶ run is the one exception: it is drawn disabled on purpose, with its reason.
  */
-export function GrownCard({ number, title, priority, size, labels = [], assignees = [], summary, run: runProp, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onStop, onChange, style }: GrownCardProps) {
+export function GrownCard({ number, title, priority, size, labels = [], assignees = [], summary, run: runProp, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onCancel, onResume, onChange, style }: GrownCardProps) {
   const run = done ? undefined : runProp
   const open = waitsOn.filter((w) => w.state !== 'done')
   const blocked = !done && open.length > 0
@@ -167,7 +170,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
             <b style={{ color: 'var(--text-1)', fontWeight: 500, display: 'flex', gap: 6 }}><span style={{ minWidth: 0 }}>{run.now.title}</span>{run.startedAt ? <span style={{ marginLeft: 'auto', fontWeight: 400 }}><RunClock run={run} /></span> : null}</b>{(run.now.lines || []).map((l, i) => <span key={i} style={{ overflowWrap: 'anywhere' }}>▸ {l}</span>)}
           </div> : null}
           {reopened.length ? <ReopenedLine numbers={reopened} /> : null}
-          <Foot link={gh}>{onStop ? <PillButton tone="danger" onClick={onStop}>stop run</PillButton> : null}</Foot>
+          <Foot link={gh}>{onCancel ? <PillButton tone="danger" onClick={onCancel}>cancel run</PillButton> : null}{onResume ? <PillButton tone="primary" glyph="▶" onClick={onResume}>resume</PillButton> : null}</Foot>
         </>
       ) : blocked ? (
         <>

@@ -21,8 +21,11 @@ import {
 } from '../ds/components'
 import { fetchBoard, type BoardCard, type ProjectBoard } from '../api/board'
 import {
+  cancelQuestion,
   cancelRun,
   canCancel,
+  canResume,
+  resumeRun,
   shownRun,
   STAGE_LABEL,
   type Run,
@@ -43,7 +46,8 @@ interface CardActions {
   choose: () => void
   cancelChoosing: () => void
   hold: (card: BoardCard, choice: RunChoice | null) => void
-  stop: (run: Run) => Promise<void>
+  cancel: (run: Run) => Promise<void>
+  resume: (run: Run) => Promise<void>
   archiving: () => void
   archived: (itemId: string) => Promise<void>
   fail: (title: string, caught: unknown) => void
@@ -97,8 +101,9 @@ export function BoardPage({
   const [choosing, setChoosing] = useState(false)
   // The one card in the tab order.
   const [focused, setFocused] = useState<string | null>(null)
-  // The run being stopped, so a second click while the first is on its way sends nothing.
-  const stopping = useRef<string | null>(null)
+  // The run being cancelled or resumed, so a second click while the first is on its way sends nothing.
+  const cancelling = useRef<string | null>(null)
+  const resuming = useRef<string | null>(null)
   const boardRef = useRef<HTMLDivElement>(null)
   const focusNext = useRef<string | null>(null)
   // Only the newest read may draw: an older timed refresh landing after the reload that follows an
@@ -206,26 +211,39 @@ export function BoardPage({
   }
 
   // `report` is where a refusal is said: the popup has its own, since the board's is behind it.
-  const stop = async (run: Run, report = fail) => {
-    if (stopping.current === run.id) return
+  const cancel = async (run: Run, report = fail) => {
+    if (cancelling.current === run.id) return
 
     // Asks first, in the Runs page's words for the same cancel.
-    const question =
-      run.state === 'Queued'
-        ? 'Cancel this run? It never starts.'
-        : 'Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.'
-    if (!window.confirm(question)) return
+    if (!window.confirm(cancelQuestion(run))) return
 
-    stopping.current = run.id
+    cancelling.current = run.id
     setActionError(null)
 
     try {
       await cancelRun(run.id)
       refreshRuns()
     } catch (caught) {
-      report('Could not stop the run', caught)
+      report('Could not cancel the run', caught)
     } finally {
-      stopping.current = null
+      cancelling.current = null
+    }
+  }
+
+  // Resume asks nothing: it only brings the decision's three choices back.
+  const resume = async (run: Run) => {
+    if (resuming.current === run.id) return
+
+    resuming.current = run.id
+    setActionError(null)
+
+    try {
+      await resumeRun(run.id)
+      refreshRuns()
+    } catch (caught) {
+      fail('Could not resume the run', caught)
+    } finally {
+      resuming.current = null
     }
   }
 
@@ -269,7 +287,8 @@ export function BoardPage({
     choose,
     cancelChoosing,
     hold,
-    stop,
+    cancel,
+    resume,
     archiving,
     archived,
     fail,
@@ -388,7 +407,7 @@ export function BoardPage({
             focusNext.current = openedCard.itemId
           }}
           onHold={(choice) => hold(openedCard, choice)}
-          onStop={stop}
+          onCancel={cancel}
           onChanged={changed}
           onMerged={() => onMerged(openedCard.itemId)}
           onArchived={archived}
@@ -578,9 +597,9 @@ function ColumnCard({
   const run = shownRun(runs)
   const drawn = run === undefined ? undefined : cardRun(run)
 
-  // "Stop run" is wired only where the server would accept it. Publishing is short, and half of it
+  // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
   // is worse.
-  const canStop = run !== undefined && canCancel(run)
+  const canCancelRun = run !== undefined && canCancel(run)
 
   if (!isGrown) {
     return (
@@ -628,7 +647,8 @@ function ColumnCard({
             onOpen={() => actions.open(card.itemId)}
             onShrink={() => actions.shrink(card.itemId)}
             onRun={actions.choose}
-            onStop={canStop && run ? () => void actions.stop(run) : undefined}
+            onCancel={canCancelRun && run ? () => void actions.cancel(run) : undefined}
+            onResume={run && canResume(run) ? () => void actions.resume(run) : undefined}
           />
 
           {closed && (
@@ -679,10 +699,10 @@ function RunPanelCard({
 
       {/*
         A card that already has a run says so above the choices, since a second run is what
-        opened a competing pull request before. ▶ run is drawn here only on a card whose runs
-        were all cancelled, or whose start is still held, so only those warnings show; the
-        opened card's sheet draws the same text for a run again, where the others come back:
-        already working, an earlier pull request, failed at, and finished without one.
+        opened a competing pull request before. ▶ run is drawn here only on a card with no run,
+        since every run, a cancelled one too, stays on its card, so only a start still held shows
+        a warning; the opened card's sheet draws the same text for a run again, where the others
+        come back: already working, an earlier pull request, failed at, and finished without one.
       */}
       {isAgain && (
         <p className="mb-1.5 text-xs leading-relaxed text-ink-2">

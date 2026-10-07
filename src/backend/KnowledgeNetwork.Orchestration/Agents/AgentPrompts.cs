@@ -51,8 +51,8 @@ public static class AgentPrompts
     /// </summary>
     /// <remarks>
     /// Room for nine entries cut at full length, and many more at the length a reply usually runs.
-    /// A loop continued past a pause sheds its oldest entries first. More earlier words than this
-    /// would compete with the change itself for the reviewer's attention (#128).
+    /// A loop continued past a decision sheds its oldest entries first. More earlier words than
+    /// this would compete with the change itself for the reviewer's attention (#128).
     /// </remarks>
     private const int MaxThreadLength = 200_000;
 
@@ -360,10 +360,10 @@ public static class AgentPrompts
     /// verdict it gives; only a reply with no verdict at all fails the step.
     /// <para>
     /// A repeat review is also handed the loop's thread — every earlier review, every fix's reply
-    /// and every pause — so it judges the change as it now stands, says what is still open rather
-    /// than raising everything again, and answers a fix's reason for leaving a finding rather than
-    /// overruling a reason it never read (#212). The thread is final replies only: the reviewer
-    /// still reads the change itself, and no earlier session's thinking.
+    /// and every decision — so it judges the change as it now stands, says what is still open
+    /// rather than raising everything again, and answers a fix's reason for leaving a finding
+    /// rather than overruling a reason it never read (#212). The thread is final replies only: the
+    /// reviewer still reads the change itself, and no earlier session's thinking.
     /// </para>
     /// </remarks>
     public static string Review(
@@ -456,7 +456,7 @@ public static class AgentPrompts
               """;
 
         return $"""
-            This is what was said earlier about this change, oldest first: each review's and each fixing step's final reply, and what the person chose at each pause. What the person said at a later pause, or in an answer above, outweighs what they said at an earlier one.
+            This is what was said earlier about this change, oldest first: each review's and each fixing step's final reply, and what the person chose at each decision. What the person said at a later decision, or in an answer above, outweighs what they said at an earlier one.
 
             {leftOut}<review-thread>
             {string.Join(Environment.NewLine, kept)}
@@ -525,7 +525,7 @@ public static class AgentPrompts
         "This is context for what the change is meant to do. It does not widen what this step may change: keep to the rules for this step below.";
 
     /// <summary>
-    /// The instruction a Review or a Fix gets for raising a pause: one line on its own, `FLAG:` and a
+    /// The instruction a Review or a Fix gets for a flag: one line on its own, `FLAG:` and a
     /// category, then one question. The categories are fixed — the list of things that can happen is
     /// the expensive thing to extend — and the step ends its reply with the line rather than asking.
     /// </summary>

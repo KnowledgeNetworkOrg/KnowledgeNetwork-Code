@@ -17,9 +17,10 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWords> logger)
 {
     /// <summary>
-    /// How much of the last review's reply, and of an accepted Check's, the pull request carries.
-    /// GitHub refuses a body over 65,536 characters, and these two quotes are the sections whose
-    /// length the tool does not control; each is cut here, but nothing bounds their sum.
+    /// How much of the last review's reply, and of a Check continued without resolution, the pull
+    /// request carries. GitHub refuses a body over 65,536 characters, and these two quotes are the
+    /// sections whose length the tool does not control; each is cut here, but nothing bounds their
+    /// sum.
     /// </summary>
     private const int MaxReviewLength = 20_000;
 
@@ -41,36 +42,39 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
     /// <summary>
     /// The heading the pull request lists a review's still-open Must fix findings under when a
-    /// person answered a pause with "Accept as it is" (#165).
+    /// person answered a decision with Continue without resolution (#165).
     /// </summary>
-    private const string AcceptedFindingsHeading = "Accepted with open findings";
+    private const string ContinueWithoutResolutionFindingsHeading = "Continued with open findings";
 
     /// <summary>
     /// The heading the pull request quotes a failing Check under when a person answered a check
-    /// pause with "Accept as it is": the change lands although its last Check did not pass (#195).
+    /// decision with Continue without resolution: the change lands although its last Check did not
+    /// pass (#195).
     /// </summary>
-    private const string AcceptedCheckHeading = "Accepted without a passing check";
+    private const string ContinueWithoutResolutionCheckHeading = "Continued without a passing check";
 
     /// <summary>
-    /// The heading the pull request says a run landed with, when a person at a Land-loop pause
-    /// chose to land without the base branch merged in (#167).
+    /// The heading the pull request says a run landed with, when a person at a Land-loop decision
+    /// chose Continue without resolution (#167).
     /// </summary>
-    private const string AcceptedConflictHeading = "Landed with a conflict";
+    private const string ContinueWithoutResolutionConflictHeading = "Landed with a conflict";
 
     /// <summary>
-    /// The sentence the accepted-check section opens with, before the failing Check's own words.
+    /// The sentence the continue-without-resolution check section opens with, before the failing
+    /// Check's own words.
     /// </summary>
-    private const string AcceptedCheckLead =
+    private const string ContinueWithoutResolutionCheckLead =
         "A person chose to land this change although its last check did not pass. This is what that check said:";
 
     /// <summary>
     /// The opening sentence instead when a Check later in the run passed — a workflow with a second
-    /// Check after the accepted one — so the section does not claim the last check failed.
+    /// Check after the one continued without resolution — so the section does not claim the last
+    /// check failed.
     /// </summary>
-    private const string AcceptedCheckLeadLaterPassed =
+    private const string ContinueWithoutResolutionCheckLeadLaterPassed =
         "A person chose to carry on although a check did not pass; a later check in this run passed. This is what the failing check said:";
 
-    private const string AcceptedCheckUnreadable =
+    private const string ContinueWithoutResolutionCheckUnreadable =
         "(The check's words could not be read back from its commit.)";
 
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
@@ -93,8 +97,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         IReadOnlyList<string> assumptions;
         IReadOnlyList<string> scopeNotices;
         string? reviewerSection;
-        string? acceptedFindings;
-        string? acceptedCheck;
+        string? withoutResolutionFindings;
+        string? withoutResolutionCheck;
 
         try
         {
@@ -106,9 +110,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             var reply = await LastReviewReplyAsync(run, run.Directory!, cancellationToken);
 
             reviewerSection = ReviewerSection(run, reply);
-            acceptedFindings = AcceptedFindingsSection(run, reply);
-            acceptedCheck = AcceptedCheckSection(
-                run, await LastAcceptedCheckReplyAsync(run, run.Directory!, cancellationToken));
+            withoutResolutionFindings = ContinueWithoutResolutionFindingsSection(run, reply);
+            withoutResolutionCheck = ContinueWithoutResolutionCheckSection(
+                run, await LastContinueWithoutResolutionCheckReplyAsync(run, run.Directory!, cancellationToken));
         }
         catch (GitCommandException ex)
         {
@@ -117,8 +121,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             assumptions = [];
             scopeNotices = [];
             reviewerSection = null;
-            acceptedFindings = null;
-            acceptedCheck = null;
+            withoutResolutionFindings = null;
+            withoutResolutionCheck = null;
         }
 
         return Body(
@@ -128,9 +132,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             assumptions,
             scopeNotices,
             reviewerSection,
-            acceptedFindings,
-            acceptedCheck,
-            AcceptedConflictSection(run));
+            withoutResolutionFindings,
+            withoutResolutionCheck,
+            ContinueWithoutResolutionConflictSection(run));
     }
 
     /// <summary>
@@ -144,9 +148,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         IReadOnlyList<string> assumptions,
         IReadOnlyList<string> scopeNotices,
         string? reviewerSection,
-        string? acceptedFindings,
-        string? acceptedCheck,
-        string? acceptedConflict)
+        string? withoutResolutionFindings,
+        string? withoutResolutionCheck,
+        string? withoutResolutionConflict)
     {
         var body = new StringBuilder();
 
@@ -202,34 +206,35 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             }
         }
 
-        // A loop the person ended with "Accept as it is": the review's open findings are listed
-        // where a later reader sees them rather than silently dropped.
-        if (acceptedFindings is not null)
+        // A loop the person ended with Continue without resolution: the review's open findings are
+        // listed where a later reader sees them rather than silently dropped.
+        if (withoutResolutionFindings is not null)
         {
             body.AppendLine();
-            body.AppendLine($"## {AcceptedFindingsHeading}");
+            body.AppendLine($"## {ContinueWithoutResolutionFindingsHeading}");
             body.AppendLine();
-            body.AppendLine(acceptedFindings);
+            body.AppendLine(withoutResolutionFindings);
         }
 
-        // A check pause the person ended with "Accept as it is": the change lands without a passing
-        // check, so the failing Check's own words go where the reviewer sees them (#195).
-        if (acceptedCheck is not null)
+        // A check decision the person answered Continue without resolution: the change lands without
+        // a passing check, so the failing Check's own words go where the reviewer sees them (#195).
+        if (withoutResolutionCheck is not null)
         {
             body.AppendLine();
-            body.AppendLine($"## {AcceptedCheckHeading}");
+            body.AppendLine($"## {ContinueWithoutResolutionCheckHeading}");
             body.AppendLine();
-            body.AppendLine(acceptedCheck);
+            body.AppendLine(withoutResolutionCheck);
         }
 
-        // A Land-loop pause the person ended with "Accept as it is": the branch was not merged with
-        // the base, so whoever reads the pull request is told the conflict is theirs to resolve.
-        if (acceptedConflict is not null)
+        // A Land-loop decision the person answered Continue without resolution: the branch was not
+        // merged with the base, so whoever reads the pull request is told the conflict is theirs to
+        // resolve.
+        if (withoutResolutionConflict is not null)
         {
             body.AppendLine();
-            body.AppendLine($"## {AcceptedConflictHeading}");
+            body.AppendLine($"## {ContinueWithoutResolutionConflictHeading}");
             body.AppendLine();
-            body.AppendLine(acceptedConflict);
+            body.AppendLine(withoutResolutionConflict);
         }
 
         body.AppendLine();
@@ -528,18 +533,19 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// The open Must fix findings a person accepted, as the pull request shows them, or null when
-    /// the loop was not ended by accepting.
+    /// The open Must fix findings a person left unresolved, as the pull request shows them, or null
+    /// when the loop was not ended by continuing without resolution.
     /// </summary>
     /// <remarks>
-    /// A Decide step a person answered with "Accept as it is" has <see cref="LoopRules.AnswerAt"/>
-    /// say Accept, and then only the review's own Must fix findings are listed — a clean review has
-    /// nothing open to accept. A check pause's Accept says the same but has no review findings to
-    /// list, so it is left to <see cref="AcceptedCheckSection"/>.
+    /// A decision a person answered Continue without resolution has <see cref="LoopRules.AnswerAt"/>
+    /// say so, and then only the review's own Must fix findings are listed — a clean review has
+    /// nothing open to leave unresolved. A check decision's Continue without resolution says the
+    /// same but has no review findings to list, so it is left to
+    /// <see cref="ContinueWithoutResolutionCheckSection"/>.
     /// </remarks>
-    public static string? AcceptedFindingsSection(Run run, string reply)
+    public static string? ContinueWithoutResolutionFindingsSection(Run run, string reply)
     {
-        if (!run.Steps.Any(step => LoopRules.AnswerAt(step) == DecideAnswer.Accept
+        if (!run.Steps.Any(step => LoopRules.AnswerAt(step) == DecideAnswer.ContinueWithoutResolution
             && step.Origin is not (RunStepOrigin.CheckLoop or RunStepOrigin.LandLoop)))
         {
             return null;
@@ -564,35 +570,36 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
     /// <summary>
     /// The failing Check's own words, as the pull request shows them when a person answered a check
-    /// pause with "Accept as it is", or null when no check pause was accepted.
+    /// decision with Continue without resolution, or null when no such decision was answered.
     /// </summary>
     /// <remarks>
     /// The change lands without a passing check (#195), so the Check's words go into the
     /// description for whoever reads the pull request. The reply is read out of the Check's commit
     /// by the caller, like a review's; empty words — no commit, or a file that could not be read
-    /// back — are said rather than quoted. A workflow may hold a second Check after the accepted
-    /// one; when a later Check passed, the opening sentence says so instead of claiming the last
-    /// check failed.
+    /// back — are said rather than quoted. A workflow may hold a second Check after the one
+    /// continued without resolution; when a later Check passed, the opening sentence says so
+    /// instead of claiming the last check failed.
     /// </remarks>
-    public static string? AcceptedCheckSection(Run run, string check)
+    public static string? ContinueWithoutResolutionCheckSection(Run run, string check)
     {
-        if (LastAcceptedCheckPause(run) is not { } pause)
+        if (LastContinueWithoutResolutionCheckDecision(run) is not { } decision)
         {
             return null;
         }
 
         var laterPassed = run.Steps
-            .Skip(pause + 1)
+            .Skip(decision + 1)
             .Any(step => step is { Kind: RunStepKind.Check, State: RunStepState.Succeeded });
 
         var section = new StringBuilder();
 
-        section.AppendLine(laterPassed ? AcceptedCheckLeadLaterPassed : AcceptedCheckLead);
+        section.AppendLine(
+            laterPassed ? ContinueWithoutResolutionCheckLeadLaterPassed : ContinueWithoutResolutionCheckLead);
         section.AppendLine();
 
         if (check.Trim().Length == 0)
         {
-            section.AppendLine(AcceptedCheckUnreadable);
+            section.AppendLine(ContinueWithoutResolutionCheckUnreadable);
 
             return section.ToString().TrimEnd();
         }
@@ -612,16 +619,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// The sentence the pull request carries when a person at a Land-loop pause chose to land
-    /// without the base branch merged in, or null when no such pause was accepted.
+    /// The sentence the pull request carries when a person at a Land-loop decision continued
+    /// without resolution, or null when no such decision was answered.
     /// </summary>
     /// <remarks>
     /// The branch is known to conflict with the base, so the pull request says so rather than
     /// leaving the person to discover it when GitHub refuses the merge (#167).
     /// </remarks>
-    public static string? AcceptedConflictSection(Run run)
+    public static string? ContinueWithoutResolutionConflictSection(Run run)
     {
-        if (!LoopRules.LandPauseAccepted(run))
+        if (!LoopRules.LandContinuedWithoutResolution(run))
         {
             return null;
         }
@@ -633,23 +640,26 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// The Check directly before the last check pause a person accepted, with its position, or null
-    /// when there is no such pause or no Check before it.
+    /// The Check directly before the last check decision a person continued without resolution,
+    /// with its position, or null when there is no such decision or no Check before it.
     /// </summary>
-    private static (int Position, RunStep Step)? LastAcceptedCheck(Run run) =>
-        LastAcceptedCheckPause(run) is { } pause
-        && pause - 1 >= 0
-        && run.Steps[pause - 1].Kind == RunStepKind.Check
-            ? (pause - 1, run.Steps[pause - 1])
+    private static (int Position, RunStep Step)? LastContinueWithoutResolutionCheck(Run run) =>
+        LastContinueWithoutResolutionCheckDecision(run) is { } decision
+        && decision - 1 >= 0
+        && run.Steps[decision - 1].Kind == RunStepKind.Check
+            ? (decision - 1, run.Steps[decision - 1])
             : null;
 
-    /// <summary>The position of the last check pause a person accepted, or null when there is none.</summary>
-    private static int? LastAcceptedCheckPause(Run run)
+    /// <summary>
+    /// The position of the last check decision a person continued without resolution, or null when
+    /// there is none.
+    /// </summary>
+    private static int? LastContinueWithoutResolutionCheckDecision(Run run)
     {
         for (var position = run.Steps.Count - 1; position >= 0; position--)
         {
             if (run.Steps[position] is { Kind: RunStepKind.Approve, Origin: RunStepOrigin.CheckLoop }
-                && LoopRules.AnswerAt(run.Steps[position]) == DecideAnswer.Accept)
+                && LoopRules.AnswerAt(run.Steps[position]) == DecideAnswer.ContinueWithoutResolution)
             {
                 return position;
             }
@@ -659,15 +669,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// The last accepted Check's reply, read out of the commit that sealed it, or empty when there
-    /// is none or its words could not be read back.
+    /// The last unresolved Check's reply, read out of the commit that sealed it, or empty when
+    /// there is none or its words could not be read back.
     /// </summary>
-    private async Task<string> LastAcceptedCheckReplyAsync(
+    private async Task<string> LastContinueWithoutResolutionCheckReplyAsync(
         Run run,
         string directory,
         CancellationToken cancellationToken)
     {
-        if (LastAcceptedCheck(run) is not { } check || check.Step.Commit is not { Length: > 0 } commit)
+        if (LastContinueWithoutResolutionCheck(run) is not { } check
+            || check.Step.Commit is not { Length: > 0 } commit)
         {
             return "";
         }
@@ -685,7 +696,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// off, "none" is read as no findings, and the list stops at the Optional heading — or at the
     /// flag or the scope note or the assumptions, when a reply closed with those and no Optional.
     /// A clean reply ("PASS … Must fix: none") therefore yields nothing, and the pull request shows
-    /// no "Accepted with open findings" heading over an empty list.
+    /// no "Continued with open findings" heading over an empty list.
     /// </remarks>
     private static IReadOnlyList<string> MustFixFindingsOf(string reply)
     {

@@ -13,8 +13,9 @@ import { type RunEvent, watchRunEvents } from '../api/runEvents'
  * backlog rather than resuming precisely where a tab left off — cheap at the sizes a run produces,
  * and simpler than tracking a resume point.
  *
- * `attempts` is the run's total step attempts. A resume raises it, so the page watches again
- * after having stopped when the run ended.
+ * `attempts` is the run's total step attempts. A retry raises it, and so does the next step
+ * starting, so the page watches again after having stopped when the run ended or a restart closed
+ * its transcript.
  *
  * What was heard is kept with the run it came from, so the render that switches to another run
  * never draws the last one's events at the same positions before the effect clears them.

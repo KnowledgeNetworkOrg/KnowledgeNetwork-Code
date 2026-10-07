@@ -113,8 +113,8 @@ public sealed class RunEditsTests
     [Fact]
     public void Applying_AnAnswerDropAndNewSteps_DoesThemInOrder()
     {
-        // The new steps carry the pause's own origin, so dropping after inserting would drop them.
-        var run = Paused(Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 1));
+        // The new steps carry the decision's own origin, so dropping after inserting would drop them.
+        var run = AtADecision(Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 1));
 
         var applied = run.Applying(new LoopChange
         {
@@ -122,7 +122,7 @@ public sealed class RunEditsTests
             StepCountWhenDecided = run.Steps.Count,
             KindAtInsertPosition = RunStepKind.Approve,
             Stage = RunStage.Review,
-            Answer = DecideAnswer.Continue,
+            Answer = DecideAnswer.ContinueWithFeedback,
             DropsTheLoopsWaitingSteps = true,
             Added =
             [
@@ -134,7 +134,7 @@ public sealed class RunEditsTests
         Assert.Equal(
             ["Prepare", "Plan", "Edit", "Review", "Decide", "Fix", "Review", "Check", "Land"],
             applied.Steps.Select(step => step.Name));
-        Assert.Equal(DecideAnswer.Continue, applied.Steps[4].PauseAnswer);
+        Assert.Equal(DecideAnswer.ContinueWithFeedback, applied.Steps[4].Decision);
         Assert.Equal([2, 2], applied.Steps.Skip(5).Take(2).Select(step => step.Round));
         Assert.All(applied.Steps.Skip(5).Take(2), step => Assert.Equal(RunStage.Review, step.Stage));
     }
@@ -160,9 +160,9 @@ public sealed class RunEditsTests
     }
 
     [Fact]
-    public void Applying_AChangeThatAddsAPause_MarksItReached()
+    public void Applying_AChangeThatAddsADecision_MarksItReached()
     {
-        // Unmarked, a pause the run reached would look like a step still to come, and nobody would
+        // Unmarked, a decision the run reached would look like a step still to come, and nobody would
         // answer it.
         var run = NewRun();
 
@@ -172,7 +172,7 @@ public sealed class RunEditsTests
             StepCountWhenDecided = run.Steps.Count,
             KindAtInsertPosition = RunStepKind.Review,
             Stage = RunStage.Review,
-            AddsAPause = true,
+            AddsADecision = true,
             Added = [Step("Decide", RunStepKind.Approve, RunStepOrigin.ReviewLoop, 0)],
         });
 
@@ -184,9 +184,9 @@ public sealed class RunEditsTests
     [Fact]
     public void Applying_AnAnswerWithNoStepsToAdd_RecordsItAndAddsNothing()
     {
-        // Accept adds nothing, yet the answer must be stored or a resumed run would act as if it
+        // The answer must be stored even when nothing is added, or a retried run would act as if it
         // were not given.
-        var run = Paused(Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 1));
+        var run = AtADecision(Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 1));
 
         var applied = run.Applying(new LoopChange
         {
@@ -194,12 +194,11 @@ public sealed class RunEditsTests
             StepCountWhenDecided = run.Steps.Count,
             KindAtInsertPosition = RunStepKind.Approve,
             Stage = RunStage.Review,
-            Answer = DecideAnswer.Accept,
+            Answer = DecideAnswer.ContinueWithoutResolution,
         });
 
-        Assert.Equal(DecideAnswer.Accept, applied.Steps[4].PauseAnswer);
+        Assert.Equal(DecideAnswer.ContinueWithoutResolution, applied.Steps[4].Decision);
         Assert.Equal(run.Steps.Select(step => step.Name), applied.Steps.Select(step => step.Name));
-        Assert.False(applied.Steps[4].AcceptedOpenFindings);
     }
 
     [Fact]
@@ -239,10 +238,11 @@ public sealed class RunEditsTests
     }
 
     [Fact]
-    public void RemovingLoopStepsAfter_WorkflowReviewAfterThePause_KeepsIt()
+    public void RemovingLoopStepsAfter_WorkflowReviewAfterTheDecision_KeepsIt()
     {
-        // Accept at the first of two workflow Reviews must not drop the second (#183 §4).
-        var run = Paused(Step("Review", RunStepKind.Review, RunStepOrigin.Workflow, null));
+        // Continue without resolution at the first of two workflow Reviews must not drop the second
+        // (#183 §4).
+        var run = AtADecision(Step("Review", RunStepKind.Review, RunStepOrigin.Workflow, null));
 
         var edited = run.RemovingLoopStepsAfter(4);
 
@@ -250,9 +250,9 @@ public sealed class RunEditsTests
     }
 
     [Fact]
-    public void RemovingLoopStepsAfter_StepsOfThePausesOrigin_DropsThem()
+    public void RemovingLoopStepsAfter_StepsOfTheDecisionsOrigin_DropsThem()
     {
-        var run = Paused(
+        var run = AtADecision(
             Step("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 2),
             Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2));
 
@@ -266,9 +266,9 @@ public sealed class RunEditsTests
     [Fact]
     public void RemovingLoopStepsAfter_FirstStepOfAnotherOrigin_StopsThere()
     {
-        // Only the loop's steps queued directly behind the pause go; a later one belongs to whatever
+        // Only the loop's steps queued directly behind the decision go; a later one belongs to whatever
         // comes after the workflow step between them.
-        var run = Paused(
+        var run = AtADecision(
             Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2),
             Step("Review", RunStepKind.Review, RunStepOrigin.Workflow, null),
             Step("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 1));
@@ -279,9 +279,9 @@ public sealed class RunEditsTests
     }
 
     [Fact]
-    public void RemovingLoopStepsAfter_StepOfAnotherLoopAfterThePause_KeepsIt()
+    public void RemovingLoopStepsAfter_StepOfAnotherLoopAfterTheDecision_KeepsIt()
     {
-        var run = Paused(
+        var run = AtADecision(
             Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 1),
             Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2));
 
@@ -291,9 +291,9 @@ public sealed class RunEditsTests
     }
 
     [Fact]
-    public void RemovingLoopStepsAfter_PauseIsAWorkflowStep_DropsNothing()
+    public void RemovingLoopStepsAfter_StepIsNotADecision_DropsNothing()
     {
-        // The step there is not a pause, so nothing after it is dropped — otherwise every workflow
+        // The step there is not a decision, so nothing after it is dropped — otherwise every workflow
         // step after that position would go.
         var run = NewRun();
 
@@ -313,10 +313,10 @@ public sealed class RunEditsTests
     }
 
     /// <summary>
-    /// Prepare, Plan, Edit, Review, a review loop's pause at round 1 (position 4), then the steps
+    /// Prepare, Plan, Edit, Review, a review loop's decision at round 1 (position 4), then the steps
     /// given, then Check and Land.
     /// </summary>
-    private static Run Paused(params RunStep[] after) => NewRun() with
+    private static Run AtADecision(params RunStep[] after) => NewRun() with
     {
         Steps =
         [

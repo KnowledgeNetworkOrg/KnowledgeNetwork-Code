@@ -109,9 +109,9 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 - **The person gives one of three answers:**
   - **Continue**, with their words. The words reach every later agent step (#153), and the count toward the upper bound starts again.
   - **Accept as it is.** The loop ends and the run moves on. The review's open findings, or the failing Check's own words, go into the pull request's description.
-  - **Stop.** This is #54's cancel.
+  - **Stop.** This is #54's cancel. *Superseded 2026-10-06, #305 by Pause run, which is not a cancel; Continue and Accept are now Continue with feedback and Continue without resolution (last addendum).*
 - **The machine never answers a Decide step,** the same as every human gate.
-- **The card is never edited at a pause.** To change what the card asks, stop the run, edit the card, and start a new run.
+- **The card is never edited at a pause.** To change what the card asks, stop the run, edit the card, and start a new run. *Since 2026-10-06, #305, "stop the run" is pause it, then cancel it, because a paused run still blocks a new run on its item (last addendum).*
 - **A scope observation that does not block** goes into the pull request's description under "Noticed outside this card's scope". The tool files nothing.
 
 ### 5. A person may be asked between two steps, never inside one
@@ -350,3 +350,34 @@ two sentences above are narrowed and one exception is written down.
   merge. This is a known exception to "a loop before a step is asked every time that step is about
   to start". It stays until #194 makes Land's outside work safe to repeat (#270, owner, 2026-10-05;
   #271).
+
+## Addendum, 2026-10-06 — a decision's three choices, and a paused run (#305)
+
+§4's words said something different from what the choices do, and one of them cancelled the run
+under a name that sounded like stopping the loop. The step a loop inserts is a **decision** in
+code, matching its page name "Decide", so a `Paused` run can be read; "Pause" now names the run
+resting.
+
+- **The three choices, by what they do:**
+  - **Continue with feedback** — what Continue did: the loop runs another round with the person's
+    words.
+  - **Continue without resolution** — what Accept did: the loop ends with the problem still open,
+    and the pull request says what was left unresolved.
+  - **Pause run** — the loop stops and the run rests. **It is not a cancel.** Nothing is cancelled
+    and the draft pull request stays open.
+- **A paused run is still live and not ended.** It shows Resume and Cancel; Resume puts the
+  decision back to waiting with the same three choices, and Cancel cancels it. It holds no slot
+  under the run limit, still blocks a new run on its item, and Discard refuses it. It survives a
+  restart still paused, and the restart sweep never marks it interrupted.
+- **A failed, interrupted or cancelled run** stays on its card with **Retry** and **Discard**:
+  Retry is the old bring-back of an ended run, returning to the step that ended it. `Resume` now
+  means only leaving `Paused`; `Retry` now means only bringing back an ended one. Where earlier
+  text says resume for an ended run, it means Retry.
+- **No word on the page means cancel except "cancel".** Every "stop run" pill becomes "cancel run".
+- **A decision offers its three choices and no Cancel.** A person who wants to end the run pauses
+  it first. A closed card cannot answer, so its popup still offers Cancel there.
+- **The pull request's headings follow:** "Continued with open findings" and "Continued without a
+  passing check", which #165 and #195 called "Accepted…".
+- The code names follow: `IsDecision`, `DecisionName`, `AddsADecision`, `RunStep.Decision`,
+  `DecideAnswer.ContinueWithFeedback`/`ContinueWithoutResolution`/`Pause`, `StepEvent.Pause`/
+  `Resume`/`Retry`, and `RunCoordinator.RetryAsync` (ADR-009, addendum of 2026-10-06).

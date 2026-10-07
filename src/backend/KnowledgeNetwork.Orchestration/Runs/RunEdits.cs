@@ -79,9 +79,9 @@ public static class RunEdits
     }
 
     /// <summary>
-    /// Applies what a loop decided, in the order an answer needs: the answer is recorded on the pause,
-    /// the pause's own waiting steps are dropped, the new steps are inserted, and a new pause is
-    /// marked as reached.
+    /// Applies what a loop decided, in the order an answer needs: the answer is recorded on the
+    /// decision, the decision's own waiting steps are dropped, the new steps are inserted, and a new
+    /// decision is marked as reached.
     /// </summary>
     /// <remarks>
     /// A change decided on a list that has since changed is refused rather than applied, because its
@@ -112,7 +112,7 @@ public static class RunEdits
 
         if (change.Answer is { } answer)
         {
-            applied = applied.WithStep(change.InsertAfterPosition, step => step with { PauseAnswer = answer });
+            applied = applied.WithStep(change.InsertAfterPosition, step => step with { Decision = answer });
         }
 
         if (change.DropsTheLoopsWaitingSteps)
@@ -122,17 +122,18 @@ public static class RunEdits
 
         applied = applied.InsertingAfter(change.InsertAfterPosition, change.Stage, change.Added);
 
-        return change.AddsAPause ? applied.Waiting(change.InsertAfterPosition + 1) : applied;
+        return change.AddsADecision ? applied.Waiting(change.InsertAfterPosition + 1) : applied;
     }
 
     /// <summary>
-    /// Only steps the pause's own loop inserted are dropped: from directly after the pause, steps whose
-    /// <see cref="RunStep.Origin"/> equals the pause's are dropped and the first that does not is kept,
-    /// along with everything after it. So a workflow step after the pause — a Review the workflow wrote
-    /// — is kept. The step at <paramref name="position"/> must be the pause itself: a workflow step
-    /// there is no pause, and nothing is dropped, or every workflow step after it would be. Nothing
-    /// recorded points at a dropped step: it had not run, and the steps after it had not run either,
-    /// so their positions moving up is harmless.
+    /// Only steps the decision's own loop inserted are dropped: from directly after the decision,
+    /// steps whose <see cref="RunStep.Origin"/> equals the decision's are dropped and the first
+    /// that does not is kept, along with everything after it. So a workflow step after the
+    /// decision — a Review the workflow wrote — is kept. The step at
+    /// <paramref name="position"/> must be the decision itself: a workflow step there is no
+    /// decision, and nothing is dropped, or every workflow step after it would be. Nothing
+    /// recorded points at a dropped step: it had not run, and the steps after it had not run
+    /// either, so their positions moving up is harmless.
     /// </summary>
     public static Run RemovingLoopStepsAfter(this Run run, int position)
     {

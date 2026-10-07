@@ -27,7 +27,7 @@ public sealed record NewPullRequest
     /// <summary>
     /// Whether to open it as a draft, asking for review later. A run opens its draft before the
     /// first Review or Approve step, so the person has the branch and the run's account in front
-    /// of them when it pauses, and landing marks it ready when the work is done (#144).
+    /// of them when it waits for them, and landing marks it ready when the work is done (#144).
     /// </summary>
     public bool Draft { get; init; }
 }
@@ -65,7 +65,7 @@ public interface IPullRequestClient
     /// </summary>
     /// <remarks>
     /// The body is the account of the run, and the run is still working: a draft's is rebuilt
-    /// after every step that writes a commit, so a person at an approval pause reads the plan and
+    /// after every step that writes a commit, so a person at an approval reads the plan and
     /// the reviews as they stand (#144). It travels in a file for the reason
     /// <see cref="OpenAsync"/> gives.
     /// </remarks>
@@ -105,7 +105,7 @@ public interface IPullRequestClient
     Task<PullRequestState> StateAsync(string repository, int number, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Reopens a run's closed pull request, so a resumed run's work is visible for review again.
+    /// Reopens a run's closed pull request, so a retried run's work is visible for review again.
     /// </summary>
     /// <remarks>It stays a draft: the work is not finished until landing marks it ready.</remarks>
     /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>

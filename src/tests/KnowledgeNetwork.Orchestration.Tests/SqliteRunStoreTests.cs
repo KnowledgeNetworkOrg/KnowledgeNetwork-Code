@@ -58,8 +58,9 @@ public sealed class SqliteRunStoreTests : IDisposable
     [Fact]
     public void Add_StepCheckVerdict_RoundTripsIt()
     {
-        // The verdict is stored on Check's own step, so a restart can tell a blocked pause from a
-        // failed one. It rides in the one JSON step list, so no version change is needed.
+        // The verdict is stored on Check's own step, so a restart can tell a decision raised by a
+        // blocked Check from one raised by a failed one. It rides in the one JSON step list, so no
+        // version change is needed.
         var store = NewStore();
         var steps = NewRun().Steps.ToList();
 
@@ -93,15 +94,14 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Add_StepPauseAnswer_RoundTripsItByName()
+    public void Add_StepDecision_RoundTripsItByName()
     {
-        // The answer is a word like every other stored word (RUN_STORE_DESIGN.md §5), and rides in
-        // the one JSON step list, so no version change is needed.
+        // The answer is a word like every other stored word (RUN_STORE_DESIGN.md §5).
         var store = NewStore();
         var steps = NewRun().Steps.ToList();
 
-        steps[3] = steps[3] with { PauseAnswer = DecideAnswer.Continue };
-        steps[4] = steps[4] with { PauseAnswer = DecideAnswer.Accept };
+        steps[3] = steps[3] with { Decision = DecideAnswer.ContinueWithFeedback };
+        steps[4] = steps[4] with { Decision = DecideAnswer.ContinueWithoutResolution };
 
         var run = NewRun() with { Steps = steps };
 
@@ -111,39 +111,16 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         Assert.NotNull(found);
         Assert.Equal(
-            [null, null, null, DecideAnswer.Continue, DecideAnswer.Accept, null],
-            found!.Steps.Select(step => step.PauseAnswer));
+            [null, null, null, DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, null],
+            found!.Steps.Select(step => step.Decision));
 
         using var connection = Open();
 
         var stepsText = connection.QuerySingle<string>(
             "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
 
-        Assert.Contains("\"pauseAnswer\":\"Continue\"", stepsText);
-        Assert.Contains("\"pauseAnswer\":\"Accept\"", stepsText);
-    }
-
-    [Fact]
-    public void Find_StepsStoredWithoutAPauseAnswer_ReadItAsNullAndKeepTheOlderFlag()
-    {
-        // A row written before a pause stored its answer has no such field. It reads as null, and the
-        // flag that row did write is still read, so a pause accepted then stays accepted.
-        var store = NewStore();
-        var steps = NewRun().Steps.ToList();
-
-        steps[4] = steps[4] with { AcceptedOpenFindings = true };
-
-        var run = NewRun() with { Steps = steps };
-
-        store.Add(run);
-        RemoveFromStoredSteps(run.Id, "pauseAnswer");
-
-        var found = store.Find(run.Id);
-
-        Assert.NotNull(found);
-        Assert.All(found!.Steps, step => Assert.Null(step.PauseAnswer));
-        Assert.True(found.Steps[4].AcceptedOpenFindings);
-        Assert.Equal(DecideAnswer.Accept, LoopRules.AnswerAt(found.Steps[4]));
+        Assert.Contains("\"decision\":\"ContinueWithFeedback\"", stepsText);
+        Assert.Contains("\"decision\":\"ContinueWithoutResolution\"", stepsText);
     }
 
     [Fact]
@@ -329,15 +306,15 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_UserVersionAboveFive_Throws()
+    public void Constructor_UserVersionAboveSix_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 6;");
+            connection.Execute("PRAGMA user_version = 7;");
         }
 
-        var exception = Assert.Throws<InvalidOperationException>(NewStore);
+        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
 
         Assert.Contains("newer version of this tool", exception.Message);
     }
@@ -365,7 +342,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [Fact]
     public void Find_AfterRestart_KeepsTheReviewsBound()
     {
-        // The review loop reads its bound off the run's own Review step, so a run resumed after a
+        // The review loop reads its bound off the run's own Review step, so a run retried after a
         // restart must still find it there.
         var run = NewRun();
 
@@ -465,13 +442,13 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_NewFile_CreatesVersionFiveWithThreeTables()
+    public void Constructor_NewFile_CreatesVersionSixWithThreeTables()
     {
         NewStore();
 
         using var connection = Open();
 
-        Assert.Equal(5, connection.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(6, connection.ExecuteScalar<long>("PRAGMA user_version"));
 
         Assert.Equal(
             ["Runs", "StepCosts", "StepMoves"],
@@ -493,57 +470,85 @@ public sealed class SqliteRunStoreTests : IDisposable
             connection.Query<string>("SELECT name FROM pragma_table_info('StepCosts') ORDER BY cid"));
     }
 
-    [Fact]
-    public void Constructor_VersionTwoFileWithARun_StartsAfreshWithNoRuns()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void Constructor_PreviousVersionFile_IsRefusedWithTheDeleteSentence(int version)
     {
-        // The layout exactly as version 2 wrote it, with a run in it. A version before 3 drops the
-        // runs rather than copying them (ADR-009 §8).
+        // The old words are not the new ones, and an old Resume row must never be read as un-pausing
+        // a run, so no earlier layout is read or mapped: the person deletes the file.
+        using (var connection = Open())
+        {
+            connection.Execute($"PRAGMA user_version = {version};");
+        }
+
+        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+
+        Assert.Contains("older version of this tool", exception.Message);
+        Assert.Contains($"'{_path}'", exception.Message);
+        Assert.Contains("Delete it (and its '-wal' and '-shm' side files)", exception.Message);
+        Assert.Contains("keeps its working copy, branch and draft pull request", exception.Message);
+    }
+
+    [Fact]
+    public void Constructor_PreviousVersionFileWithRows_LeavesItIntactAfterTheRefusal()
+    {
+        // The refusal tells the person to delete the file, so it must not have changed or dropped
+        // anything first: the rows are the only record of a live run's working copy and branch.
+        var store = NewStore();
+
+        StoredRuns.AddWithMoves(store, NewRun().Succeeded(0, "Copied.").Succeeded(1, "Planned.").Starting(2));
+
+        using (var connection = Open())
+        {
+            connection.Execute("PRAGMA user_version = 5;");
+        }
+
+        var before = StoredRows();
+
+        Assert.NotEmpty(before.Runs);
+        Assert.NotEmpty(before.Moves);
+
+        Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+
+        var after = StoredRows();
+
+        Assert.Equal(before.Runs, after.Runs);
+        Assert.Equal(before.Moves, after.Moves);
+
+        using var reopened = Open();
+
+        Assert.Equal(5, reopened.ExecuteScalar<long>("PRAGMA user_version"));
+    }
+
+    [Fact]
+    public void Constructor_VersionZeroFileWithTables_IsRefusedAndLeftAlone()
+    {
+        // A restored dump carries tables and no version. Starting afresh would drop rows nobody
+        // asked to lose, so it is refused with a sentence and not touched.
         using (var connection = Open())
         {
             connection.Execute(
                 """
-                CREATE TABLE Runs (
-                    Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
-                    Repository        TEXT    NOT NULL,
-                    Agent             TEXT    NOT NULL DEFAULT 'claude',
-                    CardNumber        INTEGER,
-                    CardTitle         TEXT    NOT NULL,
-                    CardUrl           TEXT,
-                    ItemId            TEXT,
-                    StartedAt         TEXT    NOT NULL,
-                    Branch            TEXT,
-                    Directory         TEXT,
-                    BaseBranch        TEXT,
-                    BaseCommit        TEXT,
-                    PullRequestNumber INTEGER,
-                    PullRequestUrl    TEXT,
-                    Steps             TEXT    NOT NULL
-                );
-                INSERT INTO Runs (Id, Repository, CardTitle, StartedAt, Steps)
-                VALUES ('0ld0ne02', 'someone/some-repo', 'An old run', '2026-09-20T09:00:00+00:00',
-                        '[{"name":"Prepare","kind":"Prepare","performer":"Tool","state":"Skipped"}]');
-                PRAGMA user_version = 2;
+                CREATE TABLE Runs (Id TEXT NOT NULL PRIMARY KEY);
+                INSERT INTO Runs (Id) VALUES ('keep-me');
                 """);
         }
 
-        var store = NewStore();
+        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
 
-        Assert.Empty(store.All());
+        Assert.Contains("holds tables but no layout version", exception.Message);
+        Assert.Contains($"'{_path}'", exception.Message);
+        Assert.Contains("Move or delete it and start the tool again", exception.Message);
 
         using var after = Open();
 
-        Assert.Equal(5, after.ExecuteScalar<long>("PRAGMA user_version"));
-        Assert.Equal(
-            1,
-            after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepMoves'"));
-        Assert.Equal(
-            1,
-            after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepCosts'"));
-
-        // And a second start, at version 5 already, keeps what the first one stored.
-        var run = store.Add(NewRun());
-
-        Assert.NotNull(NewStore().Find(run.Id));
+        Assert.Equal(0, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(["Runs"], after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'"));
+        Assert.Equal(["keep-me"], after.Query<string>("SELECT Id FROM Runs"));
     }
 
     [Fact]
@@ -807,9 +812,9 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Move_FailAfterAResumeWithNoCommit_RecordsNoCommit()
+    public void Move_FailAfterARetryWithNoCommit_RecordsNoCommit()
     {
-        // A step's fields are its current attempt's, so an ending that made no commit after a resume
+        // A step's fields are its current attempt's, so an ending that made no commit after a retry
         // never carries the first attempt's commit.
         var store = NewStore();
         var run = store.Add(NewRun());
@@ -819,7 +824,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(
             run.Id, 1, StepEvent.Fail, "The plan step failed.",
             otherChanges: current => current.Recording(1, "beefed2", null)));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Resume, startCommit: "beefed2"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "beefed2"));
         MovedRun(store.Move(run.Id, 1, StepEvent.Fail, "The plan step failed again."));
 
         Assert.Null(store.Moves(run.Id)[^1].BranchCommit);
@@ -886,7 +891,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Move_ResumeFromInterrupted_RunsTheAgentsStepAsAttemptTwo()
+    public void Move_RetryFromInterrupted_RunsTheAgentsStepAsAttemptTwo()
     {
         var store = NewStore();
         var run = store.Add(NewRun());
@@ -898,29 +903,29 @@ public sealed class SqliteRunStoreTests : IDisposable
             otherChanges: current => current.Recording(
                 1, "beefed2", "sess-1", new StepRanWith { Program = "claude-code 2" }, CheckVerdict.Fail)));
 
-        var resumed = MovedRun(store.Move(run.Id, 1, StepEvent.Resume, startCommit: "feed003")).Steps[1];
+        var retried = MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003")).Steps[1];
 
-        Assert.Equal(RunStepState.Running, resumed.State);
-        Assert.Equal(2, resumed.Attempt);
-        Assert.Equal("feed003", resumed.StartCommit);
-        Assert.NotNull(resumed.StartedAt);
-        Assert.Null(resumed.FinishedAt);
-        Assert.Null(resumed.Commit);
-        Assert.Null(resumed.Detail);
-        Assert.Null(resumed.SessionId);
-        Assert.Null(resumed.RanWith);
-        Assert.Null(resumed.CheckVerdict);
+        Assert.Equal(RunStepState.Running, retried.State);
+        Assert.Equal(2, retried.Attempt);
+        Assert.Equal("feed003", retried.StartCommit);
+        Assert.NotNull(retried.StartedAt);
+        Assert.Null(retried.FinishedAt);
+        Assert.Null(retried.Commit);
+        Assert.Null(retried.Detail);
+        Assert.Null(retried.SessionId);
+        Assert.Null(retried.RanWith);
+        Assert.Null(retried.CheckVerdict);
 
         var move = store.Moves(run.Id)[^1];
 
-        Assert.Equal((RunStepState.Interrupted, StepEvent.Resume, RunStepState.Running), (move.FromState, move.Event, move.ToState));
+        Assert.Equal((RunStepState.Interrupted, StepEvent.Retry, RunStepState.Running), (move.FromState, move.Event, move.ToState));
         Assert.Equal("feed003", move.BranchCommit);
     }
 
     [Fact]
-    public void Move_ResumeFromFailed_PutsAPersonsStepBackToWaiting()
+    public void Move_RetryFromFailed_PutsAPersonsStepBackToWaiting()
     {
-        // A person's step never runs, so a resume puts it back where it can be answered again.
+        // A person's step never runs, so a retry puts it back where it can be answered again.
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
@@ -935,22 +940,22 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 2, StepEvent.Fail, "The card could not be read: something."));
 
         var before = DateTimeOffset.UtcNow;
-        var resumed = MovedRun(store.Move(run.Id, 2, StepEvent.Resume, startCommit: "ignored")).Steps[2];
+        var retried = MovedRun(store.Move(run.Id, 2, StepEvent.Retry, startCommit: "ignored")).Steps[2];
 
         // Marked reached afresh, as walking to it would, since only a reached step is answered.
-        Assert.Equal(RunStepState.Waiting, resumed.State);
-        Assert.True(resumed.StartedAt >= before);
-        Assert.Equal(2, resumed.Attempt);
-        Assert.Null(resumed.StartCommit);
-        Assert.Null(resumed.FinishedAt);
-        Assert.Null(resumed.Detail);
+        Assert.Equal(RunStepState.Waiting, retried.State);
+        Assert.True(retried.StartedAt >= before);
+        Assert.Equal(2, retried.Attempt);
+        Assert.Null(retried.StartCommit);
+        Assert.Null(retried.FinishedAt);
+        Assert.Null(retried.Detail);
         Assert.Null(store.Moves(run.Id)[^1].BranchCommit);
     }
 
     [Fact]
-    public void Move_ResumeOfAStepALoopAdded_KeepsItsOriginAndRound()
+    public void Move_RetryOfAStepALoopAdded_KeepsItsOriginAndRound()
     {
-        // A resume carries on the same step, so a step a loop inserted keeps its origin and round
+        // A retry carries on the same step, so a step a loop inserted keeps its origin and round
         // and the run counts exactly as one that never stopped.
         var store = NewStore();
         var run = store.Add(NewRun());
@@ -975,12 +980,73 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 2, StepEvent.Start, startCommit: "c0ffee1"));
         MovedRun(store.Move(run.Id, 2, StepEvent.Fail, "The fix failed."));
 
-        var resumed = MovedRun(store.Move(run.Id, 2, StepEvent.Resume, startCommit: "feed003")).Steps[2];
+        var retried = MovedRun(store.Move(run.Id, 2, StepEvent.Retry, startCommit: "feed003")).Steps[2];
 
-        Assert.Equal(RunStepOrigin.ReviewLoop, resumed.Origin);
-        Assert.Equal(2, resumed.Round);
-        Assert.Equal(2, resumed.Attempt);
-        Assert.Equal(RunStepState.Running, resumed.State);
+        Assert.Equal(RunStepOrigin.ReviewLoop, retried.Origin);
+        Assert.Equal(2, retried.Round);
+        Assert.Equal(2, retried.Attempt);
+        Assert.Equal(RunStepState.Running, retried.State);
+    }
+
+    [Fact]
+    public void Move_PauseAtADecision_RestsTheStepAndSurvivesARestart()
+    {
+        // A paused run must come back paused after a restart, still reached and still on its first
+        // attempt, or the person's Resume and Cancel would have nothing to act on.
+        var run = AddedAtADecision(NewStore());
+        var before = NewStore().Find(run.Id)!.Steps[2];
+
+        var paused = MovedRun(NewStore().Move(run.Id, 2, StepEvent.Pause)).Steps[2];
+
+        Assert.Equal(RunStepState.Paused, paused.State);
+
+        // A new instance, as if the process had restarted.
+        var restarted = NewStore();
+        var found = restarted.Find(run.Id)!;
+
+        Assert.Equal(RunStepState.Paused, found.Steps[2].State);
+        Assert.Equal(RunState.Paused, found.State);
+        Assert.Equal(before.StartedAt, found.Steps[2].StartedAt);
+        Assert.Equal(1, found.Steps[2].Attempt);
+        Assert.Null(found.Steps[2].FinishedAt);
+
+        var move = restarted.Moves(run.Id)[^1];
+
+        Assert.Equal((RunStepState.Waiting, StepEvent.Pause, RunStepState.Paused), (move.FromState, move.Event, move.ToState));
+
+        using var connection = Open();
+
+        Assert.Equal(
+            ("Waiting", "Pause", "Paused"),
+            connection.QuerySingle<(string FromState, string Event, string ToState)>(
+                "SELECT FromState, Event, ToState FROM StepMoves WHERE RunId = @Id ORDER BY Number DESC LIMIT 1",
+                new { Id = run.Id }));
+    }
+
+    [Fact]
+    public void Move_ResumeOfAPausedDecision_PutsItBackToWaitingAndSurvivesARestart()
+    {
+        // Resume leaves Paused for Waiting, where the decision's three choices are offered again.
+        var run = AddedAtADecision(NewStore());
+
+        MovedRun(NewStore().Move(run.Id, 2, StepEvent.Pause));
+
+        var resumed = MovedRun(NewStore().Move(run.Id, 2, StepEvent.Resume)).Steps[2];
+
+        Assert.Equal(RunStepState.Waiting, resumed.State);
+
+        // A new instance, as if the process had restarted.
+        var restarted = NewStore();
+        var found = restarted.Find(run.Id)!;
+
+        Assert.Equal(RunStepState.Waiting, found.Steps[2].State);
+        Assert.Equal(1, found.Steps[2].Attempt);
+        Assert.NotNull(found.Steps[2].StartedAt);
+        Assert.Null(found.Steps[2].FinishedAt);
+
+        var move = restarted.Moves(run.Id)[^1];
+
+        Assert.Equal((RunStepState.Paused, StepEvent.Resume, RunStepState.Waiting), (move.FromState, move.Event, move.ToState));
     }
 
     [Fact]
@@ -1169,7 +1235,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
         MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
         MovedRun(store.Move(run.Id, 1, StepEvent.Fail, "The plan step failed."));
-        MovedRun(store.Move(run.Id, 1, StepEvent.Resume, startCommit: "c0ffee2"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "c0ffee2"));
 
         // A new instance, as if the process had restarted.
         var found = NewStore().Find(run.Id)!.Steps[1];
@@ -1198,7 +1264,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [Fact]
     public void Find_StepsStoredWithOriginAndRound_ReadThemBack()
     {
-        // A pause carries round 0 when it comes before the loop's first round, and that must come
+        // A decision carries round 0 when it comes before the loop's first round, and that must come
         // back as 0, not as no round.
         var store = NewStore();
 
@@ -1278,63 +1344,6 @@ public sealed class SqliteRunStoreTests : IDisposable
         Assert.NotNull(found);
         Assert.All(found!.Steps, step => Assert.Equal(RunStepOrigin.Workflow, step.Origin));
         Assert.All(found.Steps, step => Assert.Null(step.Round));
-    }
-
-    [Fact]
-    public void Constructor_VersionThreeFileWithARun_KeepsTheRunAndAddsStepCosts()
-    {
-        // The store's first upgrade that keeps rows, so every run and move must survive it (#202).
-        var store = NewStore();
-        var run = StoredRuns.AddWithMoves(store, NewRun().Succeeded(0, "Copied the repository and cut a branch."));
-
-        var moves = store.Moves(run.Id);
-
-        using (var connection = Open())
-        {
-            // The layout as version 3 wrote it: no StepCosts and no StartedFromStatus, so both
-            // upgrades run in turn.
-            connection.Execute(
-                "DROP TABLE StepCosts; ALTER TABLE Runs DROP COLUMN StartedFromStatus; PRAGMA user_version = 3;");
-        }
-
-        var upgraded = NewStore();
-
-        using var after = Open();
-
-        Assert.Equal(5, after.ExecuteScalar<long>("PRAGMA user_version"));
-        Assert.Equal(
-            1,
-            after.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'StepCosts'"));
-        Assert.Equal(0, after.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts"));
-
-        AssertSameRun(run, upgraded.Find(run.Id)!);
-        Assert.Equal(moves, upgraded.Moves(run.Id));
-    }
-
-    [Fact]
-    public void Constructor_VersionFourFileWithARun_KeepsTheRunAndAddsStartedFromStatus()
-    {
-        // The second upgrade that keeps rows: adding the column a run started from must not drop
-        // the runs already stored, and they read the new column as none.
-        var store = NewStore();
-        var run = StoredRuns.AddWithMoves(store, NewRun().Succeeded(0, "Copied the repository and cut a branch."));
-
-        using (var connection = Open())
-        {
-            connection.Execute("ALTER TABLE Runs DROP COLUMN StartedFromStatus; PRAGMA user_version = 4;");
-        }
-
-        var upgraded = NewStore();
-
-        using var after = Open();
-
-        Assert.Equal(5, after.ExecuteScalar<long>("PRAGMA user_version"));
-
-        var found = upgraded.Find(run.Id);
-
-        Assert.NotNull(found);
-        Assert.Null(found!.StartedFromStatus);
-        Assert.Equal(run.Steps, found.Steps);
     }
 
     [Fact]
@@ -1520,6 +1529,68 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     private static Run MovedRun(MoveResult result) => Assert.IsType<MoveResult.Moved>(result).Run;
+
+    /// <summary>
+    /// Stores a run that has walked to a review loop's decision at position 2 and waits there,
+    /// reached and unanswered.
+    /// </summary>
+    [Fact]
+    public void Move_RetryOfACancelledDecision_PutsBackWhatItWasAsking()
+    {
+        // The cancel's sentence replaces the decision's reason; without it kept, a retried decision
+        // would ask the person to choose with nothing to say why.
+        var store = NewStore();
+        var run = AddedAtADecision(store);
+
+        store.Update(
+            run.Id, current => current.WithStep(2, step => step with { Detail = "scope: Is this too broad?" }));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Pause));
+
+        var cancelled = MovedRun(store.Move(run.Id, 2, StepEvent.Cancel, "Cancelled by a person.")).Steps[2];
+
+        Assert.Equal("Cancelled by a person.", cancelled.Detail);
+        Assert.Equal("scope: Is this too broad?", cancelled.AskedWhenCancelled);
+
+        MovedRun(NewStore().Move(run.Id, 2, StepEvent.Retry));
+
+        var retried = NewStore().Find(run.Id)!.Steps[2];
+
+        Assert.Equal(RunStepState.Waiting, retried.State);
+        Assert.Equal("scope: Is this too broad?", retried.Detail);
+        Assert.Null(retried.AskedWhenCancelled);
+    }
+
+    private Run AddedAtADecision(SqliteRunStore store)
+    {
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land))
+                .Select(step => step.Kind == RunStepKind.Approve
+                    ? step with { Name = LoopRules.DecisionName, Origin = RunStepOrigin.ReviewLoop, Round = 0 }
+                    : step)
+                .ToList(),
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Wrote a plan."));
+        store.Update(run.Id, current => current.Waiting(2));
+
+        return store.Find(run.Id)!;
+    }
+
+    /// <summary>Every run row and move row in the file as text, to compare a file before and after.</summary>
+    private (List<string> Runs, List<string> Moves) StoredRows()
+    {
+        using var connection = Open();
+
+        return (
+            [.. connection.Query<string>("SELECT Id || '|' || Steps FROM Runs ORDER BY Id")],
+            [.. connection.Query<string>(
+                "SELECT RunId || '|' || Number || '|' || Position || '|' || FromState || '|' || Event || '|' || ToState "
+                + "FROM StepMoves ORDER BY RunId, Number")]);
+    }
 
     /// <summary>
     /// Stores a run whose step 1 has started and finished, and checks that <paramref name="change"/>

@@ -12,6 +12,8 @@ import {
   GitMerge,
   GitPullRequest,
   MinusCircle,
+  Pause as PauseIcon,
+  Play,
   PowerOff,
   RotateCcw,
   Send,
@@ -30,15 +32,18 @@ import {
   canCancel,
   canDiscard,
   canResume,
+  canRetry,
+  cancelQuestion,
   cancelRun,
   cardHeldByOtherRun,
   discardRun,
   discardSentence,
   drawnState,
   gateOf,
-  isDecidePause,
+  isDecision,
   mergeRun,
   releaseRunQueue,
+  retryRun,
   resumeRun,
   type DecideAnswer,
   type DrawnStepState,
@@ -304,9 +309,9 @@ function WaitingRun({
   const [cancelError, setCancelError] = useState<string | null>(null)
 
   const cancel = async () => {
-    // Asks first, as Merge does: a cancelled run is gone for good, and this one has no working
-    // copy to resume from, so running the card again is the only way back.
-    if (!window.confirm('Cancel this run? It never starts.')) {
+    // Asks first, as Merge does: this run has no working copy to retry from, so running the card
+    // again is the only way back.
+    if (!window.confirm(cancelQuestion(run))) {
       return
     }
 
@@ -472,16 +477,23 @@ function RunCard({
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
-  // The attempts a resume was pressed at: the button stays off until the refreshed run counts one more.
-  const [resumedAt, setResumedAt] = useState<number | null>(null)
-  const [resumeError, setResumeError] = useState<string | null>(null)
+  const attempts = run.steps.reduce((sum, step) => sum + step.attempt, 0)
+  // Where the run stood when a retry or a resume was pressed. The buttons stay off until the
+  // refreshed run has moved on, so a second press cannot reach the server before the poll does.
+  const [pressedAt, setPressedAt] = useState<{ attempts: number; state: RunState } | null>(null)
+  const [moveError, setMoveError] = useState<string | null>(null)
+
+  // The press is let go of once the run has left where it stood. A resume does not change the
+  // attempts, so a run paused again would otherwise match the old press and never be resumable.
+  const hasMovedOn =
+    pressedAt !== null && (pressedAt.attempts !== attempts || pressedAt.state !== run.state)
+  if (hasMovedOn) setPressedAt(null)
+  const isMoving = pressedAt !== null && !hasMovedOn
   const acting = run.steps.find((step) => step.state === 'Running')
   const lastSaid = acting ?? [...run.steps].reverse().find((step) => step.detail !== null)
 
   // Tracked by position, not name, because two steps in one run can share a name.
   const [openPosition, setOpenPosition] = useState<number | null>(null)
-  const attempts = run.steps.reduce((sum, step) => sum + step.attempt, 0)
-  const isResuming = resumedAt === attempts
   const events = useRunEvents(openPosition !== null ? run.id : null, attempts)
 
   const gate = gateOf(run)
@@ -491,18 +503,21 @@ function RunCard({
     version: gate ?? -1,
   })
 
-  const resume = async () => {
-    setResumedAt(attempts)
-    setResumeError(null)
+  const move = async (send: (id: string) => Promise<unknown>) => {
+    setPressedAt({ attempts, state: run.state })
+    setMoveError(null)
 
     try {
-      await resumeRun(run.id)
+      await send(run.id)
       onChanged()
     } catch (caught) {
-      setResumedAt(null)
-      setResumeError(caught instanceof Error ? caught.message : String(caught))
+      setPressedAt(null)
+      setMoveError(caught instanceof Error ? caught.message : String(caught))
     }
   }
+
+  const retry = () => move(retryRun)
+  const resume = () => move(resumeRun)
 
   const cancel = async () => {
     setIsCancelling(true)
@@ -661,13 +676,7 @@ function RunCard({
           panel. */}
       {isConfirmingCancel ? (
         <div className="border-t border-hair px-3 py-2">
-          <p className="text-xs leading-relaxed text-ink-2">
-            {gate !== null
-              ? 'Cancel this run? It ends here instead of waiting for an answer.'
-              : run.state === 'Working'
-                ? 'Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.'
-                : 'Cancel this run? Nothing is working on it now, so it simply ends here.'}
-          </p>
+          <p className="text-xs leading-relaxed text-ink-2">{cancelQuestion(run)}</p>
 
           {cancelError && (
             <p className="mt-1.5 text-xs leading-relaxed break-words text-danger">{cancelError}</p>
@@ -757,12 +766,25 @@ function RunCard({
               <button
                 type="button"
                 onClick={() => void resume()}
-                disabled={isResuming}
-                title="Continue this run from the step that ended it"
+                disabled={isMoving}
+                title="Bring back the three choices at this run's decision"
                 className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1 disabled:opacity-50"
               >
-                {isResuming ? <Spinner size={13} /> : <RotateCcw size={13} />}
+                {isMoving ? <Spinner size={13} /> : <Play size={13} />}
                 Resume
+              </button>
+            )}
+
+            {canRetry(run) && (
+              <button
+                type="button"
+                onClick={() => void retry()}
+                disabled={isMoving}
+                title="Retry this run from the step that ended it"
+                className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-ink-1 disabled:opacity-50"
+              >
+                {isMoving ? <Spinner size={13} /> : <RotateCcw size={13} />}
+                Retry
               </button>
             )}
 
@@ -770,7 +792,7 @@ function RunCard({
               <button
                 type="button"
                 onClick={() => setIsConfirmingDiscard(true)}
-                disabled={isDiscarding || isResuming}
+                disabled={isDiscarding || isMoving}
                 title="Forget this run, undo what it published and delete its working copy"
                 className="flex items-center gap-1 text-xs text-ink-3 transition-colors hover:text-danger disabled:opacity-50"
               >
@@ -782,9 +804,9 @@ function RunCard({
         </div>
       )}
 
-      {canResume(run) && resumeError && (
+      {(canResume(run) || canRetry(run)) && moveError && (
         <p className="border-t border-hair px-3 py-2 text-xs leading-relaxed break-words text-danger">
-          {resumeError}
+          {moveError}
         </p>
       )}
 
@@ -868,7 +890,7 @@ function AnswerWindow({
   const plan = lastBefore(run, position, 'Plan')
   const review = lastBefore(run, position, 'Review')
 
-  const deciding = isDecidePause(step)
+  const deciding = isDecision(step)
 
   // A check pause is answered on the Check directly before it, which did not pass; a review pause
   // shows the last review instead. A Land-loop pause shows neither: its reason already names the
@@ -883,18 +905,17 @@ function AnswerWindow({
   const saidAt = (at: number) => words?.find((said) => said.position === at)?.words ?? null
 
   const send = async (choice?: DecideAnswer) => {
-    // Stopping ends the run for good, so it asks first, the way Discard and Merge do: a mistaken
-    // Continue or Accept can be undone by another answer, a Stop cannot.
-    if (choice === 'Stop' && !window.confirm('Stop this run? It is cancelled and will not move again.')) {
-      return
-    }
-
     setIsSending(true)
     setRefusal(null)
 
     try {
-      // Continue sends the words in the box; Accept and Stop have no words of their own.
-      await answerRun(run.id, choice === 'Accept' || choice === 'Stop' ? '' : answer, choice)
+      // Continue with feedback sends the words in the box; Continue without resolution and Pause
+      // have no words of their own.
+      await answerRun(
+        run.id,
+        choice === undefined || choice === 'ContinueWithFeedback' ? answer : '',
+        choice,
+      )
       setAnswer('')
       onAnswered()
     } catch (caught) {
@@ -932,11 +953,10 @@ function AnswerWindow({
         />
       )}
 
-      {/* The reason the loop paused: the category and question the reviewer or fixer named, or the
-          tool's own reason (no progress, the review bound, or the check bound). Shown above the
-          material the choice is made on. */}
+      {/* The reason the loop stopped to ask: the category and question the reviewer or fixer named,
+          or the tool's own reason (no progress, the review bound, or the check bound). */}
       {deciding && (
-        <Material title="Why the run paused" text={step.detail} missing="The pause left no reason." />
+        <Material title="Why the loop stopped" text={step.detail} missing="No reason was kept." />
       )}
 
       {words !== null && deciding && check !== null && (
@@ -956,39 +976,42 @@ function AnswerWindow({
         onChange={(event) => setAnswer(event.target.value)}
         disabled={isSending}
         rows={3}
-        placeholder={deciding ? 'Answer and continue…' : 'Type your answer…'}
+        placeholder={deciding ? 'Answer and continue with feedback…' : 'Type your answer…'}
         aria-label="Your answer"
         className="w-full resize-y rounded-md border border-rule bg-sunken px-2 py-1.5 text-xs leading-relaxed text-ink-1 transition-colors placeholder:text-ink-3 focus:border-walk focus:outline-none disabled:opacity-60"
       />
 
       <button
         type="button"
-        onClick={() => void send(deciding ? 'Continue' : undefined)}
+        onClick={() => void send(deciding ? 'ContinueWithFeedback' : undefined)}
         disabled={isSending || answer.trim().length === 0}
+        title={deciding ? 'Another round, carrying your words' : undefined}
         className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-walk px-3 py-1.5 text-xs font-medium text-ink-inverse transition-colors hover:bg-ink-walk disabled:cursor-not-allowed disabled:bg-sunken disabled:text-ink-3"
       >
         {isSending ? <Spinner size={13} /> : <Send size={13} />}
-        {isSending ? 'Sending…' : deciding ? 'Continue' : 'Send'}
+        {isSending ? 'Sending…' : deciding ? 'Continue with feedback' : 'Send'}
       </button>
 
-      {/* A pause has two other choices: accept the change as it is, or cancel the run. */}
+      {/* A decision has two other choices: continue without resolution, or rest the run. */}
       {deciding && (
         <div className="mt-2 flex gap-2">
           <button
             type="button"
-            onClick={() => void send('Accept')}
+            onClick={() => void send('ContinueWithoutResolution')}
             disabled={isSending}
+            title="End the loop with the problem still open and carry the run on"
             className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rule bg-raised px-3 py-1.5 text-xs font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Accept as it is
+            Continue without resolution
           </button>
           <button
             type="button"
-            onClick={() => void send('Stop')}
+            onClick={() => void send('Pause')}
             disabled={isSending}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-danger/40 bg-danger-wash px-3 py-1.5 text-xs font-medium text-danger transition-colors hover:bg-danger hover:text-ink-inverse disabled:cursor-not-allowed disabled:opacity-60"
+            title="Rest the run here and keep its draft pull request open; resume or cancel it from the card"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-rule bg-raised px-3 py-1.5 text-xs font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Stop
+            Pause run
           </button>
         </div>
       )}
@@ -1125,6 +1148,8 @@ function StepIcon({ state }: { state: DrawnStepState }) {
       return <XCircle size={13} className="text-danger" {...named} />
     case 'Interrupted':
       return <PowerOff size={13} className="text-ink-3" {...named} />
+    case 'Paused':
+      return <PauseIcon size={13} className="text-walk" {...named} />
     case 'Skipped':
       return <MinusCircle size={13} className="text-ink-3" {...named} />
     case 'Cancelled':
@@ -1143,6 +1168,7 @@ const STEP_STATE_WORDS: Record<DrawnStepState, string> = {
   Interrupted: 'interrupted',
   Skipped: 'skipped',
   Cancelled: 'cancelled',
+  Paused: 'paused',
 }
 
 function RunStatePill({ state }: { state: RunState }) {
@@ -1150,7 +1176,8 @@ function RunStatePill({ state }: { state: RunState }) {
   // to be distinguishable from work in progress at a glance. Cancelled is neutral on purpose: a
   // person's decision, and never to be mistaken for the red of a failure. Interrupted shares that
   // look: the tool stopping, or the allowance running out, is neither a fault nor a decision, so it
-  // is never red either.
+  // is never red either. Paused is the walk colour: the run rests, and a person's Resume or Cancel
+  // is what moves it.
   const look = {
     Idle: { label: 'waiting', className: 'bg-walk-wash text-ink-walk' },
     Working: { label: 'working', className: 'bg-selected-wash text-ink-1' },
@@ -1158,6 +1185,7 @@ function RunStatePill({ state }: { state: RunState }) {
     Finished: { label: 'finished', className: 'bg-primary-wash text-primary-ink' },
     Cancelled: { label: 'cancelled', className: 'bg-sunken text-ink-2' },
     Interrupted: { label: 'interrupted', className: 'bg-sunken text-ink-2' },
+    Paused: { label: 'paused', className: 'bg-walk-wash text-ink-walk' },
     Queued: { label: 'waiting to start', className: 'bg-sunken text-ink-2' },
   }[state]
 
@@ -1178,4 +1206,5 @@ const segmentColour = (state: DrawnStepState) =>
     Interrupted: 'bg-ink-3',
     Skipped: 'bg-sunken',
     Cancelled: 'bg-frame',
+    Paused: 'bg-walk',
   })[state]

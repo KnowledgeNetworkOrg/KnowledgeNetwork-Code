@@ -12,7 +12,7 @@ public sealed record AnswerStepRequest
     public string? Words { get; init; }
 
     /// <summary>
-    /// Which of the three answers was given at a Decide pause, or null when a person is answering an
+    /// Which of the three answers was given at a Decide step, or null when a person is answering an
     /// ordinary approve step with words alone.
     /// </summary>
     public DecideAnswer? Answer { get; init; }

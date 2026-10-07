@@ -55,8 +55,9 @@ public interface IRunStore
     /// written and the move appended, in one write transaction.
     /// </remarks>
     /// <param name="detail">
-    /// The step's sentence, for a move that ends it; ignored by <see cref="StepEvent.Start"/> and
-    /// <see cref="StepEvent.Resume"/>. Null keeps the sentence the step already has.
+    /// The step's sentence, for a move that ends it; ignored by <see cref="StepEvent.Start"/>,
+    /// <see cref="StepEvent.Pause"/>, <see cref="StepEvent.Resume"/> and <see cref="StepEvent.Retry"/>.
+    /// Null keeps the sentence the step already has.
     /// </param>
     /// <param name="startCommit">
     /// The commit the working copy stood at, for a move to <see cref="RunStepState.Running"/>; ignored

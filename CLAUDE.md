@@ -22,7 +22,7 @@ reason to build it.
 - A run's steps are a linear list a person authors, from fixed kinds, and no step has a condition.
   Once a run starts, only the tool changes its list (ADR-004, addendum of 2026-09-27).
   A loop lives only inside a stage, and the tool runs it (ADR-008). Each step is pushed as it
-  finishes and a run resumes in place.
+  finishes and a run is retried in place.
 - The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` stay parked; do not delete them.
   Generated files are compilation inputs, never graph nodes.
 - Do not reinstate deleted work, and do not start an unbuilt part, without saying so.

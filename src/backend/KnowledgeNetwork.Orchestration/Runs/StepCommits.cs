@@ -131,14 +131,14 @@ public interface IStepCommits
     /// Puts the working copy's tracked files back to a commit, and removes what was not tracked.
     /// </summary>
     /// <remarks>
-    /// A resume goes back to the resumed step's starting point (<c>ADR-003</c> rule 3,
+    /// A retry goes back to the retried step's starting point (<c>ADR-003</c> rule 3,
     /// <c>STEP_MOVES_SPEC.md</c> §3): the tracked files are read out of the commit, and anything
     /// the ended attempt left untracked is cleaned away. <b>HEAD does not move</b>: the commit is
     /// put into the index and the working tree only, so the branch keeps every attempt and the next
     /// commit's parent is whatever the ended attempt left.
     /// <para>
     /// <c>-fd</c> and not <c>-x</c>, so an ignored folder such as <c>node_modules</c> stays and a
-    /// resume does not pay for a fresh install it never asked for.
+    /// retry does not pay for a fresh install it never asked for.
     /// </para>
     /// </remarks>
     Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default);
@@ -368,7 +368,7 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
         await git.RunAsync(directory, ["clean", "-fd"], cancellationToken: cancellationToken);
 
         // A merge left open by the ended attempt survives read-tree, and the next commit of any
-        // step would then become a merge. Forgotten here so a resumed Resolve merges from scratch;
+        // step would then become a merge. Forgotten here so a retried Resolve merges from scratch;
         // the index and the working tree are already at the starting point.
         await git.TryRunAsync(directory, ["merge", "--quit"], cancellationToken: cancellationToken);
     }

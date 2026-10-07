@@ -37,6 +37,12 @@ public static class RunsDatabaseFile
 }
 
 /// <summary>
+/// The runs database is a file this version will not open. Its message is a sentence for the
+/// person, printed as it stands, so a start catches this type and nothing wider.
+/// </summary>
+public sealed class RunsDatabaseRefusedException(string message) : Exception(message);
+
+/// <summary>
 /// The durable half of <see cref="IRunStore"/>: a SQLite file instead of a dictionary.
 /// </summary>
 /// <remarks>
@@ -52,12 +58,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     };
 
     /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
-    private const long Version = 5;
+    private const long Version = 6;
 
     /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
     private const int PreparePosition = 0;
 
-    /// <summary>Held once so the fresh start and the version-3 upgrade make the same table (§14).</summary>
+    /// <summary>The StepCosts table the fresh start makes (§14).</summary>
     private const string StepCostsTable =
         """
         CREATE TABLE StepCosts (
@@ -111,23 +117,34 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         if (version > Version)
         {
-            throw new InvalidOperationException(
+            throw new RunsDatabaseRefusedException(
                 $"The runs database at '{fullPath}' was written by a newer version of this tool " +
                 "and cannot be opened here.");
         }
 
-        if (version == 3)
+        // A file at any other version is one this code cannot read: the new words are not the old
+        // ones, and an old Resume row must never be read as un-pausing a run. Rather than map them,
+        // the person deletes the file and loses only execution history.
+        if (version != 0 && version != Version)
         {
-            UpgradeToStepCosts(connection);
-
-            version = 4;
+            throw new RunsDatabaseRefusedException(
+                $"The runs database at '{fullPath}' was written by an older version of this tool, " +
+                "and this one cannot read it. Delete it (and its '-wal' and '-shm' side files) and " +
+                "start the tool again. A run still live in it keeps its working copy, branch and " +
+                "draft pull request, but the tool will no longer know it.");
         }
 
-        if (version == 4)
+        // A restored dump carries tables and no version. Dropping them to start afresh would lose
+        // rows nobody asked to lose.
+        if (version == 0 && connection.ExecuteScalar<long>(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'") > 0)
         {
-            UpgradeToStartedFromStatus(connection);
+            throw new RunsDatabaseRefusedException(
+                $"The runs database at '{fullPath}' holds tables but no layout version, so it was " +
+                "not made by this tool and is left alone. Move or delete it and start the tool again.");
         }
-        else if (version < Version)
+
+        if (version == 0)
         {
             StartAfresh(connection);
         }
@@ -403,31 +420,19 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Drops every stored run and makes version 5's three tables, in one transaction
+    /// Makes version 6's three tables in one transaction, for a brand-new file
     /// (<c>RUN_STORE_DESIGN.md</c> §11 and §14, ADR-009 §8).
     /// </summary>
     /// <remarks>
-    /// No row is copied: few runs existed, and dropping them makes the renamed and retired words
-    /// free. The dropped runs' working copies stay on disk and their branches on GitHub.
+    /// Reached only for an empty file at version 0. A file at any other version is refused before
+    /// this, so the renamed and retired words never meet a row written with the old ones.
     /// </remarks>
     private void StartAfresh(SqliteConnection connection)
     {
         using var transaction = connection.BeginTransaction(deferred: false);
 
-        var hadRuns = connection.ExecuteScalar<long>(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Runs'",
-            transaction: transaction) > 0;
-
-        var dropped = hadRuns
-            ? connection.ExecuteScalar<long>("SELECT COUNT(*) FROM Runs", transaction: transaction)
-            : 0;
-
         connection.Execute(
             """
-            DROP TABLE IF EXISTS Runs;
-            DROP TABLE IF EXISTS StepMoves;
-            DROP TABLE IF EXISTS StepCosts;
-
             CREATE TABLE Runs (
                 Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
                 Repository        TEXT    NOT NULL,
@@ -462,41 +467,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             transaction: transaction);
 
         connection.Execute(StepCostsTable, transaction: transaction);
-        connection.Execute("PRAGMA user_version = 5;", transaction: transaction);
+        connection.Execute("PRAGMA user_version = 6;", transaction: transaction);
 
         transaction.Commit();
 
-        _logger.LogInformation(
-            "The runs database was started afresh at version {Version}; {Dropped} stored runs were dropped",
-            Version, dropped);
-    }
-
-    /// <summary>
-    /// Adds <c>StepCosts</c> to a version-3 file, keeping every run and move (<c>RUN_STORE_DESIGN.md</c> §14).
-    /// </summary>
-    private static void UpgradeToStepCosts(SqliteConnection connection)
-    {
-        using var transaction = connection.BeginTransaction(deferred: false);
-
-        connection.Execute(StepCostsTable, transaction: transaction);
-        connection.Execute("PRAGMA user_version = 4;", transaction: transaction);
-
-        transaction.Commit();
-    }
-
-    /// <summary>
-    /// Adds <c>StartedFromStatus</c> to a version-4 file, keeping every run and move
-    /// (<c>RUN_STORE_DESIGN.md</c> §14). The column is nullable: a run stored before this reads it
-    /// as none, and its card is never moved.
-    /// </summary>
-    private static void UpgradeToStartedFromStatus(SqliteConnection connection)
-    {
-        using var transaction = connection.BeginTransaction(deferred: false);
-
-        connection.Execute("ALTER TABLE Runs ADD COLUMN StartedFromStatus TEXT;", transaction: transaction);
-        connection.Execute("PRAGMA user_version = 5;", transaction: transaction);
-
-        transaction.Commit();
+        _logger.LogInformation("The runs database was started afresh at version {Version}", Version);
     }
 
     /// <summary>
@@ -504,7 +479,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     /// step before it is done.
     /// </summary>
     private static bool Begins(StepEvent @event) =>
-        @event is StepEvent.Start or StepEvent.Resume or StepEvent.Answer or StepEvent.Continue or StepEvent.Accept;
+        @event is StepEvent.Start or StepEvent.Retry or StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution;
 
     /// <summary>Whether a step is not yet done: neither succeeded nor asked for its fix.</summary>
     private static bool Undone(RunStep step) =>
@@ -561,7 +536,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 MovedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
 
                 // Where the branch stood: the starting point on a start, and otherwise the commit this
-                // attempt ended on, which a resume clears so an earlier attempt's is never carried.
+                // attempt ended on, which a retry clears so an earlier attempt's is never carried.
                 BranchCommit = to == RunStepState.Running ? step.StartCommit : step.Commit,
             },
             transaction);
@@ -603,23 +578,40 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         {
             StepEvent.Start => step with { State = to, StartedAt = now, StartCommit = startCommit },
 
-            // A step's fields are its current attempt's, so a resume clears what the ended one left.
+            // A step's fields are its current attempt's, so a retry clears what the ended one left.
             // A person's step goes back to waiting already reached, so it can be answered again.
             // A tool's or an agent's step sent back to waiting never started, so its start time is
             // cleared with its starting point: it still reads as never started however often it is
-            // resumed.
-            StepEvent.Resume => step with
+            // retried.
+            StepEvent.Retry => step with
             {
                 State = to,
                 Attempt = step.Attempt + 1,
                 StartedAt = to == RunStepState.Waiting && step.Performer != RunPerformer.Person ? null : now,
                 StartCommit = to == RunStepState.Running ? startCommit : null,
                 FinishedAt = null,
-                Detail = null,
+                Detail = to == RunStepState.Waiting && step.Performer == RunPerformer.Person
+                    ? step.AskedWhenCancelled
+                    : null,
+                AskedWhenCancelled = null,
                 Commit = null,
                 SessionId = null,
                 RanWith = null,
                 CheckVerdict = null,
+            },
+
+            // Pausing rests the run and resuming rouses it: neither ends the step, so its times and
+            // its reached state are kept and only the state moves.
+            StepEvent.Pause or StepEvent.Resume => step with { State = to },
+
+            // The cancel's sentence replaces what a person's step was asking, so that is kept for a
+            // retry to put back.
+            StepEvent.Cancel when step.Performer == RunPerformer.Person => step with
+            {
+                State = to,
+                FinishedAt = now,
+                Detail = detail ?? step.Detail,
+                AskedWhenCancelled = step.Detail,
             },
 
             _ => step with { State = to, FinishedAt = now, Detail = detail ?? step.Detail },
@@ -724,6 +716,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                     StartedAt = step.StartedAt,
                     FinishedAt = step.FinishedAt,
                     Detail = step.Detail,
+                    AskedWhenCancelled = step.AskedWhenCancelled,
                     Commit = step.Commit,
                     SessionId = step.SessionId,
                     Agent = step.Agent,
@@ -733,8 +726,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                     Round = step.Round,
                     CheckVerdict = step.CheckVerdict,
                     RanWith = step.RanWith,
-                    AcceptedOpenFindings = step.AcceptedOpenFindings,
-                    PauseAnswer = step.PauseAnswer,
+                    Decision = step.Decision,
                     QueueReleasedAt = step.QueueReleasedAt,
                 })
                 .ToList();
@@ -758,9 +750,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     /// </summary>
     /// <remarks>
     /// A field a later card adds reads here as its default, with no version change
-    /// (<c>RUN_STORE_DESIGN.md</c> §11). A stage is required: every row since the fresh start at
-    /// version 3 has one, and a row without one is damaged, and skipped, rather than read as stage
-    /// Plan, its zero value.
+    /// (<c>RUN_STORE_DESIGN.md</c> §11). A stage is required: every row since the fresh start has
+    /// one, and a row without one is damaged, and skipped, rather than read as stage Plan, its zero
+    /// value.
     /// </remarks>
     private sealed record StoredStep
     {
@@ -823,6 +815,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         public string? Detail { get; init; }
 
+        /// <summary>What a cancelled person's step was asking, or null — the same no-upgrade reasoning as <see cref="Agent"/>.</summary>
+        public string? AskedWhenCancelled { get; init; }
+
         public string? Commit { get; init; }
 
         public string? SessionId { get; init; }
@@ -834,18 +829,10 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         public StepRanWith? RanWith { get; init; }
 
         /// <summary>
-        /// A Decide step's accepted-open-findings flag — an accepted review's open findings, or an
-        /// accepted failing Check — or false in every row written before a pause could accept, by
-        /// the same no-upgrade reasoning as <see cref="Agent"/>. No longer written: a pause's answer
-        /// is <see cref="PauseAnswer"/>, and this is read only for rows stored before it.
-        /// </summary>
-        public bool AcceptedOpenFindings { get; init; }
-
-        /// <summary>
-        /// The answer a person gave at a Decide step, or null — in every row written before it was
+        /// The answer a person gave at a decision, or null — in every row written before it was
         /// recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
-        public DecideAnswer? PauseAnswer { get; init; }
+        public DecideAnswer? Decision { get; init; }
 
         /// <summary>
         /// When a person released the queue this step's allowance interruption held, or null in every

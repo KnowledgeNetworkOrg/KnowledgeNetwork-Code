@@ -170,7 +170,19 @@ else
     // stood rather than shown as working forever. Called here, not from a constructor, so it happens
     // once as the tool is actually starting rather than whenever something first asks for the
     // coordinator — and so it runs on both an ordinary start and the one-file start.
-    await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
+    try
+    {
+        await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
+    }
+    catch (RunsDatabaseRefusedException ex)
+    {
+        // The store opens with the coordinator, so a database this version will not read surfaces
+        // here. Said in its own sentence and held on screen below, not dumped as a stack trace in a
+        // pane that closes at once.
+        Console.Out.WriteLine(ex.Message);
+
+        exitCode = 1;
+    }
 }
 
 if (app.Environment.IsDevelopment())
@@ -191,7 +203,7 @@ if (!app.Environment.IsDevelopment())
 
 app.MapControllers();
 
-if (launching && instanceLock is not null)
+if (launching && instanceLock is not null && exitCode == 0)
 {
     var start = app.Services.GetRequiredService<IOneFileStart>();
 

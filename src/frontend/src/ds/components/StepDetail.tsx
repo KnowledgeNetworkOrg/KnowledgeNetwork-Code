@@ -32,6 +32,8 @@ export interface StepAsk {
   placeholder?: string
   /** the quiet line beside Send; default "Posted on the issue as a comment." */
   where?: ReactNode
+  /** the send button's word; default "send answer" */
+  sendLabel?: ReactNode
   /** called with the trimmed answer. The box then says "Sent" until the step moves on */
   onSend?: (text: string) => void
   /** true while the host is still delivering: shows "Sent" instead of the box */
@@ -137,7 +139,7 @@ function AnswerBox({ ask }: { ask: StepAsk }) {
         style={{ boxSizing: 'border-box', width: '100%', resize: 'vertical', padding: '9px 11px', font: 'inherit', fontSize: 13.5, lineHeight: 1.5, color: 'var(--text-1)', background: 'var(--surface-raised)', border: '1px solid ' + (focus ? 'var(--border-strong)' : 'var(--border-rule)'), borderRadius: 8, outline: 'none' }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <span style={{ marginRight: 'auto', fontSize: 12, color: 'var(--text-3)' }}>{ask.where || 'Posted on the issue as a comment.'}</span>
-        <PillButton tone="primary" disabled={!text.trim()} onClick={send}>send answer</PillButton>
+        <PillButton tone="primary" disabled={!text.trim()} onClick={send}>{ask.sendLabel || 'send answer'}</PillButton>
       </div>
     </div>
   )

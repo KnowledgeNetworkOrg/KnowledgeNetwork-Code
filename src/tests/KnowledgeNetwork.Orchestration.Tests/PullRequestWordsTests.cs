@@ -260,19 +260,19 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
-    public void AcceptedFindingsSection_WhenAccepted_ListsTheOpenMustFixFindings()
+    public void ContinueWithoutResolutionFindingsSection_WhenContinuedWithoutResolution_ListsTheOpenMustFixFindings()
     {
-        // A Decide step answered with "Accept as it is" leaves the review's open findings to list,
-        // so the pull request shows them rather than silently dropping them.
+        // A decision answered with Continue without resolution leaves the review's open findings to
+        // list, so the pull request shows them rather than silently dropping them.
         var run = BareRun(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
                 RunStepKind.Review,
                 RunStepKind.Land)
-            .WithStep(3, step => step with { AcceptedOpenFindings = true });
+            .WithStep(3, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
 
-        var section = PullRequestWords.AcceptedFindingsSection(
+        var section = PullRequestWords.ContinueWithoutResolutionFindingsSection(
             run,
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n2. src/Writer.cs:1 races.");
 
@@ -283,7 +283,7 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
-    public void AcceptedFindingsSection_WhenNotAccepted_IsNull()
+    public void ContinueWithoutResolutionFindingsSection_WhenNotContinuedWithoutResolution_IsNull()
     {
         var run = BareRun(
             RunStepKind.Prepare,
@@ -293,27 +293,27 @@ public sealed class PullRequestWordsTests
             RunStepKind.Land);
 
         Assert.Null(
-            PullRequestWords.AcceptedFindingsSection(run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
+            PullRequestWords.ContinueWithoutResolutionFindingsSection(run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
     }
 
     [Fact]
-    public void AcceptedFindingsSection_WhenOnlyACheckPauseWasAccepted_IsNull()
+    public void ContinueWithoutResolutionFindingsSection_WhenOnlyACheckDecisionWasAnswered_IsNull()
     {
-        // A check pause's Accept carries the same flag, but it has no review findings: those are
-        // left to the accepted-check section instead.
-        var run = CheckPauseRun();
+        // A check decision answered the same way carries the same answer, but it has no review
+        // findings: those are left to the check section instead.
+        var run = CheckDecisionRun();
 
-        Assert.Null(PullRequestWords.AcceptedFindingsSection(run, "FAIL\nReaderTests fails."));
+        Assert.Null(PullRequestWords.ContinueWithoutResolutionFindingsSection(run, "FAIL\nReaderTests fails."));
     }
 
     [Fact]
-    public void AcceptedCheckSection_WhenACheckPauseWasAccepted_QuotesTheCheck()
+    public void ContinueWithoutResolutionCheckSection_WhenACheckDecisionWasAnswered_QuotesTheCheck()
     {
         // A person landed the change although the Check did not pass, so the Check's own words are
         // quoted for whoever reads the pull request.
-        var run = CheckPauseRun();
+        var run = CheckDecisionRun();
 
-        var section = PullRequestWords.AcceptedCheckSection(run, "FAIL\nReaderTests fails.");
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
 
         Assert.NotNull(section);
         Assert.Contains("A person chose to land this change although its last check did not pass.", section);
@@ -322,7 +322,7 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
-    public void AcceptedCheckSection_WhenNotAccepted_IsNull()
+    public void ContinueWithoutResolutionCheckSection_WhenNotAnswered_IsNull()
     {
         var run = BareRun(
             RunStepKind.Prepare,
@@ -332,15 +332,15 @@ public sealed class PullRequestWordsTests
             RunStepKind.Approve,
             RunStepKind.Land);
 
-        Assert.Null(PullRequestWords.AcceptedCheckSection(run, "FAIL\nReaderTests fails."));
+        Assert.Null(PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails."));
     }
 
     [Fact]
-    public void AcceptedCheckSection_LongCheck_IsCutDown()
+    public void ContinueWithoutResolutionCheckSection_LongCheck_IsCutDown()
     {
         // A Check's reply is not length-bounded and GitHub refuses a body over 65,536 characters, so
         // the quote is cut as a review's is.
-        var section = PullRequestWords.AcceptedCheckSection(CheckPauseRun(), "FAIL\n" + new string('x', 25_000));
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(CheckDecisionRun(), "FAIL\n" + new string('x', 25_000));
 
         Assert.NotNull(section);
         Assert.Contains("(...truncated)", section);
@@ -348,11 +348,11 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
-    public void AcceptedCheckSection_CheckLeftNoWords_SaysSoInsteadOfQuoting()
+    public void ContinueWithoutResolutionCheckSection_CheckLeftNoWords_SaysSoInsteadOfQuoting()
     {
         // No commit, or a file that could not be read back, reaches here as empty words: the section
         // says the words could not be read rather than quoting nothing.
-        var section = PullRequestWords.AcceptedCheckSection(CheckPauseRun(), "  \n");
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(CheckDecisionRun(), "  \n");
 
         Assert.NotNull(section);
         Assert.Contains("(The check's words could not be read back from its commit.)", section);
@@ -360,10 +360,10 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
-    public void AcceptedCheckSection_LaterCheckPassed_DoesNotClaimTheLastCheckFailed()
+    public void ContinueWithoutResolutionCheckSection_LaterCheckPassed_DoesNotClaimTheLastCheckFailed()
     {
-        // A workflow with a second Check after the accepted one: when that later Check passed, the
-        // section still quotes the failing Check but does not say the last check failed.
+        // A workflow with a second Check after the one continued past: when that later Check passed,
+        // the section still quotes the failing Check but does not say the last check failed.
         var run = BareRun(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
@@ -375,11 +375,11 @@ public sealed class PullRequestWordsTests
             .WithStep(3, step => step with
             {
                 Origin = RunStepOrigin.CheckLoop,
-                AcceptedOpenFindings = true,
+                Decision = DecideAnswer.ContinueWithoutResolution,
             })
             .Succeeded(5, "The check passed.");
 
-        var section = PullRequestWords.AcceptedCheckSection(run, "FAIL\nReaderTests fails.");
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
 
         Assert.NotNull(section);
         Assert.Contains("a later check in this run passed", section);
@@ -409,34 +409,34 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
-    public async Task Body_WithAcceptedFindings_ShowsTheAcceptedHeading()
+    public async Task Body_WithFindingsContinuedWithoutResolution_ShowsTheContinuedHeading()
     {
-        // A pause a person ended with "Accept as it is" lists the review's open Must fix findings in
-        // the body, under their own heading, so one only appears when there are findings under it.
+        // The review's open Must fix findings are listed under their own heading, so a reader sees
+        // what was left unresolved.
         var body = await BuildBodyAsync(
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
-            accepted: true);
+            continuedWithoutResolution: true);
 
-        Assert.Contains("## Accepted with open findings", body);
+        Assert.Contains("## Continued with open findings", body);
         Assert.Contains("src/Reader.cs:2 does not buffer.", body);
     }
 
     [Fact]
-    public async Task Body_WithNoOpenFindings_OmitsTheAcceptedHeading()
+    public async Task Body_WithNoOpenFindings_OmitsTheContinuedHeading()
     {
-        // A clean review has nothing open to accept, even when the person ended the pause by
-        // accepting, so the heading over an empty list is not drawn.
-        var body = await BuildBodyAsync("MINOR\n\nMust fix: none.", accepted: true);
+        // A clean review has nothing open to list, even when the person continued without
+        // resolution, so the heading over an empty list is not drawn.
+        var body = await BuildBodyAsync("MINOR\n\nMust fix: none.", continuedWithoutResolution: true);
 
-        Assert.DoesNotContain("Accepted with open findings", body);
+        Assert.DoesNotContain("Continued with open findings", body);
     }
 
     [Fact]
-    public async Task Body_WithAnAcceptedCheck_ShowsTheCheckHeading()
+    public async Task Body_WithACheckContinuedWithoutResolution_ShowsTheCheckHeading()
     {
-        // A check pause a person ended with "Accept as it is" quotes the failing Check in the body,
-        // under its own heading, so a reader sees what did not pass (#195).
-        var run = CheckPauseRun()
+        // A check decision continued without resolution quotes the failing Check in the body, under
+        // its own heading, so a reader sees what did not pass (#195).
+        var run = CheckDecisionRun()
             .Succeeded(3, "The build and tests failed.")
             .Recording(3, "check-commit", null) with
         {
@@ -450,26 +450,26 @@ public sealed class PullRequestWordsTests
 
         var body = await words.BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("## Accepted without a passing check", body);
+        Assert.Contains("## Continued without a passing check", body);
         Assert.Contains("> FAIL", body);
         Assert.Contains("> ReaderTests fails.", body);
     }
 
     [Fact]
-    public void AcceptedFindingsSection_LandPauseAccepted_ReturnsNull()
+    public void ContinueWithoutResolutionFindingsSection_LandDecisionAnswered_ReturnsNull()
     {
-        // A Land pause's Accept carries the same flag but is not a review's open findings: the
-        // conflict section speaks for it instead.
-        Assert.Null(PullRequestWords.AcceptedFindingsSection(
-            LandPauseRun(), "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
+        // A Land decision answered the same way carries the same answer but is not a review's open
+        // findings: the conflict section speaks for it instead.
+        Assert.Null(PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            LandDecisionRun(), "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
     }
 
     [Fact]
-    public void AcceptedConflictSection_LandPauseAccepted_SaysTheBranchConflicts()
+    public void ContinueWithoutResolutionConflictSection_LandDecisionAnswered_SaysTheBranchConflicts()
     {
         // The branch was landed without the base merged in, so the pull request names the conflict
         // rather than leaving the person to discover it when GitHub refuses the merge.
-        var section = PullRequestWords.AcceptedConflictSection(LandPauseRun());
+        var section = PullRequestWords.ContinueWithoutResolutionConflictSection(LandDecisionRun());
 
         Assert.NotNull(section);
         Assert.Contains("conflicts with main", section);
@@ -477,10 +477,10 @@ public sealed class PullRequestWordsTests
     }
 
     /// <summary>
-    /// A run with a Land-loop Decide a person accepted, for the accepted-conflict section's own
-    /// rules.
+    /// A run with a Land-loop Decide a person continued without resolution, for the conflict
+    /// section's own rules.
     /// </summary>
-    private static Run LandPauseRun() =>
+    private static Run LandDecisionRun() =>
         BareRun(
             RunStepKind.Prepare,
             RunStepKind.Plan,
@@ -491,17 +491,17 @@ public sealed class PullRequestWordsTests
         .WithStep(4, step => step with
         {
             Origin = RunStepOrigin.LandLoop,
-            AcceptedOpenFindings = true,
+            Decision = DecideAnswer.ContinueWithoutResolution,
         }) with
         {
             BaseBranch = "main",
         };
 
     /// <summary>
-    /// A run with a Check and a check-loop Decide a person accepted, for the accepted-check
-    /// section's own rules.
+    /// A run with a Check and a check-loop Decide a person continued without resolution, for the
+    /// check section's own rules.
     /// </summary>
-    private static Run CheckPauseRun() =>
+    private static Run CheckDecisionRun() =>
         BareRun(
             RunStepKind.Prepare,
             RunStepKind.Plan,
@@ -512,7 +512,7 @@ public sealed class PullRequestWordsTests
         .WithStep(4, step => step with
         {
             Origin = RunStepOrigin.CheckLoop,
-            AcceptedOpenFindings = true,
+            Decision = DecideAnswer.ContinueWithoutResolution,
         });
 
     /// <summary>
@@ -520,7 +520,7 @@ public sealed class PullRequestWordsTests
     /// one whose file could not be written — and the page must show nothing rather than an empty
     /// step to explain.
     /// </summary>
-    private static async Task<string> BuildBodyAsync(string reviewReply, bool accepted = false)
+    private static async Task<string> BuildBodyAsync(string reviewReply, bool continuedWithoutResolution = false)
     {
         // A run with a working copy, the base branch and commit the body's closing lines read, and a
         // review whose reply is read back out of its commit — the only step that needs a commit here.
@@ -538,9 +538,9 @@ public sealed class PullRequestWordsTests
             BaseCommit = "basecafe0",
         };
 
-        if (accepted)
+        if (continuedWithoutResolution)
         {
-            run = run.WithStep(3, step => step with { AcceptedOpenFindings = true });
+            run = run.WithStep(3, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
         }
 
         var words = new PullRequestWords(
