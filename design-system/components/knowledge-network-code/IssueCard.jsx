@@ -189,14 +189,16 @@ export function CardRunState(run) {
  *  app's runs (`fetchRuns()`), the newest by `startedAt` that belongs to this card and is not
  *  Cancelled, or null. A run belongs to a card by `repository` and `cardNumber` together, the
  *  app's own rule (`runsFor` in BoardPage.tsx: a run is against a repository, a card is a view of
- *  an issue), so a draft (no number) never has one. The same as the app's `shownRun(runsFor(...))`.
+ *  an issue), so a draft (no number) never has one, and neither does a card with no `repository`
+ *  (2026-10-07, KC-015's review: `runsFor` gives such a card `[]`; this matched every repository).
+ *  The same as the app's `shownRun(runsFor(...))`.
  *  The face, the grown card, the bell and the filter row all read the run this returns. */
 export function CardRunOf(card, runs) {
-  if (!card || card.number == null || !runs || !runs.length) return null
+  if (!card || card.number == null || card.repository == null || !runs || !runs.length) return null
   let best = null, bestAt = -Infinity
   for (const r of runs) {
     if (!r || r.state === 'Cancelled' || r.cardNumber !== card.number) continue
-    if (card.repository != null && r.repository !== card.repository) continue
+    if (r.repository !== card.repository) continue
     const at = new Date(r.startedAt).getTime() || 0
     if (!best || at > bestAt) { best = r; bestAt = at }
   }

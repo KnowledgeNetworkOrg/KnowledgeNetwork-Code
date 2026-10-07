@@ -114,7 +114,8 @@ export function CardRunState(run: { state: string; currentPosition?: number | nu
  *  'skipped' once the run has ended unfinished, else 'next'. Keys of `STEP_PAINT` */
 export function CardStepState(runState: string, step: { state: string; performer?: string }): 'done' | 'fix' | 'running' | 'asks' | 'failed' | 'cancelled' | 'skipped' | 'next'
 /** the run a card draws: of the app's runs, the newest by `startedAt` with this card's `repository`
- *  and `cardNumber` that is not Cancelled; null for none and for a draft. It IS the app's
+ *  and `cardNumber` that is not Cancelled; null for none, for a draft, and for a card whose
+ *  `repository` is null (as `runsFor` gives it `[]`). It IS the app's
  *  `shownRun(runsFor(card, runs))`: replace those two with it. Pass its result to the card's `run`
  *  mapping, `FilterCard` and the bell; never choose a card's run yourself */
 export function CardRunOf(card: { number?: number | null; repository?: string | null }, runs: unknown[]): any | null

@@ -8,8 +8,9 @@ const v = CardDropVerdict(card, fromRole, toRole)          // 'backlog' | 'progr
 ```
 
 - **A drag only changes the column** (owner 2026-10-04): a run never starts from a drag. Into In progress or In review is refused: "only a run moves cards here".
-- **Reorder within a column** is always allowed, saved to the GitHub project's order.
-- **Done takes a card with no open run** and closes the issue; out of Done reopens it. A card with a run never leaves its column: "stop its run first" / "merge or discard its run first".
+- **Reorder within a column** is always allowed, saved to the GitHub project's order. **Columns are compared by role** (owner 2026-10-07): a move between two backlog-role columns is allowed, run or not.
+- **Done takes a card with no open run** and closes the issue; out of Done reopens it. A card with a run never leaves its role: "stop its run first" / "merge or discard its run first". **A closed card's run is spent** (owner 2026-10-07): pass the card's GitHub `state`, and a merged card leaves Done. The popup's reopen asks `CardDropVerdict(card, 'done', 'backlog')` too.
+- **A start held for undo** (owner 2026-10-07): pass `{ starting: true }` while the card's `UndoNotice` shows; a drag out is refused with "its run is about to start".
 - **A valid drop is silent**; a refused one returns the card and says nothing on release. The system's drag verdict rules (`graph/DropVerdict`) apply: never colour the card in hand.
 - **Keyboard:** Space picks up, arrows move, Space drops, Esc cancels; same verdict.
 - **Moving between cards** (owner 2026-10-04): roving focus, one card in the tab order. Arrows, Home and End move focus via `CardFocusMove(columns, at, key)`; Enter grows. Arrows move the card only while it is picked up.

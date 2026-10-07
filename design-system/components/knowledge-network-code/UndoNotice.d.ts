@@ -46,8 +46,14 @@ export const UNDO_MS: number
  *   showing a change GitHub does not have.
  * - Word `children` as the act, not the error: "Couldn't move #218 to Done." `reason` is the
  *   plain cause when known ("GitHub didn't answer. You may be offline."), never the raw message.
+ *   ONE EXCEPTION (owner 2026-10-05): a REFUSED START ("Could not start #N.") may pass the server's
+ *   own refusal sentence as `reason`, because the server writes those for people (the Runs page shows
+ *   the same ones). A stack trace, a status code or JSON is still never a reason.
  * - `onRetry` repeats the same write; on success the notice goes and the change shows. Same place as
- *   the undo notice; one at a time, the newest replacing the last.
+ *   the undo notice; one at a time, the newest replacing the last, EXCEPT A LIVE UNDO NOTICE (owner
+ *   2026-10-07, KC-011's question 4): this notice, or a refusal, WAITS until the undo notice ends
+ *   (expired, undone or dismissed), then shows. Another notice never cancels, hurries or hides a
+ *   held start.
  */
 /** GitHub can't be reached: ONE neutral band (sunken, a hollow ring) across the top of the board (never per card), "Runs keep
  *  going; changes to cards wait until it's back. Last reached <since>." + "try again".

@@ -17,19 +17,26 @@ import type { ReactNode } from 'react'
  * - Hold the card's slot with `CardSlot` at its measured height while it is in hand, so the column
  *   does not close up under the pointer.
  * - Keep `CardDropVerdict` as the only place the rule lives. A run moving a card (start → In
- *   progress, PR → In review, merge → Done) is not a drag and does not ask it.
+ *   progress, PR → In review, merge → Done) is not a drag and does not ask it. THE POPUP'S REOPEN
+ *   ASKS IT TOO (owner 2026-10-07): `CardDropVerdict(card, 'done', 'backlog', opts)`; refused, the
+ *   button is disabled with the reason as its `title`.
+ * - Pass the card WITH its GitHub `state` (OPEN/CLOSED/MERGED): a closed card's last run counts as no
+ *   run, so a merged card leaves Done. Pass `{ starting: true }` while this card's ▶ run is held for
+ *   undo (`UndoNotice` showing for it).
  * - Keyboard: a card is picked up with Space, moved with the arrow keys (up/down within a column,
  *   left/right between columns), dropped with Space and cancelled with Esc, asking the same verdict.
  *   Announce "refused: <reason>" or "moved to <column>" in a live region.
  */
 export type CardColumnRole = string
 /** `run` 'only a run moves cards here', `running` 'stop its run first', `open` 'merge or discard its
- *  run first' (reworded 2026-10-04: say why, not an instruction). Pass
- *  these to `HeldCard`'s `refusal`; never retype them */
-export const CARD_DROP_REASONS: { run: string; running: string; open: string; offline: string }
-/** may this card go from one column role to another? Same column: always (a reorder). A card with a
- *  run never leaves its column. Into 'progress' or 'review': refused. 'backlog' ↔ 'done': allowed */
-export function CardDropVerdict(card: { run?: { state?: string } | null }, from: CardColumnRole, to: CardColumnRole, /** `offline`: GitHub can't be reached, so every move, reorders included, is refused with `CARD_DROP_REASONS.offline` */ opts?: { offline?: boolean }): { ok: boolean; reason?: string }
+ *  run first', `starting` 'its run is about to start' (reworded 2026-10-04: say why, not an
+ *  instruction). Pass these to `HeldCard`'s `refusal`; never retype them */
+export const CARD_DROP_REASONS: { run: string; running: string; open: string; offline: string; starting: string }
+/** may this card go from one column role to another? Same ROLE: always (a reorder, or between two
+ *  columns of one role; owner 2026-10-07, on purpose). A start held for undo: refused. A card with a
+ *  run never leaves its role, unless the card is CLOSED/MERGED (its run is spent). Into 'progress'
+ *  or 'review': refused. 'backlog' ↔ 'done': allowed */
+export function CardDropVerdict(card: { state?: string | null; run?: { state?: string } | null }, from: CardColumnRole, to: CardColumnRole, /** `offline`: GitHub can't be reached, so every move, reorders included, is refused with `CARD_DROP_REASONS.offline`. `starting`: this card's ▶ run is held for undo; every move out is refused with `CARD_DROP_REASONS.starting` */ opts?: { offline?: boolean; starting?: boolean }): { ok: boolean; reason?: string }
 /** the card in hand: lifted, never coloured; with `refusal`, the system's refusal pill under it */
 export function HeldCard(props: { refusal?: string; width?: number; children?: ReactNode; style?: Record<string, string | number> }): JSX.Element
 /** where the card came from, held open: a dashed outline at the card's own height */

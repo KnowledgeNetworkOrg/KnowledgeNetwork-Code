@@ -13,25 +13,36 @@ export const CARD_DROP_REASONS = {
   open: 'merge or discard its run first',
   /** GitHub can't be reached: nothing moves until it is back (owner 2026-10-04) */
   offline: 'GitHub can’t be reached',
+  /** ▶ run was just pressed and the start is held for undo (`UndoNotice`): there is no run to stop
+   *  yet, and the way out is undo (owner 2026-10-07, KC-011's question 3) */
+  starting: 'its run is about to start',
 }
 
 /**
  * THE RULE, as code (owner 2026-10-04). `from` and `to` are column ROLES, which the host maps its
  * GitHub columns onto: 'backlog', 'progress' (In progress), 'review' (In review), 'done'.
  *
- *   same column           always allowed: a reorder
- *   a card with a run     never leaves its column: "stop the run first" while it runs, "merge or
- *                         discard first" otherwise. Runs move their own cards
- *   into progress/review  refused, "starts with ▶ run"
+ *   same ROLE             always allowed: a reorder, or a move between two columns of one role
+ *                         (owner 2026-10-07, KC-011's question 1: compared by role on purpose,
+ *                         so a card with a run may move between two backlog-role columns)
+ *   a start held for undo refused, "its run is about to start" (`opts.starting`)
+ *   a card with a run     never leaves its role: "stop its run first" while it runs, "merge or
+ *                         discard its run first" otherwise. Runs move their own cards
+ *   a CLOSED card         its last run is spent and counts as no run (owner 2026-10-07, KC-011's
+ *                         question 2: a merged card's run still reads ready, and it refused
+ *                         every drag out of Done). The same rule as `NeedsYouEntry`
+ *   into progress/review  refused, "only a run moves cards here"
  *   backlog ↔ done        allowed: into Done closes the issue, out of Done reopens it
  *
  * Returns `{ ok, reason }`; `reason` is one of `CARD_DROP_REASONS` when refused. Capitalised, so it
- * reaches the namespace.
+ * reaches the namespace. The popup's reopen asks it too, as `CardDropVerdict(card, 'done', 'backlog')`.
  */
 export function CardDropVerdict(card, from, to, opts) {
   if (opts && opts.offline) return { ok: false, reason: CARD_DROP_REASONS.offline }
   if (from === to) return { ok: true }
-  const run = card && card.run && card.run.state && card.run.state !== 'none' ? card.run : null
+  if (opts && opts.starting) return { ok: false, reason: CARD_DROP_REASONS.starting }
+  const closed = card && (card.state === 'CLOSED' || card.state === 'MERGED')
+  const run = !closed && card && card.run && card.run.state && card.run.state !== 'none' ? card.run : null
   if (run) return { ok: false, reason: run.state === 'running' ? CARD_DROP_REASONS.running : CARD_DROP_REASONS.open }
   if (to === 'progress' || to === 'review') return { ok: false, reason: CARD_DROP_REASONS.run }
   return { ok: true }

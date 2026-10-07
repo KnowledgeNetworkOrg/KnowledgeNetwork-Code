@@ -98,7 +98,8 @@ function FilterMenu({ noun, plural, options, picked = [], onChange }) {
   React.useEffect(() => {
     if (!open) return
     const down = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false) }
-    const key = (e) => { if (e.key === 'Escape') { setOpen(false); const b = box.current && box.current.querySelector('button'); b && b.focus() } }
+    // preventDefault: this Esc is the menu's, so the board's own Esc (BoardFrame, on window) must not also shrink the grown card
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); const b = box.current && box.current.querySelector('button'); b && b.focus() } }
     document.addEventListener('mousedown', down)
     document.addEventListener('keydown', key)
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key) }
