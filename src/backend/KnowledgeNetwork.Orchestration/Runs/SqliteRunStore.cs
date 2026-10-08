@@ -280,6 +280,14 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         return runs;
     }
 
+    public IReadOnlyList<string> Directories()
+    {
+        using var connection = OpenConnection();
+
+        return [.. connection.Query<string>(
+            "SELECT Directory FROM Runs WHERE Directory IS NOT NULL AND Directory <> ''")];
+    }
+
     public Run? Update(string id, Func<Run, Run> change)
     {
         using var connection = OpenConnection();

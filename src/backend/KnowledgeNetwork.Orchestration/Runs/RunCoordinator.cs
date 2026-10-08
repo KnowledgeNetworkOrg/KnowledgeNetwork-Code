@@ -170,7 +170,9 @@ public interface IRunCoordinator
     /// <remarks>
     /// No run survives a restart live — the agent process, this coordinator's background task and
     /// the narration are all gone with the process that made them. A run left with a step
-    /// <c>Running</c> is ended where it stood rather than shown as working forever.
+    /// <c>Running</c> is ended where it stood rather than shown as working forever. Then it sweeps
+    /// away the working copies no stored run names, which a process that stopped holding runs
+    /// would otherwise strand on disk.
     /// </remarks>
     Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default);
 }
@@ -2106,7 +2108,7 @@ public sealed class RunCoordinator(
     /// the restart, and starts here if there is room and nothing holds the queue (#200).
     /// </para>
     /// </remarks>
-    public Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default)
+    public async Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default)
     {
         foreach (var run in runs.All())
         {
@@ -2127,9 +2129,30 @@ public sealed class RunCoordinator(
             events.Close(run.Id);
         }
 
-        StartWaitingRuns();
+        await SweepUnownedAsync(cancellationToken);
 
-        return Task.CompletedTask;
+        StartWaitingRuns();
+    }
+
+    /// <summary>
+    /// Removes working copies no stored run owns, before any queued run is started, so the sweep
+    /// cannot race a folder a just-started run is making.
+    /// </summary>
+    /// <remarks>
+    /// Nothing about the sweep may stop the tool from starting, so a failure is only logged.
+    /// </remarks>
+    private async Task SweepUnownedAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var owned = new HashSet<string>(runs.Directories(), StringComparer.OrdinalIgnoreCase);
+
+            await workspaces.SweepAsync(owned, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unowned working copies could not be swept at startup");
+        }
     }
 
     /// <summary>

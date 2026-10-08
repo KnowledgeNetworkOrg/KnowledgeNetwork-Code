@@ -65,6 +65,18 @@ public interface IWorkspaceProvider
         string baseBranch,
         string baseCommit,
         DateTimeOffset createdAt);
+
+    /// <summary>
+    /// Removes the working copies under the workspace root's <c>runs</c> folder that no stored run
+    /// owns, and leaves every other folder alone.
+    /// </summary>
+    /// <remarks>
+    /// A folder no run names is one nothing will ever come back for. A failed run's folder is kept,
+    /// so somebody can look inside it. Never throws: nothing about the sweep may stop the tool from
+    /// starting.
+    /// </remarks>
+    /// <param name="ownedFolders">The full paths of the folders stored runs name.</param>
+    Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default);
 }
 
 public sealed partial class WorkspaceProvider(
@@ -179,6 +191,175 @@ public sealed partial class WorkspaceProvider(
             gate.Release();
         }
     }
+
+    public async Task SweepAsync(
+        IReadOnlySet<string> ownedFolders,
+        CancellationToken cancellationToken = default)
+    {
+        var runsFolder = Path.Combine(Options.ResolveRoot(), "runs");
+
+        if (!Directory.Exists(runsFolder))
+        {
+            return;
+        }
+
+        var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var folder in ownedFolders)
+        {
+            try
+            {
+                owned.Add(Normalized(folder));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                logger.LogWarning(ex, "A stored working copy path '{Folder}' could not be understood", folder);
+            }
+        }
+
+        string[] folders;
+
+        try
+        {
+            folders = Directory.GetDirectories(runsFolder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "The working copies under {Runs} could not be looked at", runsFolder);
+
+            return;
+        }
+
+        foreach (var folder in folders)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (owned.Contains(Normalized(folder)))
+            {
+                continue;
+            }
+
+            try
+            {
+                await RemoveUnownedAsync(folder, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // One folder must never stop the rest, and nothing here may stop the tool starting.
+                logger.LogWarning(ex, "The unowned working copy at {Directory} could not be swept", folder);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Removes one unowned working copy the way <see cref="ReleaseAsync"/> does, but never deletes a
+    /// branch: the folder alone does not say which commits its branch holds.
+    /// </summary>
+    private async Task RemoveUnownedAsync(string folder, CancellationToken cancellationToken)
+    {
+        var name = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var cache = CloneOf(folder);
+
+        if (cache is null || !Directory.Exists(Path.Combine(cache, ".git")))
+        {
+            // An interrupted creation, or a clone since deleted, leaves a folder no worktree
+            // registration can be cleared from.
+            logger.LogInformation("Removing the unowned working copy {Name}, which no shared clone holds", name);
+            DeleteDirectory(folder);
+
+            return;
+        }
+
+        var gate = Gates.GetOrAdd(cache, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            var removed = await git.TryRunAsync(
+                cache,
+                ["worktree", "remove", "--force", folder],
+                Options.NetworkTimeout,
+                cancellationToken);
+
+            if (!removed.Succeeded)
+            {
+                logger.LogWarning(
+                    "git would not remove the unowned working copy {Name} at {Directory}: {Error}",
+                    name, folder, removed.StandardError.Trim());
+
+                DeleteDirectory(folder);
+            }
+
+            await git.TryRunAsync(cache, ["worktree", "prune"], cancellationToken: cancellationToken);
+
+            if (Directory.Exists(folder))
+            {
+                logger.LogWarning("The unowned working copy {Name} at {Directory} could not be removed", name, folder);
+            }
+            else
+            {
+                logger.LogInformation("Swept away the unowned working copy {Name}", name);
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// The shared clone a working copy hangs off, read from the worktree's own <c>.git</c> file, or
+    /// null when the folder has no such file and so belongs to no clone.
+    /// </summary>
+    /// <remarks>
+    /// In a worktree <c>.git</c> is a file whose <c>gitdir:</c> line points at
+    /// <c>&lt;clone&gt;/.git/worktrees/&lt;name&gt;</c>; the clone is the folder three levels up.
+    /// </remarks>
+    private static string? CloneOf(string folder)
+    {
+        var pointer = Path.Combine(folder, ".git");
+
+        if (!File.Exists(pointer))
+        {
+            return null;
+        }
+
+        string? gitdir;
+
+        try
+        {
+            var line = File.ReadLines(pointer)
+                .FirstOrDefault(entry => entry.StartsWith("gitdir:", StringComparison.Ordinal));
+
+            gitdir = line?["gitdir:".Length..].Trim();
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(gitdir))
+        {
+            return null;
+        }
+
+        if (!Path.IsPathFullyQualified(gitdir))
+        {
+            gitdir = Path.GetFullPath(Path.Combine(folder, gitdir));
+        }
+
+        var worktrees = Path.GetDirectoryName(gitdir);
+        var dotGit = worktrees is null ? null : Path.GetDirectoryName(worktrees);
+
+        return dotGit is null ? null : Path.GetDirectoryName(dotGit);
+    }
+
+    /// <summary>A full path with any trailing separator trimmed, so two spellings of it compare equal.</summary>
+    private static string Normalized(string path) =>
+        Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
     public Workspace Rebuild(
         string repository,

@@ -1520,6 +1520,31 @@ public sealed class SqliteRunStoreTests : IDisposable
         public long? ReasoningTokens { get; init; }
     }
 
+    [Fact]
+    public void Directories_StepsBroken_StillReturnsTheDirectory()
+    {
+        // A damaged row still owns its folder: the startup sweep reads this directory without
+        // parsing the step list, so a folder that only looks unowned is never deleted.
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        CorruptSteps(run.Id);
+
+        Assert.Equal(new[] { run.Directory! }, store.Directories());
+    }
+
+    [Fact]
+    public void Directories_RunWithNoDirectory_OmitsIt()
+    {
+        var store = NewStore();
+        var run = NewRun() with { Directory = null };
+
+        store.Add(run);
+
+        Assert.Empty(store.Directories());
+    }
+
     private SqliteConnection Open()
     {
         var connection = new SqliteConnection($"Data Source={_path}");

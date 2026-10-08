@@ -41,6 +41,9 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
         return Task.CompletedTask;
     }
 
+    public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     public Workspace Rebuild(
         string repository,
         string directory,

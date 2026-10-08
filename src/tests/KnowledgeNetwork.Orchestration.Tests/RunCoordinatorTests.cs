@@ -8444,6 +8444,71 @@ public sealed class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task EndInterruptedRunsAsync_Always_SweepsAllButTheStoredFolders()
+    {
+        await WithFreshStore(async store =>
+        {
+            var workspaces = new SweepingWorkspaces();
+            var owned = Path.Combine(Path.GetTempPath(), "kn-owned-folder");
+
+            StoredRuns.AddWithMoves(store, FinishedRun() with { Id = "aaaaaaaa", Directory = owned });
+            StoredRuns.AddWithMoves(store, FinishedRun() with { Id = "bbbbbbbb", Directory = null });
+
+            using var coordinator = NewCoordinator(store, workspaces: workspaces);
+
+            workspaces.Release();
+            await coordinator.EndInterruptedRunsAsync();
+
+            Assert.Equal(new[] { owned }, workspaces.Owned!);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_QueuedRunWithRoom_SweepsBeforeStartingIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var workspaces = new SweepingWorkspaces();
+            var queued = store.Add(NewStoredRun(), start: false);
+
+            using var coordinator = NewCoordinator(store, workspaces: workspaces);
+
+            // A queued run records its folder only once Prepare finishes, so a sweep that ran after
+            // it started could delete the folder it is making.
+            var visit = coordinator.EndInterruptedRunsAsync();
+            await workspaces.Sweeping.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Empty(store.Moves(queued.Id));
+
+            workspaces.Release();
+            await visit;
+
+            Assert.NotEmpty(store.Moves(queued.Id));
+
+            await EndedAndDiscarded(coordinator, store, queued.Id);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_SweepThrows_StillStartsQueuedRuns()
+    {
+        await WithFreshStore(async store =>
+        {
+            var workspaces = new SweepingWorkspaces(fails: true);
+            var queued = store.Add(NewStoredRun(), start: false);
+
+            using var coordinator = NewCoordinator(store, workspaces: workspaces);
+
+            workspaces.Release();
+            await coordinator.EndInterruptedRunsAsync();
+
+            Assert.NotEmpty(store.Moves(queued.Id));
+
+            await EndedAndDiscarded(coordinator, store, queued.Id);
+        });
+    }
+
+    [Fact]
     public async Task EndInterruptedRunsAsync_QueuedRunAndHeldQueue_LeavesItQueued()
     {
         await WithFreshStore(async store =>
@@ -10068,6 +10133,8 @@ public sealed class RunCoordinatorTests
 
         public IReadOnlyList<Run> All() => inner.All();
 
+        public IReadOnlyList<string> Directories() => inner.Directories();
+
         public Run? Update(string id, Func<Run, Run> change)
         {
             var updated = inner.Update(id, change);
@@ -10108,6 +10175,8 @@ public sealed class RunCoordinatorTests
 
         public IReadOnlyList<Run> All() => inner.All();
 
+        public IReadOnlyList<string> Directories() => inner.Directories();
+
         public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
 
         public MoveResult Move(
@@ -10137,6 +10206,8 @@ public sealed class RunCoordinatorTests
         public Run? Find(string id) => inner.Find(id);
 
         public IReadOnlyList<Run> All() => inner.All();
+
+        public IReadOnlyList<string> Directories() => inner.Directories();
 
         public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
 
@@ -10172,6 +10243,53 @@ public sealed class RunCoordinatorTests
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
+            _inner.SweepAsync(ownedFolders, cancellationToken);
+
+        public Workspace Rebuild(
+            string repository,
+            string directory,
+            string branch,
+            string baseBranch,
+            string baseCommit,
+            DateTimeOffset createdAt) =>
+            _inner.Rebuild(repository, directory, branch, baseBranch, baseCommit, createdAt);
+    }
+
+    /// <summary>A sweep the test releases, which records the folders it was told are owned.</summary>
+    private sealed class SweepingWorkspaces(bool fails = false) : IWorkspaceProvider
+    {
+        private readonly PretendWorkspaces _inner = new();
+
+        private readonly TaskCompletionSource _sweeping = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Sweeping => _sweeping.Task;
+
+        public IReadOnlySet<string>? Owned { get; private set; }
+
+        public void Release() => _released.SetResult();
+
+        public Task<Workspace> CreateAsync(WorkspaceRequest request, CancellationToken cancellationToken = default) =>
+            _inner.CreateAsync(request, cancellationToken);
+
+        public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public async Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default)
+        {
+            Owned = ownedFolders;
+            _sweeping.TrySetResult();
+
+            await _released.Task;
+
+            if (fails)
+            {
+                throw new IOException("The sweep failed.");
+            }
+        }
 
         public Workspace Rebuild(
             string repository,
@@ -10214,6 +10332,9 @@ public sealed class RunCoordinatorTests
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
+            _inner.SweepAsync(ownedFolders, cancellationToken);
 
         public Workspace Rebuild(
             string repository,
@@ -10370,6 +10491,9 @@ public sealed class RunCoordinatorTests
 
         public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
             _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default) =>
+            _inner.SweepAsync(ownedFolders, cancellationToken);
 
         public Workspace Rebuild(
             string repository,

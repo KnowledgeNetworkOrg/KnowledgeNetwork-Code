@@ -33,6 +33,15 @@ public interface IRunStore
     IReadOnlyList<Run> All();
 
     /// <summary>
+    /// The folder every stored run owns, including a run whose steps cannot be read.
+    /// </summary>
+    /// <remarks>
+    /// Read by the startup sweep, which must not delete a folder that only looks unowned because
+    /// its row could not be read. This reads the one column and never parses the step list.
+    /// </remarks>
+    IReadOnlyList<string> Directories();
+
+    /// <summary>
     /// Replaces a run with a changed copy of itself, for every change that moves no step: waiting
     /// steps inserted or dropped directly after the step that just finished, a person's step marked
     /// reached, a sentence, a commit, a pull request. A step that has left waiting keeps its attempt,
