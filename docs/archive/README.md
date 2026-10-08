@@ -5,7 +5,8 @@ implement from anything in here.** Read it for archaeology: why a decision was m
 was tried, what went wrong. Then check it against the code, which is the only thing here
 that cannot be out of date.
 
-Most of it is the old direction; three files are a finished phase of the current one.
+Most of it is the old direction. Three files are a finished phase of the current one, and one is
+the order of cards that the current direction replaced on 2026-10-08.
 
 ## The old direction
 
@@ -37,6 +38,15 @@ were its bridge and design notes, saying where the build stood and how the piece
 shaped. They sit here because that phase is over and it is no longer the boundary the tool
 is judged against; they are the record of what "self-sufficient" meant and what was built
 to meet it. Read `docs/VISION.md` for the premise; read the board for current work.
+
+## The order of cards before 2026-10-08
+
+`IMPLEMENTATION_ORDER_2026-10-07.md` is `docs/IMPLEMENTATION_ORDER.md` as it stood before it was
+rewritten on 2026-10-08: its dated revisions, its numbered items, and the owner's decisions of
+2026-09-23 and 2026-09-24. Cards and ADRs that cite "item N", "decision N of <date>" or one of its
+dated sections mean that file. **It is the one exception to the warning above:** the owner's
+decisions in it still stand, unless it marks them replaced, reversed or deferred. Its order of
+cards does not; the live order is `docs/IMPLEMENTATION_ORDER.md`.
 
 ## The current direction
 
