@@ -192,7 +192,7 @@ test('Dragging a card into Done moves it and closes the issue', async ({ page, a
   expect(moves).toHaveLength(1)
   expect(moves[0].body).toMatchObject({ status: 'Done', after: null })
 
-  expect(app.sent('POST', '/api/board/close').map((call) => call.body)).toEqual([{ itemId: 'card-a' }])
+  await expect.poll(() => app.sent('POST', '/api/board/close').map((call) => call.body)).toEqual([{ itemId: 'card-a' }])
 })
 
 test('Dragging a card out of Done moves it back and reopens the issue', async ({ page, app }) => {
@@ -204,7 +204,7 @@ test('Dragging a card out of Done moves it back and reopens the issue', async ({
   await app.settle()
 
   expect(app.sent('POST', '/api/board/items/card-a/move')[0]?.body).toMatchObject({ status: 'Backlog' })
-  expect(app.sent('POST', '/api/board/reopen')).toHaveLength(1)
+  await expect.poll(() => app.sent('POST', '/api/board/reopen')).toHaveLength(1)
 })
 
 test('Dragging a card below another in its column reorders it and leaves its column alone', async ({
@@ -333,7 +333,9 @@ test('A card dropped after one still saving stays after it once the first save l
 
   await dragCard(page, CARD_TITLE, 'Done', await below(page, 'Third card', 'Done'))
   await dragCard(page, 'Second card', 'Done', await below(page, CARD_TITLE, 'Done'))
-  expect(app.sent('POST', '/api/board/items/card-b/move')[0]?.body).toEqual({ status: 'Done', after: 'card-a' })
+  await expect
+    .poll(() => app.sent('POST', '/api/board/items/card-b/move')[0]?.body)
+    .toEqual({ status: 'Done', after: 'card-a' })
 
   land()
   await app.settle()
@@ -534,7 +536,7 @@ test('A closed card leaves Done though its run still reads ready, since its run 
   await app.settle()
 
   expect(app.sent('POST', '/api/board/items/card-a/move')[0]?.body).toMatchObject({ status: 'Backlog' })
-  expect(app.sent('POST', '/api/board/reopen')).toHaveLength(1)
+  await expect.poll(() => app.sent('POST', '/api/board/reopen')).toHaveLength(1)
 })
 
 test('A card with a run moves between two columns of one role, and nothing closes', async ({ page, app }) => {
@@ -636,7 +638,7 @@ test('The popup’s reopen waits for the card’s move, then moves it back and r
   await app.settle()
 
   expect(app.sent('POST', '/api/board/items/card-a/move').at(-1)?.body).toMatchObject({ status: 'Backlog' })
-  expect(app.sent('POST', '/api/board/reopen')).toHaveLength(1)
+  await expect.poll(() => app.sent('POST', '/api/board/reopen')).toHaveLength(1)
 })
 
 test('With GitHub unreachable the popup’s reopen is refused with the drag rule’s reason', async ({ page, app }) => {

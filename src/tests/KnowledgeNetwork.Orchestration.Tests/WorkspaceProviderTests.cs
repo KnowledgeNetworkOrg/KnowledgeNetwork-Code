@@ -96,8 +96,8 @@ public sealed class WorkspaceProviderTests
 
         var gone = Path.Combine(workspace.Runs, "33-df75be8e");
 
-        // A locked worktree is one that "git worktree remove --force" refuses.
-        await workspace.Git.RunAsync(workspace.Clone, ["worktree", "lock", gone]);
+        // With its record gone from the clone, git no longer knows the folder as a working copy.
+        Directory.Delete(Path.Combine(workspace.Clone, ".git", "worktrees", "33-df75be8e"), recursive: true);
 
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
@@ -106,6 +106,54 @@ public sealed class WorkspaceProviderTests
 
         var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", "run/33-df75be8e"]);
         Assert.Contains("run/33-df75be8e", branches.StandardOutput);
+    }
+
+    [Fact]
+    public async Task SweepAsync_LockedWorktree_RemovesItAndKeepsItsBranch()
+    {
+        using var workspace = await TempWorkspace.NewAsync("33-df75be8e");
+
+        var gone = Path.Combine(workspace.Runs, "33-df75be8e");
+        await workspace.Git.RunAsync(workspace.Clone, ["worktree", "lock", gone]);
+
+        await NewProvider(workspace.Root, workspace.Git).SweepAsync(
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        Assert.False(Directory.Exists(gone));
+
+        var listed = await workspace.Git.RunAsync(workspace.Clone, ["worktree", "list"]);
+        Assert.DoesNotContain("33-df75be8e", listed.StandardOutput);
+
+        var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", "run/33-df75be8e"]);
+        Assert.Contains("run/33-df75be8e", branches.StandardOutput);
+    }
+
+    [Fact]
+    public async Task ReleaseAsync_LockedWorktree_RemovesItAndDeletesItsUntouchedBranch()
+    {
+        using var workspace = await TempWorkspace.NewAsync("33-df75be8e");
+
+        var gone = Path.Combine(workspace.Runs, "33-df75be8e");
+        await workspace.Git.RunAsync(workspace.Clone, ["worktree", "lock", gone]);
+
+        var head = await workspace.Git.RunAsync(workspace.Clone, ["rev-parse", "main"]);
+        var provider = NewProvider(workspace.Root, workspace.Git);
+
+        await provider.ReleaseAsync(provider.Rebuild(
+            "someone/some-repo",
+            gone,
+            "run/33-df75be8e",
+            "main",
+            head.StandardOutput.Trim(),
+            DateTimeOffset.UtcNow));
+
+        Assert.False(Directory.Exists(gone));
+
+        var listed = await workspace.Git.RunAsync(workspace.Clone, ["worktree", "list"]);
+        Assert.DoesNotContain("33-df75be8e", listed.StandardOutput);
+
+        var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", "run/33-df75be8e"]);
+        Assert.DoesNotContain("run/33-df75be8e", branches.StandardOutput);
     }
 
     [Fact]

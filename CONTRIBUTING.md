@@ -14,17 +14,25 @@ word everyone else uses is a bug, even though nothing fails.
 
 Checked in review.
 
-## Comments say why
+## Comments say why, and most code needs none
 
 A comment carries what the code cannot: the reason it is shaped this way, the constraint it must
-respect, the thing that was observed when it was written. It never restates what the code below
-it does. A restatement goes stale the first time the code changes, and is wrong from then on.
+respect, the thing that was observed when it was written. Write one only where a careful reader
+would otherwise get the code wrong. Plain code needs no comment, and a well-named member needs no summary that repeats its name. When
+in doubt, leave it out.
+
+A comment never:
+
+- restates what the code below it does. A restatement goes stale the first time the code
+  changes, and is wrong from then on;
+- tells how the card, the run or the change came about. That is the commit's and the pull
+  request's job. A pointer to the issue or ADR that decided something is fine; the story is not.
 
 A fact gets one home. Decisions live in the ADRs, history in `PROJECT_HISTORY.md`, and a comment
 that needs one points at it instead of telling the story again. When two comments in different
 files would say the same thing, keep the one where the fact belongs and delete the other.
 
-Checked in review.
+Checked in review: a needless comment is a finding, as much as a missing one.
 
 ## Test names
 
@@ -43,7 +51,8 @@ Member_Context_ExpectedResult
 - **ExpectedResult**: what the member should do or return in that context.
 
 Write each part in PascalCase, separated by single underscores. Keep each part short. The name
-says *what* is checked. *Why* it matters goes in a comment at the top of the test.
+says *what* is checked, and most tests need nothing more. When the reason a test exists is not
+plain from its name and body, a short comment at the top says why:
 
 ```csharp
 [Fact]
@@ -92,7 +101,7 @@ A server already on port 4173 is reused without a word, and `npx playwright test
 so stop any other preview first, and rebuild before running Playwright directly.
 
 A test's title is a sentence saying what a person sees, not the .NET `Member_Context_ExpectedResult`
-form, and it opens with a comment saying why it matters.
+form. Its comments follow the same rule as any other code's.
 
 ## How the test rules are checked
 

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -159,14 +160,7 @@ public sealed partial class WorkspaceProvider(
 
         try
         {
-            // --force because an agent will have left changes behind, and git refuses to remove a
-            // working copy with uncommitted work in it. Refusing here would strand the directory
-            // forever, which is the one outcome this method exists to prevent.
-            var removed = await git.TryRunAsync(
-                workspace.CachePath,
-                ["worktree", "remove", "--force", workspace.Directory],
-                Options.NetworkTimeout,
-                cancellationToken);
+            var removed = await RemoveWorktreeAsync(workspace.CachePath, workspace.Directory, cancellationToken);
 
             if (!removed.Succeeded)
             {
@@ -278,11 +272,7 @@ public sealed partial class WorkspaceProvider(
 
         try
         {
-            var removed = await git.TryRunAsync(
-                cache,
-                ["worktree", "remove", "--force", folder],
-                Options.NetworkTimeout,
-                cancellationToken);
+            var removed = await RemoveWorktreeAsync(cache, folder, cancellationToken);
 
             if (!removed.Succeeded)
             {
@@ -520,6 +510,29 @@ public sealed partial class WorkspaceProvider(
                 "Left the empty branch {Branch} in place: {Error}",
                 workspace.Branch, deleted.StandardError.Trim());
         }
+    }
+
+    /// <summary>
+    /// Removes a working copy and git's record of it. Called with the shared clone's gate held.
+    /// </summary>
+    private async Task<ProcessResult> RemoveWorktreeAsync(
+        string cache,
+        string folder,
+        CancellationToken cancellationToken)
+    {
+        // git refuses to remove a locked working copy, and prune never clears a locked one's record,
+        // which would leave its branch checked out in a folder that no longer exists. Unlocking one
+        // that is not locked fails, harmlessly.
+        await git.TryRunAsync(cache, ["worktree", "unlock", folder], cancellationToken: cancellationToken);
+
+        // --force because an agent will have left changes behind, and git refuses to remove a
+        // working copy with uncommitted work in it. Refusing here would strand the directory
+        // forever, which is the one outcome releasing exists to prevent.
+        return await git.TryRunAsync(
+            cache,
+            ["worktree", "remove", "--force", folder],
+            Options.NetworkTimeout,
+            cancellationToken);
     }
 
     /// <summary>
