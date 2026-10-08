@@ -15,7 +15,6 @@ import type {
   RunStep,
   RunStepKind,
   RunStepState,
-  StepWords,
 } from '../../src/api/runs'
 import type { SettingsView } from '../../src/api/settings'
 
@@ -235,27 +234,6 @@ export const interruptedRun = () =>
   run('Interrupted', progress(workflow(), 2, 'Interrupted'), { finishedAt: before(30) })
 
 /**
- * A run with two gates after two reviews. `gate` says which the run has reached. Both gates sit in
- * the Review stage, so the Runs page keeps one card for the run as it moves from the first to the
- * second.
- */
-export function gatedRun(gate: 1 | 2): Run {
-  const steps = [
-    step('Prepare', 'Prepare', 'Plan', 'Tool'),
-    step('Plan', 'Plan', 'Plan', 'Agent'),
-    step('Edit', 'Edit', 'Implementation', 'Agent'),
-    step('Review', 'Review', 'Review', 'Agent'),
-    step('Approve', 'Approve', 'Review', 'Person'),
-    step('Review', 'Review', 'Review', 'Agent'),
-    step('Approve', 'Approve', 'Review', 'Person'),
-    step('Land', 'Land', 'Delivery', 'Tool'),
-  ]
-  const at = gate === 1 ? 4 : 6
-
-  return run('Idle', progress(steps, at, 'Waiting'))
-}
-
-/**
  * A run in its review, and the same run once the review said REVISE: it ends Succeeded, and a Fix
  * and a second Review come in before the Land, which moves along behind them.
  */
@@ -282,12 +260,6 @@ export function reviewedRun(fixed: boolean): Run {
 
   return run('Working', [...steps.slice(0, 4), ...later])
 }
-
-export const words = (position: number, name: string, text: string): StepWords => ({
-  position,
-  name,
-  words: text,
-})
 
 export const idleQueue = (): RunQueue => ({ runsAtOnce: 2, working: 0, held: false, waiting: [] })
 

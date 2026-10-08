@@ -213,29 +213,6 @@ test('A stop the reader picked stays picked when the next poll puts a fix and a 
   await expect(dialog(page).locator('[data-part="step-head"]')).toContainText('land')
 })
 
-test('With the Runs tab showing, Tab cannot reach the popup, and back on the board focus is inside it', async ({
-  page,
-  app,
-}) => {
-  // The popup stays drawn out of sight while Runs shows, so it must stay out of reach, and take focus back when the board returns.
-  await app.open()
-  await openPopup(page)
-
-  await page.getByRole('link', { name: /^Runs/ }).click()
-  await expect(dialog(page)).toBeHidden()
-
-  // Hidden from sight already keeps Tab out, so this half pins what a person sees, not the popup's `inert`.
-  for (let pressed = 0; pressed < 8; pressed++) {
-    await page.keyboard.press('Tab')
-    const inPopup = await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))
-    expect(inPopup, `Tab ${pressed + 1} landed in the popup`).toBe(false)
-  }
-
-  await page.getByRole('link', { name: /^Project board/ }).click()
-
-  await expect(holdsFocus(page, dialog(page))).toHaveCount(1)
-})
-
 test('At a decision the popup’s send button reads Continue with feedback, its footer has pause run and continue without resolution, and it has no cancel run', async ({
   page,
   app,

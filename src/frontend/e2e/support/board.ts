@@ -11,8 +11,6 @@ export const UNDO_MS = 5_000
 export const REFRESH_MS = 30_000
 /** The runs poll while the board shows, in `App`. */
 export const POLL_MS = 5_000
-/** The runs poll while the Runs page shows, in `App`. */
-export const RUNS_POLL_MS = 2_000
 
 /** The card as the board draws it, until it is grown. */
 export const face = (page: Page) => page.getByRole('button', { name: CARD_TITLE })

@@ -770,10 +770,7 @@ for (const [who, made] of [
   ['a paused run', pausedRun],
   ['a run waiting at a gate', () => ({ ...askingRun(), pullRequestNumber: 12 })],
 ] as const) {
-  test(`With GitHub unreachable the cancel of ${who} waits, in the popup and on the Runs page`, async ({
-    page,
-    app,
-  }) => {
+  test(`With GitHub unreachable the cancel of ${who} waits, in the popup`, async ({ page, app }) => {
     // No agent is going, and its cancel would close the draft on GitHub, which cannot be reached.
     app.board = backlogBoard()
     app.runs = [made()]
@@ -784,10 +781,6 @@ for (const [who, made] of [
     const cancel = dialog(page).getByRole('button', { name: 'cancel run' })
     await expect(cancel).toBeDisabled()
     await expect(cancel).toHaveAttribute('title', 'GitHub can’t be reached')
-    await page.keyboard.press('Escape')
-
-    await page.getByRole('link', { name: /Runs/ }).click()
-    await expect(page.locator('article').getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
   })
 }
 
@@ -828,32 +821,34 @@ test('A reopen GitHub refuses says the plain cause in the popup, never the comma
   await expect(dialog(page).getByText(/exited with code/)).toHaveCount(0)
 })
 
-test('With GitHub unreachable the Runs page holds back retry and discard', async ({ page, app }) => {
-  // Both write to GitHub; the board's word that it is away stands on the Runs page too.
+test('With GitHub unreachable the popup holds back retry and discard', async ({ page, app }) => {
+  // Both write to GitHub; the board's word that it is away stands in the popup too.
   app.board = backlogBoard()
   app.runs = [failedRun()]
   await app.open()
   await goOffline(page, app)
 
-  await page.getByRole('link', { name: /Runs/ }).click()
-  const runCard = page.locator('article')
-  await expect(runCard.getByRole('button', { name: 'Retry', exact: true })).toBeDisabled()
-  await expect(runCard.getByRole('button', { name: 'Discard', exact: true })).toBeDisabled()
+  await openPopup(page)
+  await expect(dialog(page).getByRole('button', { name: 'retry edit' })).toBeDisabled()
+  await expect(dialog(page).getByRole('button', { name: 'discard' })).toBeDisabled()
 })
 
-test('GitHub coming back while the Runs page shows gives retry and discard back there', async ({ page, app }) => {
-  // The board out of sight keeps reading, so its word on GitHub does not go stale on the Runs page.
+test('GitHub coming back while the popup shows gives retry and discard back', async ({ page, app }) => {
+  // The board keeps reading behind the popup, so its word on GitHub does not go stale.
   app.board = backlogBoard()
   app.runs = [failedRun()]
   await app.open()
   await goOffline(page, app)
 
-  await page.getByRole('link', { name: /Runs/ }).click()
-  const retry = page.locator('article').getByRole('button', { name: 'Retry', exact: true })
+  await openPopup(page)
+  const retry = dialog(page).getByRole('button', { name: 'retry edit' })
+  const discard = dialog(page).getByRole('button', { name: 'discard' })
   await expect(retry).toBeDisabled()
+  await expect(discard).toBeDisabled()
 
   app.answer('GET', '/api/board', () => ({ json: app.board }))
   await page.clock.runFor(REFRESH_MS)
   await app.settle()
   await expect(retry).toBeEnabled()
+  await expect(discard).toBeEnabled()
 })
