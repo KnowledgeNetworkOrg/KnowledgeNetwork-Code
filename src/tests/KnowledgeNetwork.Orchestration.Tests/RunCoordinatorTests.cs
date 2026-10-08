@@ -8941,10 +8941,11 @@ public sealed class RunCoordinatorTests
 
             Assert.True(result!.Succeeded, result.Detail);
 
+            // Until the run ends, not until the Resolve appears: Land runs after it, and is checked below.
             var retried = await WaitUntil(
                 store,
                 id,
-                current => current.Steps.Any(step => step.Name == "Resolve") || current.State is RunState.Finished);
+                current => current.State.IsEnded());
 
             var move = store.Moves(id).Single(one => one.Event == StepEvent.Retry);
 
@@ -9009,10 +9010,11 @@ public sealed class RunCoordinatorTests
 
             Assert.True((await third.RetryAsync(id))!.Succeeded);
 
+            // Until the run ends, not until the Resolve appears: Land runs after it, and is checked below.
             var retried = await WaitUntil(
                 store,
                 id,
-                current => current.Steps.Any(step => step.Name == "Resolve") || current.State is RunState.Finished);
+                current => current.State.IsEnded());
 
             var moves = store.Moves(id).Where(one => one.Event == StepEvent.Retry).ToList();
 
