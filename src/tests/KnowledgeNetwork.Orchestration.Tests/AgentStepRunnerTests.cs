@@ -1772,11 +1772,11 @@ public sealed class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewCommitCannotBeWritten_SaysSoAndStillSucceeds()
+    public async Task RunAsync_ReviewCommitCannotBeWritten_Fails()
     {
         // A Review's entire product is its words, and they travel in the commit it writes. A commit
-        // that could not be written leaves the next step nothing to read, so the Review's own
-        // sentence has to say what happened rather than reporting a plain success.
+        // that could not be written leaves the next step nothing to read, so the Review fails
+        // itself, and an ordinary retry re-runs this step rather than the Fix after it.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
         var run = RunWithAReview(repository.Path, baseCommit);
@@ -1785,9 +1785,124 @@ public sealed class AgentStepRunnerTests
         var reviewed = await Runner(repository, reviewer, new CommitsThatCannotWrite(repository.Commits))
             .RunAsync(run, 3, Brief);
 
-        Assert.True(reviewed.Succeeded);
+        Assert.False(reviewed.Succeeded);
         Assert.Null(reviewed.Commit);
-        Assert.Contains("Its words could not be sealed by a commit", reviewed.Detail);
+        Assert.Null(reviewed.Verdict);
+        Assert.Contains(
+            "Its words could not be sealed by a commit, so no later step could read them.", reviewed.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckCommitCannotBeWritten_Fails()
+    {
+        // A Check's words are what a Fix after it answers, so a Check whose commit could not be
+        // written fails the same way a Review does, whatever the check said.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        var checkedResult = await Runner(repository, checker, new CommitsThatCannotWrite(repository.Commits))
+            .RunAsync(NewRun(repository.Path), 4, Brief);
+
+        Assert.False(checkedResult.Succeeded);
+        Assert.Null(checkedResult.Commit);
+        Assert.Contains(
+            "Its words could not be sealed by a commit, so no later step could read them.", checkedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckSaysFailAndCommitCannotBeWritten_ReturnsNoCheckVerdict()
+    {
+        // The Check loop goes round on a FAIL verdict, but a Check that lost its words has no
+        // verdict to give it, so the run does not continue into a Fix.
+        using var repository = await TempRepository.NewAsync();
+
+        var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+        var checkedResult = await Runner(repository, checker, new CommitsThatCannotWrite(repository.Commits))
+            .RunAsync(NewRun(repository.Path), 4, Brief);
+
+        Assert.False(checkedResult.Succeeded);
+        Assert.Null(checkedResult.CheckVerdict);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewWordsFileCannotBeWritten_FailsAndCommitsAsFailed()
+    {
+        // Losing the words file leaves the next step nothing to read just as a lost commit does, so
+        // the Review fails. Its commit is still written, and says so, so the branch and the store
+        // agree.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunWithAReview(repository.Path, baseCommit);
+
+        Directory.CreateDirectory(Path.Combine(
+            repository.Path, ".kncode", "runs", "a3f21b9c", "04-review-claude.md"));
+
+        var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await Runner(repository, reviewer).RunAsync(run, 3, Brief);
+
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.False(reviewed.Succeeded);
+        Assert.NotNull(reviewed.Commit);
+        Assert.StartsWith("Failed review", subject);
+        Assert.Equal("failed", (await repository.TrailersOfHeadAsync())["Outcome"]);
+        Assert.Contains(
+            "Its words could not be written to its file, so no later step could read them.", reviewed.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckWordsFileCannotBeWritten_FailsAndReturnsNoCheckVerdict()
+    {
+        // A Check that lost its words has no verdict, so a check that said FAIL does not send the
+        // loop round; the step fails and the run stops.
+        using var repository = await TempRepository.NewAsync();
+
+        Directory.CreateDirectory(Path.Combine(
+            repository.Path, ".kncode", "runs", "a3f21b9c", "05-check-claude.md"));
+
+        var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+        var checkedResult = await Runner(repository, checker).RunAsync(NewRun(repository.Path), 4, Brief);
+
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.False(checkedResult.Succeeded);
+        Assert.Null(checkedResult.CheckVerdict);
+        Assert.StartsWith("Failed check", subject);
+        Assert.Equal("failed", (await repository.TrailersOfHeadAsync())["Outcome"]);
+        Assert.Contains(
+            "Its words could not be written to its file, so no later step could read them.", checkedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_PlanCommitCannotBeWritten_StillSucceeds()
+    {
+        // Only a Review's or a Check's words are answered by a later step, so a Plan whose commit
+        // could not be written still counts.
+        using var repository = await TempRepository.NewAsync();
+
+        var planner = ScriptedAgent.Saying("1. Read the card.");
+        var result = await Runner(repository, planner, new CommitsThatCannotWrite(repository.Commits))
+            .RunAsync(NewRun(repository.Path), 1, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.Commit);
+        Assert.DoesNotContain("no later step could read them", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_EditCommitCannotBeWritten_StillSucceeds()
+    {
+        // An Edit's product is the change in the working copy, not its words, so a lost commit
+        // leaves it counted, as before #196.
+        using var repository = await TempRepository.NewAsync();
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\nthree\n", "Added a reader.");
+        var result = await Runner(repository, editor, new CommitsThatCannotWrite(repository.Commits))
+            .RunAsync(NewRun(repository.Path), 2, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.Commit);
+        Assert.DoesNotContain("no later step could read them", result.Detail);
     }
 
     [NeedsGitFact]
@@ -2237,16 +2352,17 @@ public sealed class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_ReviewLeftNoWords_FailsWithoutAskingTheAgent()
     {
-        // A review can succeed with no commit — RecordAsync swallows the git failure — and then
-        // there are no words to answer. The step must not be sent a placeholder and then excuse an
-        // empty result: it fails without running, and the run stops with a sentence saying why.
+        // Since #196 a Review that loses its words fails itself, so a Fix after it is only reached
+        // on a run built by hand to reach the guard. The step must not be sent a placeholder and
+        // then excuse an empty result: it fails without running, and the run stops with a sentence
+        // saying why.
         using var repository = await TempRepository.NewAsync();
         var run = RunWithAFix(repository.Path);
 
         var before = await BeforeTheFixAsync(repository, run);
 
-        // What a swallowed GitCommandException leaves behind: a review that succeeded with no
-        // commit, and so no file for the fix to read.
+        // A review with no commit, and so no file for the fix to read: what a run stored before
+        // #196 could leave behind.
         before = before.WithStep(3, step => step with { Commit = null });
 
         var fixer = ScriptedAgent.Saying("Nothing to fix.");
@@ -3619,9 +3735,9 @@ public sealed class AgentStepRunnerTests
 
     /// <summary>Commits that work until a step tries to write one, where git cannot be started.</summary>
     /// <remarks>
-    /// The only way to reach the sentence a Review prints when its commit could not be written: a
-    /// real repository cannot be made to fail a commit on demand, and everything else is delegated
-    /// so the step gets all the way to the write.
+    /// The only way to reach a step whose commit could not be written: a real repository cannot be
+    /// made to fail a commit on demand, and everything else is delegated so the step gets all the
+    /// way to the write.
     /// </remarks>
     private sealed class CommitsThatCannotWrite(IStepCommits real) : IStepCommits
     {

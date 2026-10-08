@@ -167,7 +167,7 @@ no move at all (C4), and two cancels that are refused.
 | --- | --- | --- | --- |
 | A1 | The agent reported failure, or exited with an error | Waiting `Start` Running `Fail` Failed | "The *step* step failed: …" |
 | A2 | The agent ran past its time limit and was killed | Waiting `Start` Running `Fail` Failed | "The agent was stopped after *n* minutes without finishing." |
-| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)*, a Resolve that left a conflict marker *(2026-10-04, #167)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files" |
+| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)*, a Resolve that left a conflict marker *(2026-10-04, #167)*, a Review or Check whose words could not be written to its file or sealed by a commit *(2026-10-08, #196; before, it succeeded with a note, and the Fix after it failed as B7)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files". For lost words, the step's own sentence followed by "Its words could not be sealed by a commit, so no later step could read them." (or "…written to its file…") |
 | A4 | A Check said FAIL, and its loop has no rounds left — **no longer reached since #195 (2026-10-02):** the run stops at a decision (E3) rather than failing | Waiting `Start` Running `Fail` Failed | "The check step failed: " and the Check's first line |
 | A5 | Publishing was refused or went wrong: the push, or the pull request | Waiting `Start` Running `Fail` Failed | "The work could not be published: …", or landing's own sentence. The draft is left open |
 | A6 | The trial merge's fetch failed, so Land was never started *(2026-10-04, #167)* | Waiting `Fail` Failed | "Whether this branch conflicts with *base* could not be checked, so nothing was published. …" A retry returns the never-started Land to `Waiting` and tries the trial again |
@@ -187,7 +187,7 @@ was started, or reached, and what it left is committed with `Outcome: failed` �
 | B4 | The list has a kind of step this tool cannot run yet | Waiting `Start` Running `Fail` Failed | "This tool cannot run a step of kind *kind* yet." |
 | B5 | The account's usage allowance ran out | Waiting `Start` Running `RunOutOfAllowance` Interrupted *(2026-10-02, #197)* | "Interrupted because the account's allowance ran out. Nothing is wrong with the work; retry the run once the allowance resets." |
 | B6 | Anything else the tool did not expect while running the step, or no working copy to run in | Waiting `Start` Running `Fail` Failed | "The *step* step could not be run: …", or "There is no working copy to run in." |
-| B7 | A Fix had nothing to answer: the Review or Check before it left no words | Waiting `Start` Running `Fail` Failed | "The review this step answers left no words, so there was nothing to fix. This step did not run." (or "check") |
+| B7 | A Fix had nothing to answer: the Review or Check before it left no words — **no longer reached since #196 (2026-10-08):** the Review or Check that loses its words fails as A3. The guard stays in the code | Waiting `Start` Running `Fail` Failed | "The review this step answers left no words, so there was nothing to fix. This step did not run." (or "check") |
 
 - **B2 is not a GitHub error.** When GitHub cannot be reached or answers with something unreadable,
   the card reader logs it and the run carries on with the card's title alone. Nothing retries the
@@ -321,7 +321,7 @@ remedy is outside anything the tool can do.
 | B4 | Not reached today: the only list is the built-in one, and every kind in it runs. Once #77 lets a person write lists, Run again with a corrected list | can recover, once reachable | no |
 | B5 | Retry once the allowance resets; while the queue is held, no other run starts until a person releases it | can recover *(2026-10-02, #197; #200 adds that the queue is held)* | yes: a retry once the window resets |
 | B6 | Retry, when the cause was passing | can recover | no |
-| B7 | Retry re-runs the Fix, whose Review or Check still left no words, and it fails the same way | **needs a design session** (§6) | no |
+| B7 | Not reached since #196. A3's Retry re-runs the Review or Check that lost its words | no longer reached *(2026-10-08, #196)* | no |
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to retry | can recover | perhaps: a new run at the next start |
 | C1, C2 on any other step; C3 on a tool's or an agent's step | Retry | can recover | **the first candidate:** nothing was wrong with the work, so retrying at the next start is always right |
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |
@@ -353,6 +353,8 @@ when its turn comes. None is in the current milestone's order.
   words. It is reached only when that step's words could not be sealed by a commit, since a Review
   with no words already fails as A3. The question: may a retry go back to an earlier step than the
   one that ended — here, the step whose words are missing? #74 retries only the ended step.
+  **Decided 2026-10-02, built by #196 (2026-10-08):** the step that loses its words fails (A3), so
+  an ordinary Retry re-runs it. Retry stays one step.
 - **B5 — running out of allowance, as the board hears it (#197).** The run recovers by Retry, but it is
   reported as the card failing, which the code's own comment forbids. The question: which moment,
   if any, the board is told, and whether the run should wait for the window instead of ending.
