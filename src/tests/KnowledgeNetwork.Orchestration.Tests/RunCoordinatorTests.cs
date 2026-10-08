@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -152,6 +153,126 @@ public sealed class RunCoordinatorTests
 
         Assert.Equal(RunStepState.Failed, State(run, "Plan"));
         Assert.Contains("something unexpected", Step(run, "Plan").Detail);
+    }
+
+    [Fact]
+    public async Task StartAsync_MachineSleptDuringAStep_SaysSoInItsSentence()
+    {
+        // A step that ran while the machine slept must say so, or its long time reads as a slow
+        // agent.
+        var power = new PretendMachinePower();
+
+        var steps = new PretendSteps(step =>
+        {
+            if (step == "Plan")
+            {
+                power.Sleep(TimeSpan.FromHours(6) + TimeSpan.FromMinutes(36));
+            }
+
+            return PretendSteps.Fine(step);
+        });
+
+        var run = await RunToCompletion(steps, power: power);
+
+        Assert.Equal(
+            "The Plan step went fine. The machine slept for 6h 36m during this step.",
+            Step(run, "Plan").Detail);
+        // Each step is measured from its own start, so the steps after the sleep say nothing.
+        Assert.DoesNotContain("slept", Step(run, "Edit").Detail);
+    }
+
+    [Fact]
+    public async Task StartAsync_SleptUnderAnHour_SaysMinutesOnly()
+    {
+        var power = new PretendMachinePower();
+
+        var steps = new PretendSteps(step =>
+        {
+            if (step == "Plan")
+            {
+                power.Sleep(TimeSpan.FromMinutes(45) + TimeSpan.FromSeconds(50));
+            }
+
+            return PretendSteps.Fine(step);
+        });
+
+        var run = await RunToCompletion(steps, power: power);
+
+        Assert.EndsWith(" The machine slept for 45m during this step.", Step(run, "Plan").Detail);
+    }
+
+    [Fact]
+    public async Task StartAsync_SleptUnderAMinute_SaysNothingOfIt()
+    {
+        // A gap shorter than a person would notice is not worth a sentence.
+        var power = new PretendMachinePower();
+
+        var steps = new PretendSteps(step =>
+        {
+            if (step == "Plan")
+            {
+                power.Sleep(TimeSpan.FromSeconds(30));
+            }
+
+            return PretendSteps.Fine(step);
+        });
+
+        var run = await RunToCompletion(steps, power: power);
+
+        Assert.DoesNotContain("slept", Step(run, "Plan").Detail);
+    }
+
+    [Fact]
+    public async Task StartAsync_StepFailsAfterTheMachineSlept_SaysSoInItsSentence()
+    {
+        // A step that failed after a sleep still carries the clause, so a person recovering it can
+        // tell a long sleep from a slow agent.
+        var power = new PretendMachinePower();
+
+        var steps = new PretendSteps(step =>
+        {
+            if (step == "Plan")
+            {
+                power.Sleep(TimeSpan.FromHours(6) + TimeSpan.FromMinutes(36));
+
+                return new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The Plan step could not be run: the agent's connection did not survive.",
+                };
+            }
+
+            return PretendSteps.Fine(step);
+        });
+
+        var run = await RunToCompletion(steps, power: power);
+
+        Assert.Equal(RunStepState.Failed, State(run, "Plan"));
+        Assert.EndsWith(
+            "The machine slept for 6h 36m during this step.", Step(run, "Plan").Detail);
+    }
+
+    [Fact]
+    public async Task StartAsync_MachineSleptDuringAStep_RunGoesOn()
+    {
+        // The agent's process resumes at the wake, so nothing is restarted and the next step runs
+        // as it would have without the sleep.
+        var power = new PretendMachinePower();
+
+        var steps = new PretendSteps(step =>
+        {
+            if (step == "Plan")
+            {
+                power.Sleep(TimeSpan.FromHours(6) + TimeSpan.FromMinutes(36));
+            }
+
+            return PretendSteps.Fine(step);
+        });
+
+        var run = await RunToCompletion(steps, power: power);
+
+        Assert.Equal(RunState.Finished, run.State);
+        Assert.Equal(["Plan", "Edit", "Review", "Check"], steps.Ran.ToArray());
     }
 
     [Fact]
@@ -9090,6 +9211,7 @@ public sealed class RunCoordinatorTests
         IAgentHarnessRegistry? agents = null,
         IAgentModels? agentModels = null,
         IBaseMerge? baseMerge = null,
+        IMachinePower? power = null,
         bool discard = true)
     {
         return await WithFreshStore(async store =>
@@ -9109,7 +9231,8 @@ public sealed class RunCoordinatorTests
                 pullRequests,
                 agents: agents,
                 agentModels: agentModels,
-                baseMerge: baseMerge);
+                baseMerge: baseMerge,
+                power: power);
 
             var started = await coordinator.StartAsync(request ?? Request());
 
@@ -9223,7 +9346,8 @@ public sealed class RunCoordinatorTests
         IAgentModels? agentModels = null,
         IOptionsMonitor<RunOptions>? runOptions = null,
         IBranchClient? branches = null,
-        IBoardStatusWriter? board = null) =>
+        IBoardStatusWriter? board = null,
+        IMachinePower? power = null) =>
         Coordinated(
             store,
             new PretendSteps(PretendSteps.Fine),
@@ -9239,7 +9363,8 @@ public sealed class RunCoordinatorTests
             agentModels: agentModels,
             runOptions: runOptions,
             branches: branches,
-            board: board);
+            board: board,
+            power: power);
 
     /// <summary>
     /// A coordinator with every collaborator supplied, so a test states only the ones it cares
@@ -9263,7 +9388,8 @@ public sealed class RunCoordinatorTests
         IOptionsMonitor<RunOptions>? runOptions = null,
         IBaseMerge? baseMerge = null,
         IBranchClient? branches = null,
-        IBoardStatusWriter? board = null)
+        IBoardStatusWriter? board = null,
+        IMachinePower? power = null)
     {
         var stepCommits = commits ?? new PretendCommits();
 
@@ -9285,6 +9411,7 @@ public sealed class RunCoordinatorTests
             board ?? new PretendBoardWriter(),
             events ?? new PretendEventHub(),
             workflows ?? new DefaultWorkflowSource(),
+            power ?? new PretendMachinePower(),
             runOptions ?? new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 5 }),
             logger ?? NullLogger<RunCoordinator>.Instance);
     }

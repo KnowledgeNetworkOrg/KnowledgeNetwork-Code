@@ -4,6 +4,7 @@ using System.Globalization;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -192,6 +193,7 @@ public sealed class RunCoordinator(
     IBoardStatusWriter board,
     IRunEventHub events,
     IWorkflowSource workflows,
+    IMachinePower power,
     IOptionsMonitor<RunOptions> runOptions,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
@@ -2350,6 +2352,10 @@ public sealed class RunCoordinator(
                 return;
             }
 
+            // A sleep during this step is measured from here, so a step that ran while the machine
+            // slept says so rather than reading as a slow agent. Prepare and Land never reach here.
+            var asleep = power.Read();
+
             AgentStepResult result;
 
             try
@@ -2359,7 +2365,11 @@ public sealed class RunCoordinator(
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
                 await StopAsync(
-                    runId, position, "The application stopped before the step finished.", @event: StepEvent.Interrupt);
+                    runId,
+                    position,
+                    "The application stopped before the step finished.",
+                    @event: StepEvent.Interrupt,
+                    slept: power.Read().SleptSince(asleep));
 
                 return;
             }
@@ -2371,7 +2381,11 @@ public sealed class RunCoordinator(
             {
                 logger.LogError(ex, "Run {RunId} failed during {Step}", runId, step.Name);
 
-                await StopAsync(runId, position, $"The {Name(step)} step could not be run: {ex.Message}");
+                await StopAsync(
+                    runId,
+                    position,
+                    $"The {Name(step)} step could not be run: {ex.Message}",
+                    slept: power.Read().SleptSince(asleep));
 
                 return;
             }
@@ -2393,7 +2407,8 @@ public sealed class RunCoordinator(
                     result.RanWith,
                     result.Outcome == AgentOutcome.OutOfAllowance
                         ? StepEvent.RunOutOfAllowance
-                        : StepEvent.Fail);
+                        : StepEvent.Fail,
+                    slept: power.Read().SleptSince(asleep));
 
                 return;
             }
@@ -2402,7 +2417,8 @@ public sealed class RunCoordinator(
                     runId,
                     position,
                     decision.EndsAsFixRequested ? StepEvent.RequestFix : StepEvent.Finish,
-                    decision.SentenceAdded is { } sentence ? $"{result.Detail} {sentence}" : result.Detail,
+                    (decision.SentenceAdded is { } sentence ? $"{result.Detail} {sentence}" : result.Detail)
+                        + SleepClause(power.Read().SleptSince(asleep)),
                     otherChanges: run => run.Recording(
                         position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict)) is null)
             {
@@ -2860,11 +2876,12 @@ public sealed class RunCoordinator(
         string? commit = null,
         string? sessionId = null,
         StepRanWith? ranWith = null,
-        StepEvent @event = StepEvent.Fail)
+        StepEvent @event = StepEvent.Fail,
+        TimeSpan slept = default)
     {
         try
         {
-            detail = await CloseDraftIfAnyAsync(runId, position, detail, @event);
+            detail = await CloseDraftIfAnyAsync(runId, position, detail, @event) + SleepClause(slept);
 
             var stopped = Moving(
                 runId,
@@ -2918,6 +2935,27 @@ public sealed class RunCoordinator(
             // happened on the way, or a watching tab waits forever for an end that never arrives.
             events.Close(runId);
         }
+    }
+
+    /// <summary>
+    /// The sentence a step's ending carries when the machine slept during it, so the step's time
+    /// does not read as a slow agent. Empty under a minute, because that is shorter than any sleep
+    /// a person would have noticed.
+    /// </summary>
+    private static string SleepClause(TimeSpan slept)
+    {
+        if (slept < TimeSpan.FromMinutes(1))
+        {
+            return string.Empty;
+        }
+
+        var minutes = (long)slept.TotalMinutes;
+        var hours = minutes / 60;
+        var rest = minutes % 60;
+
+        return hours > 0
+            ? $" The machine slept for {hours}h {rest}m during this step."
+            : $" The machine slept for {rest}m during this step.";
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
@@ -122,6 +123,11 @@ public static class OrchestrationServiceCollectionExtensions
         services.AddSingleton<IStepCosts>(provider => provider.GetRequiredService<SqliteRunStore>());
         // The built-in list. The card that stores the workflow replaces this line.
         services.AddSingleton<IWorkflowSource, DefaultWorkflowSource>();
+
+        // One instance, because it counts the sleep it has noticed, and a step is measured against
+        // the sleep since it began.
+        services.AddSingleton<IMachinePower, MachinePower>();
+
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used
