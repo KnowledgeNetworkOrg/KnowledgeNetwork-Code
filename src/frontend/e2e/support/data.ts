@@ -289,7 +289,7 @@ export const settings = (): SettingsView => ({
       pullRequestMerged: null,
       runFailed: null,
     },
-    runs: { runsAtOnce: 2 },
+    runs: { runsAtOnce: 2, silenceNoteMinutes: 20, silenceStopMinutes: 60 },
   },
   filePath: 'C:/kn/settings.json',
   availableStatuses: ['Ready', 'In progress', 'Done'],

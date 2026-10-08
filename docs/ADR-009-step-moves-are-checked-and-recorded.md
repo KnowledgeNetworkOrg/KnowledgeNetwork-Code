@@ -204,6 +204,8 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   `RunOutOfAllowance`.** There are now eleven events.
 - The board is not told, the draft stays open, the step is drawn apart from red, and a person
   retries it with #74 once the allowance resets.
+- **A step the silence watch stops is `Interrupted` by `Interrupt`** *(2026-10-02, #94)*: nothing is
+  known to be wrong with the work, and the answer is to retry.
 - Retrying without a person is not taken now.
 - The "Still open" bullets about how running out of allowance is reported are settled by this
   addendum and are marked so below; they are kept as history.

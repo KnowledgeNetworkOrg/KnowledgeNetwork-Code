@@ -197,10 +197,14 @@ public sealed class RunCoordinator(
     IWorkflowSource workflows,
     IMachinePower power,
     IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
     ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
 {
     /// <summary>Prepare is always the first step; ADR-004 fixes it there, as it fixes land last.</summary>
     private const int PreparePosition = 0;
+
+    /// <summary>How often the silence watch looks at a running agent's step.</summary>
+    private static readonly TimeSpan SilencePoll = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Working copies, kept beside the runs rather than inside them. Releasing one needs details
@@ -2379,11 +2383,32 @@ public sealed class RunCoordinator(
             // slept says so rather than reading as a slow agent. Prepare and Land never reach here.
             var asleep = power.Read();
 
+            var options = runOptions.CurrentValue;
+            var noteMinutes = options.SilenceNoteMinutes;
+            var stopMinutes = options.SilenceStopMinutes;
+
+            using var silenced = CancellationTokenSource.CreateLinkedTokenSource(attempt.Token);
+            using var until = new CancellationTokenSource();
+
+            var watch = new SilenceWatch(noteMinutes, stopMinutes, events.Published(runId), power.Read());
+
+            var watching = WatchSilenceAsync(runId, position, noteMinutes, watch, silenced, until.Token);
+
             AgentStepResult result;
 
             try
             {
-                result = await steps.RunAsync(current, position, brief, attempt.Token, _stopping.Token);
+                try
+                {
+                    result = await steps.RunAsync(current, position, brief, silenced.Token, _stopping.Token);
+                }
+                finally
+                {
+                    // Before the step's ending is recorded, or a poll could write over its sentence.
+                    await until.CancelAsync();
+
+                    await watching;
+                }
             }
             catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
@@ -2391,6 +2416,17 @@ public sealed class RunCoordinator(
                     runId,
                     position,
                     "The application stopped before the step finished.",
+                    @event: StepEvent.Interrupt,
+                    slept: power.Read().SleptSince(asleep));
+
+                return;
+            }
+            catch (Exception) when (watch.Stopped)
+            {
+                await StopAsync(
+                    runId,
+                    position,
+                    $"No word from the agent for {Minutes(stopMinutes)}, so this step was stopped.",
                     @event: StepEvent.Interrupt,
                     slept: power.Read().SleptSince(asleep));
 
@@ -2408,6 +2444,18 @@ public sealed class RunCoordinator(
                     runId,
                     position,
                     $"The {Name(step)} step could not be run: {ex.Message}",
+                    slept: power.Read().SleptSince(asleep));
+
+                return;
+            }
+
+            if (watch.Stopped)
+            {
+                await StopAsync(
+                    runId,
+                    position,
+                    $"No word from the agent for {Minutes(stopMinutes)}, so this step was stopped.",
+                    @event: StepEvent.Interrupt,
                     slept: power.Read().SleptSince(asleep));
 
                 return;
@@ -2474,6 +2522,63 @@ public sealed class RunCoordinator(
             position++;
         }
     }
+
+    /// <summary>
+    /// Watches one agent step for silence while it runs: says so on the step once the note length
+    /// passes, clears it when the agent speaks, and stops the step at the stop length.
+    /// </summary>
+    /// <remarks>
+    /// Ends quietly when the step is over — the caller cancels <paramref name="until"/> — and never
+    /// throws, so a watcher that went wrong cannot end a step that was otherwise fine.
+    /// </remarks>
+    private async Task WatchSilenceAsync(
+        string runId,
+        int position,
+        int noteMinutes,
+        SilenceWatch watch,
+        CancellationTokenSource silenced,
+        CancellationToken until)
+    {
+        try
+        {
+            while (!until.IsCancellationRequested)
+            {
+                await Task.Delay(SilencePoll, time, until);
+
+                switch (watch.Look(events.Published(runId), power.Read()))
+                {
+                    case SilenceVerdict.Note:
+                        runs.Update(
+                            runId,
+                            run => run.WithStep(
+                                position,
+                                step => step with { Detail = $"No word from the agent for {Minutes(noteMinutes)}." }));
+
+                        break;
+
+                    case SilenceVerdict.Unnoted:
+                        runs.Update(runId, run => run.WithStep(position, step => step with { Detail = null }));
+
+                        break;
+
+                    case SilenceVerdict.Stop:
+                        await silenced.CancelAsync();
+
+                        return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not watch for silence at step {Position}", runId, position);
+        }
+    }
+
+    /// <summary>How many minutes, as a person reads it.</summary>
+    private static string Minutes(int count) => count == 1 ? "1 minute" : $"{count} minutes";
 
     /// <summary>
     /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
@@ -2882,15 +2987,18 @@ public sealed class RunCoordinator(
 
     /// <summary>
     /// Ends a run at a step, by <see cref="StepEvent.Fail"/>, by <see cref="StepEvent.Interrupt"/>
-    /// when the tool stopping ended it, or by <see cref="StepEvent.RunOutOfAllowance"/> when the
-    /// account's allowance ran out. The steps after it stay waiting.
+    /// when the tool stopping or the silence watch ended it, or by
+    /// <see cref="StepEvent.RunOutOfAllowance"/> when the account's allowance ran out. The steps
+    /// after it stay waiting.
     /// </summary>
     /// <remarks>
-    /// Only <see cref="StepEvent.Fail"/> closes the draft and tells the project board. The board is
-    /// told only if somebody asked for that — moving a card backwards because a machine had a bad
-    /// minute, or because an allowance ran out, is worse than leaving it where its owner put it, so
-    /// that moment is unmapped by default. It is never told while the tool is stopping: a machine
-    /// switching off is not the run failing, as <see cref="EndInterruptedRunsAsync"/> also holds.
+    /// Only <see cref="StepEvent.Fail"/> tells the project board. It is told only if somebody asked
+    /// for that — moving a card backwards because a machine had a bad minute, because an allowance
+    /// ran out, or because a silent step was stopped is worse than leaving it where its owner put
+    /// it, so that moment is unmapped by default. It is never told while the tool is stopping: a
+    /// machine switching off is not the run failing, as <see cref="EndInterruptedRunsAsync"/> also
+    /// holds. <see cref="CloseDraftIfAnyAsync"/> leaves the draft open for any event but
+    /// <see cref="StepEvent.Fail"/>.
     /// </remarks>
     private async Task StopAsync(
         string runId,
@@ -2945,6 +3053,16 @@ public sealed class RunCoordinator(
             {
                 logger.LogInformation(
                     "Run {RunId} stopped with the tool, so the board was not told.", runId);
+
+                return;
+            }
+
+            if (@event != StepEvent.Fail)
+            {
+                logger.LogInformation(
+                    "Run {RunId} was interrupted at step {Position}, so the board was not told.",
+                    runId,
+                    position);
 
                 return;
             }

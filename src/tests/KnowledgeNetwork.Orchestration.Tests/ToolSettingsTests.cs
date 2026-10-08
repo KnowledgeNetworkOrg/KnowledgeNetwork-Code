@@ -36,6 +36,40 @@ public sealed class ToolSettingsTests
         Assert.Equal("Runs at once must be 1 or more.", settings.WhyRefused());
     }
 
+    [Theory]
+    [InlineData(-1, 60)]
+    [InlineData(20, -1)]
+    public void WhyRefused_SilenceBelowZero_Refuses(int note, int stop)
+    {
+        var settings = Complete();
+        settings.Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = note, SilenceStopMinutes = stop };
+
+        Assert.Equal("Silence lengths must be 0 or more minutes.", settings.WhyRefused());
+    }
+
+    [Theory]
+    [InlineData(20, 20)]
+    [InlineData(30, 20)]
+    public void WhyRefused_StopNotAboveNote_Refuses(int note, int stop)
+    {
+        var settings = Complete();
+        settings.Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = note, SilenceStopMinutes = stop };
+
+        Assert.Equal("The second silence must be longer than the first.", settings.WhyRefused());
+    }
+
+    [Theory]
+    [InlineData(0, 5)]
+    [InlineData(30, 0)]
+    [InlineData(0, 0)]
+    public void WhyRefused_OneSilenceOff_SavesIt(int note, int stop)
+    {
+        var settings = Complete();
+        settings.Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = note, SilenceStopMinutes = stop };
+
+        Assert.Null(settings.WhyRefused());
+    }
+
     [Fact]
     public void WhyRefused_NoBoardOwner_Refuses()
     {

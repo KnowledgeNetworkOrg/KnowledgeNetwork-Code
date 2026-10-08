@@ -50,10 +50,10 @@ export type RunPerformer = 'Tool' | 'Agent' | 'Person'
  * or BLOCKED and the run moved past: a Fix and another Check follow, or, once its loop has no
  * rounds left or it was BLOCKED, a Decide pause. The run has moved past it and it never fails the
  * run, but it found a broken change or a machine block, so it is not drawn as succeeded.
- * `Interrupted` is a step cut off from outside: the tool stopping, or the account's allowance
- * running out. `Cancelled` is one a person ended on purpose: neither says anything is wrong with
- * the work, so neither is drawn as a failure. A
- * `Waiting` step of an ended run is drawn as skipped; nothing stores that.
+ * `Interrupted` is a step cut off from outside: the tool stopping, the agent silent too long, or
+ * the account's allowance running out. `Cancelled` is one a person ended on purpose: neither says
+ * anything is wrong with the work, so neither is drawn as a failure. A `Waiting` step of an ended
+ * run is drawn as skipped; nothing stores that.
  */
 export type RunStepState =
   | 'Waiting'

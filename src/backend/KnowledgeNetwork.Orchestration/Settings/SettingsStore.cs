@@ -57,7 +57,12 @@ public sealed class SettingsStore(
             ProjectNumber = board.CurrentValue.ProjectNumber,
         },
         StatusMapping = statusMapping.CurrentValue.Clean(),
-        Runs = new RunOptions { RunsAtOnce = runs.CurrentValue.RunsAtOnce },
+        Runs = new RunOptions
+        {
+            RunsAtOnce = runs.CurrentValue.RunsAtOnce,
+            SilenceNoteMinutes = runs.CurrentValue.SilenceNoteMinutes,
+            SilenceStopMinutes = runs.CurrentValue.SilenceStopMinutes,
+        },
     };
 
     public async Task<ToolSettings> SaveAsync(ToolSettings settings, CancellationToken cancellationToken = default)
@@ -98,7 +103,12 @@ public sealed class SettingsStore(
             ProjectNumber = settings.Board.ProjectNumber,
         },
         StatusMapping = settings.StatusMapping.Clean(),
-        Runs = new RunOptions { RunsAtOnce = settings.Runs.RunsAtOnce },
+        Runs = new RunOptions
+        {
+            RunsAtOnce = settings.Runs.RunsAtOnce,
+            SilenceNoteMinutes = settings.Runs.SilenceNoteMinutes,
+            SilenceStopMinutes = settings.Runs.SilenceStopMinutes,
+        },
     };
 }
 

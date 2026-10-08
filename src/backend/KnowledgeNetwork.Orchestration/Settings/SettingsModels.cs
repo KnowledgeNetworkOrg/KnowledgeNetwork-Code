@@ -112,6 +112,12 @@ public sealed class ToolSettings
         _ when Board.ProjectNumber <= 0 =>
             "A project number is needed. It is the number in the project's own URL, not its id.",
         _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
+        _ when Runs.SilenceNoteMinutes < 0 || Runs.SilenceStopMinutes < 0 =>
+            "Silence lengths must be 0 or more minutes.",
+        _ when Runs.SilenceNoteMinutes > 0
+            && Runs.SilenceStopMinutes > 0
+            && Runs.SilenceStopMinutes <= Runs.SilenceNoteMinutes =>
+            "The second silence must be longer than the first.",
         _ => null,
     };
 }

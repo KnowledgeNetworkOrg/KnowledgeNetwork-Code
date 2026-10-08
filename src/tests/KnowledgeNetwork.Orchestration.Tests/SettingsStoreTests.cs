@@ -138,6 +138,47 @@ public sealed class SettingsStoreTests
         Assert.Equal(5, store.Read().Runs.RunsAtOnce);
     }
 
+    [Fact]
+    public async Task SaveAsync_SilenceMinutesSet_KeepsThem()
+    {
+        // The store copies each section by hand, so a field it forgets is dropped before it reaches
+        // the file and the page shows the old value again after the next reload.
+        using var folder = new TempFolder();
+
+        var runs = new FixedOptions<RunOptions>(new RunOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            runs);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = 1, SilenceStopMinutes = 2 },
+        });
+
+        Assert.Equal(1, stored.Runs.SilenceNoteMinutes);
+        Assert.Equal(2, stored.Runs.SilenceStopMinutes);
+
+        runs.CurrentValue = stored.Runs;
+
+        Assert.Equal(1, store.Read().Runs.SilenceNoteMinutes);
+        Assert.Equal(2, store.Read().Runs.SilenceStopMinutes);
+    }
+
+    [Fact]
+    public void Read_NoRunsSection_ReadsTwentyAndSixty()
+    {
+        using var folder = new TempFolder();
+
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+
+        Assert.Equal(20, store.Read().Runs.SilenceNoteMinutes);
+        Assert.Equal(60, store.Read().Runs.SilenceStopMinutes);
+    }
+
     /// <summary>
     /// Every moment the model has, as the model declares them rather than as a test writes them.
     /// </summary>

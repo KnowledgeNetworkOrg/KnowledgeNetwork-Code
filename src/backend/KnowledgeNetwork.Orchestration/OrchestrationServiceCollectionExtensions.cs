@@ -128,6 +128,8 @@ public static class OrchestrationServiceCollectionExtensions
         // the sleep since it began.
         services.AddSingleton<IMachinePower, MachinePower>();
 
+        services.AddSingleton(TimeProvider.System);
+
         services.AddSingleton<IRunCoordinator, RunCoordinator>();
 
         // Starting the whole tool from one file. Registered here like everything else, but used

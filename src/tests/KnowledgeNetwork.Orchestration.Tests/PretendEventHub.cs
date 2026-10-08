@@ -19,9 +19,13 @@ internal sealed class PretendEventHub : IRunEventHub
 
     public List<string> Forgotten { get; } = [];
 
-    public void Publish(string runId, int position, string step, AgentEvent @event)
-    {
-    }
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _published =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public void Publish(string runId, int position, string step, AgentEvent @event) =>
+        _published.AddOrUpdate(runId, 1, (_, count) => count + 1);
+
+    public long Published(string runId) => _published.GetValueOrDefault(runId);
 
     public async IAsyncEnumerable<RunPublishedEvent> WatchAsync(
         string runId, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)

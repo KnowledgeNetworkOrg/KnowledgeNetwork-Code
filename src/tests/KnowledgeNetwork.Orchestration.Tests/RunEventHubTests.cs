@@ -210,5 +210,41 @@ public sealed class RunEventHubTests
         Assert.Equal(["before", "after"], seen.Select(Text));
     }
 
+    [Fact]
+    public void Published_ThreeEvents_ReturnsThree()
+    {
+        var hub = new RunEventHub();
+        const string runId = "11111111";
+
+        hub.Publish(runId, 1, "Plan", new AgentSaid("one"));
+        hub.Publish(runId, 1, "Plan", new AgentSaid("two"));
+        hub.Publish(runId, 1, "Plan", new AgentSaid("three"));
+
+        Assert.Equal(3, hub.Published(runId));
+    }
+
+    [Fact]
+    public void Published_NothingPublished_ReturnsZero()
+    {
+        var hub = new RunEventHub();
+
+        Assert.Equal(0, hub.Published("22222222"));
+    }
+
+    [Fact]
+    public void Published_AfterClose_StillCounts()
+    {
+        // A run answered after a restart publishes into a stream the startup visit closed, and its
+        // agent is not silent.
+        var hub = new RunEventHub();
+        const string runId = "33333333";
+
+        hub.Publish(runId, 1, "Plan", new AgentSaid("before close"));
+        hub.Close(runId);
+        hub.Publish(runId, 1, "Plan", new AgentSaid("after close"));
+
+        Assert.Equal(2, hub.Published(runId));
+    }
+
     private static string Text(RunPublishedEvent published) => Assert.IsType<AgentSaid>(published.Event).Text;
 }

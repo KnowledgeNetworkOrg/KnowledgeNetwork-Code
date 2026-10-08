@@ -49,6 +49,12 @@ public interface IRunEventHub
     void Publish(string runId, int position, string step, AgentEvent @event);
 
     /// <summary>
+    /// How many times <see cref="Publish"/> was called for a run, 0 for one with none. Does not
+    /// create a stream for a run that has never published.
+    /// </summary>
+    long Published(string runId);
+
+    /// <summary>
     /// Watches one run: first everything already published — the backlog, for a tab that opens
     /// mid-run — then every event published from here on. Ends on its own, without an exception,
     /// once <see cref="Close"/> is called for this run.
@@ -113,6 +119,9 @@ public sealed class RunEventHub : IRunEventHub
     public void Publish(string runId, int position, string step, AgentEvent @event) =>
         Stream(runId).Publish(position, step, @event);
 
+    public long Published(string runId) =>
+        _streams.TryGetValue(runId, out var stream) ? stream.Published : 0;
+
     public IAsyncEnumerable<RunPublishedEvent> WatchAsync(
         string runId, CancellationToken cancellationToken = default) =>
         Stream(runId).WatchAsync(cancellationToken);
@@ -150,7 +159,26 @@ public sealed class RunEventHub : IRunEventHub
         private readonly List<ChannelWriter<RunPublishedEvent>> _watchers = [];
         private long _backlogBytes;
         private long _nextSequence = 1;
+        private long _published;
         private bool _closed;
+
+        /// <summary>
+        /// Every publish the run was given, whether or not the stream was open when it arrived.
+        /// </summary>
+        /// <remarks>
+        /// Raised before the closed check, because a run answered after a restart publishes into a
+        /// stream the startup visit closed and its agent is not silent.
+        /// </remarks>
+        public long Published
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _published;
+                }
+            }
+        }
 
         public void Publish(int position, string step, AgentEvent @event)
         {
@@ -159,6 +187,8 @@ public sealed class RunEventHub : IRunEventHub
 
             lock (_gate)
             {
+                _published++;
+
                 if (_closed)
                 {
                     // Nothing should publish after a run is closed, but a race is better absorbed

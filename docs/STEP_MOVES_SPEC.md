@@ -24,7 +24,7 @@ endings are found (§7).
 | `Succeeded` | the step did its job | yes |
 | `FixRequested` | a Check said FAIL or BLOCKED and the run moved past it: a Fix and another Check follow, or, once its loop has no rounds left or the Check was BLOCKED, a decision. This step is not run again | yes |
 | `Failed` | the step went wrong, or something it needed did | no: the run has ended |
-| `Interrupted` | the work was cut off from outside: the tool stopped while the step worked or before it began, or the account's allowance ran out. Nothing is known to be wrong with the work. The run has ended *(2026-10-02, #197)* | no: the run has ended |
+| `Interrupted` | the work was cut off from outside: the tool stopped while the step worked or before it began, the account's allowance ran out, or the tool's silence watch stopped it. Nothing is known to be wrong with the work. The run has ended *(2026-10-02, #197; #94)* | no: the run has ended |
 | `Cancelled` | a person ended it | no: the run has ended |
 | `Paused` | a person chose Pause run at a decision: the loop stops and the run rests. Nothing is cancelled, and the run has not ended *(2026-10-06, #305)* | no: a Resume moves it |
 
@@ -47,7 +47,7 @@ endings are found (§7).
 | `Finish` | the step did its job |
 | `RequestFix` | a Check said FAIL or BLOCKED, and the run moved past it: a Fix and another Check follow, or a Decide step |
 | `Fail` | the step went wrong, or something it needed did |
-| `Interrupt` | the tool stopped: shut down, crashed, or the machine went off |
+| `Interrupt` | the tool stopped: shut down, crashed, or the machine went off; or the silence watch stopped an agent's step *(2026-10-02, #94)* |
 | `RunOutOfAllowance` | the account's usage allowance ran out while an agent's step worked *(2026-10-02, #197)* |
 | `Cancel` | a person ended the run: Cancel on the board (§4, D) |
 | `Answer` | a person answered a gate |
@@ -86,7 +86,7 @@ while any step before is not done (added 2026-09-27, #190).
 | Running | `Finish` | Succeeded | the step did its job |
 | Running | `RequestFix` | FixRequested | a Check said FAIL or BLOCKED |
 | Running | `Fail` | Failed | the step went wrong |
-| Running | `Interrupt` | Interrupted | the tool stopped while the step worked |
+| Running | `Interrupt` | Interrupted | the tool stopped while the step worked, or the silence watch stopped it *(2026-10-02, #94)* |
 | Running | `RunOutOfAllowance` | Interrupted | the allowance ran out while an agent's step worked *(2026-10-02, #197)* |
 | Running, not the Land step | `Cancel` | Cancelled | a person cancels while the step works |
 | Paused | `Resume` | Waiting | a person resumes a paused run, with the three choices back *(2026-10-06, #305)* |
@@ -196,7 +196,7 @@ was started, or reached, and what it left is committed with `Outcome: failed` �
   reported as the card failing", yet it reaches the board by the same failure report as A. Not
   decided here. **Decided 2026-10-02 (#197): it ends `Interrupted`.**
 
-### C. The tool stopped
+### C. The tool stopped, or the agent went silent
 
 The board is **not** told: moving a card because a machine switched off is worse than leaving it.
 The draft pull request is left open. Nothing is committed: what an agent had done stays in the
@@ -208,6 +208,7 @@ working copy, for #74 to commit before it goes back.
 | C2 | The tool crashed, or the machine went off, while a step worked | Running `Interrupt` Interrupted, found at the next start | `Failed`, "The tool was stopped before this step finished." |
 | C3 | The tool stopped while building the brief a pass begins with: after Prepare, or after an answer. **Added 2026-09-27 (#190):** or at any time after the step before ended, once the run reaches the next step — while its starting point is read, or while the pull request was updated or a loop decided | a tool's or an agent's step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's step is marked reached, and no state moves | recorded as B2: `Failed`, "The card could not be read: " followed by the shutdown's own message, and logged as an error |
 | C4 | The tool stopped in the gap after one step's ending was written and before the next step began, and the process ended before the run reached the next step: a crash, the machine going off, or a shutdown that exited first | **none**, before or after #190 | the run is stuck: it reads as waiting, but nothing is running, no person's step can be answered, and only Cancel is offered, then Discard once it is cancelled |
+| C5 | The agent sent no event for the stop length, in time the machine was awake *(2026-10-02, #94)* | Running `Interrupt` Interrupted | "No word from the agent for 60 minutes, so this step was stopped." |
 
 - C1 and C2 keep their sentences.
 - C3 is safe to end at once. The run reaches a step only after every loop has added its steps —
@@ -326,6 +327,7 @@ remedy is outside anything the tool can do.
 | C1, C2 on any other step; C3 on a tool's or an agent's step | Retry | can recover | **the first candidate:** nothing was wrong with the work, so retrying at the next start is always right |
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |
 | C4 | None: the run is stuck, and only Cancel, then Discard, is offered | **designed, not built:** #194 (§4) | once C4 ends like C3, the same as C3 |
+| C5 *(2026-10-02, #94)* | Retry | can recover | no: a step that went silent once may again |
 | A refused move on a run still going | As C2 or C4, whichever it left (§4) | a bug to fix, not an ending to recover | as C2 or C4 |
 | D1–D4, D8 | Retry, or leave it | can recover | **never:** a person decided |
 | D7 *(2026-10-02, #200)* | Run again: a run that never started has no working copy to retry | can recover | **never:** a person decided |

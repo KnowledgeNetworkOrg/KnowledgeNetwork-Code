@@ -190,7 +190,10 @@ public enum RunState
     /// <summary>A person cancelled the run: an ending, not a fault.</summary>
     Cancelled,
 
-    /// <summary>The work was cut off from outside: the tool stopped, or the allowance ran out. An ending, not a fault.</summary>
+    /// <summary>
+    /// The work was cut off from outside: the tool stopped, the agent went silent too long, or the
+    /// allowance ran out. An ending, not a fault.
+    /// </summary>
     Interrupted,
 
     /// <summary>

@@ -49,6 +49,10 @@ export type StatusMapping = Record<Moment, string | null>
 export interface RunSettings {
   /** How many runs may be under way at once; the server refuses anything below 1. */
   runsAtOnce: number
+  /** Silent minutes before a step says so; 0 turns the note off. */
+  silenceNoteMinutes: number
+  /** Silent minutes before a step is stopped; 0 turns the stop off. */
+  silenceStopMinutes: number
 }
 
 export interface ToolSettings {

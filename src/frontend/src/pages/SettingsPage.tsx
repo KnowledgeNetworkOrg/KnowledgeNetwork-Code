@@ -174,6 +174,32 @@ export function SettingsPage() {
                 })
               }
             />
+
+            <Field
+              label="Say so after this many silent minutes"
+              hint="No word from the agent for this long, and its step says so. Nothing is ended. 0 turns it off."
+              value={String(draft.runs.silenceNoteMinutes)}
+              inputMode="numeric"
+              onChange={(text) =>
+                setDraft({
+                  ...draft,
+                  runs: { ...draft.runs, silenceNoteMinutes: Number(text.replace(/\D/g, '')) || 0 },
+                })
+              }
+            />
+
+            <Field
+              label="Stop the step after this many silent minutes"
+              hint="The step ends interrupted, so it can be retried, and its run frees its place. An agent is silent while a long command runs, the whole test suite included, so keep this long. 0 turns it off."
+              value={String(draft.runs.silenceStopMinutes)}
+              inputMode="numeric"
+              onChange={(text) =>
+                setDraft({
+                  ...draft,
+                  runs: { ...draft.runs, silenceStopMinutes: Number(text.replace(/\D/g, '')) || 0 },
+                })
+              }
+            />
           </Section>
 
           <div className="flex flex-wrap items-center gap-4">
