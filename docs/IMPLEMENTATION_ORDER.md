@@ -3,8 +3,8 @@
 **Written 2026-09-23 from an owner interview that day, and revised on 2026-09-24 from a second
 one, re-ordered on 2026-09-30 after the wave 1 cards were audited, and re-ordered again on
 2026-10-02 after eleven cards were decided and written to run, on 2026-10-04 when the
-milestones moved to GitHub, and on 2026-10-05 when the engine card went first (the first dated
-section below).**
+milestones moved to GitHub, on 2026-10-05 when the engine card went first, and on 2026-10-07
+for where a run's record lives (the first dated section below).**
 The order is a recommendation; the shape decisions below are the owner's. The cards and the
 ADRs decide *what* each piece does; this file says *when* to run each one, and why. The decisions
 are answers to questions the cards were waiting on — they are to be written into those cards and
@@ -32,6 +32,25 @@ milestone, cards are designed by hand, as they are today.
 
 *2026-10-04: "with comments reaching the next step" left the sentence with #147; the person's
 answers reach the run through the run page (#146, #153) and the loop's whole thread (#212).*
+
+## Revised on 2026-10-07 — where a run's record lives
+
+`ADR-011-a-runs-lasting-record-is-its-pull-request.md` makes GitHub the lasting record of a run and
+deletes a run's row as soon as its pull request merges or closes. Five cards follow from it, none
+of them in the milestone:
+
+1. **#313** — each agent step's commit carries what it spent, as trailers.
+2. **#302** — the pull request's description carries a run block a done card draws from.
+3. **#90**, rewritten — a merged or closed pull request lets its run go, row included, at startup
+   and on the board's poll. Then **#91**, revised to add the helpers it used to borrow from #90,
+   and to release a finished run's working copy when it opened no pull request.
+4. **#314** — one record builder that the block, the run record page and its cost table,
+   and "Reading it back" render from. It needs #302 and #313 but not #90, and runs before or
+   after it. Its trimming rules wait for the owner.
+
+The first two go before #90 because a run whose row goes before them loses its cost and its board
+drawing. #302 is already filed; the other four are new or rewritten and open with "Draft awaiting
+the owner's review".
 
 ## Revised on 2026-10-05
 

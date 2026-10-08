@@ -4,7 +4,7 @@ Decided 2026-09-11. Status: ~~**accepted in principle; the shape is issue #55.**
 2026-09-16** — issues #68, #69 and #70; the shape is `RUN_STORE_DESIGN.md`. What is
 still open is listed at the bottom, and it is open on purpose. **Narrowed 2026-10-07 by
 `ADR-011-a-runs-lasting-record-is-its-pull-request.md`:** the store is a run's working memory
-until its pull request merges; the lasting record is on GitHub.
+until its pull request merges or is closed; the lasting record is on GitHub.
 
 This record supersedes one rule, and it is the only rule it touches: **"there is no local
 storage of any kind"** is withdrawn. It also closes a question `ADR-001-step-commits.md`
@@ -100,8 +100,8 @@ it seemed likely to matter.
 - ~~**The schema, and the database itself.** Issue #55.~~ **Closed 2026-09-16:** designed in
   `RUN_STORE_DESIGN.md` and built as #68, #69 and #70.
 - ~~**Whether a stored run is ever deleted**, and by what — age, count, or only by hand.~~
-  **Answered 2026-10-07 by ADR-011:** a run's row goes once its pull request has merged, however
-  it merged, and GitHub has the run. A run with no pull request is kept, for now, until it is
+  **Answered 2026-10-07 by ADR-011:** a run's row goes as soon as its pull request merges, or
+  is closed on a run that finished, wherever that happened. A run with no pull request is kept, for now, until it is
   discarded or its card is run again.
 - ~~**What a restart does with a run that was mid-step when the engine stopped.** It cannot
   be resumed: the agent process is gone. Whether it reads as failed, as stopped, or as

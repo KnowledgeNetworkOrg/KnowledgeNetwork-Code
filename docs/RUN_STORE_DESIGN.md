@@ -321,7 +321,8 @@ knows about, including the two from 2026-09-10, are #41's sweep and stay there.
   card needs it, read as null on older rows. Since #202 they are in `StepCosts` (§14), still not
   on the record.
 - **Deletion by age or count.** Rows go only by hand, through Discard. ADR-002's open item stays
-  open. **Since 2026-10-07 (ADR-011):** a run's row goes once its pull request merges; see §15.
+  open. **Since 2026-10-07 (ADR-011):** a run's row goes once its pull request merges or is closed;
+  see §15.
 - **Indexes.** Direct to add when a question wants one.
 
 ## 9. When it is built
@@ -768,11 +769,12 @@ ORDER BY StepCosts.Kind, StepCosts.Agent, StepCosts.Model, StepCosts.Effort;
 ## 15. Addendum, 2026-10-07 — the store is working memory (ADR-011)
 
 `ADR-011-a-runs-lasting-record-is-its-pull-request.md` makes GitHub the lasting record of a run
-and this store the working memory of a run whose pull request has not merged.
+and this store the working memory of a run whose pull request has not merged or closed.
 
-- **A run's row goes once its pull request has merged**, however it merged, and once GitHub has
-  the run. §8's *rows go only by hand* no longer holds for a merged run.
+- **A run's row goes as soon as its pull request merges, or is closed on a run that finished**,
+  wherever that happened.
+  §8's *rows go only by hand* no longer holds for a run whose pull request merged or closed.
 - **Its `StepMoves` and `StepCosts` go with it**, since `Remove` deletes all three. §12's
   *measurements outlive any run* and the cross-run queries in §14 therefore cover only runs that
-  have not merged.
-  Whether cost is kept past the row is open in ADR-011.
+  have not merged. What each agent step spent also travels in its commit's trailers (ADR-011 §6),
+  so cost across merged runs is read from git.
