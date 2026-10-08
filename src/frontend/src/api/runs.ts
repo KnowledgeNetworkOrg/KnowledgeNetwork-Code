@@ -493,3 +493,15 @@ export const fetchRunQueue = (signal?: AbortSignal) =>
  */
 export const releaseRunQueue = (signal?: AbortSignal) =>
   request<void>('/api/runs/queue/release', { method: 'POST', signal })
+
+/** The backend's `WorkflowStep`, as far as the preview reads it. */
+export interface WorkflowStepApi {
+  name: RunStepName
+  kind: RunStepKind
+  performer: RunPerformer
+  /** Null for the run's own agent. */
+  agent: string | null
+}
+
+export const fetchWorkflow = (signal?: AbortSignal) =>
+  request<WorkflowStepApi[]>('/api/workflow', { signal })

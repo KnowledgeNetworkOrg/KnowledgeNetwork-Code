@@ -44,6 +44,7 @@ import { canStartWith, useAgentChoice } from '../hooks/useAgentChoice'
 import { useIssueBody } from '../hooks/useIssueBody'
 import { useRunEvents } from '../hooks/useRunEvents'
 import { useRunWords } from '../hooks/useRunWords'
+import { useWorkflow } from '../hooks/useWorkflow'
 import type { RunChoice } from '../hooks/useHeldStart'
 import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
 import { ConfirmationText, RunChoices } from './RunChoices'
@@ -53,6 +54,7 @@ import {
   currentStop,
   messageOf,
   numbered,
+  plannedStopsOf,
   positionOf,
   runWords,
   stopsOf,
@@ -203,6 +205,8 @@ export function OpenedCard({
 
   // Asked only where a start can be made: the agents are asked each time, which costs.
   const startable = !isClosed && (latest === undefined || ended(latest.state))
+  const beforeRun = startable && viewed === undefined
+  const workflow = useWorkflow(beforeRun)
   const {
     agents,
     error: agentsError,
@@ -211,6 +215,7 @@ export function OpenedCard({
     reviewerPicked,
     setReviewerPicked,
   } = useAgentChoice(startable)
+  const plannedStops = plannedStopsOf(workflow ?? [], choice)
   const canStart = agents !== null && choice !== null ? canStartWith(agents, choice) : agentsError !== null
   const again = runs.length > 0 || isWaiting
   // The sheet belongs to the run it was opened on: drawn only over that run, still the latest, while
@@ -704,7 +709,11 @@ export function OpenedCard({
         }
         pipeline={
           <>
-            <Pipeline steps={stopsOf(viewed)} selected={selected} onSelect={pick} />
+            <Pipeline
+              steps={beforeRun ? plannedStops : stopsOf(viewed)}
+              selected={selected}
+              onSelect={pick}
+            />
 
             {selected !== current && (
               <div style={{ marginTop: 8 }}>

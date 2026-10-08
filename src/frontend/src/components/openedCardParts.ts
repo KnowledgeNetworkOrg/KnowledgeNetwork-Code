@@ -8,7 +8,8 @@ import {
   type StepState,
 } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
-import { gateOf, type Run, type RunStep } from '../api/runs'
+import { gateOf, type Run, type RunStep, type WorkflowStepApi } from '../api/runs'
+import type { RunChoice } from '../hooks/useHeldStart'
 
 // How many times a step's name has come up in the run, up to and including this step.
 const timesOf = (run: Run, position: number) => {
@@ -19,9 +20,10 @@ const timesOf = (run: Run, position: number) => {
 
 // A loop inserts its Fix and Review into the list while the reader looks on, so a position would
 // slide under the stop they picked; the second "check" stays the second.
+const keyOf = (name: string, nth: number) => `step-${name.toLowerCase()}-${nth}`
+
 /** A stop's key in the pipeline: the step's name and which time it has come up in the run. */
-export const stopKey = (run: Run, position: number) =>
-  `step-${run.steps[position].name.toLowerCase()}-${timesOf(run, position)}`
+export const stopKey = (run: Run, position: number) => keyOf(run.steps[position].name, timesOf(run, position))
 
 /** The position a stop stands for in the run, or null for the card. */
 export const positionOf = (run: Run | undefined, key: string) => {
@@ -54,6 +56,30 @@ export const stopsOf = (run: Run | undefined): PipelineStep[] =>
         state: stopState(run, position),
         round: repeatOf(run, position),
       }))
+
+// As RunCoordinator.Stamped decides at start: a step that names its own agent keeps it.
+const plannedDetailOf = (step: WorkflowStepApi, choice: RunChoice | null): string | undefined => {
+  if (step.performer !== 'Agent') return undefined
+
+  const review = step.kind === 'Review'
+  const agent = step.agent?.trim() || (review ? choice?.reviewing.agent : choice?.writing.agent)
+
+  if (!agent) return undefined
+
+  return review ? `${agent} reviews` : agent
+}
+
+export const plannedStopsOf = (steps: WorkflowStepApi[], choice: RunChoice | null): PipelineStep[] => {
+  const times = new Map<string, number>()
+
+  return steps.map((step): PipelineStep => {
+    const name = step.name.toLowerCase()
+    const nth = (times.get(name) ?? 0) + 1
+    times.set(name, nth)
+
+    return { key: keyOf(name, nth), name, state: 'next', detail: plannedDetailOf(step, choice) }
+  })
+}
 
 /** Where the run stands: the step it is at, or its last once every step has succeeded; the card with no run. */
 export const currentStop = (run: Run | undefined) =>

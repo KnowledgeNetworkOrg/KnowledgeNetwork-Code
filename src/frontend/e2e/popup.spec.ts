@@ -192,25 +192,67 @@ test('A refused retry shows the server’s sentence and offers run again beside 
   await expect(retry).toBeVisible()
 })
 
-test('A stop the reader picked stays picked when the next poll puts a fix and a review in before it', async ({
+test('A step that has not started cannot be picked, and a stop the reader picked stays picked as the run moves on', async ({
   page,
   app,
 }) => {
-  // Stops were found by position, so a loop inserting steps slid the reader onto another step without a word.
   app.runs = [reviewedRun(false)]
   await app.open()
   await openPopup(page)
 
   const land = dialog(page).getByRole('tab', { name: 'land', exact: true })
-  await land.click()
-  await expect(land).toHaveAttribute('aria-selected', 'true')
+  await expect(land).toHaveAttribute('aria-disabled', 'true')
+  await land.click({ force: true })
+  await expect(land).not.toHaveAttribute('aria-selected', 'true')
+
+  const review = dialog(page).getByRole('tab', { name: 'review', exact: true }).first()
+  await review.click()
+  await expect(review).toHaveAttribute('aria-selected', 'true')
 
   app.runs = [reviewedRun(true)]
   await page.clock.runFor(POLL_MS)
 
   await expect(dialog(page).getByRole('tab', { name: 'fix', exact: true })).toBeVisible()
-  await expect(land).toHaveAttribute('aria-selected', 'true')
-  await expect(dialog(page).locator('[data-part="step-head"]')).toContainText('land')
+  await expect(review).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog(page).locator('[data-part="step-head"]')).toContainText('review')
+})
+
+test('A card that has never run shows the steps start would run, none of them can be picked, and change… redraws who does them', async ({
+  page,
+  app,
+}) => {
+  await app.open()
+  await openPopup(page)
+
+  const stops = dialog(page).getByRole('tab')
+  await expect(stops).toHaveText([
+    /^the card/,
+    /^prepare$/,
+    /^plan\s*claude$/,
+    /^edit\s*claude$/,
+    /^review\s*opencode reviews$/,
+    /^check\s*claude$/,
+    /^land$/,
+  ])
+  await expect(stops.first()).toHaveAttribute('aria-selected', 'true')
+
+  await stops.nth(2).click({ force: true })
+  await expect(stops.first()).toHaveAttribute('aria-selected', 'true')
+  await expect(stops.nth(2)).toHaveAttribute('aria-selected', 'false')
+
+  await dialog(page).getByRole('button', { name: 'change…', exact: true }).click()
+  await dialog(page).getByRole('group', { name: /^Agent/ }).getByRole('radio', { name: 'opencode' }).check()
+  await dialog(page).getByRole('button', { name: 'done', exact: true }).click()
+
+  await expect(stops).toHaveText([
+    /^the card/,
+    /^prepare$/,
+    /^plan\s*opencode$/,
+    /^edit\s*opencode$/,
+    /^review\s*claude reviews$/,
+    /^check\s*opencode$/,
+    /^land$/,
+  ])
 })
 
 test('At a decision the popup’s send button reads Continue with feedback, its footer has pause run and continue without resolution, and it has no cancel run', async ({

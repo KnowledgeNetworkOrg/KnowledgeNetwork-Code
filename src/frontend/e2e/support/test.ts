@@ -8,7 +8,7 @@ import { test as base, expect, type Request } from '@playwright/test'
 import type { BoardConfig, ProjectBoard } from '../../src/api/board'
 import type { RunEvent } from '../../src/api/runEvents'
 import type { Run, StartRunRequest, StepWords } from '../../src/api/runs'
-import { NOW, agents, idleQueue, ISSUE_TEXT, progress, quietBoard, run, settings, workflow } from './data'
+import { NOW, agents, idleQueue, ISSUE_TEXT, progress, quietBoard, run, settings, workflow, workflowSteps } from './data'
 
 export { expect }
 
@@ -109,6 +109,7 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ['POST', /^\/api\/runs\/[^/]+\/merge$/, () => NO_CONTENT],
     ['DELETE', /^\/api\/runs\/[^/]+$/, () => NO_CONTENT],
     ['GET', /^\/api\/agents$/, () => ({ json: agents() })],
+    ['GET', /^\/api\/workflow$/, () => ({ json: workflowSteps() })],
     ['GET', /^\/api\/settings$/, () => ({ json: settings() })],
     ['PUT', /^\/api\/settings$/, () => ({ json: settings() })],
   ]
