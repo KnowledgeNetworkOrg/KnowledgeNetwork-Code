@@ -49,9 +49,9 @@ export interface CardPopupProps {
  *  these; the popup fills whatever box it is given. */
 export const CARD_POPUP_INSET = { top: 24, right: 70, bottom: 24, left: 70 }
 
-/** The side column's width. Chosen narrow on purpose: it holds only short things (a one-line
- *  summary, the done-when list, links, facts). The issue itself is read at full width as the
- *  pipeline's first stop. */
+/** The side column's width. Chosen narrow on purpose: it holds only what the app knows (where the
+ *  issue lives, who is on it, facts), never a section of the issue's text. The issue itself is read
+ *  whole as the pipeline's first stop. */
 export const CARD_POPUP_ASIDE = 280
 
 /** The popup's widest: on a wide screen it used to stretch edge to edge, the pipeline's stops

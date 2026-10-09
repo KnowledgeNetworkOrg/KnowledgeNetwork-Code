@@ -4,9 +4,7 @@ import {
   CARD_POPUP_INSET,
   CARD_DROP_REASONS,
   CardBody,
-  CardChecklist,
   CardChip,
-  CardDoneWhen,
   CardLink,
   CardPopup,
   CardRunState,
@@ -41,7 +39,7 @@ import {
   type Run,
 } from '../api/runs'
 import { canStartWith, useAgentChoice } from '../hooks/useAgentChoice'
-import { useIssueBody } from '../hooks/useIssueBody'
+import { useIssueCard } from '../hooks/useIssueCard'
 import { useRunEvents } from '../hooks/useRunEvents'
 import { useRunWords } from '../hooks/useRunWords'
 import { useWorkflow } from '../hooks/useWorkflow'
@@ -198,7 +196,7 @@ export function OpenedCard({
     version: `${finished}:${attempts}`,
     keep: true,
   })
-  const issue = useIssueBody(card.repository, card.number)
+  const issue = useIssueCard(card.repository, card.number)
 
   const runState = latest === undefined ? null : CardRunState(latest)
   const state = isClosed ? 'done' : (runState ?? 'none')
@@ -606,7 +604,7 @@ export function OpenedCard({
     ) : undefined
 
   const text =
-    issue.body === null ? (
+    issue.card === null ? (
       issue.error === null ? (
         <LoadingLine>Reading the card…</LoadingLine>
       ) : (
@@ -614,10 +612,10 @@ export function OpenedCard({
           <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>{issue.error}</span>
         </Notice>
       )
-    ) : issue.body.trim() === '' ? (
+    ) : issue.card.body.trim() === '' ? (
       <p className="text-[13px] text-ink-3">The card has no text.</p>
     ) : (
-      <CardBody key={card.number} markdown={issue.body} omitDoneWhen />
+      <CardBody key={card.number} markdown={issue.card.body} repository={card.repository ?? undefined} />
     )
 
   return createPortal(
@@ -723,14 +721,22 @@ export function OpenedCard({
           </>
         }
         aside={
-          <>
-            <CardWhere
-              repository={card.repository ?? undefined}
-              number={card.number}
-              issueUrl={card.url ?? undefined}
-            />
-            {issue.body !== null && <CardChecklist items={CardDoneWhen(issue.body)} />}
-          </>
+          <CardWhere
+            repository={card.repository ?? undefined}
+            assignees={card.assignees}
+            status={card.status ?? undefined}
+            labels={card.labels}
+            opened={issue.card === null ? undefined : { by: issue.card.author || undefined, at: issue.card.createdAt }}
+            comments={
+              issue.card === null
+                ? undefined
+                : {
+                    count: issue.card.commentCount,
+                    latestBy: issue.card.latestCommentBy ?? undefined,
+                    latestWhen: issue.card.latestCommentWhen === null ? undefined : ago(issue.card.latestCommentWhen),
+                  }
+            }
+          />
         }
         footer={footer}
         sheet={sheetView}

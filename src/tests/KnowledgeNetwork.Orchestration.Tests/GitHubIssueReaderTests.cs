@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace KnowledgeNetwork.Orchestration.Tests;
 
 /// <summary>
-/// Reading an issue's text for a person opening its card.
+/// Reading an issue's text, and the facts beside it, for a person opening its card.
 /// </summary>
 /// <remarks>
 /// Unlike a run's read, which carries on without the text, this one is said to the person, so a
@@ -14,38 +14,63 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 public sealed class GitHubIssueReaderTests
 {
     [Fact]
-    public async Task ReadBodyAsync_Always_AsksForTheBodyAlone()
+    public async Task ReadCardAsync_Always_AsksForTheTextAndItsFacts()
     {
-        // The popup shows the text and nothing else, and an issue's comments can be long: asking
-        // for them too would cost every opening for words nobody reads.
-        var gh = new PretendGh("""{"body":"## What\nThe popup."}""");
+        // One call, and never the comments' words: the popup shows the text beside GitHub's own
+        // facts, and an issue's comments can be long.
+        var gh = new PretendGh(
+            """
+            {"body":"## What\nThe popup.","author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z",
+             "comments":[{"author":{"login":"someone"},"createdAt":"2026-10-05T12:00:00Z","body":"earlier"},
+                         {"author":{"login":"totorocupcake"},"createdAt":"2026-10-06T10:00:00Z","body":"later"}]}
+            """);
 
-        var body = await Reader(gh).ReadBodyAsync("someone/some-repo", 262);
+        var card = await Reader(gh).ReadCardAsync("someone/some-repo", 262);
 
-        Assert.Equal("## What\nThe popup.", body);
+        Assert.Equal("## What\nThe popup.", card.Body);
+        Assert.Equal("cookc", card.Author);
+        Assert.Equal(DateTimeOffset.Parse("2026-10-05T09:00:00Z"), card.CreatedAt);
+        Assert.Equal(2, card.CommentCount);
+        Assert.Equal("totorocupcake", card.LatestCommentBy);
+        Assert.Equal(DateTimeOffset.Parse("2026-10-06T10:00:00Z"), card.LatestCommentWhen);
         Assert.Equal(
-            ["issue", "view", "262", "--repo", "someone/some-repo", "--json", "body"],
+            ["issue", "view", "262", "--repo", "someone/some-repo", "--json", "body,author,createdAt,comments"],
             gh.Args);
     }
 
     [Fact]
-    public async Task ReadBodyAsync_NullBody_ReturnsEmpty()
+    public async Task ReadCardAsync_NoComments_LeavesTheLatestOut()
     {
-        // An issue opened with no description has a null body, which is a card with no text, not
-        // a failure to read one.
-        var body = await Reader(new PretendGh("""{"body":null}""")).ReadBodyAsync("someone/some-repo", 262);
+        // Most cards have no comments: the count is 0, and there is no latest to name.
+        var card = await Reader(new PretendGh(
+                """{"body":"x","author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z","comments":[]}"""))
+            .ReadCardAsync("someone/some-repo", 262);
 
-        Assert.Equal("", body);
+        Assert.Equal(0, card.CommentCount);
+        Assert.Null(card.LatestCommentBy);
+        Assert.Null(card.LatestCommentWhen);
     }
 
     [Fact]
-    public async Task ReadBodyAsync_GhFails_Throws()
+    public async Task ReadCardAsync_NullBody_ReturnsEmpty()
+    {
+        // An issue opened with no description has a null body, which is a card with no text, not
+        // a failure to read one.
+        var card = await Reader(new PretendGh(
+                """{"body":null,"author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z"}"""))
+            .ReadCardAsync("someone/some-repo", 262);
+
+        Assert.Equal("", card.Body);
+    }
+
+    [Fact]
+    public async Task ReadCardAsync_GhFails_Throws()
     {
         // Signed out or offline: the person needs gh's own sentence to know which, so the failure
         // is not swallowed into a null the way a run's read is.
         var reader = Reader(new FailingGh("gh: To get started with GitHub CLI, please run: gh auth login"));
 
-        var thrown = await Assert.ThrowsAsync<GitHubCliException>(() => reader.ReadBodyAsync("someone/some-repo", 262));
+        var thrown = await Assert.ThrowsAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
 
         Assert.Contains("gh auth login", thrown.Message);
     }
@@ -54,13 +79,13 @@ public sealed class GitHubIssueReaderTests
     [InlineData("""{"title":"no body here"}""")]
     [InlineData("""{"body":42}""")]
     [InlineData("not json")]
-    public async Task ReadBodyAsync_UnreadableReply_Throws(string reply)
+    public async Task ReadCardAsync_UnreadableReply_Throws(string reply)
     {
         // A reply that is not an issue's text is said as a GitHub failure, never shown as the card's
         // text or thrown as something the endpoint does not catch.
         var reader = Reader(new PretendGh(reply));
 
-        await Assert.ThrowsAsync<GitHubCliException>(() => reader.ReadBodyAsync("someone/some-repo", 262));
+        await Assert.ThrowsAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
     }
 
     private static GitHubIssueReader Reader(IGhCliRunner gh) =>

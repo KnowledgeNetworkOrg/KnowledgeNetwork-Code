@@ -64,20 +64,28 @@ export const fetchBoard = (signal?: AbortSignal) =>
 export const fetchBoardConfig = (signal?: AbortSignal) =>
   request<BoardConfig>('/api/board/config', { signal })
 
+/** One card's issue: its text as GitHub stores it, unrendered markdown, and what GitHub says about it. */
+export interface IssueCardDetail {
+  body: string
+  /** A login, or "" when GitHub names no one. */
+  author: string
+  createdAt: string
+  commentCount: number
+  latestCommentBy: string | null
+  latestCommentWhen: string | null
+}
+
 /**
- * The text of a card's issue, as GitHub stores it: unrendered markdown.
- *
- * Asked for one issue when its card is opened, because the board carries no bodies. A refusal is an
- * {@link ApiError} carrying the server's sentence.
+ * A card's issue, text and facts, asked for when its card is opened because the board carries no
+ * bodies. A refusal is an {@link ApiError} carrying the server's sentence.
  */
-export const fetchIssueBody = async (repository: string, number: number, signal?: AbortSignal) => {
+export const fetchIssueCard = async (repository: string, number: number, signal?: AbortSignal) => {
   const [owner, name] = repository.split('/')
-  const { body } = await request<{ body: string }>(
+
+  return request<IssueCardDetail>(
     `/api/board/issues/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${number}`,
     { signal },
   )
-
-  return body
 }
 
 /**

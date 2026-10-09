@@ -239,7 +239,7 @@ public class BoardController(
         return NoContent();
     }
 
-    /// <summary>The text of one issue, for the card opened from the board.</summary>
+    /// <summary>The text of one issue, and what GitHub says about it, for the card opened from the board.</summary>
     /// <remarks>
     /// Asked for one issue at a time, when a person opens its card: the board query carries no
     /// bodies, as <see cref="IGitHubIssueReader"/> says, and a hundred cards would cost a hundred.
@@ -255,7 +255,7 @@ public class BoardController(
     {
         try
         {
-            return Ok(new { body = await issues.ReadBodyAsync($"{owner}/{name}", number, cancellationToken) });
+            return Ok(await issues.ReadCardAsync($"{owner}/{name}", number, cancellationToken));
         }
         catch (GitHubCliException ex)
         {

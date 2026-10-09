@@ -79,7 +79,20 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       /^\/api\/board\/config$/,
       () => ({ json: { owner: 'acme', projectNumber: 1 } satisfies BoardConfig }),
     ],
-    ['GET', /^\/api\/board\/issues\/[^/]+\/[^/]+\/\d+$/, () => ({ json: { body: ISSUE_TEXT } })],
+    [
+      'GET',
+      /^\/api\/board\/issues\/[^/]+\/[^/]+\/\d+$/,
+      () => ({
+        json: {
+          body: ISSUE_TEXT,
+          author: 'cookc',
+          createdAt: '2026-10-05T09:00:00Z',
+          commentCount: 0,
+          latestCommentBy: null,
+          latestCommentWhen: null,
+        },
+      }),
+    ],
     ['POST', /^\/api\/board\/(archive|close|reopen)$/, () => NO_CONTENT],
     ['POST', /^\/api\/board\/items\/[^/]+\/move$/, () => NO_CONTENT],
     ['GET', /^\/api\/runs$/, () => ({ json: app.runs })],

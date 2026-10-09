@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
-import { fetchIssueBody } from '../api/board'
+import { fetchIssueCard, type IssueCardDetail } from '../api/board'
 
 /**
- * The text of one card's issue, read when its card is opened, or nothing for a draft.
+ * The text of one card's issue, and the facts beside it, read when its card is opened.
  *
  * Kept with the issue it came from, so a card opened next never shows the last one's text while its
  * own is on its way.
  */
-export function useIssueBody(repository: string | null, number: number | null) {
-  const [read, setRead] = useState<{ key: string; body: string } | null>(null)
+export function useIssueCard(repository: string | null, number: number | null) {
+  const [read, setRead] = useState<{ key: string; card: IssueCardDetail } | null>(null)
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null)
 
   const key = repository !== null && number !== null ? `${repository}#${number}` : null
@@ -20,8 +20,8 @@ export function useIssueBody(repository: string | null, number: number | null) {
 
     const controller = new AbortController()
 
-    fetchIssueBody(repository, number, controller.signal)
-      .then((body) => setRead({ key, body }))
+    fetchIssueCard(repository, number, controller.signal)
+      .then((card) => setRead({ key, card }))
       .catch((caught) => {
         if (!controller.signal.aborted) {
           setFailure({ key, message: caught instanceof Error ? caught.message : String(caught) })
@@ -32,7 +32,7 @@ export function useIssueBody(repository: string | null, number: number | null) {
   }, [repository, number, key])
 
   return {
-    body: read !== null && read.key === key ? read.body : null,
+    card: read !== null && read.key === key ? read.card : null,
     error: failure !== null && failure.key === key ? failure.message : null,
   }
 }
