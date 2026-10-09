@@ -213,7 +213,7 @@ public sealed class AgentStepRunner(
         // A Resolve is an Edit the Land loop inserted: the base branch is merged in here, and the
         // agent is handed the files it conflicted in. A base that now merges cleanly needs no
         // agent at all, and its merge is still committed.
-        var isResolve = step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
+        var isResolve = LoopRules.IsResolve(step);
         IReadOnlyList<string>? conflicted = null;
 
         if (isResolve && baseMerge is null)
@@ -694,11 +694,12 @@ public sealed class AgentStepRunner(
         }
 
         var thread = new List<AgentPrompts.ThreadEntry>();
+        var pauses = LoopRules.PausesOf(run);
 
         foreach (var (at, said) in entries)
         {
             thread.Add(new AgentPrompts.ThreadEntry(
-                LabelOf(said),
+                LabelOf(said, pauses.FirstOrDefault(pause => pause.Position == at)?.Answer),
                 at == gate
                     ? "(Handed to you above, as the person's answer.)"
                     : await ThreadWordsAsync(run, at, said, directory, cancellationToken)));
@@ -708,10 +709,11 @@ public sealed class AgentStepRunner(
     }
 
     /// <summary>Which step of the loop an entry in the thread was, as the agent reads it.</summary>
-    private static string LabelOf(RunStep step) => step switch
+    private static string LabelOf(RunStep step, DecideAnswer? answer) => step switch
     {
         { Kind: RunStepKind.Approve } =>
-            $"Decision after round {step.Round ?? 0}" + LoopRules.AnswerAt(step) switch
+            $"Decision after round {step.Round ?? 0}"
+            + answer switch
             {
                 DecideAnswer.ContinueWithFeedback => ": the person chose Continue with feedback",
                 DecideAnswer.ContinueWithoutResolution => ": the person chose Continue without resolution",

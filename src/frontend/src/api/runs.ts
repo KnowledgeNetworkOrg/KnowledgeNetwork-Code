@@ -181,6 +181,17 @@ export interface StepRanWith {
   effort: string | null
 }
 
+/** One decision a loop stopped a run at. Mirrors the backend's `PauseFacts`. */
+export interface RunPause {
+  position: number
+  loop: RunStepOrigin
+  round: number | null
+  reason: string
+  choices: DecideAnswer[]
+  waiting: boolean
+  answer: DecideAnswer | null
+}
+
 export interface Run {
   id: string
   repository: string
@@ -220,6 +231,8 @@ export interface Run {
    * succeeded. Null once every step has — the board then places the run by its last step's stage.
    */
   currentPosition: number | null
+  /** Every decision a loop stopped this run at, in order. */
+  pauses: RunPause[]
   state: RunState
   finishedAt: string | null
 }
@@ -266,13 +279,6 @@ export const mostRecentFirst = (runs: Run[]) =>
 export const shownRun = (runs: Run[]) => mostRecentFirst(runs).at(0)
 
 /**
- * A decision is an approve step a loop inserted, recognised by its origin and not its name — the
- * same way a Fix is an Edit named "Fix". It is the one gate a person answers with three choices
- * rather than one; a workflow's own approve step is answered with words alone.
- */
-export const isDecision = (step: RunStep) => step.kind === 'Approve' && step.origin !== 'Workflow'
-
-/**
  * The position of the gate the run waits at, as the engine itself decides it
  * (`RunCoordinator.WaitingAt`): the step the run has actually reached, a person's, and still
  * waiting. Every step starts waiting, so the moment it began is what keeps a gate the run has not
@@ -305,7 +311,7 @@ export const canCancel = (run: Run) => {
   if (!cancellable(run)) return false
 
   const gate = gateOf(run)
-  return gate === null || !isDecision(run.steps[gate])
+  return gate === null || !run.pauses.some((pause) => pause.position === gate)
 }
 
 /** What cancelling does, in the words the board and the run page both ask with. */

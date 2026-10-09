@@ -99,6 +99,29 @@ public sealed record LoopDecision
     public string? NotTakenWarning { get; init; }
 }
 
+/// <summary>One decision a loop stopped at, and what a person reads and chose there.</summary>
+public sealed record PauseFacts
+{
+    /// <summary>The decision's zero-based position in <see cref="Run.Steps"/>.</summary>
+    public required int Position { get; init; }
+
+    public required RunStepOrigin Loop { get; init; }
+
+    public int? Round { get; init; }
+
+    /// <summary>The decision's sentence without the answer's ending.</summary>
+    public required string Reason { get; init; }
+
+    /// <summary>The answers it offers, in the order the card shows them.</summary>
+    public required IReadOnlyList<DecideAnswer> Choices { get; init; }
+
+    /// <summary>A Paused decision counts as waiting.</summary>
+    public required bool Waiting { get; init; }
+
+    /// <summary>The answer once given, or null while it waits.</summary>
+    public DecideAnswer? Answer { get; init; }
+}
+
 /// <summary>
 /// The three loops — review, check and Land — decided in one place, as three forms of one model
 /// (ADR-008, <c>docs/ADR-008-loops-live-inside-a-stage.md</c>).
@@ -117,6 +140,12 @@ public static class LoopRules
     /// this name, only <see cref="IsDecision"/>.
     /// </summary>
     public const string DecisionName = "Decide";
+
+    /// <summary>What an answered decision's sentence adds after its reason.</summary>
+    public const string ContinueWithFeedbackEnding = " — Continued with feedback.";
+
+    /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
+    public const string ContinueWithoutResolutionEnding = " — Continued without resolution.";
 
     /// <summary>
     /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round on its
@@ -171,6 +200,66 @@ public static class LoopRules
     public static bool IsDecision(RunStep step) =>
         step.Kind == RunStepKind.Approve
         && step.Origin != RunStepOrigin.Workflow;
+
+    /// <summary>A decision's sentence once answered: its reason, then the choice's own ending.</summary>
+    public static string AnsweredSentence(string reason, DecideAnswer answer) => answer switch
+    {
+        DecideAnswer.ContinueWithFeedback => reason + ContinueWithFeedbackEnding,
+        DecideAnswer.ContinueWithoutResolution => reason + ContinueWithoutResolutionEnding,
+        _ => reason,
+    };
+
+    /// <summary>Every decision in a run, in order, with what a person reads and chose at each.</summary>
+    public static IReadOnlyList<PauseFacts> PausesOf(Run run)
+    {
+        var pauses = new List<PauseFacts>();
+
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            if (IsDecision(step))
+            {
+                pauses.Add(FactsOf(run, position, step));
+            }
+        }
+
+        return pauses;
+    }
+
+    private static PauseFacts FactsOf(Run run, int position, RunStep step) => new()
+    {
+        Position = position,
+        Loop = step.Origin,
+        Round = step.Round,
+        Reason = ReasonOf(step),
+        Choices =
+        [
+            DecideAnswer.ContinueWithFeedback,
+            DecideAnswer.ContinueWithoutResolution,
+            DecideAnswer.Pause,
+        ],
+        Waiting = run.CurrentPosition == position
+            && step.State is RunStepState.Waiting or RunStepState.Paused,
+        Answer = AnswerAt(step),
+    };
+
+    private static string ReasonOf(RunStep step)
+    {
+        var sentence = step.Detail ?? "";
+
+        return AnswerAt(step) switch
+        {
+            DecideAnswer.ContinueWithFeedback => TrimEnding(sentence, ContinueWithFeedbackEnding),
+            DecideAnswer.ContinueWithoutResolution => TrimEnding(sentence, ContinueWithoutResolutionEnding),
+            _ => sentence,
+        };
+    }
+
+    private static string TrimEnding(string sentence, string ending) =>
+        sentence.EndsWith(ending, StringComparison.Ordinal)
+            ? sentence[..^ending.Length]
+            : sentence;
 
     /// <summary>The loop that decides what follows this step's ending, or null when none does.</summary>
     /// <remarks>
@@ -332,9 +421,9 @@ public static class LoopRules
     /// <summary>What the loop that inserted a decision decides once a person's answer is sealed and moved.</summary>
     /// <remarks>
     /// Pause never reaches here: it rests the run rather than answering the loop. An answer the loop
-    /// cannot take returns a warning and no change rather than throwing, so nothing more is written:
-    /// the decision keeps its answered move but gets no recorded answer. Nothing a step's answer
-    /// reaches should crash the run.
+    /// cannot take returns a warning and no change rather than throwing, so nothing more is written;
+    /// the answer itself was already recorded with its move. Nothing a step's answer reaches should
+    /// crash the run.
     /// </remarks>
     public static LoopDecision AfterAnswer(Run run, int decision, DecideAnswer answer)
     {
@@ -360,29 +449,10 @@ public static class LoopRules
     /// Continue with feedback at the decision inserts a Resolve, and from then on the run tries the
     /// base merge again rather than landing unchecked.
     /// </remarks>
-    public static bool LandContinuedWithoutResolution(Run run)
-    {
-        var decision = -1;
-
-        for (var position = run.Steps.Count - 1; position >= 0; position--)
-        {
-            if (run.Steps[position] is { Origin: RunStepOrigin.LandLoop, Kind: RunStepKind.Approve })
-            {
-                decision = position;
-
-                break;
-            }
-        }
-
-        if (decision < 0 || AnswerAt(run.Steps[decision]) != DecideAnswer.ContinueWithoutResolution)
-        {
-            return false;
-        }
-
-        return !run.Steps
-            .Skip(decision + 1)
-            .Any(IsResolve);
-    }
+    public static bool LandContinuedWithoutResolution(Run run) =>
+        PausesOf(run).LastOrDefault(pause => pause.Loop == RunStepOrigin.LandLoop)
+            is { Answer: DecideAnswer.ContinueWithoutResolution } landed
+        && !run.Steps.Skip(landed.Position + 1).Any(IsResolve);
 
     /// <summary>The answer a person gave at this decision, or null when it has none.</summary>
     public static DecideAnswer? AnswerAt(RunStep step) => step.Decision;
@@ -694,7 +764,7 @@ public static class LoopRules
         };
     }
 
-    private static bool IsResolve(RunStep step) =>
+    public static bool IsResolve(RunStep step) =>
         step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
 
     /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>

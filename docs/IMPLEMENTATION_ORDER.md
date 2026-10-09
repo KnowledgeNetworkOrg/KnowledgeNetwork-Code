@@ -87,9 +87,8 @@ Today the owner does two jobs by hand that this order removes, one after the oth
    waits on four owner decisions: what the facts carry; whether the record of a loop's change
    (`LoopChange`) splits into one for after a step and one for after the person's answer; whether
    the case where a review is accepted as it is, today tested in the pull-request text's tests,
-   becomes a kind of pause; and which screen reads the facts. **Decide #183's first problem with
-   it**: answering a pause replaces its reason with "The person answered; the run carries on." The
-   facts carry the reason, so either #319 keeps it or #183 fixes it straight after. #319 is
+   becomes a kind of pause; and which screen reads the facts. #319 also closes #183's first
+   problem: answering a pause keeps its reason, then adds the person's choice. #319 is
    rewritten against `main` first: it still names the Runs page (`RunsPage.tsx`), which KC-013
    removed, and it edits the opened card and the run reader, which PR #332 edits before it.
 4. **#194, rewritten, then #183's remainder.** Both cards open with "being rewritten after the

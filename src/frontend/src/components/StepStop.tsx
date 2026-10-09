@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CARD_DROP_REASONS, StepDetail } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
-import { answerRun, isDecision, type Run, type StepWords } from '../api/runs'
+import { answerRun, type Run, type StepWords } from '../api/runs'
 import {
   chipOf,
   eventsOf,
@@ -68,7 +68,7 @@ export function StepStop({
     if (refusals > 0) box.current?.querySelector('textarea')?.focus()
   }, [refusals])
 
-  const decision = isDecision(step)
+  const decision = run.pauses.some((pause) => pause.position === position)
 
   const send = async (text: string) => {
     setRefusal(null)

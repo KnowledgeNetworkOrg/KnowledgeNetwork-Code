@@ -30,7 +30,6 @@ import {
   discardSentence,
   ended,
   gateOf,
-  isDecision,
   mergeRun,
   retryRun,
   resumeRun,
@@ -447,22 +446,26 @@ export function OpenedCard({
 
       case 'asks': {
         const gate = gateOf(latest)
-        const decision = gate !== null && isDecision(latest.steps[gate])
+        const pause = gate === null ? undefined : latest.pauses.find((one) => one.position === gate)
 
         return (
           <>
-            {decision ? (
+            {pause !== undefined ? (
               <>
-                <PillButton disabled={busy} onClick={() => void decide(latest, 'Pause')}>
-                  pause run
-                </PillButton>
-                <PillButton
-                  disabled={busy || offline}
-                  title={offline ? CARD_DROP_REASONS.offline : undefined}
-                  onClick={() => void decide(latest, 'ContinueWithoutResolution')}
-                >
-                  continue without resolution
-                </PillButton>
+                {pause.choices.includes('Pause') && (
+                  <PillButton disabled={busy} onClick={() => void decide(latest, 'Pause')}>
+                    pause run
+                  </PillButton>
+                )}
+                {pause.choices.includes('ContinueWithoutResolution') && (
+                  <PillButton
+                    disabled={busy || offline}
+                    title={offline ? CARD_DROP_REASONS.offline : undefined}
+                    onClick={() => void decide(latest, 'ContinueWithoutResolution')}
+                  >
+                    continue without resolution
+                  </PillButton>
+                )}
               </>
             ) : (
               canCancel(latest) && cancelButton(latest)

@@ -697,6 +697,90 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task AnswerAsync_ContinueWithFeedbackAtAReviewDecision_KeepsTheReasonThenTheChoice()
+    {
+        // The decision's sentence is its reason; the answer adds the choice rather than replacing it,
+        // so the card, the pull request and the branch all keep why it paused.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(
+                "scope: Is this too broad? — Continued with feedback.",
+                Step(finished, "Decide").Detail);
+
+            var pause = Assert.Single(finished.Pauses);
+            Assert.Equal("scope: Is this too broad?", pause.Reason);
+            Assert.Equal(DecideAnswer.ContinueWithFeedback, pause.Answer);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ContinueWithoutResolutionAtAReviewDecision_KeepsTheReasonThenTheChoice()
+    {
+        // Each choice has its own ending; neither replaces the reason.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(
+                "scope: Is this too broad? — Continued without resolution.",
+                Step(finished, "Decide").Detail);
+
+            var pause = Assert.Single(finished.Pauses);
+            Assert.Equal("scope: Is this too broad?", pause.Reason);
+            Assert.Equal(DecideAnswer.ContinueWithoutResolution, pause.Answer);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_AtAnOrdinaryGate_KeepsTheCarriesOnSentence()
+    {
+        // A workflow's own approve step has no reason to keep, so its sentence is unchanged.
+        await WithFreshStore(async store =>
+        {
+            var person = new PretendPersonSteps();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), person, new PretendLanding(),
+                new PretendWorkspaces(), ApproveList());
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "Looks good."))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(PretendPersonSteps.Detail, Step(finished, "Approve").Detail);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
     public async Task AnswerAsync_ContinueWithoutResolution_KeepsAWorkflowsSecondReview()
     {
         // Continue without resolution drops only the loop's own queued steps, and the decision
@@ -886,6 +970,11 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal(RunState.Finished, finished.State);
             Assert.Equal(6, finished.Steps.Count);
             Assert.Contains("no review", Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning).Message);
+
+            // The loop took no change, so only the answer's own move recorded the choice.
+            var pause = Assert.Single(finished.Pauses);
+            Assert.Equal(DecideAnswer.ContinueWithFeedback, pause.Answer);
+            Assert.DoesNotContain(LoopRules.ContinueWithFeedbackEnding, pause.Reason);
 
             await coordinator.DiscardAsync(started.Id);
         });

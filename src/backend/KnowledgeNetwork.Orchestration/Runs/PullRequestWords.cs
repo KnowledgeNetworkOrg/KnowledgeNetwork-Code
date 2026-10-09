@@ -537,16 +537,17 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// when the loop was not ended by continuing without resolution.
     /// </summary>
     /// <remarks>
-    /// A decision a person answered Continue without resolution has <see cref="LoopRules.AnswerAt"/>
-    /// say so, and then only the review's own Must fix findings are listed — a clean review has
+    /// A review-loop decision a person answered Continue without resolution is read from the pause
+    /// facts, and then only the review's own Must fix findings are listed — a clean review has
     /// nothing open to leave unresolved. A check decision's Continue without resolution says the
     /// same but has no review findings to list, so it is left to
     /// <see cref="ContinueWithoutResolutionCheckSection"/>.
     /// </remarks>
     public static string? ContinueWithoutResolutionFindingsSection(Run run, string reply)
     {
-        if (!run.Steps.Any(step => LoopRules.AnswerAt(step) == DecideAnswer.ContinueWithoutResolution
-            && step.Origin is not (RunStepOrigin.CheckLoop or RunStepOrigin.LandLoop)))
+        if (!LoopRules.PausesOf(run).Any(pause =>
+            pause.Loop == RunStepOrigin.ReviewLoop
+            && pause.Answer == DecideAnswer.ContinueWithoutResolution))
         {
             return null;
         }
@@ -654,19 +655,11 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// The position of the last check decision a person continued without resolution, or null when
     /// there is none.
     /// </summary>
-    private static int? LastContinueWithoutResolutionCheckDecision(Run run)
-    {
-        for (var position = run.Steps.Count - 1; position >= 0; position--)
-        {
-            if (run.Steps[position] is { Kind: RunStepKind.Approve, Origin: RunStepOrigin.CheckLoop }
-                && LoopRules.AnswerAt(run.Steps[position]) == DecideAnswer.ContinueWithoutResolution)
-            {
-                return position;
-            }
-        }
-
-        return null;
-    }
+    private static int? LastContinueWithoutResolutionCheckDecision(Run run) =>
+        LoopRules.PausesOf(run)
+            .LastOrDefault(pause => pause.Loop == RunStepOrigin.CheckLoop
+                && pause.Answer == DecideAnswer.ContinueWithoutResolution)
+            ?.Position;
 
     /// <summary>
     /// The last unresolved Check's reply, read out of the commit that sealed it, or empty when

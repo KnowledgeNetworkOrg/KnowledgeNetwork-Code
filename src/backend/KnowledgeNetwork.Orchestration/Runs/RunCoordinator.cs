@@ -1276,12 +1276,20 @@ public sealed class RunCoordinator(
                 : deciding && answer == DecideAnswer.ContinueWithoutResolution ? StepEvent.ContinueWithoutResolution
                 : StepEvent.Answer;
 
+            var choice = deciding ? answer : null;
+
+            // The answer is recorded in the same write as its sentence, so the reason is read back
+            // without the ending even when the loop takes no change after it.
             if (Moving(
                     id,
                     position,
                     answered,
-                    result.Detail,
-                    otherChanges: current => current.Recording(position, result.Commit, sessionId: null)) is null)
+                    choice is { } chosen && run.Steps[position].Detail is { } reason
+                        ? LoopRules.AnsweredSentence(reason, chosen)
+                        : result.Detail,
+                    otherChanges: current => current
+                        .Recording(position, result.Commit, sessionId: null)
+                        .WithStep(position, step => step with { Decision = choice ?? step.Decision })) is null)
             {
                 return runs.Find(id) is null
                     ? null
@@ -1300,7 +1308,7 @@ public sealed class RunCoordinator(
                 attempt,
                 async () =>
                 {
-                    ResolveDecide(id, position, deciding ? answer : null);
+                    ResolveDecide(id, position, choice);
 
                     await KeepPullRequestCurrentAsync(id, position);
                     await ContinueAsync(id, position + 1, attempt);

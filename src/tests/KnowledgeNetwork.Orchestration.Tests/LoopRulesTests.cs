@@ -1166,6 +1166,134 @@ public sealed class LoopRulesTests
         Assert.Same(LoopDecision.NothingToDo, LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback));
     }
 
+    // Pause facts.
+
+    [Fact]
+    public void PausesOf_RunWithNoDecision_ReturnsNothing()
+    {
+        // A workflow's own approve step is answered with words alone, so it is no pause.
+        Assert.Empty(LoopRules.PausesOf(Run(ReviewStep(W, null), Decision(W, 0, RunStage.PlanReview), CheckStep(W, null))));
+    }
+
+    [Fact]
+    public void PausesOf_ReviewCheckAndLandDecisions_ReadEachLoopsFacts()
+    {
+        // Every loop's decision is read the same way, whichever loop inserted it.
+        var run = Around(
+            ReviewStep(W, null),
+            Decision(RL, 1, RunStage.Review) with { Detail = "scope: Is this too broad?" },
+            CheckStep(W, null, stage: RunStage.Review),
+            Decision(CL, 3, RunStage.Review) with { Detail = "Three rounds of fixes did not make the check pass." },
+            Resolve(1), CheckStep(LL, 1, stage: RunStage.Delivery),
+            Decision(LL, 1, RunStage.Delivery) with { Detail = "The branch still conflicts with main." });
+
+        var pauses = LoopRules.PausesOf(run);
+
+        Assert.Equal([4, 6, 9], pauses.Select(pause => pause.Position));
+        Assert.Equal([RL, CL, LL], pauses.Select(pause => pause.Loop));
+        Assert.Equal([1, 3, 1], pauses.Select(pause => pause.Round));
+        Assert.Equal(
+            [
+                "scope: Is this too broad?",
+                "Three rounds of fixes did not make the check pass.",
+                "The branch still conflicts with main.",
+            ],
+            pauses.Select(pause => pause.Reason));
+        Assert.All(pauses, pause => Assert.Equal(
+            [DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause],
+            pause.Choices));
+    }
+
+    [Theory]
+    [InlineData(RL, RunStepState.Waiting)]
+    [InlineData(CL, RunStepState.Waiting)]
+    [InlineData(LL, RunStepState.Waiting)]
+    [InlineData(RL, RunStepState.Paused)]
+    [InlineData(CL, RunStepState.Paused)]
+    [InlineData(LL, RunStepState.Paused)]
+    public void PausesOf_DecisionTheRunIsSittingAt_IsWaiting(RunStepOrigin loop, RunStepState state)
+    {
+        // A paused decision is still the one the run stands at, so it counts as waiting too.
+        var pause = Assert.Single(LoopRules.PausesOf(Run(Decision(loop, 0, RunStage.Review) with { State = state })));
+
+        Assert.True(pause.Waiting);
+    }
+
+    [Fact]
+    public void PausesOf_DecisionTheRunHasNotReachedOrHasPassed_IsNotWaiting()
+    {
+        var notReached = LoopRules.PausesOf(Run(
+            ReviewStep(W, null), Decision(CL, 0, RunStage.Review), Decision(LL, 0, RunStage.Delivery)));
+        var passed = Assert.Single(
+            LoopRules.PausesOf(Run(Decision(RL, 0, RunStage.Review, DecideAnswer.ContinueWithFeedback))));
+
+        Assert.All(notReached, pause => Assert.False(pause.Waiting));
+        Assert.False(passed.Waiting);
+    }
+
+    [Fact]
+    public void PausesOf_AnsweredDecision_CarriesItsAnswerAndKeepsTheReason()
+    {
+        // The reason is read apart from the choice, so a reader never repeats the choice.
+        var run = Run(Decision(RL, 0, RunStage.Review, DecideAnswer.ContinueWithoutResolution) with
+        {
+            Detail = LoopRules.AnsweredSentence(
+                "Three rounds of review did not reach a clean review.", DecideAnswer.ContinueWithoutResolution),
+        });
+
+        var pause = Assert.Single(LoopRules.PausesOf(run));
+
+        Assert.Equal(DecideAnswer.ContinueWithoutResolution, pause.Answer);
+        Assert.Equal("Three rounds of review did not reach a clean review.", pause.Reason);
+    }
+
+    [Fact]
+    public void PausesOf_ReasonContainingADash_IsKeptWhole()
+    {
+        // Only an exact trailing match is removed, so a reason that itself holds " — " survives.
+        var run = Run(Decision(RL, 0, RunStage.Review, DecideAnswer.ContinueWithFeedback) with
+        {
+            Detail = LoopRules.AnsweredSentence(
+                "conflict: which wins — left or right?", DecideAnswer.ContinueWithFeedback),
+        });
+
+        Assert.Equal("conflict: which wins — left or right?", Assert.Single(LoopRules.PausesOf(run)).Reason);
+    }
+
+    [Fact]
+    public void PausesOf_UnansweredReasonEndingLikeAnAnswer_IsKeptWhole()
+    {
+        // Only the recorded answer's own ending is removed, never one that merely looks like it.
+        const string reason = "The last round said: Accepted — Continued with feedback.";
+
+        Assert.Equal(
+            reason,
+            Assert.Single(LoopRules.PausesOf(Run(Decision(RL, 0, RunStage.Review) with { Detail = reason }))).Reason);
+    }
+
+    [Fact]
+    public void AnsweredSentence_ContinueWithFeedback_AppendsItsEnding()
+    {
+        Assert.Equal(
+            "A flag. — Continued with feedback.",
+            LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithFeedback));
+    }
+
+    [Fact]
+    public void AnsweredSentence_ContinueWithoutResolution_AppendsItsEnding()
+    {
+        Assert.Equal(
+            "A flag. — Continued without resolution.",
+            LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithoutResolution));
+    }
+
+    [Fact]
+    public void AnsweredSentence_Pause_ReturnsTheReasonUnchanged()
+    {
+        // Pause rests the run instead of answering a loop, so it adds no ending.
+        Assert.Equal("A flag.", LoopRules.AnsweredSentence("A flag.", DecideAnswer.Pause));
+    }
+
     // Reading the answer.
 
     [Fact]

@@ -703,6 +703,9 @@ public sealed record Run
         }
     }
 
+    /// <summary>Every decision a loop stopped this run at, in order. Computed, never stored.</summary>
+    public IReadOnlyList<PauseFacts> Pauses => LoopRules.PausesOf(this);
+
     public RunState State
     {
         get

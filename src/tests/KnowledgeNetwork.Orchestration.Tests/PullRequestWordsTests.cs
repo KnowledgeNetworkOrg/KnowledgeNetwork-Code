@@ -262,15 +262,20 @@ public sealed class PullRequestWordsTests
     [Fact]
     public void ContinueWithoutResolutionFindingsSection_WhenContinuedWithoutResolution_ListsTheOpenMustFixFindings()
     {
-        // A decision answered with Continue without resolution leaves the review's open findings to
-        // list, so the pull request shows them rather than silently dropping them.
+        // A review-loop decision answered with Continue without resolution leaves the review's open
+        // findings to list, so the pull request shows them rather than silently dropping them.
         var run = BareRun(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
                 RunStepKind.Review,
+                RunStepKind.Approve,
                 RunStepKind.Land)
-            .WithStep(3, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            });
 
         var section = PullRequestWords.ContinueWithoutResolutionFindingsSection(
             run,
@@ -280,6 +285,22 @@ public sealed class PullRequestWordsTests
         Assert.Contains("src/Reader.cs:2 does not buffer.", section);
         Assert.Contains("src/Writer.cs:1 races.", section);
         Assert.DoesNotContain("REVISE", section);
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionFindingsSection_AnswerOnAReviewStep_IsNull()
+    {
+        // Before #319 an answer on any step outside the check and Land loops was read as a decision's.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .WithStep(3, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
+
+        Assert.Null(PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."));
     }
 
     [Fact]
@@ -432,6 +453,40 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task Body_AnsweredReviewDecision_ListsItsReasonThenTheChoice()
+    {
+        // The decision keeps why it paused once answered, so "What the run did" repeats the reason
+        // and the person's choice rather than only that the run carried on.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Detail = LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithFeedback),
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var words = new PullRequestWords(
+            new BodyCommits("PASS\n\nMust fix: none."), NullLogger<PullRequestWords>.Instance);
+
+        var body = await words.BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Contains("- **approve** — A flag. — Continued with feedback.", body);
+    }
+
+    [Fact]
     public async Task Body_WithACheckContinuedWithoutResolution_ShowsTheCheckHeading()
     {
         // A check decision continued without resolution quotes the failing Check in the body, under
@@ -529,6 +584,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Plan,
                 RunStepKind.Edit,
                 RunStepKind.Review,
+                RunStepKind.Approve,
                 RunStepKind.Land)
             .Succeeded(3, "Reviewed the change.")
             .Recording(3, "review-commit", null) with
@@ -540,7 +596,11 @@ public sealed class PullRequestWordsTests
 
         if (continuedWithoutResolution)
         {
-            run = run.WithStep(3, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
+            run = run.WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            });
         }
 
         var words = new PullRequestWords(

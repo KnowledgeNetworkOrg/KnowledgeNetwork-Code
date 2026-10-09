@@ -7,7 +7,9 @@
 import type { AgentEntry } from '../../src/api/agents'
 import type { BoardCard, ProjectBoard } from '../../src/api/board'
 import type {
+  DecideAnswer,
   Run,
+  RunPause,
   RunPerformer,
   RunQueue,
   RunStage,
@@ -146,6 +148,37 @@ export function progress(steps: RunStep[], at: number | null, state: RunStepStat
   })
 }
 
+/** The three answers a decision offers, in the order the card shows them. */
+const DECISION_CHOICES: DecideAnswer[] = ['ContinueWithFeedback', 'ContinueWithoutResolution', 'Pause']
+
+/** The decision's sentence without the ending its recorded answer added (`LoopRules.ReasonOf`). */
+function reasonOf(sentence: string, answer: DecideAnswer | null): string {
+  const ending =
+    answer === 'ContinueWithFeedback'
+      ? ' — Continued with feedback.'
+      : answer === 'ContinueWithoutResolution'
+        ? ' — Continued without resolution.'
+        : null
+
+  return ending !== null && sentence.endsWith(ending) ? sentence.slice(0, -ending.length) : sentence
+}
+
+/** Every decision in these steps, the way the server works its pause facts out. */
+function pausesOf(steps: RunStep[], at: number | null): RunPause[] {
+  return steps
+    .map((one, position) => ({ one, position }))
+    .filter(({ one }) => one.kind === 'Approve' && one.origin !== 'Workflow')
+    .map(({ one, position }) => ({
+      position,
+      loop: one.origin,
+      round: one.round,
+      reason: reasonOf(one.detail ?? '', one.decision),
+      choices: DECISION_CHOICES,
+      waiting: position === at && (one.state === 'Waiting' || one.state === 'Paused'),
+      answer: one.decision,
+    }))
+}
+
 /**
  * A run of the card. Where it stands is read off its steps, the way the server reads it: the first
  * step that has neither succeeded nor asked for a fix.
@@ -172,6 +205,7 @@ export function run(state: RunState, steps: RunStep[], over: Partial<Run> = {}):
     pullRequestUrl: null,
     currentStep: at < 0 ? null : steps[at].name,
     currentPosition: at < 0 ? null : at,
+    pauses: pausesOf(steps, at < 0 ? null : at),
     state,
     finishedAt: null,
     ...over,
