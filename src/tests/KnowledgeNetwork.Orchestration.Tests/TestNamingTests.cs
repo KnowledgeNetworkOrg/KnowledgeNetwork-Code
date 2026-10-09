@@ -57,13 +57,56 @@ public sealed partial class TestNamingTests
         var offenders = Directory
             .EnumerateFiles(ProjectFolder(), "*.cs", SearchOption.AllDirectories)
             .Where(path => !IsBuildOutput(path))
-            .Select(path => (
-                File: Path.GetFileNameWithoutExtension(path),
-                Types: TopLevelType().Matches(File.ReadAllText(path)).Select(match => match.Groups[1].Value).ToList()))
-            .Where(file => file.Types.Count != 1 || file.Types[0] != file.File)
-            .Select(file => $"{file.File}.cs holds {(file.Types.Count == 0 ? "no type" : string.Join(", ", file.Types))}");
+            .Select(path => Offence(
+                Path.GetFileNameWithoutExtension(path),
+                TopLevelType().Matches(File.ReadAllText(path))
+                    .Select(match => (Modifiers: match.Groups[1].Value, Name: match.Groups[2].Value))
+                    .ToList()))
+            .OfType<string>();
 
         AssertNone(offenders, "Each file holds one type, named after the file. These do not:");
+    }
+
+    [Fact]
+    public void TestFiles_DottedFileHoldsNonPartialType_ReportsIt()
+    {
+        Assert.NotNull(Offence("Thing.Subject", [("sealed", "Thing")]));
+        Assert.Null(Offence("Thing.Subject", [("sealed partial", "Thing")]));
+    }
+
+    [Fact]
+    public void TestFiles_DottedFileHoldsTypeOfAnotherName_ReportsIt()
+    {
+        Assert.NotNull(Offence("Thing.Subject", [("sealed partial", "Other")]));
+    }
+
+    /// <summary>
+    /// Why a file breaks the one-type rule, or null when it keeps it. A dotted file names its type
+    /// up to its first dot and may hold only a part of it, so that type has to be <c>partial</c>.
+    /// </summary>
+    private static string? Offence(
+        string file,
+        IReadOnlyList<(string Modifiers, string Name)> types)
+    {
+        var type = file.Split('.')[0];
+
+        if (types.Count != 1)
+        {
+            return $"{file}.cs holds {(types.Count == 0 ? "no type" : string.Join(", ", types.Select(t => t.Name)))}";
+        }
+
+        if (types[0].Name != type)
+        {
+            return $"{file}.cs holds {types[0].Name}";
+        }
+
+        if (file.Contains('.')
+            && !types[0].Modifiers.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("partial"))
+        {
+            return $"{file}.cs holds {type}, which is not partial";
+        }
+
+        return null;
     }
 
     private static IEnumerable<MethodInfo> TestMethods() =>
@@ -138,6 +181,6 @@ public sealed partial class TestNamingTests
     private static partial Regex ThreePascalCaseParts();
 
     /// <summary>A type declared at the top of a file, which in a file-scoped namespace starts the line.</summary>
-    [GeneratedRegex(@"^(?:public|internal)\s+(?:(?:sealed|static|abstract|partial)\s+)*(?:class|record|struct|interface|enum)\s+(\w+)", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(?:public|internal)\s+((?:(?:sealed|static|abstract|partial)\s+)*)(?:class|record|struct|interface|enum)\s+(\w+)", RegexOptions.Multiline)]
     private static partial Regex TopLevelType();
 }

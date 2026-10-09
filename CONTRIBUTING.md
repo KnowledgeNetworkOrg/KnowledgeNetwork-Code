@@ -81,6 +81,9 @@ The examples use the prompt names from #98, which renames `Understand` to `Plan`
 - **Each file in the test project holds one type, named after the file.** That includes
   stand-ins, fixtures and attributes: `ScriptedAgent` lives in `ScriptedAgent.cs`, not in the test
   file that used it first. A type used by one test class alone may be nested inside it instead.
+- **A test class too long to read in one file is a `partial` class split by subject into
+  `<Type>.<Subject>.cs` files.** The file name up to its first dot names the type, and every such
+  file holds a part of that `partial` type.
 
 ## Browser tests
 
