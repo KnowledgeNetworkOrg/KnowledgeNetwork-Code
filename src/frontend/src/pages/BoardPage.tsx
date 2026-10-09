@@ -1,31 +1,45 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink, Play, RefreshCw } from 'lucide-react'
-import clsx from 'clsx'
+import { ExternalLink, Play } from 'lucide-react'
 import {
+  BoardFrame,
+  BoardFilterHit,
   BoardLoading,
   CardDropLine,
   CardDropVerdict,
+  CardFilterProp,
+  CardIntoView,
   CardPickRefusal,
   CARD_DROP_REASONS,
   CardFocusMove,
   CardNumber,
+  CardRunOf,
   CardRunState,
   CardSlot,
   CardStepState,
   ColumnRoles,
   DRAG_SCROLL_SLOP,
+  EMPTY_FILTER,
   EmptyColumn,
+  FilterCard,
+  FilterIsOn,
+  FilterOptions,
+  FilterRow,
+  FilterWords,
   GitHubUnreachable,
   GrownCard,
   HeldCard,
   IssueCard,
   LoadingLine,
+  NoMatchNote,
   Notice,
   PillButton,
+  RefreshButton,
   RepoLabels,
   SaveFailedNotice,
   STEP_VERB,
+  type BoardFilter,
+  type BoardFrameColumn,
   type IssueCardRun,
   type PipelineStep,
 } from '../ds/components'
@@ -44,7 +58,6 @@ import {
   cancelWaitsOffline,
   canResume,
   resumeRun,
-  shownRun,
   STAGE_LABEL,
   type Run,
   type RunStep,
@@ -138,9 +151,6 @@ const REFRESH_MS = 30_000
 
 const FOCUS_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']
 
-// Esc in one of these belongs to it, not to the grown card around it.
-const KEEPS_ESCAPE = 'select, textarea, [contenteditable="true"], input:not([type="radio"]):not([type="checkbox"])'
-
 /**
  * The project board: what needs doing, read straight from GitHub.
  *
@@ -157,6 +167,8 @@ export function BoardPage({
   onMerged,
   onRunsChanged: refreshRuns,
   onOffline,
+  openItem = null,
+  onOpenItem,
 }: {
   active?: boolean
   runs: Run[]
@@ -170,11 +182,18 @@ export function BoardPage({
   onRunsChanged: () => void
   /** Told when GitHub goes away and comes back, for the shell's own notices. */
   onOffline?: (offline: boolean) => void
+  /** The card a bell pick asked the board to open: its bell entry's key. */
+  openItem?: string | null
+  /** Called once that request has been taken. */
+  onOpenItem?: () => void
 }) {
   const [read, setRead] = useState<ProjectBoard | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<{ title: string; message: string } | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
+  // A filter is never stored: a reload starts with none, because a forgotten filter hides cards.
+  const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER)
+  const [placedByHand, setPlacedByHand] = useState<{ id: string; column?: string } | null>(null)
   // By project item id, not issue number: numbers repeat across repositories and drafts have none.
   const [grown, setGrown] = useState<string | null>(null)
   const [opened, setOpened] = useState<string | null>(null)
@@ -190,6 +209,8 @@ export function BoardPage({
   const cancelling = useRef<string | null>(null)
   const resuming = useRef<string | null>(null)
   const boardRef = useRef<HTMLDivElement>(null)
+  // The board's own focusable box, which holds the keys while a card is in hand by keyboard.
+  const keysRef = useRef<HTMLDivElement>(null)
   const focusNext = useRef<string | null>(null)
   // Only the newest read may draw: an older timed refresh landing after the reload that follows an
   // archive would put the archived card back.
@@ -211,7 +232,8 @@ export function BoardPage({
   // Counted, so the same sentence twice in a row is a new node and is read out again.
   const [announce, setAnnounce] = useState({ text: '', count: 0 })
   const say = (text: string) => setAnnounce((last) => ({ text, count: last.count + 1 }))
-  // A drag that moved must not also read as a click that grows the card.
+  // A drag that moved must not also read as a click that grows the card, nor, released over another
+  // column, as a click on the board's air.
   const justDragged = useRef(false)
 
   useEffect(() => {
@@ -291,21 +313,39 @@ export function BoardPage({
 
   const openedCard = opened === null || board === null ? undefined : cardOf(board, opened)
   const popupDrawn = openedCard !== undefined
+  const closePopup = (itemId: string) => {
+    setOpened(null)
+    // The popup gives focus back to what opened it, but a card that changed column while it was
+    // open is a new card on the page, and what opened it is gone.
+    focusNext.current = itemId
+  }
 
+  // A bell pick asks for a card by item id, answered once the board has read, so a pick made from
+  // Settings opens it as soon as the board is back. A card this board does not hold, archived or
+  // on another board, opens nothing, and the request is spent all the same: left waiting, it
+  // would spring open whenever that card turned up.
+  const intoViewFor = useRef<string | null>(null)
   useEffect(() => {
-    // The popup owns Esc while it is drawn: it goes back to the grown card, not past it. A card
-    // that has left the board draws no popup, so Esc is the board's again.
-    if (grown === null || !active || popupDrawn) return
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (event.target instanceof Element && event.target.closest(KEEPS_ESCAPE)) return
-      shrink(grown)
+    if (openItem === null || board === null) return
+    const picked = pickedCard(board, runs, openItem)
+    if (picked !== undefined) {
+      intoViewFor.current = picked.itemId
+      setGrown(picked.itemId)
+      setChoosing(false)
+      setFocused(picked.itemId)
+      setOpened(picked.itemId)
     }
+    onOpenItem?.()
+  }, [openItem, board, runs, onOpenItem])
 
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [grown, active, popupDrawn, shrink])
+  // Bring the picked card into view after the render that grew it, or that opened its popup on a
+  // card already grown.
+  useEffect(() => {
+    const itemId = intoViewFor.current
+    if (itemId === null || grown !== itemId) return
+    intoViewFor.current = null
+    CardIntoView(boardRef.current?.querySelector(`[data-open="${CSS.escape(itemId)}"]`) ?? null)
+  })
 
   const grow = (itemId: string) => {
     // A pointer drag ends with a click on the card; that click must not also grow it.
@@ -449,8 +489,8 @@ export function BoardPage({
     // A start already sent is a run before the list has it: it starts where the card is now.
     if (waiting.includes(card.itemId) && holding !== card.itemId) return { state: 'running' }
 
-    const run = shownRun(runsFor(card, runs))
-    const state = run === undefined ? null : CardRunState(run)
+    const run = CardRunOf(card, runs)
+    const state = run === null ? null : CardRunState(run)
     const stage = run?.currentPosition == null ? null : (run.steps[run.currentPosition]?.stage ?? null)
 
     return state === null ? null : { state, stage }
@@ -458,9 +498,9 @@ export function BoardPage({
 
   // The card in hand draws its face exactly as the column does, run and all.
   const faceRun = (card: BoardCard) => {
-    const run = shownRun(runsFor(card, runs))
+    const run = CardRunOf(card, runs)
 
-    return run === undefined ? undefined : cardRun(run)
+    return run === null ? undefined : cardRun(run)
   }
 
   // A move still saving draws its card closed before the issue is, and a close that failed must
@@ -489,6 +529,11 @@ export function BoardPage({
         ? cards[cards.length - 1].getBoundingClientRect().bottom + 5
         : emptyTop + 24
 
+  // The frame's column wells, left to right, in the board's own order. A well's `data-column` is its
+  // column's name, so a drop names a column by its place in this list.
+  const wells = (root: HTMLElement | null) =>
+    root === null ? [] : Array.from(root.querySelectorAll<HTMLElement>('[data-column]'))
+
   // Every card in a column holds a slot, grown or not; the one in hand holds none, so gaps skip it.
   const slotsIn = (column: Element) => Array.from(column.querySelectorAll<HTMLElement>('[data-slot]'))
 
@@ -497,7 +542,7 @@ export function BoardPage({
     const root = boardRef.current
     if (root === null) return null
 
-    const columns = Array.from(root.querySelectorAll<HTMLElement>('[data-column]'))
+    const columns = wells(root)
     const column = columns.findIndex((el) => {
       const box = el.getBoundingClientRect()
 
@@ -505,28 +550,31 @@ export function BoardPage({
     })
     if (column < 0 || board === null) return null
 
+    const box = columns[column].getBoundingClientRect()
+    // A column scrolls on its own: a pointer above or below its well means its first or last card in sight.
+    const seen = Math.max(box.top, Math.min(y, box.bottom))
     const cards = slotsIn(columns[column])
     const found = cards.findIndex((card) => {
-      const box = card.getBoundingClientRect()
+      const at = card.getBoundingClientRect()
 
-      return y < box.top + box.height / 2
+      return seen < at.top + at.height / 2
     })
     const at = found < 0 ? cards.length : found
-    const box = (columns[column].querySelector<HTMLElement>('[data-well]') ?? columns[column]).getBoundingClientRect()
 
-    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + 4, width: box.width - 8, after: afterAt(cards, at) }
+    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + 4, width: columns[column].clientWidth - 8, after: afterAt(cards, at) }
   }
 
   /** The same gap, named by column and index, for the keyboard. */
   const gapOf = (column: number, index: number): DropGap | null => {
-    const el = boardRef.current?.querySelector<HTMLElement>(`[data-column="${column}"]`)
-    if (el === undefined || el === null) return null
+    const el = wells(boardRef.current)[column] ?? null
+    if (el === null) return null
 
     const cards = slotsIn(el)
     const at = Math.max(0, Math.min(index, cards.length))
-    const box = (el.querySelector<HTMLElement>('[data-well]') ?? el).getBoundingClientRect()
+    const box = el.getBoundingClientRect()
 
-    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + 4, width: box.width - 8, after: afterAt(cards, at) }
+    // The client width leaves out the scrollbar gutter every well keeps, so the line spans the cards.
+    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + 4, width: el.clientWidth - 8, after: afterAt(cards, at) }
   }
 
   const intentOf = (card: BoardCard, from: number, to: number, after: string | null): MoveIntent | null => {
@@ -687,7 +735,17 @@ export function BoardPage({
     }
 
     const intent = intentOf(from.card, from.column, gap.column, gap.after)
-    if (intent !== null) void save(intent, held.keyboard)
+    if (intent === null) return
+
+    // A card the person dropped lands where it was put; only a card a run moves glides.
+    if (gap.column !== from.column) {
+      setPlacedByHand({ id: from.card.itemId, column: board.columns[gap.column].name })
+    }
+    // The frame spends the marker when the card lands from where it was seen, but a card in hand is
+    // seen nowhere, so the marker is let go here, or it would keep that card from flying later.
+    void save(intent, held.keyboard).then(() =>
+      setPlacedByHand((placed) => (placed?.id === from.card.itemId ? null : placed)),
+    )
   }
 
   // A gesture outlives the render it started in, so it reads the page as it is now: a run that
@@ -734,6 +792,9 @@ export function BoardPage({
     if (event.button !== 0 || popupDrawn || !canPick(card)) return
 
     justDragged.current = false
+    // The frame re-arms the marker only when it changes, so a second drop of a card into the same
+    // column would otherwise fly.
+    setPlacedByHand(null)
     const box = event.currentTarget.getBoundingClientRect()
     const start = { x: event.clientX, y: event.clientY }
     const fromAfter = afterOf(column, index)
@@ -831,13 +892,14 @@ export function BoardPage({
   }
 
   const pickByKeyboard = (card: BoardCard, column: number, index: number) => {
-    const el = boardRef.current?.querySelector<HTMLElement>(
-      `[data-column="${column}"] [data-card="${CSS.escape(card.itemId)}"]`,
+    const el = wells(boardRef.current)[column]?.querySelector<HTMLElement>(
+      `[data-card="${CSS.escape(card.itemId)}"]`,
     )
     const box = el?.getBoundingClientRect()
     const width = box?.width ?? 250
     const height = box?.height ?? 74
 
+    setPlacedByHand(null)
     setDrag({ card, fromAfter: afterOf(column, index), height, width, x: (box?.left ?? 0) + width / 2, y: (box?.top ?? 0) + height / 2, keyboard: true, over: gapOf(column, index) })
   }
 
@@ -846,7 +908,7 @@ export function BoardPage({
 
     const { column, index } = drag.over
     const length = (of: number) => {
-      const el = boardRef.current?.querySelector(`[data-column="${of}"]`)
+      const el = wells(boardRef.current)[of]
 
       return el ? slotsIn(el).length : 0
     }
@@ -861,11 +923,12 @@ export function BoardPage({
       if (to >= 0 && to < board.columns.length) next = { column: to, index: Math.min(index, length(to)) }
     }
 
-    // The held card goes where the eye can follow: a column off screen comes into view first, so
-    // the gap is measured where it is drawn.
-    boardRef.current
-      ?.querySelector(`[data-column="${next.column}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // The held card goes where the eye can follow: the card it would go before (or the last) comes
+    // into view first, scrolling its column and the board, so the gap is measured where it is drawn.
+    // Not CardIntoView: that glides, and the gap is measured at once.
+    const well = wells(boardRef.current)[next.column]
+    const slots = well === undefined ? [] : slotsIn(well)
+    ;(slots[Math.min(next.index, slots.length - 1)] ?? well)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     setDrag({ ...drag, over: gapOf(next.column, next.index) })
   }
 
@@ -916,7 +979,9 @@ export function BoardPage({
 
   // Focus leaving the board takes the keys with it, so the card goes back rather than hang there.
   const boardBlur = (event: React.FocusEvent<HTMLDivElement>) => {
-    if (drag?.keyboard && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) {
+    // The keys' box also holds the title and filter rows; focus on those has left the cards.
+    const to = event.relatedTarget
+    if (drag?.keyboard && to instanceof Node && to !== event.currentTarget && !boardRef.current?.contains(to)) {
       cancelHold()
     }
   }
@@ -944,7 +1009,7 @@ export function BoardPage({
   // keeps it so the arrows, Space and Esc still arrive. A press anywhere puts the card back.
   useEffect(() => {
     if (drag === null || !drag.keyboard) return
-    boardRef.current?.focus({ preventScroll: true })
+    keysRef.current?.focus({ preventScroll: true })
 
     // The window losing focus, to the browser's own bar or another program, takes the keys too.
     const away = () => now.current.cancel()
@@ -992,93 +1057,132 @@ export function BoardPage({
     focusCard(boardRef.current, next)
   }
 
+  const cards = board === null ? [] : board.columns.flatMap((column) => column.cards)
+  const filterable = (card: BoardCard) => FilterCard(card, CardRunOf(card, runs))
+  const hit = (card: BoardCard) => BoardFilterHit(filterable(card), filter)
+
+  const readFailed = error !== null && board === null
+  const noMatch = FilterIsOn(filter) && !cards.some(hit)
+  // The frame draws its notice strip, air and all, for anything it is given.
+  const noticeShown = readFailed || actionError !== null || isFirstLoad || (board !== null && offline) || noMatch
+
+  // The frame draws each column's title and well as one thing, so only the cards go in `children`,
+  // each in the wrapper the frame finds it by.
+  const columns: BoardFrameColumn[] =
+    board === null
+      ? []
+      : board.columns.map((column, index) => ({
+          key: column.name,
+          name: column.name,
+          count: column.cards.length,
+          matches: FilterIsOn(filter) ? column.cards.filter(hit).length : undefined,
+          children:
+            column.cards.length === 0 ? (
+              <EmptyColumn role={roles[index]}>
+                {drag !== null && drag.over?.column === index && heldVerdict !== null && (
+                  <CardDropLine ok={heldVerdict.ok} />
+                )}
+              </EmptyColumn>
+            ) : (
+              column.cards.map((card, at) =>
+                drag !== null && drag.card.itemId === card.itemId ? (
+                  <CardSlot key={card.itemId} height={drag.height} />
+                ) : (
+                  <ColumnCard
+                    key={card.itemId}
+                    card={card}
+                    column={index}
+                    index={at}
+                    runs={runs}
+                    filter={filter}
+                    isGrown={card.itemId === grown}
+                    isChoosing={choosing}
+                    isWaiting={waiting.includes(card.itemId)}
+                    isSaving={saving.includes(card.itemId)}
+                    offline={offline}
+                    repoLabels={repoLabels}
+                    tabIndex={card.itemId === tabStop ? 0 : -1}
+                    actions={actions}
+                  />
+                ),
+              )
+            ),
+        }))
+
   return (
-    <div className="p-6">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold text-ink-1">{board?.title ?? 'Board'}</h2>
-          <p className="text-sm text-ink-2">
-            {board ? summarise(board, repositories) : 'Reading your GitHub project…'}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={isRefreshing}
-          className="flex items-center gap-2 rounded-lg border border-rule bg-raised px-4 py-2 text-sm font-medium text-ink-1 transition-colors hover:bg-hover-raised disabled:opacity-50"
-        >
-          <RefreshCw size={16} className={clsx(isRefreshing && 'animate-spin')} />
-          Refresh
-        </button>
-      </header>
-
-      {/* With a board on screen a failed read is the band's to say. */}
-      {error && board === null && (
-        <Notice tone="danger" title="Could not read the board" style={{ marginBottom: 24 }}>
-          <span style={{ fontFamily: 'var(--font-mono)' }}>{error}</span>
-        </Notice>
-      )}
-
-      {actionError && (
-        <Notice tone="danger" title={actionError.title} style={{ marginBottom: 24 }}>
-          <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
-            {actionError.message}
-          </span>
-          <span style={{ display: 'block', marginTop: 8 }}>
-            <PillButton size="sm" onClick={() => setActionError(null)}>
-              dismiss
-            </PillButton>
-          </span>
-        </Notice>
-      )}
-
-      {isFirstLoad && <BoardLoading />}
-
-      {board && offline && (
-        <GitHubUnreachable
-          since={formatTime(lastReached ?? board.fetchedAt)}
-          onRetry={() => void load()}
-          style={{ marginBottom: 24 }}
-        />
-      )}
-
-      {board && (
-        <div
-          ref={boardRef}
-          tabIndex={-1}
-          onKeyDown={moveFocus}
-          onKeyDownCapture={boardKeys}
-          onBlur={boardBlur}
-          className="flex gap-4 overflow-x-auto pb-4 outline-none"
-        >
-          {board.columns.map((column, index) => (
-            <Column
-              key={column.name}
-              name={column.name}
-              role={roles[index]}
-              column={index}
-              cards={column.cards}
-              runs={runs}
-              grown={grown}
-              choosing={choosing}
-              waiting={waiting}
-              repoLabels={repoLabels}
-              tabStop={tabStop}
-              drag={drag}
-              line={drag !== null && drag.over?.column === index && heldVerdict !== null ? heldVerdict.ok : null}
-              saving={saving}
-              offline={offline}
-              actions={actions}
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* The board's own keys and focus: the frame draws the scroll row, so the handlers sit round it. */}
+      <div
+        ref={keysRef}
+        tabIndex={-1}
+        onKeyDown={moveFocus}
+        onKeyDownCapture={boardKeys}
+        onBlur={boardBlur}
+        className="flex min-h-0 flex-1 flex-col outline-none"
+      >
+        <BoardFrame
+          title={board?.title ?? 'Board'}
+          meta={board ? summarise(board, repositories) : 'Reading your GitHub project…'}
+          tools={<RefreshButton busy={isRefreshing} onClick={() => void load()} />}
+          filters={
+            <FilterRow
+              value={filter}
+              onChange={setFilter}
+              options={FilterOptions(cards.map((card) => filterable(card)))}
             />
-          ))}
-        </div>
-      )}
+          }
+          notice={
+            noticeShown && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {/* With a board on screen a failed read is the band's to say. */}
+                {readFailed && (
+                  <Notice tone="danger" title="Could not read the board">
+                    <span style={{ fontFamily: 'var(--font-mono)' }}>{error}</span>
+                  </Notice>
+                )}
+
+                {actionError && (
+                  <Notice tone="danger" title={actionError.title}>
+                    <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
+                      {actionError.message}
+                    </span>
+                    <span style={{ display: 'block', marginTop: 8 }}>
+                      <PillButton size="sm" onClick={() => setActionError(null)}>
+                        dismiss
+                      </PillButton>
+                    </span>
+                  </Notice>
+                )}
+
+                {isFirstLoad && <BoardLoading />}
+
+                {board && offline && (
+                  <GitHubUnreachable since={formatTime(lastReached ?? board.fetchedAt)} onRetry={() => void load()} />
+                )}
+
+                {noMatch && <NoMatchNote query={FilterWords(filter)} onClear={() => setFilter(EMPTY_FILTER)} />}
+              </div>
+            )
+          }
+          columns={columns}
+          scrollRef={boardRef}
+          // Under an open popup the board's air is behind its backdrop, so what reaches here is an Esc
+          // pressed outside it, in the header: it closes the popup, as the popup's own Esc does.
+          onBackgroundClick={
+            openedCard !== undefined
+              ? () => closePopup(openedCard.itemId)
+              : () => !justDragged.current && grown !== null && shrink(grown)
+          }
+          placedByHand={placedByHand}
+        />
+      </div>
 
       {openedCard && (
         <OpenedCard
+          // A pick from the bell can open another card over this one; its error and busy state are this card's.
+          key={openedCard.itemId}
           card={openedCard}
-          runs={runsFor(openedCard, runs)}
+          runs={cardRuns(openedCard, runs)}
           isClosed={isClosed(openedCard)}
           prUrl={doneOf(openedCard).prUrl}
           isWaiting={waiting.includes(openedCard.itemId)}
@@ -1087,12 +1191,7 @@ export function BoardPage({
           saving={saving.includes(openedCard.itemId)}
           reopenTo={reopenTo(openedCard)}
           reopenRefusal={reopenRefusal(openedCard)}
-          onShrink={() => {
-            setOpened(null)
-            // The popup gives focus back to what opened it, but a card that changed column while it
-            // was open is a new card on the page, and what opened it is gone.
-            focusNext.current = openedCard.itemId
-          }}
+          onShrink={() => closePopup(openedCard.itemId)}
           onHold={(choice) => hold(openedCard, choice)}
           onCancel={cancel}
           onChanged={(withBoard) => {
@@ -1109,6 +1208,7 @@ export function BoardPage({
         createPortal(
           <>
             <div
+              data-held=""
               style={{
                 position: 'fixed',
                 ...heldAt(drag),
@@ -1176,95 +1276,23 @@ export function BoardPage({
   )
 }
 
-function Column({
-  name,
-  role,
-  column,
-  cards,
-  runs,
-  grown,
-  choosing,
-  waiting,
-  repoLabels,
-  tabStop,
-  drag,
-  line,
-  saving,
-  offline,
-  actions,
-}: {
-  name: string
-  role: string
-  /** The column's place on the board, which is what a drop names. */
-  column: number
-  cards: BoardCard[]
-  runs: Run[]
-  grown: string | null
-  choosing: boolean
-  waiting: string[]
-  /** Each repository's label for the GitHub link, or none on a board of one repository. */
-  repoLabels: Record<string, string>
-  tabStop: string
-  /** The card in hand, whose place here is held open by a `CardSlot`. */
-  drag: Drag | null
-  /** The drop line in this column, ok or struck, or null when the card in hand is not over it. */
-  line: boolean | null
-  /** The cards waiting for GitHub to confirm a move. */
-  saving: string[]
-  offline: boolean
-  actions: CardActions
-}) {
-  return (
-    <section data-column={column} className="flex w-80 shrink-0 flex-col rounded-xl bg-sunken">
-      <header className="flex items-center justify-between border-b border-hair px-4 py-3">
-        <h3 className="font-medium text-ink-1">{name}</h3>
-        <span className="rounded-full bg-sunken-2 px-2 py-0.5 text-xs text-ink-2">
-          {cards.length}
-        </span>
-      </header>
+/**
+ * The card a bell entry names. Its key is the run's item id, or the run's card number when the run
+ * has no item id, and an item id goes stale when a card is taken off the project and put back; so
+ * a key that names no card finds it by its run, as the board pairs them.
+ */
+const pickedCard = (board: ProjectBoard, runs: Run[], key: string) => {
+  const byItem = cardOf(board, key)
+  if (byItem !== undefined) return byItem
 
-      <div data-well="" className="flex flex-col gap-3 p-3">
-        {cards.length === 0 ? (
-          <EmptyColumn role={role}>{line !== null && <CardDropLine ok={line} />}</EmptyColumn>
-        ) : (
-          cards.map((card, index) =>
-            drag !== null && drag.card.itemId === card.itemId ? (
-              <CardSlot key={card.itemId} height={drag.height} />
-            ) : (
-              <ColumnCard
-                key={card.itemId}
-                card={card}
-                column={column}
-                index={index}
-                runs={runsFor(card, runs)}
-                isGrown={card.itemId === grown}
-                isChoosing={choosing}
-                isWaiting={waiting.includes(card.itemId)}
-                isSaving={saving.includes(card.itemId)}
-                offline={offline}
-                repoLabels={repoLabels}
-                tabIndex={card.itemId === tabStop ? 0 : -1}
-                actions={actions}
-              />
-            ),
-          )
-        )}
-      </div>
-    </section>
-  )
+  const run = runs.find((one) => String(one.itemId ?? one.cardNumber) === key)
+  return run === undefined
+    ? undefined
+    : board.columns.flatMap((column) => column.cards).find((card) => CardRunOf(card, [run]) !== null)
 }
 
-/**
- * The runs that belong to a card.
- *
- * Matched on the issue number and repository rather than on the project item, because a run is
- * against a repository and a card is a view of an issue. Draft cards have no issue behind them
- * and therefore never match.
- */
-const runsFor = (card: BoardCard, runs: Run[]) =>
-  card.number === null || card.repository === null
-    ? []
-    : runs.filter((run) => run.cardNumber === card.number && run.repository === card.repository)
+/** Every run that belongs to a card, by the rule that picks the one it draws. */
+const cardRuns = (card: BoardCard, runs: Run[]) => runs.filter((run) => CardRunOf(card, [run]) !== null)
 
 const hasIssue = (card: BoardCard) => card.number !== null
 
@@ -1362,14 +1390,20 @@ const settled = (moves: PendingMove[], board: ProjectBoard) =>
     return [{ ...move, reads: move.reads + 1 }]
   })
 
-/** Where the card in hand is drawn: under the pointer, or for the keyboard just below its gap. */
+/**
+ * Where the card in hand is drawn: under the pointer, or for the keyboard just below its gap, and
+ * just above it where the window ends first, as it does below the last card of a long column.
+ */
 const heldAt = (drag: Drag) => {
-  const at =
-    drag.keyboard && drag.over !== null
-      ? { x: drag.over.left + drag.over.width / 2, y: drag.over.top + 8 + drag.height / 2 }
-      : drag
+  if (!drag.keyboard || drag.over === null) return { left: drag.x - drag.width / 2, top: drag.y - drag.height / 2 }
 
-  return { left: at.x - drag.width / 2, top: at.y - drag.height / 2 }
+  const below = drag.over.top + 8
+  const fits = below + drag.height <= window.innerHeight
+
+  return {
+    left: drag.over.left + (drag.over.width - drag.width) / 2,
+    top: fits ? below : drag.over.top - 8 - drag.height,
+  }
 }
 
 const nameOf = (card: BoardCard) => (card.number !== null ? <CardNumber number={card.number} /> : `“${card.title}”`)
@@ -1451,6 +1485,7 @@ function ColumnCard({
   column,
   index,
   runs,
+  filter,
   isGrown,
   isChoosing,
   isWaiting,
@@ -1464,6 +1499,7 @@ function ColumnCard({
   column: number
   index: number
   runs: Run[]
+  filter: BoardFilter
   isGrown: boolean
   isChoosing: boolean
   isWaiting: boolean
@@ -1475,13 +1511,13 @@ function ColumnCard({
   actions: CardActions
 }) {
   const closed = isClosed(card)
-  const run = shownRun(runs)
-  const drawn = run === undefined ? undefined : cardRun(run)
+  const run = CardRunOf(card, runs)
+  const drawn = run === null ? undefined : cardRun(run)
 
   // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
   // is worse. A paused run, or one at a gate, has no agent going, and cancelling it closes its
   // draft on GitHub, so offline it waits; GrownCard's pills have no disabled state, so it is left out.
-  const canCancelRun = run !== undefined && canCancel(run) && !(offline && cancelWaitsOffline(run))
+  const canCancelRun = run !== null && canCancel(run) && !(offline && cancelWaitsOffline(run))
 
   if (!isGrown) {
     return (
@@ -1498,6 +1534,7 @@ function ColumnCard({
           size={card.size ?? undefined}
           done={closed}
           run={drawn}
+          filter={CardFilterProp(FilterCard(card, run), filter)}
           saving={isSaving}
           tabIndex={tabIndex}
           onClick={hasIssue(card) ? () => actions.grow(card.itemId) : undefined}
@@ -1509,6 +1546,7 @@ function ColumnCard({
   return (
     <div
       data-open={card.itemId}
+      data-grown=""
       data-slot={card.itemId}
       tabIndex={tabIndex}
       className="flex flex-col gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ink-accent"
@@ -1516,7 +1554,7 @@ function ColumnCard({
       {isChoosing ? (
         <RunPanelCard
           card={card}
-          runs={runs}
+          runs={cardRuns(card, runs)}
           isWaiting={isWaiting}
           offline={offline}
           onCancel={actions.cancelChoosing}
@@ -1530,6 +1568,7 @@ function ColumnCard({
             priority={card.priority ?? undefined}
             size={card.size ?? undefined}
             labels={card.labels}
+            assignees={card.assignees}
             run={drawn && { ...drawn, now: drawn.line ? { title: drawn.line } : undefined }}
             done={closed ? doneOf(card) : undefined}
             issueUrl={card.url ?? undefined}

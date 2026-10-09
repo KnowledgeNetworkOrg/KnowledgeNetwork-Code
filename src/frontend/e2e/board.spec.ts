@@ -78,6 +78,105 @@ test('Esc on a grown card shrinks it, and focus returns to its face', async ({ p
   await expect(face(page)).toBeFocused()
 })
 
+test('Esc on an open filter menu closes only the menu, and the grown card stays grown', async ({ page, app }) => {
+  // The menu's Esc is the menu's own; without its preventDefault the board's Esc would shrink the card too.
+  app.board = board({ Ready: [card({ labels: ['bug'] })], 'In progress': [], Done: [] })
+  await app.open()
+
+  await face(page).click()
+  await expect(grown(page)).toBeVisible()
+
+  await page.getByRole('button', { name: 'label ▾' }).click()
+  await expect(page.getByRole('menu', { name: 'labels' })).toBeVisible()
+
+  await page.keyboard.press('Escape')
+
+  await expect(page.getByRole('menu', { name: 'labels' })).toHaveCount(0)
+  await expect(grown(page)).toBeVisible()
+})
+
+test('Picking a card from the bell grows it on the board and opens its popup', async ({ page, app }) => {
+  // The bell is the way to a card that waits on a person, so a pick has to land on that card.
+  app.runs = [decidingRun()]
+  await app.open()
+
+  await page.getByRole('button', { name: '1 card needs you' }).click()
+  await page.getByRole('dialog', { name: 'Needs you' }).getByRole('button', { name: new RegExp(CARD_TITLE) }).click()
+
+  await expect(grown(page)).toBeVisible()
+  await expect(dialog(page)).toContainText(CARD_TITLE)
+})
+
+test('Picking a card from the bell on Settings goes to the board and opens its popup once the board has read', async ({
+  page,
+  app,
+}) => {
+  // The board is not drawn on Settings, so the pick has to wait for the board's first read.
+  app.runs = [decidingRun()]
+  await app.open('/settings')
+
+  await page.getByRole('button', { name: '1 card needs you' }).click()
+  await page.getByRole('dialog', { name: 'Needs you' }).getByRole('button', { name: new RegExp(CARD_TITLE) }).click()
+
+  await expect(page).toHaveURL(/\/$/)
+  await expect(grown(page)).toBeVisible()
+  await expect(dialog(page)).toContainText(CARD_TITLE)
+})
+
+test('Esc in the header closes the card’s popup, after the bell has used its own', async ({ page, app }) => {
+  // The bell's list gives focus back to the bell, outside the popup, so the popup's own Esc never hears it.
+  app.runs = [decidingRun()]
+  await app.open()
+
+  await page.getByRole('button', { name: '1 card needs you' }).click()
+  await page.getByRole('dialog', { name: 'Needs you' }).getByRole('button', { name: new RegExp(CARD_TITLE) }).click()
+  await expect(dialog(page)).toContainText(CARD_TITLE)
+
+  await page.getByRole('button', { name: '1 card needs you' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Needs you' })).toHaveCount(0)
+  await expect(dialog(page)).toContainText(CARD_TITLE)
+
+  await page.keyboard.press('Escape')
+
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(grown(page)).toBeVisible()
+})
+
+test('A bell pick for a run with no item id opens the card the run is drawn on', async ({ page, app }) => {
+  // The board pairs a run with its card by repository and number, so the bell's pick has to as well.
+  app.runs = [decidingRun({ itemId: null })]
+  await app.open()
+
+  await page.getByRole('button', { name: '1 card needs you' }).click()
+  await page.getByRole('dialog', { name: 'Needs you' }).getByRole('button', { name: new RegExp(CARD_TITLE) }).click()
+
+  await expect(grown(page)).toBeVisible()
+  await expect(dialog(page)).toContainText(CARD_TITLE)
+})
+
+test('A bell pick for a card this board does not hold opens nothing, then or when the card turns up', async ({
+  page,
+  app,
+}) => {
+  // A pick that waited for its card would open a popup long after, on nobody's click.
+  const elsewhere = card({ itemId: 'card-b', number: 102, title: 'A card from elsewhere' })
+  app.runs = [decidingRun({ itemId: 'card-b', cardNumber: 102, cardTitle: elsewhere.title })]
+  await app.open()
+
+  await page.getByRole('button', { name: '1 card needs you' }).click()
+  await page.getByRole('dialog', { name: 'Needs you' }).getByRole('button', { name: /A card from elsewhere/ }).click()
+  await expect(dialog(page)).toHaveCount(0)
+
+  app.board = board({ Ready: [card(), elsewhere], 'In progress': [], Done: [] })
+  await page.getByRole('button', { name: 'Refresh' }).click()
+
+  await expect(page.getByRole('button', { name: 'A card from elsewhere' })).toBeVisible()
+  await app.settle()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(grown(page)).toHaveCount(0)
+})
+
 test('A grown card whose run waits at a decision has no cancel run pill', async ({ page, app }) => {
   // A person pauses first, so a cancel pill on the card would be a fourth answer at a decision that offers three.
   app.runs = [decidingRun()]
@@ -225,6 +324,22 @@ test('Dragging a card below another in its column reorders it and leaves its col
   expect(app.sent('POST', '/api/board/close')).toEqual([])
 })
 
+test('Dragging another card leaves the grown card grown', async ({ page, app }) => {
+  // The release lands outside the card that was pressed, so the click after it is the board's air's.
+  const second = card({ itemId: 'card-b', number: 102, title: 'Second card' })
+  app.board = board({ Ready: [card(), second], 'In progress': [], Done: [] })
+  await app.open()
+
+  await face(page).click()
+  await expect(grown(page)).toBeVisible()
+
+  await dragCard(page, 'Second card', 'Done')
+  await app.settle()
+
+  await expect(column(page, 'Done').getByRole('button', { name: 'Second card' })).toBeVisible()
+  await expect(grown(page)).toBeVisible()
+})
+
 test('Esc during a pointer drag puts the card back, and the release after it drops nothing', async ({
   page,
   app,
@@ -261,6 +376,23 @@ test('Space, the arrows and Space again move a card by keyboard, and say where i
 
   expect(app.sent('POST', '/api/board/items/card-a/move')[0]?.body).toMatchObject({ status: 'Done' })
   await expect(page.getByText('moved to Done')).toBeAttached()
+})
+
+test('A card held by keyboard at the end of a long column stays inside the window', async ({ page, app }) => {
+  // Below the last card there is no room left to draw it, so it goes above its gap.
+  const many = Array.from({ length: 16 }, (_, i) => card({ itemId: `card-${i}`, number: 200 + i, title: `Card ${i}` }))
+  app.board = board({ Ready: [card(), ...many], 'In progress': [], Done: [] })
+  await app.open()
+
+  await face(page).focus()
+  await page.keyboard.press(' ')
+  await page.keyboard.press('End')
+
+  const held = await page.locator('[data-held]').boundingBox()
+  const window = page.viewportSize()
+  if (held === null || window === null) throw new Error('no card in hand')
+  expect(held.y).toBeGreaterThanOrEqual(0)
+  expect(held.y + held.height).toBeLessThanOrEqual(window.height)
 })
 
 test('A move GitHub refuses puts the card back and says so where it can be read, in plain words', async ({
