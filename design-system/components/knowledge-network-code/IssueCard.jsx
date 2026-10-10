@@ -65,6 +65,18 @@ export function CardLink({ onClick, children, style }) {
  *  2px ring (1px border plus 1px ring), 5px halo at 0.10: CHOSEN. */
 export const CARD_SELECTED = { ring: 'var(--border-frame)', shadow: '0 0 0 1px var(--border-frame), 0 0 0 5px rgba(53, 49, 42, 0.10), var(--lift-2)' }
 
+/** A CARD WHOSE RUN NEEDS YOUR ANSWER IS TINTED AMBER (owner 2026-10-09, option C of
+ *  `ideas/needs-answer-attention-rig.html`): the whole face, so it is found from across the board.
+ *  ONLY `run.state === 'asks'`: ready to judge and failed stay white. It lasts exactly as long as the
+ *  run is in that state; nothing remembers "seen". `faceLit`/`edgeLit` are its hover and focus.
+ *  Its chip turns WHITE on the tint (`chip`): the chip's own wash is acorn-50, the face's colour, and
+ *  would vanish. Drawn by `IssueCard` and `GrownCard` themselves; the host passes nothing. All
+ *  CHOSEN. Reverses 2026-10-04's "no coloured edge for needs you". */
+export const CARD_ASKS = { face: 'var(--acorn-50)', faceLit: 'var(--acorn-100)', edge: 'var(--acorn-200)', edgeLit: 'var(--acorn-300)', chip: 'var(--surface-raised)' }
+/* true inside a card drawn on CARD_ASKS' face: every chip in it whose wash is the tint's own colour
+   (needs answer, priority, blocked: all acorn-50) turns white by itself, so no caller can forget one */
+export const CardTint = React.createContext(false)
+
 export const STATUS_GROUP = { running: 'go', asks: 'you', ready: 'you', failed: 'stop', blocked: 'stop', none: 'none', done: 'none' }
 export const STATUS_DOT = {
   go: { fill: 'var(--accent-primary)' },
@@ -147,7 +159,8 @@ export function BlockedMark({ children = 'blocked' }) {
 
 export function RunChip({ state = 'none', label }) {
   const p = RUN_CHIP[state] || RUN_CHIP.none
-  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{label || p.label}</span>
+  const onTint = React.useContext(CardTint) && p.wash === 'var(--accent-walk-wash)'
+  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: onTint ? CARD_ASKS.chip : p.wash, color: p.ink }}>{label || p.label}</span>
 }
 
 /** the run's line on a board card stops at this many lines and ends in …; the whole line is its
@@ -277,6 +290,7 @@ export function CardChip({ tone = 'plain', quiet = false, children }) {
   if (tone === 'size' && raw && SIZE_WORD[raw.trim().toUpperCase()]) children = SIZE_WORD[raw.trim().toUpperCase()]
   const t = tone === 'priority' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : tone === 'size' ? ['var(--state-selected-wash)', 'var(--text-2)'] : tone === 'blocked' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : ['var(--surface-sunken-2)', 'var(--text-2)']
   if (quiet) { t[0] = 'var(--surface-sunken)'; t[1] = 'var(--text-2)' }
+  if (React.useContext(CardTint) && t[0] === 'var(--accent-walk-wash)') t[0] = CARD_ASKS.chip
   /* a chip is a tag, not text: a drag across the card skips it (owner 2026-10-05) */
   return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: t[0], color: t[1] }}>{children}</span>
 }
@@ -321,7 +335,28 @@ export function CardFilterHit(title, filter) {
   return !filter.query || (typeof title === 'string' && !!matchParts(title, filter.query))
 }
 
-export function IssueCard({ number, title, priority, size, run, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, style }) {
+/* A DOUBLE-CLICK OPENS THE CARD IT BEGAN ON (owner 2026-10-09). The first click grows or shrinks a
+   card, and the cards round it move, so the second click can land on a DIFFERENT card: that one is
+   ignored. The record is shared by `IssueCard` and `GrownCard`, because one card's face and its grown
+   card are different elements: the second click of a double-click usually lands on the other one.
+   Clicks past the second (a triple click) do nothing. No timer: the first click acts at once.
+   EVERY first click anywhere clears the record first (a capture listener on window, which runs
+   before React's), so only a first click that landed on a card can arm it: double-clicking
+   minimize, stop run or the board's background never opens the card that moved under the pointer. */
+let lastCardClick = null
+if (typeof window !== 'undefined') window.addEventListener('click', (e) => { if (e.detail === 1) lastCardClick = null }, true)
+export function cardClick(e, key, single, open) {
+  if (e.detail >= 2) {
+    if (e.detail === 2 && open && lastCardClick === key) { lastCardClick = null; const s = window.getSelection && window.getSelection(); if (s) s.removeAllRanges(); open(e) }
+    return
+  }
+  lastCardClick = key
+  if (single) single(e)
+}
+/* the second press of a double-click selects no word: the card opens instead */
+export function cardPressNoWord(e) { if (e.detail >= 2) e.preventDefault() }
+
+export function IssueCard({ number, title, priority, size, run, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, onOpen, style }) {
   if (done) run = null
   const miss = !CardFilterHit(title, filter)
   const titleClip = useClipped(typeof title === 'string' ? title : null)
@@ -330,20 +365,22 @@ export function IssueCard({ number, title, priority, size, run, blocked = false,
   const isBlocked = !run && (blocked || waits)
   const [lit, litEv] = useLit(!onClick)
   const sel = relation === 'selected'
+  const asks = !!(run && run.state === 'asks') && !waits
   const now = useNow(!!(run && run.state === 'running' && run.lastActivityAt))
   const quiet = runIsQuiet(run, now)
   /* a click that ENDS a text selection inside the card does not open it (owner 2026-10-05: the
      card's text can be selected and copied). Keys still open it. */
-  const click = onClick ? (e) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; onClick(e) } : undefined
+  const click = onClick || onOpen ? (e) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; cardClick(e, number != null ? number : title, onClick, onOpen) } : undefined
   return (
-    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click}
+    <CardTint.Provider value={asks}>
+    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click} onMouseDown={onOpen ? cardPressNoWord : undefined}
       onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(e) } } : undefined}
       {...(onClick ? litEv : null)} data-lit={lit ? '' : undefined}
       data-board-card="" data-relation={relation} style={{
         boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 7, padding: '10px 11px', borderRadius: 12,
         fontFamily: 'var(--font-ui)', cursor: onClick ? 'pointer' : 'default',
-        background: waits ? (lit ? 'linear-gradient(var(--surface-hover), var(--surface-hover)) var(--surface-sunken-2)' : 'var(--surface-sunken-2)') : lit && !sel ? 'var(--surface-hover-raised)' : 'var(--surface-raised)',
-        border: '1px ' + (waits ? 'dashed' : 'solid') + ' ' + (sel ? CARD_SELECTED.ring : lit ? 'var(--border-strong)' : waits ? 'var(--border-frame)' : 'var(--border-rule)'),
+        background: waits ? (lit ? 'linear-gradient(var(--surface-hover), var(--surface-hover)) var(--surface-sunken-2)' : 'var(--surface-sunken-2)') : asks ? (lit && !sel ? CARD_ASKS.faceLit : CARD_ASKS.face) : lit && !sel ? 'var(--surface-hover-raised)' : 'var(--surface-raised)',
+        border: '1px ' + (waits ? 'dashed' : 'solid') + ' ' + (sel ? CARD_SELECTED.ring : asks ? (lit ? CARD_ASKS.edgeLit : CARD_ASKS.edge) : lit ? 'var(--border-strong)' : waits ? 'var(--border-frame)' : 'var(--border-rule)'),
         boxShadow: sel ? CARD_SELECTED.shadow : 'none',
         opacity: relation === 'unrelated' || miss ? CARD_RELATION.unrelatedOpacity : 1, transition: 'opacity var(--dur-hover) var(--ease-soft), var(--transition-wash)', ...style,
       }}>
@@ -363,5 +400,6 @@ export function IssueCard({ number, title, priority, size, run, blocked = false,
         </div>
       ) : null}
     </div>
+    </CardTint.Provider>
   )
 }

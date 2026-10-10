@@ -96,6 +96,13 @@ export interface IssueCardProps {
    *  a text selection inside the card does NOT call it: the card's text can be selected and copied
    *  (owner 2026-10-05). Enter and Space always call it */
   onClick?: (e: unknown) => void
+  /** A DOUBLE-CLICK OPENS THE CARD (owner 2026-10-09), on the face or the grown card alike. Pass the
+   *  same open the grown card's `onOpen` calls, and make it leave the card GROWN (set the grown
+   *  number, then open the popup): the first click of the double-click has already grown this card,
+   *  or shrunk it if it was grown. It fires once, and only for the card the double-click began on:
+   *  if the first click moved the cards and the second lands on another card, nothing opens. The
+   *  second press selects no word. Clicks past the second do nothing */
+  onOpen?: (e: unknown) => void
   style?: Record<string, string | number>
 }
 export function IssueCard(props: IssueCardProps): JSX.Element
@@ -151,8 +158,8 @@ export function CardFilterHit(title: unknown, filter?: { query?: string; hit?: b
  *  the one move forward ("▶ run", "merge PR #239", "send answer"), `danger` for "stop run" and
  *  "discard". This name forwards `kind` plain → quiet, primary → primary, stop → danger. */
 export function CardButton(props: { kind?: 'plain' | 'primary' | 'stop'; onClick?: () => void; disabled?: boolean; title?: string; glyph?: string; children?: ReactNode }): JSX.Element
-/** @deprecated use `IconButton` at `size={24}`: the card's corner marks (`MinimizeMark`, then
- *  `MaximizeMark`; owner 2026-10-06) are icon buttons. This name forwards; a ✕ child becomes the drawn `CloseMark`. */
+/** @deprecated use `IconButton` at `size={24}`: the card's corner mark (`MinimizeMark`; owner
+ *  2026-10-09, open went back to the foot as a pill) is an icon button. This name forwards; a ✕ child becomes the drawn `CloseMark`. */
 export function CardSquare(props: { title: string; onClick?: () => void; children?: ReactNode }): JSX.Element
 /** the card's number as printed: "#262", or "draft" (italic, UI font) when `number` is absent or
  *  null (owner 2026-10-05). Drawn by `IssueCard`, `GrownCard` and `CardPopup`; use it anywhere else
@@ -170,15 +177,27 @@ export function StatusDot(props: { state?: IssueCardRun['state'] | 'blocked'; ti
  *  the bell is easy to find). NOT pond: pond means running in this app. Use `shadow` as is. Used by
  *  `IssueCard`'s `selected` relation and `GrownCard` */
 export const CARD_SELECTED: { ring: string; shadow: string }
+/** NEEDS YOUR ANSWER, TINTED AMBER (owner 2026-10-09): a card whose `run.state` is `asks` draws
+ *  its whole face `face` (acorn-50) with an `edge` (acorn-200), `faceLit`/`edgeLit` when lit, and
+ *  every chip on it whose own wash is acorn-50 (needs answer, priority, blocked) turns white (`chip`)
+ *  by itself (`CardTint`). ONLY asks: ready to judge and failed stay white. It lasts while the run
+ *  is in that state; nothing remembers "seen". `IssueCard` and `GrownCard` draw it themselves from
+ *  `run`: pass nothing new, and never tint a card yourself. CHOSEN. Replaces the 2026-10-04 rule
+ *  "no coloured edge for needs you" */
+export const CARD_ASKS: { face: string; faceLit: string; edge: string; edgeLit: string; chip: string }
+/** true inside a card drawn on `CARD_ASKS`' face; `RunChip` and `CardChip` read it and turn an
+ *  acorn-50 wash white. `IssueCard` and `GrownCard` provide it; wrap your own card-like surface in
+ *  it only if you draw chips on the same amber face */
+export const CardTint: import('react').Context<boolean>
 /** state → group: running go; asks, ready you; failed, blocked stop; none none */
 export const STATUS_GROUP: Record<string, 'go' | 'you' | 'stop' | 'none'>
 /** fill (or ring, for `none`) per GROUP */
 export const STATUS_DOT: Record<'go' | 'you' | 'stop' | 'none', { fill?: string; ring?: string }>
 /** the stop sign and its words. Default "blocked" */
 export function BlockedMark(props: { children?: ReactNode }): JSX.Element
-/** a run's state chip */
+/** a run's state chip. Inside a card on `CARD_ASKS`' amber face (`CardTint`) an acorn wash turns white by itself */
 export function RunChip(props: { state?: IssueCardRun['state']; label?: ReactNode }): JSX.Element
-/** a card chip: `priority` acorn, `size` pond, `blocked` acorn, `plain` neutral. A `size` chip given
+/** a card chip: `priority` acorn, `size` pond, `blocked` acorn, `plain` neutral. On `CARD_ASKS`' amber face (`CardTint`) an acorn wash turns white by itself. A `size` chip given
  *  "S" / "M" / "L" says "small" / "medium" / "large" (`SIZE_WORD`); pass GitHub's value, not the word */
 export function CardChip(props: { tone?: 'priority' | 'size' | 'blocked' | 'plain'; /** a closed card's chips: neutral sunken wash, `--text-2` ink, whatever the tone. Pass it on a done card's grown and popup chips */ quiet?: boolean; children?: ReactNode }): JSX.Element
 /** 2 — a board card's run line stops at this many lines and ends in …. CHOSEN */

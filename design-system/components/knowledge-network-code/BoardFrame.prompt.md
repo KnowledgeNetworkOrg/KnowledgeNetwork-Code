@@ -13,6 +13,7 @@ One-line: the board's frame — title row with Refresh, the filter row on its ow
 ```
 
 - **Each column scrolls on its own** (owner 2026-10-05, option B), under its own title. A short column stays short and keeps its cards in view; a long one fills the board's height.
+- **A long column runs to the bottom edge** (owner 2026-10-09): no air under the columns (`BOARD_METRICS.bottom` 0), and a column that fills the height squares its bottom corners, so its cut-off cards show there is more to scroll. Put nothing under the frame.
 - **The shell must be a full-height column** with the header `flex: none` and the board `flex: 1; min-height: 0`. A page that scrolls lets a long column grow the page instead.
 - **The title row never scrolls.** A soft shadow shows under a column's title once a card has scrolled beneath it.
 - **The filters have a line of their own**, left-aligned, under the title row (owner 2026-10-05). **Refresh sits alone** at the title row's right end: beside the filters it read as one.

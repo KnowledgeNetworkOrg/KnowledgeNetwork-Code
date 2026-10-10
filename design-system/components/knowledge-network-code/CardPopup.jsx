@@ -43,14 +43,14 @@ export const CARD_POPUP_STACK_AT = 720
 const CLOSE_LIFT = 1
 
 /**
- * THE CARD, OPENED (the grown card's maximize square) — one popup per card, over the dimmed board. Its regions never move,
+ * THE CARD, OPENED (the grown card's open pill, or a double-click on a card) — one popup per card, over the dimmed board. Its regions never move,
  * whatever state the card is in; only their contents change:
  *
  *   header   row 1: the title alone, then the run picker (`runs`, from two runs) and ✕.
  *            Row 2, one quiet line: number, state, chips, then `meta` (owner 2026-10-04: the
  *            chips under the title read messy beside a number above them).
  *            "GitHub ↗" (`issueUrl`) sits at the FOOTER's left (owner 2026-10-04), and
- *            stays there while an old run hides the buttons.
+ *            stays there while an old run hides the buttons. 
  *            `viewing` (an earlier run) adds a banner under it, closed by its own ✕ (back to the
  *            latest run), and HIDES the footer's buttons: an old run
  *            is read-only. Before: ✕ close: back to the grown card (owner 2026-10-04: a close,
@@ -74,7 +74,7 @@ const CLOSE_LIFT = 1
 /** THE POPUP OWNS ITS KEYBOARD (owner 2026-10-04). On open, focus moves INTO the dialog (its own
  *  box, so a screen reader starts at its name; `preventScroll` so nothing jumps). Tab and
  *  Shift+Tab cycle inside it and never reach the board behind. Esc goes back, the same as ✕.
- *  On close, focus returns to whatever had it before: the grown card's maximize button. */
+ *  On close, focus returns to whatever had it before: the grown card's open pill, or the card. */
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 function usePopupKeys(back) {
   const box = React.useRef(null)

@@ -2,12 +2,12 @@ One-line: a card on the board — number, state, status (run chip or "blocked"),
 
 ```jsx
 <IssueCard number={210} title="Show a run’s cost beside its steps" priority="P1" size="S"
-  run={{ state: 'running', steps, line: 'claude: implementing', startedAt }} onClick={grow} />
+  run={{ state: 'running', steps, line: 'claude: implementing', startedAt }} onClick={grow} onOpen={growAndOpen} />
 <IssueCard number={205} title="…" blocked relation="waits" />
 ```
 
 - **Balanced face (C2)**, the owner's pick. Labels, people, comments and cost live in the popup.
-- **No coloured edge for "needs you"**: the bell carries that.
+- **Needs answer is tinted amber** (owner 2026-10-09, option C of `ideas/needs-answer-attention-rig.html`; replaces 2026-10-04's "no coloured edge for needs you"): a card whose run is `asks` draws its whole face acorn-50 with an acorn-200 edge, and every acorn chip on it (needs answer, priority) turns white by itself (`CARD_ASKS`, `CardTint`). Only needs answer; ready to judge and failed stay white. It lasts while the run is in that state. The card does it from `run`; pass nothing new. The grown card keeps the tint.
 - **Blocking while a card is selected, with no words** (owner 2026-10-04): a waiting card is greyed with a dashed edge and the blocked pill; a blocker stays as it is; unrelated cards fade to 0.22. The host's arrows say who blocks whom.
 - **The blocked pill is outlined**, not filled, so it stays quiet: it asks nothing of you.
 - **Size is spelt out** (owner 2026-10-04): pass GitHub's "S" / "M" / "L"; the chip says "small" / "medium" / "large" (`SIZE_WORD`). Same in the grown card and the popup, through `CardChip`.
@@ -19,6 +19,7 @@ One-line: a card on the board — number, state, status (run chip or "blocked"),
 - **The run line stops at 2 lines** (`RUN_LINE_MAX`) and ends in …; the whole text is its tooltip and is in the grown card.
 - **A running card ticks.** Pass `startedAt` and the line ends in a live clock (`RunClock`, m:ss); pass `lastActivityAt` and after 3 minutes of nothing the sweep stops, the clock freezes, and it says "quiet for 6m" in acorn. So motion always means "working right now".
 - **Its text can be selected**: a click that ends a selection inside the card does not open it; keys still do. Chips (priority, size, labels, the run's state, blocked) are tags and are skipped by a selection.
+- **A double-click opens it** (owner 2026-10-09): pass `onOpen`, the same open as the grown card's, and make it leave the card grown. It fires once, only for the card the double-click began on; double-clicking no longer selects a word on a card.
 - **The card itself lights on hover** when it has `onClick` (owner 2026-10-04): face one shade, edge darker, nothing moves. Pass `onClick` and it comes for free.
 - **The card uses the system's buttons** (owner 2026-10-04): text actions are `PillButton`s in lower case (quiet / primary / danger), corner marks are `IconButton`s at 24px. `CardButton` and `CardSquare` are deprecated forwards. `CardLink` (change…). The grown card and the popup header use them; pass `CardButton`s into the popup's footer too.
 - **A selected card is raised**: a bark ring, a soft halo and `--lift-2` (`CARD_SELECTED.shadow`; owner 2026-10-05), never pond: pond means running in this app.

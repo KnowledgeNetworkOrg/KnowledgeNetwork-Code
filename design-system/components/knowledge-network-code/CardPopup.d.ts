@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 /**
- * The card, opened (the grown card's maximize square): one popup per card over the dimmed board. Its regions never move,
+ * The card, opened (the grown card's open pill, or a double-click on a card): one popup per card over the dimmed board. Its regions never move,
  * whatever state the card is in — header, `pipeline`, the selected stop's detail (`children`)
  * beside `aside`, an optional `sheet` rising from the footer, and the `footer`'s buttons.
  *

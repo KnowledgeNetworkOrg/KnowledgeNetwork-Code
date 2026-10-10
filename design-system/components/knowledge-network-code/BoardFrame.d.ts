@@ -11,7 +11,8 @@ import type { ReactNode, RefObject } from 'react'
  *   full-height column (`height: 100vh; display: flex; flex-direction: column`), the app header
  *   `flex: none`, and the board's parent `flex: 1; min-height: 0`. If the page itself scrolls,
  *   a long column grows the page instead of scrolling inside itself. No padding around it: the
- *   frame has its own (`BOARD_METRICS.pad`).
+ *   frame has its own (`BOARD_METRICS.pad`), and NONE at the bottom: a long column runs to the
+ *   frame's bottom edge (owner 2026-10-09). Put nothing under the frame that would read as a gap.
  * - LOAD THE SYSTEM'S SCROLLBARS: `tokens/base.css` draws them and `assets/scrollbars.js` hides
  *   them at rest and shows them while the pointer is in a column (one `<script>` or import, once,
  *   for the whole app). Without the script a column's bar never fades. Never style a column's
@@ -112,10 +113,13 @@ export function RefreshMark(props?: { size?: number }): JSX.Element
 /** a column's count: "12", or "3 of 12" while a filter is on */
 export function ColumnCount(props: { count: number; matches?: number }): JSX.Element
 /** `column` 270 DERIVED (a 250px card plus the 10px well each side); `gap` 12, `pad` 18, `radius`
- *  16, `well` 10, `titleTop` 16, `titleBottom` 12 CHOSEN. Every well reserves a THIN scrollbar's
+ *  16, `well` 10, `titleTop` 16, `titleBottom` 12, `bottom` 0 CHOSEN (`bottom`, owner 2026-10-09: a long column
+ *  runs to the board's bottom edge, its bottom corners square, so its cut-off cards say it scrolls; when
+ *  the board scrolls sideways, the scrollbar's own strip, about 12px, stays under the columns ON PURPOSE:
+ *  never hide that scrollbar to remove it). Every well reserves a THIN scrollbar's
  *  gutter whether it scrolls or not, so all cards share one width: 250 with overlay scrollbars,
  *  about 242 with classic (Windows) ones. Do not drop the gutter to win the 8px back: a column
  *  that starts scrolling would then narrow its cards and re-wrap their titles */
-export const BOARD_METRICS: { column: number; gap: number; pad: number; radius: number; well: number; titleTop: number; titleBottom: number }
+export const BOARD_METRICS: { column: number; gap: number; pad: number; radius: number; well: number; titleTop: number; titleBottom: number; bottom: number }
 /** the soft one-sided shadow under a column's title once a card has scrolled beneath it. CHOSEN */
 export const BOARD_STUCK_SHADOW: string

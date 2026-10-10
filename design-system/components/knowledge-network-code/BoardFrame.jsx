@@ -6,12 +6,18 @@ import { DIGIT_DROP } from './NeedsYou.jsx'
  *  `column` 270 is DERIVED: a 250px card, the width `TITLE_LINE_MAX` was judged at, plus the
  *  well's 10px padding each side. `gap` 12, `pad` 18, `radius` 16 and `well` 10 are CHOSEN, the
  *  sketch's. `titleTop` 16 and `titleBottom` 12 are CHOSEN: the title row's air above and below.
+ *  `bottom` 0 is CHOSEN (owner 2026-10-09): the board's air under the columns. None, so a long
+ *  column runs to the bottom edge and its cards are visibly cut there, which says it scrolls; with
+ *  18px of air the column ended in a rounded foot above the edge and read as finished. When the
+ *  board scrolls SIDEWAYS, the browser still keeps its scrollbar's strip (about 12px) under the
+ *  columns: KEPT ON PURPOSE (owner 2026-10-09, over drawing our own bar over the cards). Never hide
+ *  the row's scrollbar to win it back.
  *  EVERY well keeps the system's scrollbar gutter (`scrollbar-gutter: stable`), scrolling or not,
  *  so cards are one width across the board: 250 less the system's 12px gutter in Chromium, 250
  *  under overlay bars. The bar is the SYSTEM'S, from `tokens/base.css` and `assets/scrollbars.js`
  *  (hidden at rest, shown while you are in the column): never set `scrollbar-width` here, which
  *  in Chromium swaps in the darker native bar that never fades (owner 2026-10-05). */
-export const BOARD_METRICS = { column: 270, gap: 12, pad: 18, radius: 16, well: 10, titleTop: 16, titleBottom: 12 }
+export const BOARD_METRICS = { column: 270, gap: 12, pad: 18, radius: 16, well: 10, titleTop: 16, titleBottom: 12, bottom: 0 }
 
 /** the shadow under each column's title once anything has scrolled beneath it. CHOSEN: the
  *  sketch's soft fall, one-sided (a negative spread keeps it off the sides), cast in the brown
@@ -85,17 +91,30 @@ export function CardIntoView(cardEl) {
 /** ONE COLUMN: its title, and under it its own scrolling well. No rule between them (owner
  *  2026-10-05: the hairline read as a cut in one surface); the title's shadow shows once a card has
  *  scrolled beneath it, and that is the only line the column ever draws. A short column stays short; a long one fills the board's height
- *  and scrolls inside itself. */
+ *  and scrolls inside itself. A column that FILLS the height runs to the board's bottom edge with
+ *  its bottom corners square (owner 2026-10-09): a rounded foot at the edge read as the column's
+ *  end. A short column keeps all four corners round. It measures itself (`data-column-full`). */
 function Column({ c }) {
   const m = BOARD_METRICS
   const [stuck, setStuck] = React.useState(false)
+  const ref = React.useRef(null)
+  const [full, setFull] = React.useState(false)
+  React.useLayoutEffect(() => {
+    const el = ref.current, row = el && el.parentElement
+    if (!el || !row || typeof ResizeObserver === 'undefined') return
+    const check = () => { const f = el.offsetHeight >= row.clientHeight - 1; setFull((o) => (o === f ? o : f)) }
+    const ro = new ResizeObserver(check)
+    ro.observe(el); ro.observe(row); check()
+    return () => ro.disconnect()
+  }, [])
+  const foot = full ? 0 : m.radius
   return (
-    <section aria-label={typeof c.name === 'string' ? c.name : undefined} style={{ width: m.column, flex: 'none', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: '100%', background: 'var(--surface-sunken)', borderRadius: m.radius }}>
+    <section ref={ref} data-column-full={full ? '' : undefined} aria-label={typeof c.name === 'string' ? c.name : undefined} style={{ width: m.column, flex: 'none', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: '100%', background: 'var(--surface-sunken)', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' }}>
       <div data-head="" style={{ flex: 'none', position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px', borderRadius: m.radius + 'px ' + m.radius + 'px 0 0', background: 'var(--surface-sunken)', boxShadow: stuck ? BOARD_STUCK_SHADOW : 'none', transition: 'box-shadow var(--dur-fade) var(--ease-soft)' }}>
         <h3 style={{ margin: 0, fontSize: 13, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</h3>
         <ColumnCount count={c.count} matches={c.matches} />
       </div>
-      <div data-column-scroll="" data-column={c.key == null ? c.name : c.key} onScroll={(e) => { const s = e.currentTarget.scrollTop > 0; if (s !== stuck) setStuck(s) }} style={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable', userSelect: 'text', WebkitUserSelect: 'text', display: 'flex', flexDirection: 'column', gap: 8, padding: m.well, borderRadius: '0 0 ' + m.radius + 'px ' + m.radius + 'px' }}>
+      <div data-column-scroll="" data-column={c.key == null ? c.name : c.key} onScroll={(e) => { const s = e.currentTarget.scrollTop > 0; if (s !== stuck) setStuck(s) }} style={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable', userSelect: 'text', WebkitUserSelect: 'text', display: 'flex', flexDirection: 'column', gap: 8, padding: m.well, borderRadius: '0 0 ' + foot + 'px ' + foot + 'px' }}>
         {c.children}
       </div>
     </section>
@@ -333,7 +352,7 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
       </div>
       {filters ? <div data-board-filters="" style={{ flex: 'none', position: 'relative', zIndex: 4, padding: '0 ' + m.pad + 'px ' + m.titleBottom + 'px' }}>{filters}</div> : null}
       {notice ? <div style={{ flex: 'none', userSelect: 'text', WebkitUserSelect: 'text', padding: '0 ' + m.pad + 'px ' + m.titleBottom + 'px' }}>{notice}</div> : null}
-      <div ref={scrollRef} data-board-scroll="" style={{ flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', display: 'flex', alignItems: 'flex-start', gap: m.gap, padding: '0 ' + m.pad + 'px ' + m.pad + 'px' }}>
+      <div ref={scrollRef} data-board-scroll="" style={{ flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', display: 'flex', alignItems: 'flex-start', gap: m.gap, padding: '0 ' + m.pad + 'px ' + m.bottom + 'px' }}>
         {columns.map((c) => <Column key={c.key == null ? c.name : c.key} c={c} />)}
       </div>
     </div>
