@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { REFRESH_MS, POLL_MS, column, dialog, grown, holdsFocus, maximize, openPopup } from './support/board'
+import { REFRESH_MS, POLL_MS, column, dialog, grown, holdsFocus, openButton, openPopup } from './support/board'
 import {
   askingRun,
   board,
@@ -23,7 +23,7 @@ const startSheet = (page: Page) =>
     .filter({ has: page.getByRole('button', { name: 'cancel', exact: true }) })
     .first()
 
-test('The maximize square opens the popup with focus inside it, and Esc closes it with focus back on the square', async ({
+test('The open pill opens the popup with focus inside it, and Esc closes it with focus back on the pill', async ({
   page,
   app,
 }) => {
@@ -36,14 +36,14 @@ test('The maximize square opens the popup with focus inside it, and Esc closes i
   await page.keyboard.press('Escape')
 
   await expect(dialog(page)).toBeHidden()
-  await expect(maximize(page)).toBeFocused()
+  await expect(openButton(page)).toBeFocused()
 })
 
 test('A card that changed column while its popup was open still takes focus when the popup closes', async ({
   page,
   app,
 }) => {
-  // The square that opened the popup is gone once the card is drawn in its new column, so focus would fall to the page.
+  // The open pill that opened the popup is gone once the card is drawn in its new column, so focus would fall to the page.
   await app.open()
   await openPopup(page)
 

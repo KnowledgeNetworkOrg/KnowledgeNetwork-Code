@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { REFRESH_MS, UNDO_MS, column, dialog, face, grown, openPopup } from './support/board'
+import { REFRESH_MS, UNDO_MS, column, dialog, face, grown, openButton, openPopup } from './support/board'
 import {
   askingRun,
   board,
@@ -95,12 +95,12 @@ test('Esc on an open filter menu closes only the menu, and the grown card stays 
   await expect(grown(page)).toBeVisible()
 })
 
-test('A grown card with a run and two assignees keeps the avatars side by side and wraps the chip', async ({
+test('A grown card with a run and three assignees keeps the avatars side by side and wraps the chip', async ({
   page,
   app,
 }) => {
-  // The column is too narrow for the number, the chip and two avatars in one row: the chip gives way.
-  app.board = board({ Ready: [card({ assignees: ['ann', 'bob'] })], 'In progress': [], Done: [] })
+  // The column is too narrow for the number, the chip and three avatars in one row: the chip gives way.
+  app.board = board({ Ready: [card({ assignees: ['ann', 'bob', 'cam'] })], 'In progress': [], Done: [] })
   app.runs = [decidingRun()]
   await app.open()
 
@@ -111,6 +111,92 @@ test('A grown card with a run and two assignees keeps the avatars side by side a
 
   expect(bob.y).toBe(ann.y)
   expect(chip.y).toBeGreaterThanOrEqual(number.y + number.height)
+})
+
+test('A click on a grown card’s text shrinks it to its face', async ({ page, app }) => {
+  // The whole grown card shrinks it, not only minimize.
+  await app.open()
+
+  await face(page).click()
+  await grown(page).getByText(CARD_TITLE).click()
+
+  await expect(grown(page)).toHaveCount(0)
+  await expect(face(page)).toBeVisible()
+})
+
+test('A double-click on a card’s face opens its popup, and closing it leaves the card grown', async ({ page, app }) => {
+  // The first click grows the face; the popup's restore has to land on the grown card, not a face.
+  await app.open()
+
+  await face(page).dblclick()
+  await expect(dialog(page)).toBeVisible()
+
+  await page.keyboard.press('Escape')
+
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(grown(page)).toBeFocused()
+})
+
+test('A double-click on a grown card opens its popup, and closing it leaves the card grown', async ({ page, app }) => {
+  // The first click shrinks the card, so the open has to grow it again.
+  await app.open()
+  await face(page).click()
+
+  await grown(page).getByText(CARD_TITLE).dblclick()
+  await expect(dialog(page)).toBeVisible()
+
+  await page.keyboard.press('Escape')
+
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(grown(page)).toBeFocused()
+})
+
+test('A triple-click on a card’s face leaves its popup open', async ({ page, app }) => {
+  // The third click lands on the scrim the second one drew, and is not a click on it: it neither
+  // closes the popup nor takes its focus or selects its text.
+  await app.open()
+  const at = await face(page).boundingBox()
+  if (at === null) throw new Error('the face is not on the page')
+  const x = at.x + at.width / 2
+  const y = at.y + at.height / 2
+
+  await page.mouse.dblclick(x, y)
+  await expect(dialog(page)).toBeFocused()
+  const box = await dialog(page).boundingBox()
+  if (box === null) throw new Error('the popup is not on the page')
+  // Had the third click landed inside the popup, this would pass without the scrim's guard.
+  expect(x).toBeLessThan(box.x)
+  await page.mouse.down({ clickCount: 3 })
+  await page.mouse.up({ clickCount: 3 })
+
+  await expect(dialog(page)).toBeVisible()
+  await expect(dialog(page)).toBeFocused()
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('')
+})
+
+test('A double-click on minimize shrinks the card and opens nothing', async ({ page, app }) => {
+  // Minimize's click starts no double-click, so the face that moves under the second one must not open.
+  await app.open()
+  await face(page).click()
+
+  await grown(page).getByRole('button', { name: /minimize/ }).dblclick()
+
+  await expect(face(page)).toBeVisible()
+  await app.settle()
+  await expect(dialog(page)).toHaveCount(0)
+})
+
+test('Tab from a grown card reaches its open pill', async ({ page, app }) => {
+  // openPopup focuses the pill directly, so this is where the keyboard's way to it is held.
+  await app.open()
+  await face(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(grown(page)).toBeFocused()
+
+  // minimize, GitHub ↗, ▶ run, then open
+  for (let at = 0; at < 4; at++) await page.keyboard.press('Tab')
+
+  await expect(openButton(page)).toBeFocused()
 })
 
 test('Picking a card from the bell grows it on the board and opens its popup', async ({ page, app }) => {

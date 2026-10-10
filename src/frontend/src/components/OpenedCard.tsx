@@ -760,7 +760,11 @@ export function OpenedCard({
         setSheet(null)
       }}
       onMouseDown={(event) => {
-        pressedOnScrim.current = event.target === event.currentTarget
+        const onScrim = event.target === event.currentTarget
+        // A press on the scrim takes no focus from the popup and selects none of its text, and a
+        // click that goes on from the double-click which opened the popup is not a click on the scrim.
+        if (onScrim) event.preventDefault()
+        pressedOnScrim.current = onScrim && event.detail < 2
       }}
       onClick={(event) => {
         if (pressedOnScrim.current && event.target === event.currentTarget) onShrink()

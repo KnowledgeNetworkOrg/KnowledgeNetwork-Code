@@ -294,7 +294,9 @@ export function BoardPage({
   }, [load, active])
 
   // Focus waits for the render that puts its target on the page. A popup that closed has already
-  // given it back to the square that opened it, which is inside the card, so that one is left alone.
+  // given focus back to what had it when it opened, inside the card: the open pill, or the grown
+  // card after a double-click on the face. A double-click on the grown card opened it from the face
+  // its first click shrank it to, and that face is gone, so focus is put on the card here.
   useEffect(() => {
     const itemId = focusNext.current
     if (itemId === null) return
@@ -354,6 +356,15 @@ export function BoardPage({
     setChoosing(false)
     setFocused(itemId)
     focusNext.current = itemId
+  }
+
+  // A double-click's first click has already grown the face, or shrunk the grown card, so opening
+  // must leave the card grown: the popup's restore lands back on the card, not on its face.
+  const open = (itemId: string) => {
+    setGrown(itemId)
+    setChoosing(false)
+    setFocused(itemId)
+    setOpened(itemId)
   }
 
   const choose = () => {
@@ -1026,7 +1037,7 @@ export function BoardPage({
   const actions: CardActions = {
     grow,
     shrink,
-    open: setOpened,
+    open,
     choose,
     cancelChoosing,
     hold,
@@ -1528,6 +1539,7 @@ function ColumnCard({
         onPointerDown={(event) => actions.pick(card, column, index, event)}
       >
         <IssueCard
+          onOpen={hasIssue(card) ? () => actions.open(card.itemId) : undefined}
           number={card.number}
           title={card.title}
           priority={card.priority ?? undefined}

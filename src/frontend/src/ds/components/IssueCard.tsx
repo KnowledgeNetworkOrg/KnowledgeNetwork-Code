@@ -58,6 +58,13 @@ export interface IssueCardProps {
   tabIndex?: number
   /** clicking a card grows it. A card with this lights on hover and keyboard focus; without it the card is inert */
   onClick?: (e: unknown) => void
+  /** A double-click opens the card, on the face or the grown card alike: pass the same open the
+   *  grown card's `onOpen` calls, and make it leave the card GROWN (set the grown number, then
+   *  open the popup), since the first click of the double-click has already grown this card, or
+   *  shrunk it if it was grown. It fires once, and only for the card the double-click began on:
+   *  if the first click moved the cards and the second lands on another card, nothing opens. The
+   *  second press selects no word. Clicks past the second do nothing */
+  onOpen?: (e: unknown) => void
   style?: Record<string, string | number>
 }
 
@@ -326,6 +333,27 @@ export function CardFilterHit(title: unknown, filter?: CardFilter) {
   return !filter.query || (typeof title === 'string' && !!matchParts(title, filter.query))
 }
 
+/* A double-click opens the card it began on. The first click grows or shrinks a card, and the cards
+   round it move, so the second click can land on a DIFFERENT card: that one is ignored. The record
+   is shared by `IssueCard` and `GrownCard`, because one card's face and its grown card are different
+   elements: the second click of a double-click usually lands on the other one. Clicks past the
+   second (a triple click) do nothing. No timer: the first click acts at once. EVERY first click
+   anywhere clears the record first (a capture listener on window, which runs before React's), so
+   only a first click that landed on a card can arm it: double-clicking minimize, stop run or the
+   board's background never opens the card that moved under the pointer. */
+let lastCardClick: unknown = null
+if (typeof window !== 'undefined') window.addEventListener('click', (e) => { if (e.detail === 1) lastCardClick = null }, true)
+export function cardClick(e: MouseEvent, key: unknown, single?: (e: MouseEvent) => void, open?: (e: MouseEvent) => void) {
+  if (e.detail >= 2) {
+    if (e.detail === 2 && open && lastCardClick === key) { lastCardClick = null; const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (s) s.removeAllRanges(); open(e) }
+    return
+  }
+  lastCardClick = key
+  if (single) single(e)
+}
+/* The second press of a double-click selects no word: the card opens instead. */
+export function cardPressNoWord(e: { detail: number; preventDefault: () => void }) { if (e.detail >= 2) e.preventDefault() }
+
 /**
  * A card on the board, at the balanced level: number and status on top (the run's chip, or
  * "blocked" with a stop sign), the title, the run's strip and one line when it has a run, and
@@ -336,8 +364,12 @@ export function CardFilterHit(title: unknown, filter?: CardFilter) {
  * blocked; `blocks` stays as it is; `unrelated` fades it. A card with `onClick` lights on hover
  * and keyboard focus (face one step, edge to `--border-strong`, nothing moves), and a greyed
  * waiting card lights too, since it opens like any card.
+ *
+ * A double-click opens it, here or on its grown card (`onOpen`); the first click still grows it.
+ * The second press selects no word. A click that ends a text selection inside the card does not
+ * open it, since the card's text can be selected and copied.
  */
-export function IssueCard({ number, title, priority, size, run: runProp, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, style }: IssueCardProps) {
+export function IssueCard({ number, title, priority, size, run: runProp, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, onOpen, style }: IssueCardProps) {
   const run = done ? undefined : runProp
   const miss = !CardFilterHit(title, filter)
   const titleClip = useClipped<HTMLDivElement>(typeof title === 'string' ? title : null)
@@ -349,9 +381,9 @@ export function IssueCard({ number, title, priority, size, run: runProp, blocked
   const now = useNow(!!(run && run.state === 'running' && run.lastActivityAt))
   const quiet = runIsQuiet(run, now)
   // A click that ends a text selection inside the card does not open it: the card's text can be selected and copied. Keys still open it.
-  const click = onClick ? (e: MouseEvent<HTMLDivElement>) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; onClick(e) } : undefined
+  const click = onClick || onOpen ? (e: MouseEvent<HTMLDivElement>) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; cardClick(e, number != null ? number : title, onClick, onOpen) } : undefined
   return (
-    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click}
+    <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click} onMouseDown={onOpen ? cardPressNoWord : undefined}
       onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(e) } } : undefined}
       {...(onClick ? litEv : undefined)} data-lit={lit ? '' : undefined}
       data-board-card="" data-relation={relation} style={{

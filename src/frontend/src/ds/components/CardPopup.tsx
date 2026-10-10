@@ -215,7 +215,7 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
 }
 
 /**
- * The card, opened (the grown card's maximize square): one popup per card, over the dimmed board.
+ * The card, opened (the grown card's open pill, or a double-click on a card): one popup per card, over the dimmed board.
  * Its regions never move whatever state the card is in, only their contents:
  *
  *   header    row 1 is the title alone, then the run picker (`runs`) and ✕; row 2 is one quiet line

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
-import { MaximizeMark, MinimizeMark } from './VersionedGroup'
+import type { CSSProperties, MouseEvent, ReactNode } from 'react'
+import { MinimizeMark } from './VersionedGroup'
 import { Pipeline } from './Pipeline'
 import type { PipelineStep } from './Pipeline'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees } from './IssueCard'
+import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees, cardClick, cardPressNoWord } from './IssueCard'
 import type { IssueCardRun } from './IssueCard'
 import { PillButton } from './PillButton'
 import { IconButton } from './IconButton'
@@ -23,7 +23,7 @@ export interface GrownCardProps {
   priority?: string
   size?: string
   labels?: string[]
-  /** the issue's assignees, GitHub logins: a row of avatars in the top row, before minimize and maximize, no text; empty draws nothing */
+  /** the issue's assignees, GitHub logins: a row of avatars in the top row, before minimize, no text; empty draws nothing */
   assignees?: string[]
   /** one or two sentences: what the card is about */
   summary?: ReactNode
@@ -39,8 +39,10 @@ export interface GrownCardProps {
   issueUrl?: string
   /** the repository's label, passed ONLY when the board spans more than one: take it from `RepoLabels(everyRepoOnTheBoard)[thisRepo]`, the name alone ("KnowledgeNetwork-Code") or "owner/name" only where two names clash. Never build it yourself. The link reads it instead of "GitHub". A done card whose `done.prUrl` equals `issueUrl` draws no foot link: the done body links that page. On one line, cut with … when too long, so never wrap or shorten it yourself */
   repository?: string
-  /** each button is drawn only when its handler is passed: a button that does nothing is a fault. `onShrink` is the minimize line, `onOpen` the maximize square */
+  /** opens the popup: the quiet "open" pill in the foot's right corner, after stop run or ▶ run, on
+   *  every body, and a double-click on the card. Must leave this card grown */
   onOpen?: () => void
+  /** minimize, the line at the top right, and a click on the card itself: back to the `IssueCard` face */
   onShrink?: () => void
   onRun?: () => void
   onCancel?: () => void
@@ -48,7 +50,7 @@ export interface GrownCardProps {
   onResume?: () => void
   onChange?: () => void
   style?: Record<string, string | number>
-  /** the issue is CLOSED on GitHub, never a column name: softer ink, quiet chips, a grey "done" chip, one line and a link to the pull request, and no buttons. `run` and `waitsOn` are ignored */
+  /** the issue is CLOSED on GitHub, never a column name: softer ink, quiet chips, a grey "done" chip, one line and a link to the pull request, and no buttons but open. `run` and `waitsOn` are ignored */
   done?: { line?: ReactNode; label?: string; prUrl?: string; prLabel?: string; /** what the card cost to finish, all runs; its own line under `line` */ total?: ReactNode }
   /** blockers that reopened while this card ran: the acorn line under the run's "now", above Cancel. The run is not cancelled */
   reopened?: number[]
@@ -92,10 +94,20 @@ export function CardGitHubLink({ href, repository }: { href: string; repository?
   return <a href={href} target="_blank" rel="noopener noreferrer" title={(repository ? repository + ': ' : '') + 'open the issue on GitHub, in a new tab'} onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} draggable={false} style={{ userSelect: 'none', WebkitUserSelect: 'none', minWidth: 0, display: 'flex', fontSize: 12, fontWeight: 500, color: 'var(--text-accent)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}><span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{repository || 'GitHub'}</span>&nbsp;↗</a>
 }
 
-/** The foot row: the GitHub link at the left, the card's button at the right. Drawn only if either exists. */
-function Foot({ link, children }: { link?: ReactNode; children?: ReactNode }) {
-  if (!link && !children) return null
-  return <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{link}{children ? <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', gap: 6 }}>{children}</span> : null}</div>
+/** The foot row: the GitHub link at the left, the card's buttons at the right, `open` last, so it
+ *  sits in the bottom right corner. Drawn only if anything is in it. */
+function Foot({ link, open, children }: { link?: ReactNode; open?: ReactNode; children?: ReactNode }) {
+  const right = !!(children || open)
+  if (!link && !right) return null
+  return <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{link}{right ? <span style={{ marginLeft: 'auto', flex: 'none', display: 'flex', gap: 6 }}>{children}{open}</span> : null}</div>
+}
+
+/* what a click on the grown card may land on without shrinking it: its buttons, links and fields */
+const GROWN_INERT = 'button, a, input, select, textarea, label, summary, [role="button"], [role="tab"], [tabindex]'
+function onControl(e: MouseEvent<HTMLDivElement>) {
+  const el = e.target as HTMLElement | null
+  const hit = el && el.closest ? el.closest(GROWN_INERT) : null
+  return !!hit && e.currentTarget.contains(hit)
 }
 
 /**
@@ -109,17 +121,23 @@ function Foot({ link, children }: { link?: ReactNode; children?: ReactNode }) {
  * - neither: who will run it (`startWith`), Change… and ▶ Run. This and the popup's footer are
  *   the only two places a run starts.
  *
- * Minimize and maximize sit in the top corner, in Windows' order: minimize (one line) shrinks the
- * card back to its face, maximize (one square) opens the popup. There is no ✕. Done keeps the same
- * ink as its board face, so opening it never changes its colours. The bark ring, halo and lift
- * (`CARD_SELECTED`) say it is raised, never pond: pond means running in this app.
+ * Minimize stays alone at the top right (one line, `MinimizeMark`, calls `onShrink`); open is a
+ * quiet "open" pill in the foot's right corner, after cancel run or ▶ run, on every body, done
+ * included. There is no ✕. Done keeps the same ink as its board face, so opening it never changes
+ * its colours. The bark ring, halo and lift (`CARD_SELECTED`) say it is raised, never pond: pond
+ * means running in this app.
+ *
+ * A click on the card itself shrinks it; a double-click opens it, here or on the face. A click
+ * anywhere that is not a button, link or field (`GROWN_INERT`) calls `onShrink`, as minimize does;
+ * a click that ends a text selection does not. The host's `onOpen` runs once, for this card only,
+ * and must leave the card GROWN (`cardClick` in IssueCard.tsx).
  *
  * Where it lives: `issueUrl` draws a link at the foot's left, beside ▶ run or cancel run, "GitHub ↗"
  * or the repository's name when `repository` is passed. On a blocked or done card, whose foot holds
- * no button, it is the foot alone. `assignees` draw as avatars in the top row, before minimize and
- * maximize; nothing when nobody is.
+ * no button, it is the foot alone. `assignees` draw as avatars in the top row, before minimize;
+ * nothing when nobody is.
  *
- * No handler, no button: minimize, maximize, cancel run, resume, ▶ run and Change… are drawn only
+ * No handler, no button: minimize, open, cancel run, resume, ▶ run and Change… are drawn only
  * when their handler is passed, since a button that does nothing is a fault. The blocked body's
  * locked ▶ run is the one exception: it is drawn disabled on purpose, with its reason.
  */
@@ -138,20 +156,27 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
   const quiet = runIsQuiet(run, now)
   // A card that is its merged pull request: the done body's link already goes there.
   const gh = issueUrl && !(done && done.prUrl === issueUrl) ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
-  // Minimize and maximize touch (gap 0): each 24px box already carries air round its glyph, and the avatars keep 6px before them.
+  // Minimize touches (gap 0): its 24px box already carries air round its glyph, and the avatars keep 6px before it.
   const who = assignees.length ? <CardAssignees names={assignees} /> : null
+  const openPill = onOpen ? <PillButton onClick={onOpen} title="open the card">open</PillButton> : null
+  const click = onShrink || onOpen ? (e: MouseEvent<HTMLDivElement>) => {
+    if (onControl(e)) return
+    const s = typeof window !== 'undefined' && window.getSelection && window.getSelection()
+    if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return
+    cardClick(e, number != null ? number : title, onShrink, onOpen)
+  } : undefined
   return (
-    <div data-grown="" style={{
+    <div data-grown="" onClick={click} onMouseDown={onOpen ? (e) => { if (!onControl(e)) cardPressNoWord(e) } : undefined} style={{
       boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 9, padding: 12, borderRadius: 12, fontFamily: 'var(--font-ui)',
       background: blocked ? 'var(--surface-sunken-2)' : 'var(--surface-raised)', border: '1px solid ' + CARD_SELECTED.ring,
       boxShadow: CARD_SELECTED.shadow, ...(style as CSSProperties),
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>
-        {/* The top row gives way on the left: the avatars and minimize/maximize never wrap, and when
+        {/* The top row gives way on the left: the avatars and minimize never wrap, and when
             the row is short the run chip wraps under the number. */}
         <span data-top-left="" style={{ display: 'flex', alignItems: 'baseline', gap: 7, minWidth: 0, flexWrap: 'wrap' }}><span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : blocked ? 'blocked' : 'none'} /><CardNumber number={number} /></span>
         {done ? <RunChip state="done" label={done.label} /> : run ? <RunChip state={run.state} label={run.label} /> : blocked ? <BlockedMark>{inReview ? inReview + ' of ' + open.length + ' in review' : 'blocked'}</BlockedMark> : <RunChip state="none" />}</span>
-        {who || onOpen || onShrink ? <span data-top-right="" style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 0, alignSelf: 'center' }}>{who ? <span style={{ marginRight: onOpen || onShrink ? 6 : 0 }}>{who}</span> : null}{onShrink ? <IconButton size={24} title="minimize to the card face" onClick={onShrink}><MinimizeMark /></IconButton> : null}{onOpen ? <IconButton size={24} title="maximize" onClick={onOpen}><MaximizeMark /></IconButton> : null}</span> : null}
+        {who || onShrink ? <span data-top-right="" style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 0, alignSelf: 'center' }}>{who ? <span style={{ marginRight: onShrink ? 6 : 0 }}>{who}</span> : null}{onShrink ? <IconButton size={24} title="minimize to the card face" onClick={onShrink}><MinimizeMark /></IconButton> : null}</span> : null}
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
@@ -165,21 +190,21 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
           {done.prUrl ? <a href={done.prUrl} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500, color: 'var(--text-accent)', textDecoration: 'none', whiteSpace: 'nowrap' }}>{done.prLabel || 'the pull request'} ↗</a> : null}
         </div>
       ) : null}
-      {done ? <Foot link={gh} /> : run ? (
+      {done ? <Foot link={gh} open={openPill} /> : run ? (
         <>
           <Pipeline variant="mini" steps={run.steps} active={!quiet} />
           {run.now ? <div style={{ background: 'var(--surface-sunken)', borderRadius: 9, padding: '8px 9px', display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12, color: 'var(--text-2)' }}>
             <b style={{ color: 'var(--text-1)', fontWeight: 500, display: 'flex', gap: 6 }}><span style={{ minWidth: 0 }}>{run.now.title}</span>{run.startedAt ? <span style={{ marginLeft: 'auto', fontWeight: 400 }}><RunClock run={run} /></span> : null}</b>{(run.now.lines || []).map((l, i) => <span key={i} style={{ overflowWrap: 'anywhere' }}>▸ {l}</span>)}
           </div> : null}
           {reopened.length ? <ReopenedLine numbers={reopened} /> : null}
-          <Foot link={gh}>{onCancel ? <PillButton tone="danger" onClick={onCancel}>cancel run</PillButton> : null}{onResume ? <PillButton tone="primary" glyph="▶" onClick={onResume}>resume</PillButton> : null}</Foot>
+          <Foot link={gh} open={openPill}>{onCancel ? <PillButton tone="danger" onClick={onCancel}>cancel run</PillButton> : null}{onResume ? <PillButton tone="primary" glyph="▶" onClick={onResume}>resume</PillButton> : null}</Foot>
         </>
       ) : blocked ? (
         <>
           <LinkList name="waits on" items={waitsOn} />
           {blocks.length ? <LinkList name="blocks" items={blocks} /> : null}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--text-2)' }}><PillButton disabled glyph="▶">run</PillButton><span>Unlocks when {open.map((w) => '#' + w.number).join(' and ')} {open.length > 1 ? 'are' : 'is'} done.</span></div>
-          <Foot link={gh} />
+          <Foot link={gh} open={openPill} />
         </>
       ) : (
         <>
@@ -187,7 +212,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
             <span>{startWith.agent} writes, {startWith.reviewer} reviews</span>
             {onChange ? <CardLink onClick={onChange} style={{ marginLeft: 'auto' }}>Change…</CardLink> : null}
           </div> : null}
-          <Foot link={gh}>{onRun ? <PillButton tone="primary" glyph="▶" onClick={onRun}>run</PillButton> : null}</Foot>
+          <Foot link={gh} open={openPill}>{onRun ? <PillButton tone="primary" glyph="▶" onClick={onRun}>run</PillButton> : null}</Foot>
         </>
       )}
     </div>

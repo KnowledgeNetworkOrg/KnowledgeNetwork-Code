@@ -18,8 +18,8 @@ export const face = (page: Page) => page.getByRole('button', { name: CARD_TITLE 
 /** The card grown in its column, whose frame takes focus. */
 export const grown = (page: Page) => page.locator('[data-open]')
 
-/** The square that opens the popup, on a grown card: the second corner button, after minimize. */
-export const maximize = (page: Page) => page.getByRole('button', { name: 'maximize', exact: true })
+/** The open pill in a grown card's foot: the quiet button that opens the popup. */
+export const openButton = (page: Page) => page.getByRole('button', { name: 'open', exact: true })
 
 export const dialog = (page: Page) => page.getByRole('dialog')
 
@@ -30,19 +30,16 @@ export const column = (page: Page, name: string) =>
 export const holdsFocus = (page: Page, element: Locator) => element.and(page.locator(':focus-within'))
 
 /**
- * Opens the card's popup with the keyboard: focus the card, Enter to grow it, then Tab past
- * minimize to the maximize square, Enter to press it. Not a click, because Safari gives a pressed
- * button no focus, which is the very thing the popup is meant to hand back.
+ * Opens the card's popup with the keyboard: focus the card, Enter to grow it, then focus the open
+ * pill in its foot and Enter to press it. Not a click, because Safari gives a pressed button no
+ * focus, which is the very thing the popup is meant to hand back.
  */
 export async function openPopup(page: Page) {
   await face(page).focus()
   await page.keyboard.press('Enter')
   await expect(grown(page)).toBeFocused()
 
-  await page.keyboard.press('Tab')
-  await page.keyboard.press('Tab')
-  await expect(maximize(page)).toBeFocused()
-
+  await openButton(page).focus()
   await page.keyboard.press('Enter')
   await expect(dialog(page)).toBeVisible()
 }
