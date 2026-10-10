@@ -141,8 +141,14 @@ export function NoMatchNote(props: { query: string; onClear?: () => void }): JSX
  *  circles, the login as tooltip and alt; the row reads "assigned to …" to assistive tech. A broken
  *  image shows the person mark. ONLY on the expanded card: `GrownCard` and the popup's `CardWhere`
  *  draw it from their `assignees` prop (logins). Never on the board face. `avatars` maps a login
- *  to an image URL when the host has one; otherwise `AssigneeAvatarUrl(login)` is used */
-export function CardAssignees(props: { names?: string[]; avatars?: Record<string, string> }): JSX.Element | null
+ *  to an image URL when the host has one; otherwise `AssigneeAvatarUrl(login)` is used.
+ *  `max` (owner 2026-10-10): draw at most that many avatars, then a "+N" pill whose tooltip lists the
+ *  rest; the group label still names everyone. Absent = all, wrapping (the popup's side column).
+ *  `GrownCard` passes `ASSIGNEE_MAX` itself; its host passes nothing extra */
+export function CardAssignees(props: { names?: string[]; avatars?: Record<string, string>; max?: number }): JSX.Element | null
+/** 3, CHOSEN (owner 2026-10-10): the most avatars a grown card's top row draws before "+N". With
+ *  4 or more uncapped, the row was wider than a narrow card and minimize spilled out (KC-019's report) */
+export const ASSIGNEE_MAX: number
 /** GitHub's avatar for a login, at twice `ASSIGNEE_AVATAR` for sharp circles */
 export function AssigneeAvatarUrl(login: string): string
 /** 20 — an avatar's diameter. CHOSEN: one line of the card's 12px meta text with its air */

@@ -235,9 +235,15 @@ function Avatar({ login, src }) {
     </span>
   )
 }
-export function CardAssignees({ names = [], avatars }) {
+/** 3 — the most avatars `GrownCard`'s top row draws before "+N" (owner 2026-10-10, after KC-019's
+ *  report that 4+ pushed minimize out of the card). CHOSEN: three plus the count leave the run chip
+ *  its room on the narrowest column */
+export const ASSIGNEE_MAX = 3
+export function CardAssignees({ names = [], avatars, max }) {
   if (!names || !names.length) return null
-  return <div data-assignees="" role="group" aria-label={'assigned to ' + names.join(', ')} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>{names.map((l) => <Avatar key={l} login={l} src={avatars && avatars[l]} />)}</div>
+  const over = max > 0 && names.length > max ? names.slice(max) : []
+  const shown = over.length ? names.slice(0, max) : names
+  return <div data-assignees="" role="group" aria-label={'assigned to ' + names.join(', ')} style={{ display: 'flex', flexWrap: over.length ? 'nowrap' : 'wrap', gap: 4, alignItems: 'center' }}>{shown.map((l) => <Avatar key={l} login={l} src={avatars && avatars[l]} />)}{over.length ? <span data-assignees-more="" title={over.join(', ')} aria-hidden="true" style={{ userSelect: 'none', WebkitUserSelect: 'none', flex: 'none', boxSizing: 'border-box', height: ASSIGNEE_AVATAR, minWidth: ASSIGNEE_AVATAR, padding: '0 5px', borderRadius: ASSIGNEE_AVATAR / 2, border: '1px solid var(--border-hair)', background: 'var(--surface-sunken-2)', color: 'var(--text-2)', fontSize: 11, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', fontVariantNumeric: 'tabular-nums' }}>+{over.length}</span> : null}</div>
 }
 
 /** the person mark, drawn: a head and a shoulders arc. 12px, 1.4 stroke, `currentColor`. */

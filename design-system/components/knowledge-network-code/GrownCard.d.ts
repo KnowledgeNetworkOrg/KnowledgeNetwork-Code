@@ -56,7 +56,8 @@ export interface GrownCardProps {
   size?: string
   labels?: string[]
   /** the issue's assignees, GitHub logins (`BoardCard.assignees`). A row of avatars in the top row, before minimize, no text;
-   *  pass every card's, an empty list draws nothing (owner 2026-10-05) */
+   *  pass every card's, an empty list draws nothing (owner 2026-10-05). Pass the WHOLE list: the card draws
+   *  three and a "+N" pill for the rest (`ASSIGNEE_MAX`, owner 2026-10-10); never trim it yourself */
   assignees?: string[]
   /** one or two sentences: what the card is about */
   summary?: ReactNode
