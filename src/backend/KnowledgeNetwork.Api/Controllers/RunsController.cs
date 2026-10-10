@@ -19,6 +19,7 @@ namespace KnowledgeNetwork.Api.Controllers;
 public class RunsController(
     IRunCoordinator runs,
     IRunEventHub events,
+    IHostApplicationLifetime lifetime,
     ILogger<RunsController> logger) : ControllerBase
 {
     /// <summary>
@@ -188,7 +189,9 @@ public class RunsController(
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Discard(string id)
     {
-        var result = await runs.DiscardAsync(id);
+        using var stopWaiting = StopWaiting();
+
+        var result = await runs.DiscardAsync(id, stopWaiting.Token);
 
         if (result is null)
         {
@@ -342,9 +345,11 @@ public class RunsController(
     {
         MergeResult? result;
 
+        using var stopWaiting = StopWaiting();
+
         try
         {
-            result = await runs.MergeAsync(id);
+            result = await runs.MergeAsync(id, stopWaiting.Token);
         }
         catch (GitHubCliException ex)
         {
@@ -365,4 +370,11 @@ public class RunsController(
 
         return NoContent();
     }
+
+    /// <summary>
+    /// Ends a merge's or a discard's wait for a pass to unwind when the browser hangs up or the
+    /// tool starts stopping, so neither holds the shutdown. The act itself never sees it.
+    /// </summary>
+    private CancellationTokenSource StopWaiting() =>
+        CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted, lifetime.ApplicationStopping);
 }

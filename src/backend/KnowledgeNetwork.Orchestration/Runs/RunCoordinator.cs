@@ -66,12 +66,13 @@ public interface IRunCoordinator
     /// Forgets a run, undoes what it published, and deletes its working copy.
     /// </summary>
     /// <remarks>
-    /// Refused until the run has come to rest (#89). Takes no caller token, for the reason
-    /// <see cref="MergeAsync"/> takes none: a browser hanging up mid-undo must not leave the run
-    /// forgotten with its pull request still open.
+    /// Refused until the run has come to rest (#89). Takes no caller token for the undo, for the
+    /// reason <see cref="MergeAsync"/> takes none: a browser hanging up mid-undo must not leave the
+    /// run forgotten with its pull request still open.
     /// </remarks>
+    /// <param name="stopWaiting">Ends only the wait for a pass to unwind, before anything is undone.</param>
     /// <returns>Null if there is no such run; otherwise whether it was discarded.</returns>
-    Task<DiscardResult?> DiscardAsync(string id);
+    Task<DiscardResult?> DiscardAsync(string id, CancellationToken stopWaiting = default);
 
     /// <summary>
     /// Answers a run waiting at a person's step: writes the words into that step's file, commits
@@ -160,9 +161,13 @@ public interface IRunCoordinator
     /// would strand a merged pull request behind an unmoved card and an uncleared run.
     /// </para>
     /// </remarks>
+    /// <param name="stopWaiting">
+    /// Ends only the wait for a pass to unwind, before anything is merged, so a person who gives up
+    /// or a tool that is stopping is not held by it.
+    /// </param>
     /// <returns>Null if there is no such run.</returns>
     /// <exception cref="GitHubCliException">GitHub refused the merge.</exception>
-    Task<MergeResult?> MergeAsync(string id);
+    Task<MergeResult?> MergeAsync(string id, CancellationToken stopWaiting = default);
 
     /// <summary>
     /// Visits every stored run once, meant to be called right after the tool starts.
@@ -205,6 +210,13 @@ public sealed class RunCoordinator(
 
     /// <summary>How often the silence watch looks at a running agent's step.</summary>
     private static readonly TimeSpan SilencePoll = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a merge or a discard waits for an ended run's pass to finish unwinding. A pass
+    /// rebuilding its description and telling the board takes a few seconds; one stuck for longer
+    /// is refused rather than held.
+    /// </summary>
+    private static readonly TimeSpan UnwindWait = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Working copies, kept beside the runs rather than inside them. Releasing one needs details
@@ -1004,7 +1016,7 @@ public sealed class RunCoordinator(
         return words;
     }
 
-    public async Task<DiscardResult?> DiscardAsync(string id)
+    public async Task<DiscardResult?> DiscardAsync(string id, CancellationToken stopWaiting = default)
     {
         // Held for the whole undo.
         if (!_writing.TryAdd(id, 0))
@@ -1016,7 +1028,7 @@ public sealed class RunCoordinator(
 
         try
         {
-            return await DiscardHeldAsync(id, undoPublished: true);
+            return await DiscardHeldAsync(id, undoPublished: true, stopWaiting);
         }
         finally
         {
@@ -1029,7 +1041,8 @@ public sealed class RunCoordinator(
     /// False only for <see cref="MergeAsync"/>, which knows it just merged, so nothing rests on
     /// GitHub already reading the pull request as merged.
     /// </param>
-    private async Task<DiscardResult?> DiscardHeldAsync(string id, bool undoPublished)
+    private async Task<DiscardResult?> DiscardHeldAsync(
+        string id, bool undoPublished, CancellationToken stopWaiting = default)
     {
         if (runs.Find(id) is not { } run)
         {
@@ -1040,6 +1053,8 @@ public sealed class RunCoordinator(
         {
             return DiscardRefused("This run has not ended, so cancel it first, then discard it.");
         }
+
+        await UnwoundAsync(id, stopWaiting);
 
         if (IsStopping(id))
         {
@@ -1102,6 +1117,34 @@ public sealed class RunCoordinator(
     /// yet closed nor the board told.
     /// </summary>
     private bool IsStopping(string id) => _attempts.TryGetValue(id, out var attempt) && !attempt.Work.IsCompleted;
+
+    /// <summary>
+    /// Waits for an ended run's pass to unwind, up to <see cref="UnwindWait"/>: a finished run still
+    /// rebuilds its description after landing, and a Merge clicked then would otherwise be refused.
+    /// </summary>
+    private async Task UnwoundAsync(string id, CancellationToken stopWaiting)
+    {
+        if (!_attempts.TryGetValue(id, out var attempt) || attempt.Work.IsCompleted)
+        {
+            return;
+        }
+
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(stopWaiting, _stopping.Token);
+
+        try
+        {
+            // Never faults: Launch logs whatever the work let escape.
+            await attempt.Work.WaitAsync(UnwindWait, time, either.Token);
+        }
+        catch (TimeoutException)
+        {
+            // Still unwinding, so the caller refuses as before.
+        }
+        catch (OperationCanceledException) when (either.IsCancellationRequested)
+        {
+            // Given up on, or the tool is stopping; the caller sees the pass still running.
+        }
+    }
 
     /// <summary>
     /// Closes an ended run's open pull request, deletes its branch, and puts its card back where it
@@ -1970,7 +2013,7 @@ public sealed class RunCoordinator(
     /// </summary>
     private static AnswerResult Refused(string detail) => new() { Succeeded = false, Detail = detail };
 
-    public async Task<MergeResult?> MergeAsync(string id)
+    public async Task<MergeResult?> MergeAsync(string id, CancellationToken stopWaiting = default)
     {
         // The slot a discard takes, so a discard cannot read the pull request as open and undo it
         // while this merges it.
@@ -1983,7 +2026,7 @@ public sealed class RunCoordinator(
 
         try
         {
-            return await MergeHeldAsync(id);
+            return await MergeHeldAsync(id, stopWaiting);
         }
         finally
         {
@@ -1992,7 +2035,7 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>The merge itself, with the run's one-writer slot already held by the caller.</summary>
-    private async Task<MergeResult?> MergeHeldAsync(string id)
+    private async Task<MergeResult?> MergeHeldAsync(string id, CancellationToken stopWaiting)
     {
         if (runs.Find(id) is not { } run)
         {
@@ -2025,6 +2068,8 @@ public sealed class RunCoordinator(
         }
 
         // Checked before merging, so the discard after the merge is never refused.
+        await UnwoundAsync(id, stopWaiting);
+
         if (IsStopping(id))
         {
             return new MergeResult { Succeeded = false, Detail = "This run is still stopping, so try again in a moment." };
@@ -2777,8 +2822,13 @@ public sealed class RunCoordinator(
 
         // Only when there is something to review. A run that correctly published nothing has not
         // produced anything for a person to look at, so saying it had would be a lie on the board.
-        if (landed is not null && result.PullRequestNumber is not null)
+        if (landed is not null && result.PullRequestNumber is { } number)
         {
+            // Landing built the description while its own step was still running, so the run block
+            // it left names the landing step as running. Rebuilt here from the finished run, so a
+            // computer with no record draws the landing step done with its sentence.
+            await RefreshDescriptionAsync(landed, number);
+
             await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
         }
 

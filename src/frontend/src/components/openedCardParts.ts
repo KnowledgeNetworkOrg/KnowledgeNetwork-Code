@@ -8,7 +8,16 @@ import {
   type StepState,
 } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
-import { gateOf, type Run, type RunStep, type WorkflowStepApi } from '../api/runs'
+import {
+  gateOf,
+  type PullRequestRun,
+  type PullRequestRunStep,
+  type Run,
+  type RunBlockStepState,
+  type RunStep,
+  type RunStepKind,
+  type WorkflowStepApi,
+} from '../api/runs'
 import type { RunChoice } from '../hooks/useHeldStart'
 
 // How many times a step's name has come up in the run, up to and including this step.
@@ -56,6 +65,56 @@ export const stopsOf = (run: Run | undefined): PipelineStep[] =>
         state: stopState(run, position),
         round: repeatOf(run, position),
       }))
+
+const AGENT_KINDS: ReadonlySet<RunStepKind> = new Set(['Plan', 'Edit', 'Check', 'Review'])
+
+// The description is the person's to edit, and a word the board has no paint for would take the
+// popup down. A step with a sentence has run, and a not-started stop cannot be opened to read it;
+// skipped claims neither success nor failure.
+const paintedState = (step: PullRequestRunStep): RunBlockStepState => {
+  const word = String(step.state).trim().toLowerCase()
+
+  if (Object.hasOwn(STEP_PAINT, word)) return word as RunBlockStepState
+
+  return step.sentence?.trim() ? 'skipped' : 'next'
+}
+
+/** A run block with every state one the board can paint. */
+export const paintable = (block: PullRequestRun): PullRequestRun => ({
+  ...block,
+  steps: block.steps.map((step) => ({ ...step, state: paintedState(step) })),
+})
+
+/** Whether this computer has the record of the run a done card's pull request carries. */
+export const hasItsRecord = (runs: Run[], block: PullRequestRun) =>
+  runs.some(
+    (run) =>
+      run.state === 'Finished' &&
+      run.pullRequestNumber !== null &&
+      (block.pullRequest === undefined || run.pullRequestNumber === block.pullRequest),
+  )
+
+/** Where a pull request's run stands: its last step, or the card when it carries none. */
+export const prCurrentStop = (block: PullRequestRun) => block.steps.at(-1)?.key ?? CARD_STOP
+
+/** One stop per step a pull request's run block carries, keyed as the record's stops are. */
+export const prStopsOf = (block: PullRequestRun): PipelineStep[] =>
+  block.steps.map((step) => ({
+    key: step.key,
+    name: step.name,
+    state: step.state,
+    detail: step.who,
+    round: step.round !== undefined && step.round > 1 ? step.round : undefined,
+  }))
+
+/** A block step's facts: the agent and the model only, because the block carries no time or cost. */
+export const prFactsOf = (step: PullRequestRunStep) =>
+  AGENT_KINDS.has(step.kind) && step.who
+    ? [
+        { label: 'agent', value: step.who },
+        ...(step.model ? [{ label: 'model', value: step.model }] : []),
+      ]
+    : []
 
 // As RunCoordinator.Stamped decides at start: a step that names its own agent keeps it.
 const plannedDetailOf = (step: WorkflowStepApi, choice: RunChoice | null): string | undefined => {

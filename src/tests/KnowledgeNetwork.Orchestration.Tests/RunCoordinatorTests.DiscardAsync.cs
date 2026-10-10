@@ -179,11 +179,10 @@ public sealed partial class RunCoordinatorTests
 
     /// <summary>
     /// A failure is recorded before its pass has finished, and a Discard then would race the pass's
-    /// tail. The rebuild of the draft after the failure is held, because the close comes before the
-    /// failure is recorded.
+    /// tail, so it waits for the pass. The rebuild of the draft after the failure is held.
     /// </summary>
     [Fact]
-    public async Task DiscardAsync_FailureRecordedButPassUnwinding_RefusesUntilThePassRests()
+    public async Task DiscardAsync_FailureRecordedButPassUnwinding_WaitsForThePass()
     {
         await WithFreshStore(async store =>
         {
@@ -219,17 +218,16 @@ public sealed partial class RunCoordinatorTests
             await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
             await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            var refused = await coordinator.DiscardAsync(started.Id);
+            var discarding = coordinator.DiscardAsync(started.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("still stopping", refused.Detail);
+            await Task.Delay(200);
+
+            Assert.False(discarding.IsCompleted);
             Assert.NotNull(store.Find(started.Id));
 
             release.SetResult();
 
-            await Discarded(coordinator, started.Id);
-
+            Assert.True((await discarding)!.Succeeded);
             Assert.Null(store.Find(started.Id));
         });
     }

@@ -14,6 +14,7 @@ import {
   reviewedRun,
 } from './support/data'
 import { expect, test } from './support/test'
+import type { PullRequestRun } from '../src/api/runs'
 
 // The start sheet has no role of its own; it is the outermost box in the popup that holds a cancel button.
 const startSheet = (page: Page) =>
@@ -356,3 +357,159 @@ for (const { word, ended } of [
     await expect(dialog(page).getByRole('button', { name: /resume/ })).toHaveCount(0)
   })
 }
+
+/** The run block a done card's pull request carries: plan, then land, with the land step's sentence. */
+const pullRequestRun = (landState: string): PullRequestRun =>
+  ({
+    v: 1,
+    card: 101,
+    steps: [
+      { key: 'step-plan-1', name: 'plan', kind: 'Plan', state: 'done', round: 1, who: 'claude', sentence: 'Planned.' },
+      { key: 'step-land-1', name: 'land', kind: 'Land', state: landState, round: 1, who: 'the tool', sentence: 'Opened #12.' },
+    ],
+  }) as PullRequestRun
+
+test('A done card whose only run here never landed shows its pull request’s run, at its last step, and still lists the run here', async ({
+  page,
+  app,
+}) => {
+  // An older run on this computer used to hide the run that merged, and the block opened on the card stop.
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [failedRun()]
+  app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', { json: pullRequestRun('done') })
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page).getByRole('tab', { name: /^land/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog(page)).toContainText('Opened #12.')
+
+  await dialog(page).getByRole('button', { name: /run 2 of 2/ }).click()
+  await expect(dialog(page).getByRole('option', { name: /the pull request.s run/ })).toBeVisible()
+  await dialog(page).getByRole('option', { name: /failed/ }).click()
+  await expect(dialog(page).getByRole('tab', { name: /^edit/ })).toBeVisible()
+})
+
+for (const [word, drawn] of [
+  ['merged', 'skipped'],
+  [' Done ', 'done'],
+]) {
+  test(`A pull request’s run whose step says “${word}” draws that step ${drawn} and keeps the popup`, async ({
+    page,
+    app,
+  }) => {
+    // The description is the person's to edit; a word with no paint took the popup down, then drew
+    // a step that had run as not started.
+    app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+    app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', { json: pullRequestRun(word) })
+    await app.open()
+    await openPopup(page)
+
+    await expect(dialog(page).getByRole('tab', { name: /^land/ })).toHaveAttribute('aria-selected', 'true')
+    // The step's own name, its state's chip, then its sentence.
+    await expect(dialog(page)).toContainText(`land${drawn}Opened #12.`)
+    await expect(dialog(page)).not.toContainText('not started')
+  })
+}
+
+test('A done card whose run here opened a different pull request shows the pull request’s run that merged', async ({
+  page,
+  app,
+}) => {
+  // This computer's run opened #10, closed unmerged; the other computer's run merged #12. The run
+  // here was drawn first, and the answer jumped the reader off it.
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [
+    { ...failedRun(), id: 'run-0' },
+    finishedRun({ pullRequestNumber: 10, pullRequestUrl: 'https://github.com/acme/shop/pull/10' }),
+  ]
+  app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', async () => {
+    await answered
+    return { json: { ...pullRequestRun('done'), pullRequest: 12 } }
+  })
+  await app.open()
+  await openPopup(page)
+
+  // The runs here are in, and none of them is drawn.
+  await expect(dialog(page).getByRole('button', { name: /of 2/ })).toBeVisible()
+  await expect(dialog(page).getByRole('tab', { name: /^(edit|land)/ })).toHaveCount(0)
+
+  answer()
+
+  await expect(dialog(page)).toContainText('Opened #12.')
+  await expect(dialog(page).getByRole('button', { name: /run 3 of 3/ })).toBeVisible()
+})
+
+test('A run picked while a done card’s pull request is asked is drawn, and stays when the answer comes', async ({
+  page,
+  app,
+}) => {
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [{ ...failedRun(), id: 'run-0' }, mergeableRun()]
+  app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', async () => {
+    await answered
+    return { json: { ...pullRequestRun('done'), pullRequest: 31 } }
+  })
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: /of 2/ }).click()
+  await dialog(page).getByRole('option', { name: /failed/ }).click()
+  await expect(dialog(page).getByRole('tab', { name: /^edit/ })).toBeVisible()
+
+  answer()
+
+  await expect(dialog(page).getByRole('button', { name: /run 1 of 3/ })).toBeVisible()
+  await expect(dialog(page)).not.toContainText('Opened #12.')
+})
+
+test('A card merged from its popup keeps its run drawn while its pull request is asked', async ({ page, app }) => {
+  // Merging draws the card done, and its run, which the server discards, went blank until GitHub answered.
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  app.runs = [mergeableRun()]
+  app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', async () => {
+    await answered
+    return { json: { ...pullRequestRun('done'), pullRequest: 12 } }
+  })
+  page.on('dialog', (confirm) => void confirm.accept())
+  await app.open()
+  await openPopup(page)
+  app.runs = []
+
+  await dialog(page).getByRole('button', { name: /merge PR #12/ }).click()
+
+  await expect.poll(() => app.sent('GET', '/api/board/cards/acme/shop/101/pull-request-run')).toHaveLength(1)
+  await expect(dialog(page).getByRole('tab', { name: /^land/ })).toBeVisible()
+
+  answer()
+
+  await expect(dialog(page).getByRole('tab', { name: /^land/ })).toBeVisible()
+  await expect(dialog(page)).not.toContainText('Opened #12.')
+})
+
+test('A done card draws no run until its pull request answers, so the answer never moves a picked stop', async ({
+  page,
+  app,
+}) => {
+  // The older run here was drawn first, and the late answer jumped the reader off the step they had picked.
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  app.board = board({ Ready: [], 'In progress': [], Done: [card({ status: 'Done', state: 'CLOSED' })] })
+  app.runs = [failedRun()]
+  app.answer('GET', '/api/board/cards/acme/shop/101/pull-request-run', async () => {
+    await answered
+    return { json: pullRequestRun('done') }
+  })
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page).getByRole('tab', { name: /^edit/ })).toHaveCount(0)
+
+  answer()
+
+  await expect(dialog(page).getByRole('tab', { name: /^land/ })).toHaveAttribute('aria-selected', 'true')
+})

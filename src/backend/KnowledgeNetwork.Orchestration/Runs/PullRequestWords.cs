@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using KnowledgeNetwork.Orchestration.Git;
 using Microsoft.Extensions.Logging;
@@ -23,6 +24,12 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// sum.
     /// </summary>
     private const int MaxReviewLength = 20_000;
+
+    /// <summary>The most characters GitHub takes in a pull request's description.</summary>
+    private const int MaxBodyLength = 65_536;
+
+    /// <summary>The run block's share of a description that is over: a quarter, as #314 proposes.</summary>
+    private const int MaxBlockLength = MaxBodyLength / 4;
 
     private const string ReviewGaveNoVerdict = "The review step did not give a verdict.";
 
@@ -99,6 +106,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         string? reviewerSection;
         string? withoutResolutionFindings;
         string? withoutResolutionCheck;
+        var reply = "";
 
         try
         {
@@ -107,7 +115,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             assumptions = AssumptionsIn(files);
             scopeNotices = ScopeNoticesIn(files);
 
-            var reply = await LastReviewReplyAsync(run, run.Directory!, cancellationToken);
+            reply = await LastReviewReplyAsync(run, run.Directory!, cancellationToken);
 
             reviewerSection = ReviewerSection(run, reply);
             withoutResolutionFindings = ContinueWithoutResolutionFindingsSection(run, reply);
@@ -123,6 +131,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             reviewerSection = null;
             withoutResolutionFindings = null;
             withoutResolutionCheck = null;
+            reply = "";
         }
 
         return Body(
@@ -134,7 +143,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             reviewerSection,
             withoutResolutionFindings,
             withoutResolutionCheck,
-            ContinueWithoutResolutionConflictSection(run));
+            ContinueWithoutResolutionConflictSection(run),
+            RunBlock.Write(run, reply, assumptions));
     }
 
     /// <summary>
@@ -150,7 +160,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         string? reviewerSection,
         string? withoutResolutionFindings,
         string? withoutResolutionCheck,
-        string? withoutResolutionConflict)
+        string? withoutResolutionConflict,
+        string runBlock)
     {
         var body = new StringBuilder();
 
@@ -259,22 +270,70 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             }
         }
 
+        // GitHub deletes the branch at merge but keeps pull/<n>/head, so that is where it is read from
+        // once the pull request exists.
+        var head = run.PullRequestNumber is { } pullRequest ? $"pull/{pullRequest}/head" : run.Branch;
+        var logged = run.PullRequestNumber is null ? run.Branch : "FETCH_HEAD";
+
         body.AppendLine();
         body.AppendLine("## Reading it back");
         body.AppendLine();
         body.AppendLine(
-            $"{size.Describe()}, on `{run.Branch}`, cut from `{baseBranch}` at `{run.BaseCommit![..7]}`.");
+            $"{size.Describe()}, on `{head}`, cut from `{baseBranch}` at `{run.BaseCommit![..7]}`.");
         body.AppendLine();
         body.AppendLine(
             "Every commit carries structured trailers — the run, the step, the card, the agent and "
             + "the outcome — so the history is queryable with git alone:");
         body.AppendLine();
         body.AppendLine("```");
+
+        if (run.PullRequestNumber is not null)
+        {
+            body.AppendLine($"git fetch origin {head}");
+        }
+
         body.AppendLine(
-            $"git log {run.BaseCommit[..7]}..{run.Branch} --first-parent --format='%(trailers:only=true,unfold=true)'");
+            $"git log {run.BaseCommit[..7]}..{logged} --first-parent --format='%(trailers:only=true,unfold=true)'");
         body.AppendLine("```");
 
-        return body.ToString();
+        // The run itself, for a computer that has no record of it. An HTML comment, so GitHub shows
+        // the readable account above and not this.
+        return Fitted(body.ToString(), Environment.NewLine + runBlock + Environment.NewLine);
+    }
+
+    /// <summary>
+    /// The account and the run block, cut to what GitHub takes: step sentences are not bounded, and
+    /// a description GitHub refuses fails the landing. A block up to <see cref="MaxBlockLength"/> is
+    /// kept and the account cut to make room; a bigger one is left out first.
+    /// </summary>
+    public static string Fitted(string account, string block)
+    {
+        if (account.Length + block.Length <= MaxBodyLength)
+        {
+            return account + block;
+        }
+
+        if (block.Length > MaxBlockLength)
+        {
+            block = "";
+
+            if (account.Length <= MaxBodyLength)
+            {
+                return account;
+            }
+        }
+
+        var cut = Environment.NewLine + Environment.NewLine
+            + string.Create(CultureInfo.InvariantCulture, $"*The rest is cut: GitHub takes {MaxBodyLength:N0} characters.*")
+            + Environment.NewLine;
+        var at = MaxBodyLength - block.Length - cut.Length;
+
+        if (char.IsHighSurrogate(account[at - 1]))
+        {
+            at--;
+        }
+
+        return account[..at] + cut + block;
     }
 
     /// <summary>
@@ -682,6 +741,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             StepFiles.PathOf(run, check.Position, check.Step),
             cancellationToken);
     }
+
+    /// <summary>The open Must fix findings of a review's reply, for the run block to carry.</summary>
+    internal static IReadOnlyList<string> MustFixFindingsIn(string reply) => MustFixFindingsOf(reply);
 
     /// <summary>The open Must fix findings of a review's reply, as they were written.</summary>
     /// <remarks>

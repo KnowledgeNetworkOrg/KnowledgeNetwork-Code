@@ -140,9 +140,13 @@ public sealed partial class RunCoordinatorTests
             discard: false);
 
         // A GitHub that refused the draft is not a step failure: the run's own work carries on,
-        // and the step after the boundary tries the draft again.
+        // and the step after the boundary tries the draft again. The last write is the rebuild of
+        // the run block after landing, against the pull request landing reported.
         Assert.Equal(RunState.Finished, run.State);
-        Assert.Equal(["open", "open"], pullRequests.Calls);
+
+        await Eventually(() => pullRequests.Calls.Count >= 3);
+
+        Assert.Equal(["open", "open", "update"], pullRequests.Calls);
     }
 
     [Fact]
@@ -161,8 +165,10 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Land)));
 
         // The draft opened after the edit; the review's own commit is the one step after it, so
-        // one rebuild carries it — and the body is the run's account, not a placeholder.
-        var updated = Assert.Single(pullRequests.Updated);
+        // one rebuild carries it — and landing rebuilds once more, from the finished run.
+        Assert.Equal(2, pullRequests.Updated.Count);
+
+        var updated = pullRequests.Updated[0];
 
         Assert.Equal(("someone/some-repo", 50), (updated.Repository, updated.Number));
         Assert.Contains("## What the run did", updated.Body);
@@ -470,9 +476,10 @@ public sealed partial class RunCoordinatorTests
         await RunToCompletion(new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests, workflows: NoReviewList());
 
         // A run whose list has neither kind asks for its pull request at landing, exactly as it
-        // did before #144: the coordinator opens nothing on its own.
+        // did before #144: the coordinator opens nothing on its own. Its one body write is the
+        // rebuild after landing, against the pull request landing reported.
         Assert.Null(pullRequests.Asked);
-        Assert.Empty(pullRequests.Updated);
+        Assert.Single(pullRequests.Updated);
     }
 
     /// <summary>A pull request's body from its reviewer section on.</summary>

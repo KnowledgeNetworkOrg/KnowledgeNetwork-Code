@@ -15,6 +15,7 @@ import {
   Pipeline,
   RunChip,
   RunPicker,
+  StepDetail,
 } from '../ds/components'
 import { moveCard, reopenIssue, type BoardCard } from '../api/board'
 import { reasonOf } from '../api/http'
@@ -29,12 +30,15 @@ import {
   discardRun,
   discardSentence,
   ended,
+  fetchPullRequestRun,
   gateOf,
   mergeRun,
   retryRun,
   resumeRun,
   shownRun,
   type DecideAnswer,
+  type PullRequestRun,
+  type PullRequestRunStep,
   type Run,
 } from '../api/runs'
 import { canStartWith, useAgentChoice } from '../hooks/useAgentChoice'
@@ -48,11 +52,17 @@ import { ConfirmationText, RunChoices } from './RunChoices'
 import { StepStop } from './StepStop'
 import {
   ago,
+  chipOf,
   currentStop,
+  hasItsRecord,
   messageOf,
   numbered,
+  paintable,
   plannedStopsOf,
   positionOf,
+  prCurrentStop,
+  prFactsOf,
+  prStopsOf,
   runWords,
   stopsOf,
 } from './openedCardParts'
@@ -64,6 +74,9 @@ const focusDialogIn = (box: HTMLElement | null) =>
   box?.querySelector<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true })
 
 const attemptsOf = (run: Run) => run.steps.reduce((sum, step) => sum + step.attempt, 0)
+
+// The picked stop's owner when the pull request's run is shown: it has no id of its own.
+const PR_RUN = 'pull-request'
 
 // The board sits inside the shell's sliding pair, whose transform would make a fixed box fixed to
 // the pair and not to the screen, so the popup is drawn on the body. It sits under the app header,
@@ -92,6 +105,57 @@ function useHeaderBottom() {
 }
 
 /**
+ * One stop's detail when the run is not on this computer: the pull request's run block. The block
+ * carries one sentence per step and no time or cost, so only the facts it has are drawn.
+ */
+function PrStepDetail({
+  step,
+  review,
+  assumptions,
+}: {
+  step: PullRequestRunStep
+  review?: PullRequestRun['review']
+  assumptions?: string[]
+}) {
+  const chip = chipOf(step.state)
+  const delivery = step.kind === 'Land'
+
+  return (
+    <StepDetail
+      name={step.name}
+      state={chip.state}
+      label={chip.label}
+      round={step.round !== undefined && step.round > 1 ? step.round : undefined}
+      facts={prFactsOf(step)}
+    >
+      {step.sentence && <p className="text-[13px] leading-relaxed text-ink-2">{step.sentence}</p>}
+
+      {delivery && review?.verdict && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase">
+            review
+          </span>
+          <p className="text-[13px] leading-relaxed text-ink-2">{review.verdict}</p>
+        </div>
+      )}
+
+      {delivery && assumptions !== undefined && assumptions.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase">
+            assumptions
+          </span>
+          <ul className="list-disc pl-5 text-[13px] leading-relaxed text-ink-2">
+            {assumptions.map((assumption, index) => (
+              <li key={index}>{assumption}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </StepDetail>
+  )
+}
+
+/**
  * A card opened over the board: its issue and its run as a pipeline, one stop at a time, and the
  * buttons the card's state allows.
  *
@@ -100,7 +164,7 @@ function useHeaderBottom() {
  */
 export function OpenedCard({
   card,
-  runs,
+  runs: storedRuns,
   isClosed,
   prUrl,
   isWaiting,
@@ -173,17 +237,61 @@ export function OpenedCard({
     return () => watch.disconnect()
   }, [hidden])
 
+  // The run this popup merged stays drawn: the server discards it at once, and asking the pull
+  // request for it again would blank the popup until GitHub answers.
+  const [mergedHere, setMergedHere] = useState<Run | null>(null)
+  const runs =
+    !isClosed || mergedHere === null || storedRuns.some((run) => run.id === mergedHere.id)
+      ? storedRuns
+      : [...storedRuns, mergedHere]
+
   const latest = shownRun(runs)
-  // Null is the latest run: the one the card stands on.
+
+  // A done card's pull request carries its run, for when this computer has no record of it: none
+  // at all, or only earlier runs that never landed. Undefined while it is being asked.
+  const [prBlock, setPrBlock] = useState<PullRequestRun | null | undefined>(undefined)
+
+  useEffect(() => {
+    if (!isClosed || card.repository === null || card.number === null) {
+      setPrBlock(null)
+      return
+    }
+
+    let live = true
+    setPrBlock(undefined)
+
+    fetchPullRequestRun(card.repository, card.number)
+      .then((block) => {
+        if (live) setPrBlock(block === null ? null : paintable(block))
+      })
+      .catch(() => {
+        if (live) setPrBlock(null)
+      })
+
+    return () => {
+      live = false
+    }
+  }, [isClosed, card.repository, card.number])
+
+  const prRun = prBlock && !hasItsRecord(runs, prBlock) ? prBlock : null
+  // Until the answer comes a done card draws no run the reader did not pick, so the answer never
+  // moves them off a stop: even a finished run here may not be the one that merged.
+  const asking = isClosed && prBlock === undefined && mergedHere === null
+
+  // Null is the run the card stands on: the pull request's when this computer has no record of it,
+  // and otherwise the latest.
   const [viewedId, setViewedId] = useState<string | null>(null)
-  const viewed = runs.find((run) => run.id === viewedId) ?? latest
-  const viewing = viewed !== undefined && viewed.id !== latest?.id
+  const showingPr = prRun !== null && viewedId === null
+  const viewed =
+    showingPr || (asking && viewedId === null) ? undefined : (runs.find((run) => run.id === viewedId) ?? latest)
+  const viewing = viewed !== undefined && (prRun !== null || viewed.id !== latest?.id)
 
   // The reader's stop is kept while the run moves on, and never taken back; a different run starts
   // over at its own current stop.
-  const current = currentStop(viewed)
-  const [picked, setPicked] = useState(() => ({ run: viewed?.id ?? null, key: current }))
-  const selected = picked.run === (viewed?.id ?? null) ? picked.key : current
+  const viewedKey = showingPr ? PR_RUN : (viewed?.id ?? null)
+  const current = showingPr ? prCurrentStop(prRun) : currentStop(viewed)
+  const [picked, setPicked] = useState(() => ({ run: viewedKey, key: current }))
+  const selected = picked.run === viewedKey ? picked.key : current
   const position = positionOf(viewed, selected)
 
   const attempts = viewed === undefined ? 0 : attemptsOf(viewed)
@@ -196,6 +304,8 @@ export function OpenedCard({
     keep: true,
   })
   const issue = useIssueCard(card.repository, card.number)
+
+  const prStep = showingPr ? prRun.steps.find((one) => one.key === selected) : undefined
 
   const runState = latest === undefined ? null : CardRunState(latest)
   const state = isClosed ? 'done' : (runState ?? 'none')
@@ -304,6 +414,7 @@ export function OpenedCard({
 
     return act('Could not merge the pull request', async () => {
       await mergeRun(run.id)
+      setMergedHere(run)
       onMerged()
       onChanged(true)
     })
@@ -333,14 +444,16 @@ export function OpenedCard({
     else onHold(choice)
   }
 
-  const pick = (key: string) => setPicked({ run: viewed?.id ?? null, key })
+  const pick = (key: string) => setPicked({ run: viewedKey, key })
 
   const numberedRuns = numbered(runs)
-  const viewedNumber = numberedRuns.find(({ run }) => run.id === viewed?.id)?.n
+  // The pull request's run landed last, so it comes after every run this computer knows.
+  const prNumber = prRun === null ? undefined : numberedRuns.length + 1
+  const viewedNumber = showingPr ? prNumber : numberedRuns.find(({ run }) => run.id === viewed?.id)?.n
 
   const pickRun = (n: number) => {
     const run = numberedRuns.find((one) => one.n === n)?.run
-    setViewedId(run === undefined || run.id === latest?.id ? null : run.id)
+    setViewedId(run === undefined || (prRun === null && !asking && run.id === latest?.id) ? null : run.id)
     // An older run is read-only: the sheet that starts a new one closes rather than waits behind it.
     if (run !== undefined && run.id !== latest?.id) setSheet(null)
   }
@@ -689,11 +802,14 @@ export function OpenedCard({
         }
         runs={
           <RunPicker
-            runs={[...numberedRuns].reverse().map(({ run, n }) => ({
-              n,
-              label: runWords(run),
-              when: ago(run.startedAt),
-            }))}
+            runs={[
+              ...(prNumber === undefined ? [] : [{ n: prNumber, label: "the pull request's run" }]),
+              ...[...numberedRuns].reverse().map(({ run, n }) => ({
+                n,
+                label: runWords(run),
+                when: ago(run.startedAt),
+              })),
+            ]}
             current={viewedNumber}
             onPick={pickRun}
           />
@@ -711,7 +827,7 @@ export function OpenedCard({
         pipeline={
           <>
             <Pipeline
-              steps={beforeRun ? plannedStops : stopsOf(viewed)}
+              steps={beforeRun ? plannedStops : showingPr ? prStopsOf(prRun) : stopsOf(viewed)}
               selected={selected}
               onSelect={pick}
             />
@@ -768,6 +884,8 @@ export function OpenedCard({
             offline={offline}
             onAnswered={() => onChanged(false)}
           />
+        ) : prStep !== undefined ? (
+          <PrStepDetail step={prStep} review={prRun?.review} assumptions={prRun?.assumptions} />
         ) : (
           text
         )}

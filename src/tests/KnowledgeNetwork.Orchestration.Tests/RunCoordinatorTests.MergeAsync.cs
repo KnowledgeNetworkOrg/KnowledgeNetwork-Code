@@ -90,11 +90,11 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>
-    /// A finished run's pass still tells the board its pull request opened. Merging then would leave
-    /// the discard after the merge refused, so the merge is refused first and nothing is merged.
+    /// A finished run's pass still rebuilds its description and tells the board, for a few seconds
+    /// after the Merge button shows. A merge then waits for the pass rather than being refused.
     /// </summary>
     [Fact]
-    public async Task MergeAsync_PassStillUnwinding_RefusesUntilThePassRests()
+    public async Task MergeAsync_PassStillUnwinding_WaitsForItThenMerges()
     {
         await WithFreshStore(async store =>
         {
@@ -128,7 +128,106 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(RunState.Finished, store.Find(started.Id)!.State);
 
+            var merging = coordinator.MergeAsync(started.Id);
+
+            await Task.Delay(200);
+
+            Assert.False(merging.IsCompleted);
+            Assert.Null(pullRequests.Merged);
+
+            release.SetResult();
+
+            Assert.True((await merging)!.Succeeded);
+            Assert.NotNull(pullRequests.Merged);
+            Assert.Null(store.Find(started.Id));
+        });
+    }
+
+    [Fact]
+    public async Task MergeAsync_PassStillUnwindingAfterTheWait_RefusesAndMergesNothing()
+    {
+        // A stuck pass would hold the merge forever, so after the wait it is refused as before.
+        await WithFreshStore(async store =>
+        {
+            var telling = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var reporter = new PretendReporter
+            {
+                WhenTold = moment =>
+                {
+                    if (moment is not RunMoment.PullRequestOpened)
+                    {
+                        return Task.CompletedTask;
+                    }
+
+                    telling.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter, pullRequests: pullRequests,
+                time: new HurriedTime());
+
+            var started = await coordinator.StartAsync(Request());
+
+            await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
             var refused = await coordinator.MergeAsync(started.Id);
+
+            Assert.NotNull(refused);
+            Assert.False(refused.Succeeded);
+            Assert.Contains("still stopping", refused.Detail);
+            Assert.Null(pullRequests.Merged);
+
+            release.SetResult();
+
+            await Discarded(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task MergeAsync_WaitGivenUp_RefusesAtOnceAndMergesNothing()
+    {
+        // A browser hanging up or the tool stopping must not be held by a stuck pass.
+        await WithFreshStore(async store =>
+        {
+            var telling = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var reporter = new PretendReporter
+            {
+                WhenTold = moment =>
+                {
+                    if (moment is not RunMoment.PullRequestOpened)
+                    {
+                        return Task.CompletedTask;
+                    }
+
+                    telling.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter, pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            using var givingUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+            var refused = await coordinator.MergeAsync(started.Id, givingUp.Token).WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.NotNull(refused);
             Assert.False(refused.Succeeded);

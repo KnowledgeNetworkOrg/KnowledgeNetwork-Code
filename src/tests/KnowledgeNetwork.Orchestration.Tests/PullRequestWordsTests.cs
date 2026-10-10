@@ -511,6 +511,117 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task BodyAsync_StepSentenceCarriesCommentClose_ReadsBackTheSameSteps()
+    {
+        // A sentence holding '-->' would close the block's HTML comment early if it were not
+        // escaped, and the reader would read only part of the run.
+        const string sentence = "Renamed the reader --> writer, then ran the tests.";
+
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(1, sentence)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .Recording(3, "review-commit", null) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var words = new PullRequestWords(
+            new BodyCommits("PASS\n\nMust fix: none."), NullLogger<PullRequestWords>.Instance);
+
+        var body = await words.BodyAsync(run, DiffSize.Nothing);
+        var block = RunBlockReader.Read(body);
+
+        Assert.NotNull(block);
+        Assert.Equal(
+            ["step-prepare-1", "step-plan-1", "step-edit-1", "step-review-1", "step-land-1"],
+            block!.Steps.Select(step => step.Key));
+        Assert.Equal(["next", "done", "next", "done", "next"], block.Steps.Select(step => step.State));
+        Assert.Equal(sentence, block.Steps[1].Sentence);
+        Assert.Equal("PASS", block.Review?.Verdict);
+    }
+
+    [Fact]
+    public async Task BodyAsync_RunWithAPullRequest_ReadsBackFromItsPullHead()
+    {
+        // GitHub deletes the run's branch at merge, so a description naming it points at nothing.
+        var run = BareRun(RunStepKind.Prepare, RunStepKind.Land) with
+        {
+            Directory = "C:\\does-not-exist",
+            Branch = "run/35-land-0badcafe",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+            PullRequestNumber = 347,
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Contains("git fetch origin pull/347/head", body);
+        Assert.Contains("basecaf..FETCH_HEAD", body);
+        Assert.DoesNotContain("run/35-land-0badcafe", body);
+    }
+
+    [Fact]
+    public async Task BodyAsync_BlockWouldPassGitHubsLimit_LeavesTheBlockOut()
+    {
+        // GitHub refuses a description over 65,536 characters, which would fail the run at landing.
+        // The sentence is written twice, once in the account and once in the block, and fits once.
+        var run = BareRun(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)
+            .Succeeded(1, new string('x', 40_000)) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Null(RunBlockReader.Read(body));
+        Assert.InRange(body.Length, 40_000, 65_536);
+    }
+
+    [Fact]
+    public async Task BodyAsync_AccountItselfPassesGitHubsLimit_CutsItToFit()
+    {
+        // A step's sentence is not bounded, and a description GitHub refuses fails the landing.
+        var run = BareRun(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)
+            .Succeeded(1, new string('x', 70_000)) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Equal(65_536, body.Length);
+        Assert.Contains("*The rest is cut: GitHub takes 65,536 characters.*", body);
+        Assert.Null(RunBlockReader.Read(body));
+    }
+
+    [Fact]
+    public void Fitted_AccountOverWithASmallBlock_CutsTheAccountAndKeepsTheBlock()
+    {
+        // The block is what another computer reads the run from, so the account gives way.
+        var block = "\n<!-- kn-code-run v1\n{\"v\":1,\"card\":199,\"steps\":[]}\n-->\n";
+
+        var body = PullRequestWords.Fitted(new string('x', 70_000), block);
+
+        Assert.InRange(body.Length, 65_535, 65_536);
+        Assert.Contains("*The rest is cut: GitHub takes 65,536 characters.*", body);
+        Assert.Equal(199, RunBlockReader.Read(body)?.Card);
+    }
+
+    [Fact]
     public void ContinueWithoutResolutionFindingsSection_LandDecisionAnswered_ReturnsNull()
     {
         // A Land decision answered the same way carries the same answer but is not a review's open

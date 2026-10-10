@@ -462,6 +462,25 @@ public sealed partial class RunCoordinatorTests
         throw new TimeoutException("The run never settled.");
     }
 
+    /// <summary>
+    /// Waits for what a run does after it reads as ended: the description rebuilt after landing
+    /// follows the move that finishes the run.
+    /// </summary>
+    private static async Task Eventually(Func<bool> done)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            if (done())
+            {
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException("The run never got there.");
+    }
+
     /// <summary>The setting a test changes, standing in for the settings file.</summary>
     private static FixedOptions<RunOptions> Limit(int runsAtOnce) =>
         new(new RunOptions { RunsAtOnce = runsAtOnce });

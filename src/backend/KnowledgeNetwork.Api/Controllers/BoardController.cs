@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -20,6 +21,7 @@ public class BoardController(
     IGitHubBoardClient boardClient,
     IBoardStatusWriter boardWriter,
     IGitHubIssueReader issues,
+    IPullRequestRunReader pullRequestRuns,
     // A snapshot rather than IOptions: the board can be repointed from the settings page while
     // the tool is running, and a cached singleton would keep serving the old project.
     IOptionsSnapshot<BoardOptions> options,
@@ -262,6 +264,35 @@ public class BoardController(
             // Signed out, offline, or no such issue: GitHub's own sentence says which, so the card
             // says it too rather than a bare "could not read".
             logger.LogWarning(ex, "Could not read the text of {Owner}/{Name}#{Number}", owner, name, number);
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// The run a done card's pull request carries, for a computer with no record of the run.
+    /// </summary>
+    /// <remarks>
+    /// No block, or a version this reader does not know, is no content: the card draws its own stop alone.
+    /// </remarks>
+    [HttpGet("cards/{owner}/{name}/{number:int}/pull-request-run")]
+    [ProducesResponseType(typeof(RunBlock), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> GetPullRequestRun(
+        string owner,
+        string name,
+        int number,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await pullRequestRuns.ReadAsync($"{owner}/{name}", number, cancellationToken) is { } block
+                ? Ok(block)
+                : NoContent();
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "Could not read the run block for {Owner}/{Name}#{Number}", owner, name, number);
             return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
         }
     }

@@ -102,6 +102,10 @@ public static class OrchestrationServiceCollectionExtensions
         // draft is open (#144).
         services.AddSingleton<PullRequestWords>();
 
+        // The run block a done card draws from when this computer has no record. One instance,
+        // because it keeps the block it read and a merged description does not change.
+        services.AddSingleton<IPullRequestRunReader, PullRequestRunReader>();
+
         // Publishing what the other steps built: the branch pushed, the pull request opened.
         services.AddSingleton<ILandingStep, LandingStep>();
 

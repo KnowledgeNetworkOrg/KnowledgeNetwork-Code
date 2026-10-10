@@ -1353,8 +1353,12 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal(RunState.Finished, finished.State);
 
             // The answer is a step that wrote a commit, so the draft's account is rebuilt from it,
-            // and then from each step the run carried on with: the edit and the check.
-            Assert.Equal(3, pullRequests.Updated.Count);
+            // then from each step the run carried on with — the edit and the check — and once more
+            // after landing, from the finished run.
+            await Eventually(() => pullRequests.Updated.Count >= 4);
+
+            Assert.Equal(4, pullRequests.Updated.Count);
+
             Assert.Contains("The person answered", pullRequests.Updated[0].Body);
 
             await coordinator.DiscardAsync(started.Id);

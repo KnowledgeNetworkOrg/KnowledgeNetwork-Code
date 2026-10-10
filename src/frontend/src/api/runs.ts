@@ -511,3 +511,52 @@ export interface WorkflowStepApi {
 
 export const fetchWorkflow = (signal?: AbortSignal) =>
   request<WorkflowStepApi[]>('/api/workflow', { signal })
+
+/** A step's state as the run block carries it: the pipeline's own word. */
+export type RunBlockStepState =
+  | 'done'
+  | 'running'
+  | 'asks'
+  | 'paused'
+  | 'fix'
+  | 'failed'
+  | 'next'
+  | 'skipped'
+  | 'cancelled'
+
+/** One step of a run block. Mirrors the backend's `RunBlockStep`. */
+export interface PullRequestRunStep {
+  /** The stop's key, the same one the record's stops carry. */
+  key: string
+  name: RunStepName
+  kind: RunStepKind
+  state: RunBlockStepState
+  /** Which time the name came up in the run, from 1. */
+  round?: number
+  who?: string
+  model?: string
+  effort?: string
+  sentence?: string
+}
+
+export interface PullRequestRunReview {
+  verdict?: string
+  mustFix?: string[]
+}
+
+/** A run's story as its pull request's description carries it (`kn-code-run v1`). */
+export interface PullRequestRun {
+  v: number
+  card?: number
+  steps: PullRequestRunStep[]
+  review?: PullRequestRunReview
+  assumptions?: string[]
+  /** The pull request it was read from. */
+  pullRequest?: number
+}
+
+/** The run block a card's pull request carries, or null when it carries none. */
+export const fetchPullRequestRun = (repository: string, number: number, signal?: AbortSignal) =>
+  request<PullRequestRun | null>(`/api/board/cards/${repository}/${number}/pull-request-run`, {
+    signal,
+  }).then((block) => block ?? null)

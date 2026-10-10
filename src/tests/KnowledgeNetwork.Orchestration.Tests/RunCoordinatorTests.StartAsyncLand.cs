@@ -143,6 +143,46 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_LandedRun_RebuildsTheRunBlockWithTheLandingStepDone()
+    {
+        // Landing writes the description while its own step is still running, so the block it
+        // leaves names the landing step as running. The coordinator rebuilds it from the finished
+        // run, whose last step is done with its sentence, which is what a computer with no record
+        // reads to draw a done card.
+        var pullRequests = new PretendPullRequests();
+
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            pullRequests: pullRequests,
+            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
+            discard: false);
+
+        Assert.Equal(RunState.Finished, run.State);
+
+        // The rebuild follows the move that finishes the run, so a run already shown as finished
+        // is waited past until the block it rebuilt carries the landing step done.
+        var landing = await LandedBlockAsync(pullRequests);
+
+        Assert.Equal("land", landing.Name);
+        Assert.Equal("done", landing.State);
+        Assert.Equal(Step(run, "Land").Detail, landing.Sentence);
+    }
+
+    /// <summary>The landing step of the last rebuilt run block, once it has been rebuilt.</summary>
+    private static async Task<RunBlockStep> LandedBlockAsync(PretendPullRequests pullRequests)
+    {
+        RunBlockStep? landing = null;
+
+        await Eventually(() =>
+            pullRequests.Updated.Count > 0
+            && RunBlockReader.Read(pullRequests.Updated[^1].Body) is { Steps.Count: > 0 } block
+            && (landing = block.Steps[^1]).State == "done");
+
+        return landing!;
+    }
+
+    [Fact]
     public async Task StartAsync_FetchFails_StopsWithoutLanding()
     {
         // The conflict could not be checked, so nothing is published: the same shape as a failed
