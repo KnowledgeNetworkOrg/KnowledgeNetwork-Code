@@ -80,8 +80,7 @@ public static class RunEdits
 
     /// <summary>
     /// Applies what a loop decided, in the order an answer needs: the answer is recorded on the
-    /// decision, the decision's own waiting steps are dropped, the new steps are inserted, and a new
-    /// decision is marked as reached.
+    /// decision, the decision's own waiting steps are dropped, and the new steps are inserted.
     /// </summary>
     /// <remarks>
     /// A change decided on a list that has since changed is refused rather than applied, because its
@@ -89,6 +88,11 @@ public static class RunEdits
     /// write today; this makes that a rule the code enforces for the writes #194 joins. It throws as
     /// the store's <c>Update</c> does for its own rules, and a throw inside <c>Update</c> rolls the
     /// write back.
+    /// <para>
+    /// A new decision is inserted unreached: the walk marks it reached only once the pull request
+    /// shows why the run stopped, so a person cannot answer it while that update is still running
+    /// (#194).
+    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The run is not the list the change was decided on.</exception>
     public static Run Applying(this Run run, LoopChange change)
@@ -122,7 +126,7 @@ public static class RunEdits
 
         applied = applied.InsertingAfter(change.InsertAfterPosition, change.Stage, change.Added);
 
-        return change.AddsADecision ? applied.Waiting(change.InsertAfterPosition + 1) : applied;
+        return applied;
     }
 
     /// <summary>

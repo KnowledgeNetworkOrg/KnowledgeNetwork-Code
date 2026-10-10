@@ -266,6 +266,35 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   word read as `Continue` (#272). The store's layout goes up a version and refuses an older file
   rather than mapping the old words (`RUN_STORE_DESIGN.md` §5 and §6).
 
+**Addendum, 2026-10-08, #194.**
+
+- **One decision, one write.** A step's ending, or a person's answer, is saved in the same write as
+  every step it adds or drops. The outside world — the pull request's body, GitHub, the branch —
+  catches up afterwards. A run stopped between two steps therefore has the whole list the loop
+  chose, not the ending without its steps.
+- **A run stopped between two steps is ended at the next start, as C3 is.** A run whose next step is
+  a tool's or an agent's is marked `Interrupted` with "The tool stopped before this step began." and
+  waits for a person to Retry; it never starts by itself. A run whose next step is a person's is
+  marked reached, as walking to it would have, so the person can answer it. The visit never tells
+  the board, closes a draft or publishes (`STEP_MOVES_SPEC.md` §4, C4).
+- **§1's add-or-drop rule is enforced by the store.** Steps are added or dropped only directly after
+  the last step that has left waiting, inside that step's own write; or, when nothing is running and
+  the next step has not started, in a write of their own. They sit together there: a change may not
+  keep a waiting step while adding on both sides of it, and a move's own changes never touch the
+  list at or in front of the moved step. An answer drops only the waiting steps of
+  the pause's own loop directly after it, never a step from the person's list or Land. The Land
+  loop's Resolve and its decision are the write of their own.
+- **A step's recorded history moves with its step.** When a step is inserted in front of one that has
+  already moved — a Land step a retry returned to `Waiting`, say — the `StepMoves` positions after the
+  insert point shift in the same write, so no move is read as another step's (#280). A dropped
+  step's moves are removed with it rather than shifted onto the steps before.
+- **Opening a pull request is "find or open".** The number is written down in a later write than the
+  one that created the pull request, so a stop in between loses it. Every open looks for an open pull
+  request from the run's branch first and adopts it, so a retry does not open a second one while
+  the first is still open. A lookup that fails opens nothing. A draft adopted mid-run has its number
+  written down before anything else is asked of GitHub; Land saves an adopted number with its
+  ending, whether it succeeds or fails.
+
 ## Considered, and not taken
 
 - **A steps table.** The fresh start would make it free to adopt. A run is still read whole, and
@@ -313,10 +342,8 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - **A run the tool stopped between two steps stays stuck** (`STEP_MOVES_SPEC.md` §4, C4), when
   the process ends before the run reaches its next step: a crash, the machine going off, or a
   shutdown that exits first. Since #190 a stop the run's work outlives is recorded at the next step
-  as C3. Ending a stuck run at the next start is unsafe while a loop adds its steps in a later write
-  than the ending that decides them: the step after the gap may not be the one the loop chose. The
-  stuck-run card, #194, after #193, writes both in one move and then extends the startup
-  visit.
+  as C3. *(Settled 2026-10-08 by #194 and the addendum above: one decision is written in one move, so
+  the step after the gap is the one the loop chose, and the startup visit ends such a run as C3.)*
 
 ## The cards, in order
 

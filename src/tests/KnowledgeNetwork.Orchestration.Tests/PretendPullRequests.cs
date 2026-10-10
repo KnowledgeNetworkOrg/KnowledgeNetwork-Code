@@ -8,6 +8,12 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// <summary>The pull request it was asked to open, or null when it was never asked.</summary>
     public NewPullRequest? Asked { get; private set; }
 
+    /// <summary>The open pull request a find-or-open returns, or null when there is none.</summary>
+    public PullRequest? Found { get; init; }
+
+    /// <summary>The branch it was asked to find an open pull request for, or null when never asked.</summary>
+    public (string Repository, string Head)? FindAsked { get; private set; }
+
     /// <summary>The bodies it was asked to put on a pull request, in order.</summary>
     public List<(string Repository, int Number, string Body)> Updated { get; } = [];
 
@@ -40,6 +46,9 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// it is marked ready, say — because afterwards all of it is simply done.
     /// </remarks>
     public List<string> Calls { get; } = [];
+
+    /// <summary>Set to make looking for an open pull request fail, for a GitHub that cannot be reached.</summary>
+    public string? RefuseFind { get; init; }
 
     /// <summary>Set to make opening fail, for the case where the push worked and this did not.</summary>
     public string? Refuse { get; init; }
@@ -91,6 +100,22 @@ internal sealed class PretendPullRequests : IPullRequestClient
 
     /// <summary>The token opening was handed.</summary>
     public CancellationToken OpenedWith { get; private set; }
+
+    public Task<PullRequest?> FindOpenAsync(
+        string repository,
+        string head,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add("find");
+        FindAsked = (repository, head);
+
+        if (RefuseFind is { } why)
+        {
+            throw new GitHubCliException(why);
+        }
+
+        return Task.FromResult(Found);
+    }
 
     public async Task<PullRequest> OpenAsync(
         NewPullRequest request,

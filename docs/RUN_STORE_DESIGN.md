@@ -258,10 +258,11 @@ handler.
 
 **Layout version.** `PRAGMA user_version = 1` at creation. A file reading 0 was never created by
 this store; a file reading higher than the store knows was written by a newer build and is
-refused with a sentence rather than read as if current. Since #305 the layout is version 6: a file
-at version 1 to 5 is refused with a sentence telling the person to delete `runs.db` (and its
-`-wal` and `-shm` side files), because the renamed and retired words are not mapped. A file at
-version 0 with no tables is started afresh at version 6; one with tables and no version is
+refused with a sentence rather than read as if current. Since #194 the layout is version 7: a file
+at version 1 to 6 is refused with a sentence telling the person to delete `runs.db` (and its
+`-wal` and `-shm` side files), because the renamed and retired words are not mapped and a version 6
+run may sit between a step's ending and its loop's steps (§16). A file at version 0 with no
+tables is started afresh at version 7; one with tables and no version is
 refused and left alone, since dropping them would lose rows nobody asked to lose. The in-place
 upgrades written for #202 and #89 are gone (§14).
 
@@ -289,12 +290,15 @@ promise the code cannot keep.
 **A restart.** No run survives it live — the agent process, the coordinator's background task
 and the narration are all gone. Before the list can be asked for (one explicit call after the
 host is built, not a side effect of a constructor), every stored run is visited. A run with a
-step still `Running` is ended where it stood: that step `Failed` with *"The tool was stopped
-before this step finished."* and every later step `Skipped` — the shape `StopAsync` already
+step still `Running` is ended where it stood: that step `Interrupted` with *"The tool was stopped
+before this step finished."* and every later step left `Waiting` — the shape `StopAsync` already
 makes, built with the same helpers. **Narrowed 2026-09-14 by ADR-003:** only when the running
 step's performer is the tool or the agent; a step a *person* performs is left waiting, because
 no process was lost. Today every step is one of the first two, so the behaviour is identical;
-the wording keeps the approval card from having to undo it. The board is **not** told; the status reporter's own comment
+the wording keeps the approval card from having to undo it. **Extended 2026-10-08 by #194:** a run
+whose process ended between two steps — no step `Running`, the next one not begun — is ended at
+that next step, which becomes `Interrupted` with *"The tool stopped before this step began."*; a
+person's next step is marked reached. It is never started by itself. The board is **not** told; the status reporter's own comment
 applies, that moving a card backwards because a machine was switched off is worse than leaving
 it. Whether such a run should read `Cancelled` once #54 has the word is #54's question — decided
 since: it does not, because a machine being switched off is not a person's decision. And every
@@ -403,7 +407,7 @@ below created, in one transaction that ends by setting `user_version = 3`. No ro
 §10's `Workflows` never took version 2: that went to the run's `Agent` column. #202's `StepCosts`
 took version 4, #89's `StartedFromStatus` took version 5, and #77's `Workflows` and #182's event
 table take the versions after it. *Since #305 (2026-10-06) none of these upgrades runs: only a new
-file is started afresh, at version 6 (§6).*
+file is started afresh, at version 7 since #194 (§6).*
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
 every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
@@ -437,7 +441,7 @@ CREATE TABLE StepMoves (
 | --- | --- |
 | `RunId` | the run, as `Runs.Id` |
 | `Number` | the move's number within its run, from 1: the order the moves happened in |
-| `Position` | the step's position in the run's list. Safe as a key, because the list changes only directly after the step that just finished, before the next one starts, where nothing has moved yet |
+| `Position` | the step's position in the run's list. Safe as a key, because the list changes only directly after the last step that has left waiting, before the next one starts, where nothing has moved yet. When a step is inserted in front of one that has already moved — a Land step a retry returned to `Waiting`, say — the positions after the insert point shift in the same write, so the history stays with its step (#194, #280) |
 | `FromState`, `ToState` | step states, §5's words |
 | `Event` | `STEP_MOVES_SPEC.md` §1's words, spelled as the `StepEvent` enum spells them |
 | `MovedAt` | UTC text, as every date is (§6) |
@@ -474,8 +478,9 @@ What this changes in the sections above:
 - **§7:** a restart moves the running step to `Interrupted` with an `Interrupt` move, and the
   steps after it stay `Waiting`. So does the tool shutting down while a step works, and the next
   step goes to `Interrupted` from `Waiting` when the tool had stopped by the time the run reached
-  it. A run whose process ended in the gap between two steps is still missed
-  (`STEP_MOVES_SPEC.md` §4, C4).
+  it. A run whose process ended in the gap between two steps is ended at the next start too: its
+  next tool's or agent's step goes to `Interrupted`, and a person's step is marked reached
+  (`STEP_MOVES_SPEC.md` §4, C4; #194).
 - **§10's Entity Framework trigger:** `StepMoves` is the second table, so #77's `Workflows` would
   be the third, and #77 reconsiders it.
 
@@ -661,7 +666,7 @@ CREATE TABLE StepCosts (
 ```
 
 **Versions 4 and 5 are history, no longer run since #305 (2026-10-06).** The store reads only a file
-at version 6, and a new file gets both changes below in its layout (§6).
+at the current version, 7 since #194, and a new file gets both changes below in its layout (§6).
 
 **Version 4 (2026-09-30, #202).** A file at version 3 was upgraded in place: `StepCosts` was
 created and `user_version = 4` set, in one immediate transaction, and every run and every move was
@@ -778,3 +783,11 @@ and this store the working memory of a run whose pull request has not merged or 
   *measurements outlive any run* and the cross-run queries in §14 therefore cover only runs that
   have not merged. What each agent step spent also travels in its commit's trailers (ADR-011 §6),
   so cost across merged runs is read from git.
+
+## 16. Addendum, 2026-10-10 — version 7: no run from before one decision, one write (#194)
+
+The layout does not change; only `user_version` goes from 6 to 7. A version 6 file may hold a run
+an older build stopped between a step's ending and the steps that ending added, which the startup
+visit cannot always tell apart (a Review's REVISE is not stored on its step). Rather than guard
+against such runs, a version 6 file is refused like any older one, and the person deletes it,
+losing only working memory (§15).

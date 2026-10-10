@@ -434,7 +434,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), events: events);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
             Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);

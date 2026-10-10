@@ -160,10 +160,10 @@ public sealed class RunEditsTests
     }
 
     [Fact]
-    public void Applying_AChangeThatAddsADecision_MarksItReached()
+    public void Applying_AChangeThatAddsADecision_InsertsItUnreached()
     {
-        // Unmarked, a decision the run reached would look like a step still to come, and nobody would
-        // answer it.
+        // The walk marks the decision reached only once the pull request shows why the run stopped,
+        // so applying the change leaves it unreached (#194).
         var run = NewRun();
 
         var applied = run.Applying(new LoopChange
@@ -177,8 +177,7 @@ public sealed class RunEditsTests
         });
 
         Assert.Equal(RunStepState.Waiting, applied.Steps[4].State);
-        Assert.NotNull(applied.Steps[4].StartedAt);
-        Assert.Null(applied.Steps[5].StartedAt);
+        Assert.Null(applied.Steps[4].StartedAt);
     }
 
     [Fact]

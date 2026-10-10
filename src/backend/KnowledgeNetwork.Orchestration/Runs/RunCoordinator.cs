@@ -1321,22 +1321,60 @@ public sealed class RunCoordinator(
 
             var choice = deciding ? answer : null;
 
+            // The loop decides before the write, so its change is written with the answer that
+            // decided it (#194, #268). An answer the loop cannot take is still recorded, with only
+            // a warning.
+            var decision = choice is { } decisionAnswer
+                ? LoopRules.AfterAnswer(run, position, decisionAnswer)
+                : null;
+
+            if (decision?.NotTakenWarning is { } warning)
+            {
+                logger.LogWarning(warning, id);
+            }
+
             // The answer is recorded in the same write as its sentence, so the reason is read back
             // without the ending even when the loop takes no change after it.
-            if (Moving(
+            Run? recorded;
+
+            try
+            {
+                recorded = Moving(
                     id,
                     position,
                     answered,
                     choice is { } chosen && run.Steps[position].Detail is { } reason
                         ? LoopRules.AnsweredSentence(reason, chosen)
                         : result.Detail,
-                    otherChanges: current => current
-                        .Recording(position, result.Commit, sessionId: null)
-                        .WithStep(position, step => step with { Decision = choice ?? step.Decision })) is null)
+                    otherChanges: current =>
+                    {
+                        var answeredRun = current
+                            .Recording(position, result.Commit, sessionId: null)
+                            .WithStep(position, step => step with { Decision = choice ?? step.Decision });
+
+                        return decision?.Change is { } change ? answeredRun.Applying(change) : answeredRun;
+                    });
+            }
+            catch (InvalidOperationException ex)
+            {
+                // One write, so the store rolled the answer back with its loop's change and the run
+                // still waits at the decision, where the person can answer it again (#194, #268).
+                logger.LogError(
+                    ex, "Run {RunId} could not record the answer at {Step} with its loop's change", id, run.Steps[position].Name);
+
+                return Refused("The answer could not be recorded, so the run is still waiting.");
+            }
+
+            if (recorded is null)
             {
                 return runs.Find(id) is null
                     ? null
                     : Refused("The answer was sealed, but the run had moved on and could not record it.");
+            }
+
+            if (decision is { Change: not null } decided && choice is { } logged)
+            {
+                LogAfterAnswer(id, logged, decided);
             }
 
             // The answer is a step that wrote a commit, so the draft's account is one step stale
@@ -1351,8 +1389,6 @@ public sealed class RunCoordinator(
                 attempt,
                 async () =>
                 {
-                    ResolveDecide(id, position, choice);
-
                     await KeepPullRequestCurrentAsync(id, position);
                     await ContinueAsync(id, position + 1, attempt);
                 });
@@ -1897,42 +1933,6 @@ public sealed class RunCoordinator(
     /// <summary>The one sentence a run that cannot be resumed is told, for the caller to hand on.</summary>
     private static ResumeResult ResumeRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
-    /// <summary>
-    /// What answering a decision does to the loop, after the answer has been sealed: the loop that
-    /// inserted the decision decides, and its change is applied here in one write.
-    /// </summary>
-    private void ResolveDecide(string runId, int position, DecideAnswer? answer)
-    {
-        if (answer is null)
-        {
-            // An ordinary approve step, not a decision: nothing to resolve.
-            return;
-        }
-
-        if (runs.Find(runId) is not { } run)
-        {
-            return;
-        }
-
-        var decision = LoopRules.AfterAnswer(run, position, answer.Value);
-
-        if (decision.NotTakenWarning is { } warning)
-        {
-            logger.LogWarning(warning, runId);
-
-            return;
-        }
-
-        if (decision.Change is not { } change)
-        {
-            return;
-        }
-
-        runs.Update(runId, current => current.Applying(change));
-
-        LogAfterAnswer(runId, answer.Value, decision);
-    }
-
     private void LogAfterAnswer(string runId, DecideAnswer answer, LoopDecision decision)
     {
         switch (decision.Loop)
@@ -2149,20 +2149,22 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// Ends every run a restart left mid-step, as interrupted.
+    /// Ends every run a restart left mid-step or between two steps, as interrupted.
     /// </summary>
     /// <remarks>
-    /// Only a step performed by the tool or the agent is ended this way — a step a person
-    /// performs is left waiting, because nothing was lost when the tool stopped. A run stopped
-    /// between two steps has no running step and is left as it is (<c>STEP_MOVES_SPEC.md</c> §4,
-    /// C4). The project board is never told: moving a card backwards because a machine was
-    /// switched off is worse than leaving it where its owner put it. Every stored run's
-    /// transcript is closed regardless, or a tab that opens a finished run's transcript after a
-    /// restart waits forever for an end that will now never arrive.
+    /// The step the run is sitting at is ended when the tool or an agent performs it: one that was
+    /// running, or one that never began because the process ended first (<c>STEP_MOVES_SPEC.md</c>
+    /// §4, C2 and C4). It does not start by itself, so no agent spends money unattended, and a
+    /// person resumes it. A step a person performs is left waiting and marked reached, so it can be
+    /// answered — nothing was lost when the tool stopped. The project board is never told: moving a
+    /// card backwards because a machine was switched off is worse than leaving it where its owner
+    /// put it. Every stored run's transcript is closed regardless, or a tab that opens a finished
+    /// run's transcript after a restart waits forever for an end that will now never arrive.
     /// <para>
     /// A queued run is left alone, and its transcript is not closed: a closed stream drops every
     /// later event, so the run's transcript would stay empty once it starts. It still waits after
-    /// the restart, and starts here if there is room and nothing holds the queue (#200).
+    /// the restart, and starts here if there is room and nothing holds the queue (#200). A paused
+    /// run is left paused, holding no slot.
     /// </para>
     /// </remarks>
     public async Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default)
@@ -2174,13 +2176,26 @@ public sealed class RunCoordinator(
                 continue;
             }
 
-            var interrupted = run.Steps.ToList().FindIndex(step =>
-                step.State == RunStepState.Running
-                && step.Performer is RunPerformer.Tool or RunPerformer.Agent);
-
-            if (interrupted >= 0)
+            if (run.CurrentPosition is { } position)
             {
-                Moving(run.Id, interrupted, StepEvent.Interrupt, "The tool was stopped before this step finished.");
+                var step = run.Steps[position];
+
+                if (step.State == RunStepState.Running
+                    && step.Performer is RunPerformer.Tool or RunPerformer.Agent)
+                {
+                    Moving(run.Id, position, StepEvent.Interrupt, "The tool was stopped before this step finished.");
+                }
+                else if (step.State == RunStepState.Waiting
+                    && step.Performer is RunPerformer.Tool or RunPerformer.Agent)
+                {
+                    Moving(run.Id, position, StepEvent.Interrupt, "The tool stopped before this step began.");
+                }
+                else if (step.State == RunStepState.Waiting
+                    && step.Performer == RunPerformer.Person
+                    && step.StartedAt is null)
+                {
+                    runs.Update(run.Id, current => current.Waiting(position));
+                }
             }
 
             events.Close(run.Id);
@@ -2537,28 +2552,68 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            if (Moving(
+            // The loop's change is written with the ending that decided it, so a run stopped
+            // between two steps has the whole list the loop chose (#194, #268).
+            Run? ended;
+
+            try
+            {
+                ended = Moving(
                     runId,
                     position,
                     decision.EndsAsFixRequested ? StepEvent.RequestFix : StepEvent.Finish,
                     (decision.SentenceAdded is { } sentence ? $"{result.Detail} {sentence}" : result.Detail)
                         + SleepClause(power.Read().SleptSince(asleep)),
-                    otherChanges: run => run.Recording(
-                        position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict)) is null)
+                    otherChanges: run =>
+                    {
+                        var recorded = run.Recording(
+                            position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict);
+
+                        return decision.Change is { } change ? recorded.Applying(change) : recorded;
+                    });
+            }
+            catch (InvalidOperationException ex)
+            {
+                // One write, so a change that no longer fits the list leaves the step running.
+                // Recording the ending alone stops the run rather than leaving it for the next
+                // start to guess at (#194, #268).
+                logger.LogError(
+                    ex, "Run {RunId} could not write {Step}'s ending with its loop's change", runId, step.Name);
+
+                await StopAsync(
+                    runId,
+                    position,
+                    $"{result.Detail} The run's list changed while it worked, so what follows could "
+                        + "not be written.",
+                    result.Commit,
+                    result.SessionId,
+                    result.RanWith,
+                    slept: power.Read().SleptSince(asleep),
+                    alsoChanging: run => run.Recording(position, null, null, checkVerdict: result.CheckVerdict));
+
+                return;
+            }
+
+            if (ended is null)
             {
                 return;
             }
 
-            // Before the loop's change is applied, so a review that ends the run has its findings in
-            // the pull request's description already, and an open draft already shows the failing
-            // Check before the run stops on it (#195).
+            if (decision.Change is not null)
+            {
+                LogAfterStep(runId, step, decision);
+            }
+
+            // After the write: a review that ends the run has its findings in the pull request's
+            // description already, and an open draft shows the failing Check or the pause before the
+            // run stops on it (#195).
             await KeepPullRequestCurrentAsync(runId, position);
 
-            if (decision.Change is { } change)
+            // A decision is reached only once the pull request shows why the run stopped, so a person
+            // cannot answer it while the update is still running (#194).
+            if (decision.Change is { AddsADecision: true } reached)
             {
-                runs.Update(runId, current => current.Applying(change));
-
-                LogAfterStep(runId, step, decision);
+                runs.Update(runId, current => current.Waiting(reached.InsertAfterPosition + 1));
             }
 
             if (decision.Outcome == LoopOutcome.AskThePerson)
@@ -2700,7 +2755,35 @@ public sealed class RunCoordinator(
             return false;
         }
 
-        runs.Update(runId, current => current.Applying(change));
+        try
+        {
+            runs.Update(runId, current => current.Applying(change));
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Nothing else in this process would move the run again, so it is failed at Land
+            // rather than left sitting until the next start (#194).
+            logger.LogError(ex, "Run {RunId} could not write what its trial merge decided", runId);
+
+            await StopAsync(
+                runId,
+                land,
+                "The run's list changed while its branch was checked against "
+                    + $"{run.BaseBranch}, so what follows could not be written. Nothing was published.");
+
+            return false;
+        }
+
+        // The outside world catches up after the write, so a person waiting at the decision reads
+        // its reason in the pull request's account of the run (#194, #268).
+        await KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition);
+
+        // A decision is reached only once the pull request shows why the run stopped, so a person
+        // cannot answer it while the update is still running (#194).
+        if (change.AddsADecision)
+        {
+            runs.Update(runId, current => current.Waiting(change.InsertAfterPosition + 1));
+        }
 
         if (decision.Outcome == LoopOutcome.Again)
         {
@@ -2801,7 +2884,15 @@ public sealed class RunCoordinator(
         {
             logger.LogInformation("Run {RunId} could not land: {Detail}", runId, result.Detail);
 
-            await StopAsync(runId, land, result.Detail);
+            // A pull request landing found but could not finish is saved with the ending, or the
+            // board loses its link and Discard cannot close it (#194).
+            await StopAsync(
+                runId,
+                land,
+                result.Detail,
+                alsoChanging: result.PullRequestNumber is { } adopted
+                    ? run => run with { PullRequestNumber = adopted, PullRequestUrl = result.PullRequestUrl }
+                    : null);
 
             return;
         }
@@ -2897,8 +2988,23 @@ public sealed class RunCoordinator(
 
         try
         {
+            // Find or open: a stop between creating the pull request and writing its number down
+            // must not leave the retry opening a second one (#194).
+            if (await pullRequests.FindOpenAsync(run.Repository, branch, _stopping.Token) is { } adopted)
+            {
+                // Saved before anything else is asked of GitHub, so a body that could not be
+                // updated, or a stop in between, still leaves the run holding the draft and able
+                // to close it.
+                Holding(run.Id, adopted);
+
+                // It keeps whatever body it was opened with until this; this is the run's account
+                // of itself as it stands.
+                await RefreshDescriptionAsync(runs.Find(run.Id) ?? run, adopted.Number);
+
+                return;
+            }
+
             var size = await commits.MeasureAsync(directory, baseCommit, "HEAD", _stopping.Token);
-            var body = await pullRequestWords.BodyAsync(run, size, _stopping.Token);
 
             var opened = await pullRequests.OpenAsync(
                 new NewPullRequest
@@ -2907,18 +3013,14 @@ public sealed class RunCoordinator(
                     Head = branch,
                     Base = baseBranch,
                     Title = PullRequestWords.Title(run),
-                    Body = body,
+                    Body = await pullRequestWords.BodyAsync(run, size, _stopping.Token),
                     Draft = true,
                 },
                 _stopping.Token);
 
-            runs.Update(run.Id, current => current with
-            {
-                PullRequestNumber = opened.Number,
-                PullRequestUrl = opened.Url,
-            });
-
             logger.LogInformation("Run {RunId} opened draft pull request #{Number}", run.Id, opened.Number);
+
+            Holding(run.Id, opened);
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
@@ -2932,6 +3034,14 @@ public sealed class RunCoordinator(
             logger.LogWarning(ex, "Run {RunId} could not open its draft pull request", run.Id);
         }
     }
+
+    /// <summary>Saves the pull request a run now holds.</summary>
+    private void Holding(string runId, PullRequest pullRequest) =>
+        runs.Update(runId, current => current with
+        {
+            PullRequestNumber = pullRequest.Number,
+            PullRequestUrl = pullRequest.Url,
+        });
 
     /// <summary>
     /// Rebuilds the description of the run's draft pull request, out of the run's facts and its
@@ -3066,7 +3176,8 @@ public sealed class RunCoordinator(
         string? sessionId = null,
         StepRanWith? ranWith = null,
         StepEvent @event = StepEvent.Fail,
-        TimeSpan slept = default)
+        TimeSpan slept = default,
+        Func<Run, Run>? alsoChanging = null)
     {
         try
         {
@@ -3077,7 +3188,8 @@ public sealed class RunCoordinator(
                 position,
                 @event,
                 detail,
-                otherChanges: run => run.Recording(position, commit, sessionId, ranWith));
+                otherChanges: run =>
+                    (alsoChanging?.Invoke(run) ?? run).Recording(position, commit, sessionId, ranWith));
 
             if (stopped is null)
             {

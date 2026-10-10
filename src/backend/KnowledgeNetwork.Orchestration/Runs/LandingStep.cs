@@ -15,6 +15,10 @@ public sealed record LandingResult
     /// </summary>
     public required string Detail { get; init; }
 
+    /// <summary>
+    /// The run's pull request, when there is one: on success, and on a failure after it was found
+    /// or opened.
+    /// </summary>
     public int? PullRequestNumber { get; init; }
 
     public string? PullRequestUrl { get; init; }
@@ -131,7 +135,7 @@ public sealed class LandingStep(
         // A draft the run opened while it was working is the pull request this run carries; a run
         // with no review or approve step in its list opened none, and asks for one now.
         return run.PullRequestNumber is { } draft
-            ? await MarkReadyAsync(run, directory, branch, size, draft, cancellationToken)
+            ? await MarkReadyAsync(run, directory, branch, size, draft, run.PullRequestUrl, cancellationToken)
             : await OpenAsync(run, directory, branch, baseBranch, size, cancellationToken);
     }
 
@@ -199,6 +203,7 @@ public sealed class LandingStep(
         string branch,
         DiffSize size,
         int number,
+        string? url,
         CancellationToken cancellationToken)
     {
         try
@@ -224,9 +229,16 @@ public sealed class LandingStep(
 
             // Deliberately says that the work is safe, for the reason opening's own refusal does:
             // the branch is on GitHub and the pull request exists, and only the last act is missing.
+            // The number goes with it, so a draft adopted here is still linked and Discard can
+            // close it (#194).
             return Failed(
                 $"The branch {branch} is on GitHub and pull request #{number} carries the run's "
-                + $"account, but it could not be marked ready for review: {ex.Message}");
+                + $"account, but it could not be marked ready for review: {ex.Message}")
+                with
+                {
+                    PullRequestNumber = number,
+                    PullRequestUrl = url,
+                };
         }
 
         await ClearRecordAsync(run, directory, branch, number, cancellationToken);
@@ -236,7 +248,7 @@ public sealed class LandingStep(
             Succeeded = true,
             Detail = $"Pushed {branch} and marked pull request #{number} ready, carrying {size.Describe()}.",
             PullRequestNumber = number,
-            PullRequestUrl = run.PullRequestUrl,
+            PullRequestUrl = url,
         };
     }
 
@@ -252,6 +264,30 @@ public sealed class LandingStep(
         DiffSize size,
         CancellationToken cancellationToken)
     {
+        // Find or open: a stop between creating the pull request and writing its number down must
+        // not leave the retry opening a second one (#194).
+        PullRequest? found;
+
+        try
+        {
+            found = await pullRequests.FindOpenAsync(run.Repository, branch, cancellationToken);
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} pushed {Branch} but could not look for an open pull request", run.Id, branch);
+
+            return Failed(
+                $"The branch {branch} is on GitHub, but its pull request could not be looked for, so "
+                + $"nobody has been asked to review it: {ex.Message}");
+        }
+
+        // A draft the run opened but lost the number of is this run's pull request: put the last
+        // account in and ask for review, rather than reporting an opening that never happened (#194).
+        if (found is { } adopted)
+        {
+            return await MarkReadyAsync(run, directory, branch, size, adopted.Number, adopted.Url, cancellationToken);
+        }
+
         PullRequest opened;
 
         try

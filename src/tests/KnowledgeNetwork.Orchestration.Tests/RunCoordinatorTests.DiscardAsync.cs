@@ -162,7 +162,7 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
 
-            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(RunState.Idle, store.Find(started.Id)!.State);
 
@@ -247,7 +247,7 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
 
-            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             var answering = coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback);
 

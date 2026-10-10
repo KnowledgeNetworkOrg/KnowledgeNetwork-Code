@@ -472,6 +472,141 @@ public sealed partial class RunCoordinatorTests
         public bool Remove(string id) => inner.Remove(id);
     }
 
+    /// <summary>
+    /// The store, except that a move with other changes throws where they are applied, as
+    /// <see cref="RunEdits.Applying"/> does on a list that has changed since it was decided.
+    /// </summary>
+    private sealed class ThrowingChangesStore(IRunStore inner, StepEvent at) : IRunStore
+    {
+        public Run Add(Run run, bool start = true) => inner.Add(run, start);
+
+        public Run? Find(string id) => inner.Find(id);
+
+        public IReadOnlyList<Run> All() => inner.All();
+
+        public IReadOnlyList<string> Directories() => inner.Directories();
+
+        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
+
+        public MoveResult Move(
+            string id,
+            int position,
+            StepEvent @event,
+            string? detail = null,
+            string? startCommit = null,
+            Func<Run, Run>? otherChanges = null)
+        {
+            if (@event == at && otherChanges is not null)
+            {
+                throw new InvalidOperationException("The loop's change did not fit the list.");
+            }
+
+            return inner.Move(id, position, @event, detail, startCommit, otherChanges);
+        }
+
+        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
+
+        public bool Remove(string id) => inner.Remove(id);
+    }
+
+    /// <summary>The store, refusing every update that adds or drops steps, as a list changed under it would.</summary>
+    private sealed class ListRefusingStore(IRunStore inner) : IRunStore
+    {
+        public Run Add(Run run, bool start = true) => inner.Add(run, start);
+
+        public Run? Find(string id) => inner.Find(id);
+
+        public IReadOnlyList<Run> All() => inner.All();
+
+        public IReadOnlyList<string> Directories() => inner.Directories();
+
+        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, current =>
+        {
+            var next = change(current);
+
+            return next.Steps.Count == current.Steps.Count
+                ? next
+                : throw new InvalidOperationException("The list changed under this write.");
+        });
+
+        public MoveResult Move(
+            string id,
+            int position,
+            StepEvent @event,
+            string? detail = null,
+            string? startCommit = null,
+            Func<Run, Run>? otherChanges = null) =>
+            inner.Move(id, position, @event, detail, startCommit, otherChanges);
+
+        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
+
+        public bool Remove(string id) => inner.Remove(id);
+    }
+
+    /// <summary>The store, counting which write added, dropped or replaced a run's steps.</summary>
+    private sealed class ListChangeStore(IRunStore inner) : IRunStore
+    {
+        /// <summary>The events whose move added, dropped or replaced steps, in order.</summary>
+        public ConcurrentQueue<StepEvent> MovesThatChangedTheList { get; } = new();
+
+        /// <summary>How many updates added, dropped or replaced steps.</summary>
+        public int UpdatesThatChangedTheList { get; private set; }
+
+        public Run Add(Run run, bool start = true) => inner.Add(run, start);
+
+        public Run? Find(string id) => inner.Find(id);
+
+        public IReadOnlyList<Run> All() => inner.All();
+
+        public IReadOnlyList<string> Directories() => inner.Directories();
+
+        public Run? Update(string id, Func<Run, Run> change)
+        {
+            var before = inner.Find(id);
+            var after = inner.Update(id, change);
+
+            if (before is not null && after is not null && !SameList(before, after))
+            {
+                UpdatesThatChangedTheList++;
+            }
+
+            return after;
+        }
+
+        public MoveResult Move(
+            string id,
+            int position,
+            StepEvent @event,
+            string? detail = null,
+            string? startCommit = null,
+            Func<Run, Run>? otherChanges = null)
+        {
+            var before = inner.Find(id);
+            var result = inner.Move(id, position, @event, detail, startCommit, otherChanges);
+
+            if (result is MoveResult.Moved moved && before is not null && !SameList(before, moved.Run))
+            {
+                MovesThatChangedTheList.Enqueue(@event);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Whether two runs hold the same steps in the same order, so a same-size replacement counts
+        /// as a change as an insert does.
+        /// </summary>
+        private static bool SameList(Run before, Run after) =>
+            before.Steps.Select(Shape).SequenceEqual(after.Steps.Select(Shape));
+
+        private static (RunStepKind, string, RunStepOrigin, int?, RunPerformer) Shape(RunStep step) =>
+            (step.Kind, step.Name, step.Origin, step.Round, step.Performer);
+
+        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
+
+        public bool Remove(string id) => inner.Remove(id);
+    }
+
     /// <summary>A working copy whose making stops the tool, and then honours its token.</summary>
     private sealed class StoppingWorkspaces(Action stop) : IWorkspaceProvider
     {

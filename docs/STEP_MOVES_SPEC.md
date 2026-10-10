@@ -151,8 +151,8 @@ Everything else is refused.
 
 Each row is traced to `main` at `0c4f40a`. "Today" is what the code wrote before #190; the moves
 are what it writes after. **2026-09-27:** #190 built the moves, so they are what the code writes
-now, and "Today" is kept as the history of what they replaced. There are 20 endings with a move, one stop that leaves a run stuck with
-no move at all (C4), and two cancels that are refused.
+now, and "Today" is kept as the history of what they replaced. There are 20 endings with a move, one
+stop found and ended at the next start (C4, closed by #194), and two cancels that are refused.
 
 ### A. The step's work went wrong
 
@@ -207,7 +207,7 @@ working copy, for #74 to commit before it goes back.
 | C1 | The tool shut down normally while a step worked: Prepare, an agent's step, or Land | Running `Interrupt` Interrupted, as it shuts down | `Failed`, "The application stopped before the step finished." (or "…before the copy finished.", "…before the work could be published.") |
 | C2 | The tool crashed, or the machine went off, while a step worked | Running `Interrupt` Interrupted, found at the next start | `Failed`, "The tool was stopped before this step finished." |
 | C3 | The tool stopped while building the brief a pass begins with: after Prepare, or after an answer. **Added 2026-09-27 (#190):** or at any time after the step before ended, once the run reaches the next step — while its starting point is read, or while the pull request was updated or a loop decided | a tool's or an agent's step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's step is marked reached, and no state moves | recorded as B2: `Failed`, "The card could not be read: " followed by the shutdown's own message, and logged as an error |
-| C4 | The tool stopped in the gap after one step's ending was written and before the next step began, and the process ended before the run reached the next step: a crash, the machine going off, or a shutdown that exited first | **none**, before or after #190 | the run is stuck: it reads as waiting, but nothing is running, no person's step can be answered, and only Cancel is offered, then Discard once it is cancelled |
+| C4 | The tool stopped in the gap after one step's ending was written and before the next step began, and the process ended before the run reached the next step: a crash, the machine going off, or a shutdown that exited first | **found at the next start** *(2026-10-08, #194)*: a tool's or an agent's next step goes Waiting `Interrupt` Interrupted, "The tool stopped before this step began."; a person's next step is marked reached, and no state moves | before #194: the run was stuck — it read as waiting, but nothing was running, no person's step could be answered, and only Cancel was offered, then Discard once it was cancelled. Since #194 the run reads `Interrupted` and a person Retries it |
 | C5 | The agent sent no event for the stop length, in time the machine was awake *(2026-10-02, #94)* | Running `Interrupt` Interrupted | "No word from the agent for 60 minutes, so this step was stopped." |
 
 - C1 and C2 keep their sentences.
@@ -216,15 +216,13 @@ working copy, for #74 to commit before it goes back.
   been resolved, and a loop decides before the walk moves on — so the step it is charged to is the
   one the run would really have taken next. The work after an answer always begins, even when the
   tool has already stopped, so a pause's answer is resolved first (2026-09-27, #190).
-- **C4 is a known gap, left as it is by #190.** Its window is not small: after a step ends, the tool
-  updates the pull request on GitHub before a loop adds its next steps. A normal shutdown in that
-  window is C3 when the run's work reaches the next step before the process exits, but nothing
-  waits for it to. Ending such a run at the next start is **not** safe today: the step after the
-  gap may not be the one the loop decided on. Interrupting it and retrying would, for instance,
-  publish a change whose Check said FAIL, or skip a pause a person was owed. A stuck run publishes
-  nothing, so it is left stuck. The stuck-run card, #194 (after #193, the step origin), first writes
-  a loop's added steps in the same move as the ending that decides them, so the gap no longer
-  exists, then extends the startup visit to a run stopped between two steps.
+- **C4 is closed by #194 (2026-10-08).** Its window was not small: after a step ended, the tool
+  updated the pull request on GitHub before a loop added its next steps, so the step after the gap
+  might not have been the one the loop decided on, and ending the run then could have published a
+  change whose Check said FAIL or skipped a pause a person was owed. #194 writes a loop's added
+  steps in the same move as the ending that decides them ("one decision, one write"), so the list
+  after the gap is whole, and then extends the startup visit to a run stopped between two steps. The
+  run is ended like C3, not started by itself: an agent's step never spends money unattended.
 
 ### D. A person ended it
 
@@ -253,7 +251,7 @@ this process will move the run again. Where it leaves the run depends on the ste
 
 - a refused `Finish`, `Fail` or `RequestFix` leaves the step `Running`, which the next start
   interrupts as C2;
-- a refused `Start` leaves the step `Waiting` and unreached, stuck as C4 is until #194.
+- a refused `Start` leaves the step `Waiting` and unreached, which the next start ends as C4;
 
 A refusal on a run that has already ended is expected: the move lost a race to a cancel, a failure
 or an interrupt, and is logged quietly.
@@ -326,7 +324,7 @@ remedy is outside anything the tool can do.
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to retry | can recover | perhaps: a new run at the next start |
 | C1, C2 on any other step; C3 on a tool's or an agent's step | Retry | can recover | **the first candidate:** nothing was wrong with the work, so retrying at the next start is always right |
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |
-| C4 | None: the run is stuck, and only Cancel, then Discard, is offered | **designed, not built:** #194 (§4) | once C4 ends like C3, the same as C3 |
+| C4 | Retry, once the startup visit has ended the run as C3 | **built 2026-10-08, #194** (§4) | the same as C3 |
 | C5 *(2026-10-02, #94)* | Retry | can recover | no: a step that went silent once may again |
 | A refused move on a run still going | As C2 or C4, whichever it left (§4) | a bug to fix, not an ending to recover | as C2 or C4 |
 | D1–D4, D8 | Retry, or leave it | can recover | **never:** a person decided |

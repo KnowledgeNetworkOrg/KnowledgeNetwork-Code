@@ -251,16 +251,60 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task EndInterruptedRunsAsync_StoppedBetweenTwoSteps_LeavesTheRunAsItWas()
+    public async Task EndInterruptedRunsAsync_StoppedBetweenTwoSteps_InterruptsTheNextStep()
     {
-        // C4: no running step and an unreached current step. Ending it here is not safe yet, so it
-        // stays as it was (STEP_MOVES_SPEC.md §4).
+        // C4: no running step and an unreached next step. The run is ended at that step as
+        // interrupted, so the person can resume it rather than find it stuck (STEP_MOVES_SPEC.md
+        // §4, C4; #194).
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            var reporter = new PretendReporter();
+
+            using var coordinator = NewCoordinator(store, reporter);
 
             var stored = StoredRuns.AddWithMoves(
                 store, NewStoredRun().Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan."));
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var after = store.Find(stored.Id)!;
+
+            Assert.Equal(RunState.Interrupted, after.State);
+            Assert.Equal(RunStepState.Interrupted, after.Steps[2].State);
+            Assert.Equal("The tool stopped before this step began.", after.Steps[2].Detail);
+            Assert.Null(after.Steps[2].StartedAt);
+
+            var move = store.Moves(stored.Id)[^1];
+
+            Assert.Equal(
+                (2, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted),
+                (move.Position, move.FromState, move.Event, move.ToState));
+
+            // The steps after it stay waiting; the board is never told.
+            Assert.Equal(RunStepState.Waiting, after.Steps[3].State);
+            Assert.Equal(RunStepState.Waiting, after.Steps[4].State);
+            Assert.Equal(RunStepState.Waiting, after.Steps[5].State);
+            Assert.Empty(reporter.Told);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_StoppedBeforeAPersonsStep_MarksItReached()
+    {
+        // The run stopped before it reached the gate. The gate is marked reached, as walking to it
+        // would have, so it can be answered; no move is made (#190, C3; #194).
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = NewCoordinator(store, workflows: ApproveList());
+
+            var run = NewStoredRun() with
+            {
+                Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+            };
+
+            var stored = StoredRuns.AddWithMoves(
+                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan."));
 
             var moves = store.Moves(stored.Id).Count;
 
@@ -268,9 +312,9 @@ public sealed partial class RunCoordinatorTests
 
             var after = store.Find(stored.Id)!;
 
-            Assert.Equal(stored.Steps, after.Steps);
             Assert.Equal(RunState.Idle, after.State);
-            Assert.Null(after.Steps[2].StartedAt);
+            Assert.Equal(RunStepState.Waiting, after.Steps[2].State);
+            Assert.NotNull(after.Steps[2].StartedAt);
             Assert.Equal(moves, store.Moves(stored.Id).Count);
         });
     }
@@ -430,6 +474,243 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal(RunState.Queued, store.Find(queued.Id)!.State);
             Assert.Empty(store.Moves(queued.Id));
             Assert.DoesNotContain(queued.Id, events.Closed);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_StoppedBeforeLand_InterruptsItAndRetryRunsTheTrialAgain()
+    {
+        // A run stopped between its last step and Land is ended at Land, which never started; a
+        // retry sends it back to waiting, so the trial runs again rather than publishing unchecked
+        // (STEP_MOVES_SPEC.md §4, C4; #167, #194).
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"], []);
+            var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
+
+            var run = NewStoredRun()
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Succeeded(2, "Made the change.")
+                .Succeeded(3, "Reviewed the change: PASS.")
+                .Succeeded(4, "The checks passed.") with
+            {
+                Directory = folder,
+                Branch = "run/31-the-agent-steps-aaaaaaaa",
+                BaseBranch = "main",
+                BaseCommit = PretendCommits.Head,
+            };
+
+            StoredRuns.AddWithMoves(store, run);
+
+            using (var visiting = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge))
+            {
+                await visiting.EndInterruptedRunsAsync();
+            }
+
+            var interrupted = store.Find(run.Id)!;
+
+            Assert.Equal(RunState.Interrupted, interrupted.State);
+            Assert.Equal(RunStepState.Interrupted, interrupted.Steps[^1].State);
+            Assert.Equal("The tool stopped before this step began.", interrupted.Steps[^1].Detail);
+            Assert.Null(interrupted.Steps[^1].StartedAt);
+            Assert.Equal(0, baseMerge.Trials);
+            Assert.False(landing.WasAsked);
+
+            using var after = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            Assert.True((await after.RetryAsync(run.Id))!.Succeeded);
+
+            var finished = await WaitUntil(store, run.Id, current => current.State.IsEnded());
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.True(baseMerge.Trials >= 2);
+            Assert.True(landing.WasAsked);
+
+            await Cleared(after, run.Id);
+
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_RefusedStart_InterruptsTheWaitingStep()
+    {
+        // A Start the store refused leaves the step Waiting and unreached with nothing running, the
+        // same shape a stop between two steps leaves; the visit ends it (#194; the 2026-09-27 note).
+        await WithFreshStore(async store =>
+        {
+            using (var first = Coordinated(
+                new RefusingStore(store, 1, StepEvent.Start), new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource()))
+            {
+                var started = await first.StartAsync(Request());
+
+                await WaitUntil(
+                    store,
+                    started.Id,
+                    current => current.Steps[0].State == RunStepState.Succeeded
+                        && current.Steps[1].State == RunStepState.Waiting);
+            }
+
+            var id = Assert.Single(store.All()).Id;
+
+            using var visiting = NewCoordinator(store);
+
+            await visiting.EndInterruptedRunsAsync();
+
+            var after = store.Find(id)!;
+
+            Assert.Equal(RunState.Interrupted, after.State);
+            Assert.Equal(RunStepState.Interrupted, after.Steps[1].State);
+            Assert.Equal("The tool stopped before this step began.", after.Steps[1].Detail);
+            Assert.Null(after.Steps[1].StartedAt);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_OpenDraft_LeavesItOpen()
+    {
+        // The visit covers only what #190's catch cannot, and never closes a draft or tells the
+        // board: an open draft is left as it is for the person's Retry (#194).
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = NewCoordinator(store, pullRequests: pullRequests);
+
+            var run = NewStoredRun() with
+            {
+                PullRequestNumber = 50,
+                PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+            };
+
+            var stored = StoredRuns.AddWithMoves(
+                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Starting(2));
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var after = store.Find(stored.Id)!;
+
+            Assert.Equal(50, after.PullRequestNumber);
+            Assert.Equal("https://github.com/someone/some-repo/pull/50", after.PullRequestUrl);
+            Assert.Null(pullRequests.Closed);
+            Assert.Empty(pullRequests.Calls);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_StoppedBeforeALoopsDecide_MarksItReachedAndItCanBeAnswered()
+    {
+        // A loop's Decide is written with the Check that asked for it, and marked reached only once
+        // the draft shows why. A stop between the two leaves it unreached; the visit marks it
+        // reached without opening or updating a draft, and the person can answer it (#194).
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var reporter = new PretendReporter();
+            var steps = new PretendSteps(PretendSteps.Fine);
+
+            var kinds = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land));
+
+            RunStep decide = new()
+            {
+                Name = "Decide",
+                Kind = RunStepKind.Approve,
+                Performer = RunPerformer.Person,
+                Stage = kinds[3].Stage,
+                Detail = "The check was blocked: the build needs a secret.",
+                Origin = RunStepOrigin.CheckLoop,
+                Round = 0,
+            };
+
+            var run = (NewStoredRun() with { Steps = [.. kinds.Take(4), decide, kinds[4]] })
+                .Succeeded(0, "Copied.")
+                .Succeeded(1, "Wrote a plan.")
+                .Succeeded(2, "Made the change.")
+                .FixRequested(3, "Blocked.");
+
+            var stored = StoredRuns.AddWithMoves(store, run);
+            var moves = store.Moves(stored.Id).Count;
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+                new DefaultWorkflowSource(), reporter, pullRequests: pullRequests);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var reached = store.Find(stored.Id)!;
+
+            Assert.Equal(RunState.Idle, reached.State);
+            Assert.Equal(RunStepState.Waiting, reached.Steps[4].State);
+            Assert.NotNull(reached.Steps[4].StartedAt);
+            Assert.Equal(moves, store.Moves(stored.Id).Count);
+            Assert.Empty(pullRequests.Calls);
+            Assert.Empty(steps.Ran);
+            Assert.Empty(reporter.Told);
+
+            var answer = await coordinator.AnswerAsync(stored.Id, "", DecideAnswer.ContinueWithoutResolution);
+
+            Assert.NotNull(answer);
+            Assert.True(answer.Succeeded, answer.Detail);
+            Assert.Contains(
+                store.Moves(stored.Id),
+                move => move.Position == 4 && move.Event == StepEvent.ContinueWithoutResolution);
+
+            await WaitUntil(store, stored.Id, current => current.State.IsEnded());
+            await Cleared(coordinator, stored.Id);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_RunTwice_ChangesNothingTheSecondTimeAndStartsNoStep()
+    {
+        // The visit runs at every start. A second visit finds every run already ended or reached,
+        // so it moves nothing and starts no agent (#194).
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(PretendSteps.Fine);
+
+            var between = StoredRuns.AddWithMoves(
+                store, NewStoredRun("aaaaaaaa").Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan."));
+            var running = StoredRuns.AddWithMoves(
+                store, NewStoredRun("bbbbbbbb").Succeeded(0, "Copied.").Starting(1));
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+                new DefaultWorkflowSource());
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            var first = (store.Find(between.Id)!, store.Find(running.Id)!);
+            var moves = (store.Moves(between.Id).Count, store.Moves(running.Id).Count);
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            Assert.Equal(moves, (store.Moves(between.Id).Count, store.Moves(running.Id).Count));
+            Assert.Equal(
+                first.Item1.Steps.Select(step => (step.State, step.Detail)),
+                store.Find(between.Id)!.Steps.Select(step => (step.State, step.Detail)));
+            Assert.Equal(
+                first.Item2.Steps.Select(step => (step.State, step.Detail)),
+                store.Find(running.Id)!.Steps.Select(step => (step.State, step.Detail)));
+            Assert.Equal(RunState.Interrupted, store.Find(between.Id)!.State);
+            Assert.Equal(RunState.Interrupted, store.Find(running.Id)!.State);
+            Assert.Empty(steps.Ran);
+            Assert.Equal(0, coordinator.Queue().Working);
         });
     }
 }

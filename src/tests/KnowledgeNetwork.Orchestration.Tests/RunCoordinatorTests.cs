@@ -80,7 +80,7 @@ public sealed partial class RunCoordinatorTests
     private static async Task<Run> PausedAtADecide(RunCoordinator coordinator, SqliteRunStore store)
     {
         var started = await coordinator.StartAsync(Request());
-        await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+        await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
         Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
 

@@ -148,7 +148,7 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitUntil(
-                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(RunState.Idle, waiting.State);
 
@@ -225,7 +225,7 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitUntil(
-                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(RunState.Idle, waiting.State);
 
@@ -236,6 +236,31 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal(RunStepState.Waiting, decide.State);
             Assert.NotNull(decide.StartedAt);
             Assert.Equal("scope: Is this too broad?", decide.Detail);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewRaisesAFlag_RebuildsTheDraftWithTheReason()
+    {
+        // The draft opened before the first Review; when the Review flags, its account is rebuilt with
+        // the pause's reason, so the person reads why the run stopped while it waits there (#268, #194).
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+
+            Assert.NotNull(pullRequests.Asked);
+            Assert.NotEmpty(pullRequests.Updated);
+            Assert.Contains("scope: Is this too broad?", pullRequests.Updated[^1].Body);
 
             await Cleared(coordinator, started.Id);
         });
@@ -256,7 +281,7 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitUntil(
-                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(RunState.Idle, waiting.State);
 
@@ -294,7 +319,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource());
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(
                 [
@@ -324,7 +349,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource());
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(
                 [("Review", W, null), ("Decide", RL, 0), ("Check", W, null), ("Land", W, null)],
@@ -362,7 +387,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), TwoWorkflowReviews(maxFixes: 2));
 
             var started = await coordinator.StartAsync(Request());
-            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
@@ -445,7 +470,7 @@ public sealed partial class RunCoordinatorTests
                 ]));
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(
                 [

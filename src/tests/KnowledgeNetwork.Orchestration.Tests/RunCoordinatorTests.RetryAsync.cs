@@ -374,7 +374,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var waiting = await WaitUntil(store, run.Id, current => current.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, run.Id, current => current.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(RunState.Idle, waiting.State);
 
@@ -1130,8 +1130,10 @@ public sealed partial class RunCoordinatorTests
 
             var move = store.Moves(id).Single(one => one.Event == StepEvent.Retry);
 
+            // The Resolve and its Check are inserted before Land, so Land's own history moves with it
+            // (#280).
             Assert.Equal(
-                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
+                (7, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
                 (move.Position, move.FromState, move.Event, move.ToState));
 
             Assert.Contains(retried.Steps, step => step.Name == "Resolve");
@@ -1199,9 +1201,11 @@ public sealed partial class RunCoordinatorTests
 
             var moves = store.Moves(id).Where(one => one.Event == StepEvent.Retry).ToList();
 
+            // The Resolve and its Check are inserted before Land, so Land's own history moves with it
+            // (#280).
             Assert.Equal(2, moves.Count);
             Assert.All(moves, move => Assert.Equal(
-                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
+                (7, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
                 (move.Position, move.FromState, move.Event, move.ToState)));
 
             Assert.Contains(retried.Steps, step => step.Name == "Resolve");

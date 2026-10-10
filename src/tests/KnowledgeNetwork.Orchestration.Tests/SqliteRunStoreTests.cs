@@ -306,12 +306,12 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_UserVersionAboveSix_Throws()
+    public void Constructor_UserVersionAboveSeven_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 7;");
+            connection.Execute("PRAGMA user_version = 8;");
         }
 
         var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
@@ -442,13 +442,13 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_NewFile_CreatesVersionSixWithThreeTables()
+    public void Constructor_NewFile_CreatesVersionSevenWithThreeTables()
     {
         NewStore();
 
         using var connection = Open();
 
-        Assert.Equal(6, connection.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(7, connection.ExecuteScalar<long>("PRAGMA user_version"));
 
         Assert.Equal(
             ["Runs", "StepCosts", "StepMoves"],
@@ -476,10 +476,12 @@ public sealed class SqliteRunStoreTests : IDisposable
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
+    [InlineData(6)]
     public void Constructor_PreviousVersionFile_IsRefusedWithTheDeleteSentence(int version)
     {
-        // The old words are not the new ones, and an old Resume row must never be read as un-pausing
-        // a run, so no earlier layout is read or mapped: the person deletes the file.
+        // The old words are not the new ones, an old Resume row must never be read as un-pausing a
+        // run, and a version 6 run may sit between a step's ending and its loop's steps (#194), so
+        // no earlier layout is read or mapped: the person deletes the file.
         using (var connection = Open())
         {
             connection.Execute($"PRAGMA user_version = {version};");
@@ -504,7 +506,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using (var connection = Open())
         {
-            connection.Execute("PRAGMA user_version = 5;");
+            connection.Execute("PRAGMA user_version = 6;");
         }
 
         var before = StoredRows();
@@ -521,7 +523,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var reopened = Open();
 
-        Assert.Equal(5, reopened.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(6, reopened.ExecuteScalar<long>("PRAGMA user_version"));
     }
 
     [Fact]
@@ -1117,7 +1119,13 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
-        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+        RunStep fix = new()
+        {
+            Name = "Fix",
+            Kind = RunStepKind.Edit,
+            Performer = RunPerformer.Agent,
+            Origin = RunStepOrigin.ReviewLoop,
+        };
 
         var updated = store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [fix]));
 
@@ -1131,6 +1139,327 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         Assert.NotNull(dropped);
         Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
+    public void Update_InsertsAWaitingStepNotDirectlyAfterTheLastFinished_Throws()
+    {
+        // The loop may redraw only the waiting steps directly after the step that just finished
+        // (ADR-009 §1; #269).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Plan, [fix])));
+
+        Assert.Contains("only directly after", exception.Message);
+        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
+    public void Update_AddsOnBothSidesOfAKeptWaitingStep_Throws()
+    {
+        // [Fix, Plan] to [N, Fix, M, Plan] first differs directly after the last finished step,
+        // yet puts M deeper in the tail, past a step it keeps (ADR-009 §1; #269).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [LoopStep("Fix")]));
+
+        var before = store.Find(run.Id)!;
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+            run.Id,
+            current => current with
+            {
+                Steps =
+                [
+                    current.Steps[0], LoopStep("N"), current.Steps[1], LoopStep("M"), .. current.Steps.Skip(2),
+                ],
+            }));
+
+        Assert.Contains("only directly after", exception.Message);
+        Assert.Equal(before.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
+    public void Update_InsertsInFrontOfAStepThatHasMoves_ShiftsItsMovesWithIt()
+    {
+        // A Land the visit interrupted before it began goes back to waiting on a retry and keeps
+        // its moves; the Land loop's Resolve and Check inserted in front of it must not take them,
+        // and dropping those again gives them back (ADR-009 §5; #280).
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(
+                AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Interrupt, "The tool stopped before this step began."));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Retry));
+
+        store.Update(run.Id, current => current.InsertingAfter(
+            1,
+            RunStage.Delivery,
+            [LoopStep("Resolve", RunStepOrigin.LandLoop), LoopStep("Check", RunStepOrigin.LandLoop)]));
+
+        Assert.Equal([4, 4], LandMoves(store, run.Id));
+
+        store.Update(run.Id, current => current with { Steps = [.. current.Steps.Take(2), current.Steps[^1]] });
+
+        Assert.Equal([2, 2], LandMoves(store, run.Id));
+        Assert.Equal(2, store.Moves(run.Id).Count(move => move.Position == 1));
+
+        static IEnumerable<int> LandMoves(SqliteRunStore store, string id) =>
+            store.Moves(id)
+                .Where(move => move.Event is StepEvent.Interrupt or StepEvent.Retry)
+                .Select(move => move.Position);
+    }
+
+    [Fact]
+    public void Update_InsertsAWaitingStepWhileAStepRuns_Throws()
+    {
+        // A list may be redrawn only between steps: Prepare is still running here.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [fix])));
+
+        Assert.Contains("before the next one starts", exception.Message);
+        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
+    public void Update_ReplacesAWaitingStepWhileAStepRuns_Throws()
+    {
+        // A same-size replacement directly after the last step that left waiting is a redraw of the
+        // list too, and none may happen while a step runs (ADR-009 §1; #269).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Finish, "Edited."));
+        MovedRun(store.Move(run.Id, 3, StepEvent.Start, startCommit: "c0ffee1"));
+
+        var before = store.Find(run.Id)!.Steps[4];
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+            run.Id,
+            current => current.WithStep(4, step => step with
+            {
+                Kind = RunStepKind.Check,
+                Name = "Another check",
+                Origin = RunStepOrigin.CheckLoop,
+            })));
+
+        Assert.Contains("before the next one starts", exception.Message);
+        Assert.Equal(before, store.Find(run.Id)!.Steps[4]);
+    }
+
+    [Fact]
+    public void Update_ReplacesAReachedPersonsStepWithADifferentName_Throws()
+    {
+        // Replacing a reached gate in place is the same redraw of the list as inserting one, and none
+        // may happen once the run has reached it (ADR-009 §1; #269).
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
+
+        store.Update(run.Id, current => current.Waiting(2));
+
+        var before = store.Find(run.Id)!.Steps[2];
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => store.Update(run.Id, current => current.WithStep(2, step => step with { Name = "Wait here" })));
+
+        Assert.Contains("before the next one starts", exception.Message);
+        Assert.Equal(before, store.Find(run.Id)!.Steps[2]);
+    }
+
+    [Fact]
+    public void Move_OtherChangesAddDirectlyAfterTheMovedStep_Succeeds()
+    {
+        // A loop's steps are written with the ending that decided them (#194, #268).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+
+        var moved = MovedRun(store.Move(
+            run.Id, 0, StepEvent.Finish, "Copied.",
+            otherChanges: current => current.InsertingAfter(0, RunStage.Plan, [fix])));
+
+        Assert.Equal("Fix", moved.Steps[1].Name);
+    }
+
+    [Fact]
+    public void Move_OtherChangesAddDeeperInTheWaitingTail_ThrowsAndWritesNothing()
+    {
+        // A move's other changes may add or drop steps only directly after the moved step (#269).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 0, StepEvent.Finish, "Copied.",
+            otherChanges: current => current.InsertingAfter(1, RunStage.Plan, [fix])));
+
+        Assert.Contains("only directly after the moved step", exception.Message);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Move_BackToWaitingAndAddingInFrontOfTheMovedStep_ThrowsAndWritesNothing()
+    {
+        // A retried Decide goes back to waiting, so the last step that left waiting is the one
+        // before it; a step added there would take the position the retry's move is filed under.
+        var store = NewStore();
+        var run = AddedAtADecision(store);
+
+        MovedRun(store.Move(run.Id, 2, StepEvent.Cancel, "Cancelled."));
+
+        var moves = store.Moves(run.Id).Count;
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 2, StepEvent.Retry,
+            otherChanges: current => current.InsertingAfter(1, RunStage.Plan, [LoopStep("Fix")])));
+
+        Assert.Contains("only directly after the moved step", exception.Message);
+        Assert.Equal(moves, store.Moves(run.Id).Count);
+        Assert.Equal(RunStepState.Cancelled, store.Find(run.Id)!.Steps[2].State);
+    }
+
+    [Fact]
+    public void Move_OtherChangesDropAWorkflowStepAfterADecision_ThrowsAndWritesNothing()
+    {
+        // An answer drops only the waiting steps of its own loop directly after it, never a step
+        // from the person's list (ADR-009 §1; #269).
+        var store = NewStore();
+        var run = AddedAtADecision(store);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 2, StepEvent.Answer, "Go on.",
+            otherChanges: current => current with
+            {
+                Steps = [.. current.Steps.Where((_, position) => position != 3)],
+            }));
+
+        Assert.Contains("own loop", exception.Message);
+        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
+    public void Move_OtherChangesDropTheLandStepAfterADecision_ThrowsAndWritesNothing()
+    {
+        // Land is on the person's list too, so an answer never drops it, however many steps it adds.
+        var store = NewStore();
+        var run = AddedAtADecision(store);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 2, StepEvent.Answer, "Go on.",
+            otherChanges: current => current with
+            {
+                Steps = [.. current.Steps.Where((_, position) => position is not (3 or 4))],
+            }));
+
+        Assert.Contains("own loop", exception.Message);
+        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
+    public void Move_AnEndingAndTheStepsItsLoopAdded_AreOneMove()
+    {
+        // One decision, one write: the ending and every step its loop added are stored together, so
+        // one move is appended and the added steps are in the run it returned (#194, #268).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        RunStep fix = new()
+        {
+            Name = "Fix",
+            Kind = RunStepKind.Edit,
+            Performer = RunPerformer.Agent,
+            Origin = RunStepOrigin.ReviewLoop,
+            Round = 1,
+        };
+
+        var moved = MovedRun(store.Move(
+            run.Id, 0, StepEvent.Finish, "Copied.",
+            otherChanges: current => current.InsertingAfter(0, RunStage.Review, [fix])));
+
+        Assert.Equal(2, store.Moves(run.Id).Count);
+        Assert.Equal("Fix", moved.Steps[1].Name);
+        Assert.Equal("Fix", store.Find(run.Id)!.Steps[1].Name);
+    }
+
+    [Fact]
+    public void Move_ApplyingAChangeDecidedOnAnotherList_ThrowsAndRollsBackTheEnding()
+    {
+        // The ending and its loop's change are one write, so a change that no longer fits the list
+        // leaves the ending unrecorded rather than half-written (#194, #268).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        var change = new LoopChange
+        {
+            InsertAfterPosition = 0,
+            StepCountWhenDecided = run.Steps.Count + 1,
+            KindAtInsertPosition = RunStepKind.Prepare,
+            Stage = RunStage.Plan,
+        };
+
+        Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 0, StepEvent.Finish, "Copied.",
+            otherChanges: current => current.Applying(change)));
+
+        Assert.Equal(RunStepState.Running, store.Find(run.Id)!.Steps[0].State);
+        Assert.Single(store.Moves(run.Id));
+    }
+
+    [Fact]
+    public void Update_DropsAWorkflowStep_ThrowsAndWritesNothing()
+    {
+        // No write drops a workflow step — the person's own list, Land included — only a waiting
+        // step a loop added (ADR-009 §1; #269).
+        var store = NewStore();
+        var run = StoredRuns.AddWithMoves(
+            store, NewRun().Succeeded(0, "Copied.").Succeeded(1, "Planned."));
+
+        var stored = store.Find(run.Id)!;
+        var moves = store.Moves(run.Id);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+            run.Id, current => current with
+            {
+                Steps = [.. current.Steps.Where((_, position) => position != 2)],
+            }));
+
+        Assert.Contains("person's list", exception.Message);
+        AssertSameRun(stored, store.Find(run.Id)!);
+        Assert.Equal(moves, store.Moves(run.Id));
     }
 
     [Fact]
@@ -1584,6 +1913,16 @@ public sealed class SqliteRunStoreTests : IDisposable
         Assert.Equal("scope: Is this too broad?", retried.Detail);
         Assert.Null(retried.AskedWhenCancelled);
     }
+
+    /// <summary>A waiting step a loop added, told apart from the others by its name.</summary>
+    private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.CheckLoop) => new()
+    {
+        Name = name,
+        Kind = RunStepKind.Edit,
+        Performer = RunPerformer.Agent,
+        Origin = origin,
+        Round = 1,
+    };
 
     private Run AddedAtADecision(SqliteRunStore store)
     {

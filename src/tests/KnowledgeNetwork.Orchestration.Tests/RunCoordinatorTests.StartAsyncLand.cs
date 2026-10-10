@@ -31,6 +31,30 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_LandFailsHoldingAPullRequest_KeepsItsNumber()
+    {
+        // Landing found the run's pull request and could not finish it. The number is saved with
+        // Land's failure, so the board links it and Discard can close it (#194). No review, so no
+        // draft: the run held no number before Land.
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            new PretendLanding(new LandingResult
+            {
+                Succeeded = false,
+                Detail = "Pull request #77 could not be marked ready for review.",
+                PullRequestNumber = 77,
+                PullRequestUrl = "https://github.com/someone/some-repo/pull/77",
+            }),
+            workflows: NoReviewList(),
+            discard: false);
+
+        Assert.Equal(RunState.Failed, run.State);
+        Assert.Equal(RunStepState.Failed, run.Steps[^1].State);
+        Assert.Equal(77, run.PullRequestNumber);
+        Assert.Equal("https://github.com/someone/some-repo/pull/77", run.PullRequestUrl);
+    }
+
+    [Fact]
     public async Task StartAsync_Conflict_InsertsAResolveThenACheckBeforeLand()
     {
         // The base conflicts, so a Resolve is inserted directly before Land, and the Check inserted
@@ -69,7 +93,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(RunState.Idle, waiting.State);
             Assert.Equal(3, waiting.Steps.Count(step => step.Name == "Resolve"));

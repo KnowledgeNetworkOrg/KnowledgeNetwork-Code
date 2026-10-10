@@ -61,7 +61,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), NoReviewList());
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             var checkAt = waiting.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
@@ -170,7 +170,7 @@ public sealed partial class RunCoordinatorTests
                 events: events, pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
+            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
 
             Assert.Equal(
                 ["Plan", "Edit", "Review", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"],
@@ -235,6 +235,33 @@ public sealed partial class RunCoordinatorTests
                 ("Land", W, null),
             ],
             Marks(run, 4));
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckPauseWithoutAReview_OpensTheDraftWithTheReason()
+    {
+        // A run with no Review or approval opens its draft at a check pause: the Decide the pause
+        // inserts is the run's first Approve, so it is the boundary, and the person reads the reason
+        // in the pull request's account while the run waits there (#268, #194).
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), NoReviewList(), pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+
+            Assert.NotNull(pullRequests.Asked);
+            Assert.True(pullRequests.Asked.Draft);
+            Assert.Equal(50, waiting.PullRequestNumber);
+            Assert.Contains("Three rounds of fixes did not make the check pass.", pullRequests.Asked.Body);
+
+            await Cleared(coordinator, started.Id);
+        });
     }
 
     [Fact]

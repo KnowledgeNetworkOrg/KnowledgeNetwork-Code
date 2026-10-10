@@ -61,6 +61,17 @@ public interface IPullRequestClient
     Task<PullRequest> OpenAsync(NewPullRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The open pull request from a branch, or null when there is none: "find, or open".
+    /// </summary>
+    /// <remarks>
+    /// Opening is not safe to repeat on its own. The number is written down in a later write than
+    /// the one that created the pull request, so a stop in between loses it, and every retry would
+    /// open a second pull request (#194). A caller looks for one first and adopts it.
+    /// </remarks>
+    /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
+    Task<PullRequest?> FindOpenAsync(string repository, string head, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Replaces the body a run's pull request carries.
     /// </summary>
     /// <remarks>
@@ -179,6 +190,51 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
             number, request.Repository, request.Head, request.Base);
 
         return new PullRequest(number, url);
+    }
+
+    public async Task<PullRequest?> FindOpenAsync(
+        string repository,
+        string head,
+        CancellationToken cancellationToken = default)
+    {
+        var output = await gh.RunAsync(
+            [
+                "pr", "list",
+                "--repo", repository,
+                "--head", head,
+                "--state", "open",
+                "--json", "number,url",
+            ],
+            cancellationToken);
+
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+
+            var found = document.RootElement.ValueKind == JsonValueKind.Array
+                ? document.RootElement.EnumerateArray().FirstOrDefault()
+                : default;
+
+            if (found.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var number = found.GetProperty("number").GetInt32();
+            var url = found.GetProperty("url").GetString() ?? "";
+
+            logger.LogInformation(
+                "Found open pull request #{Number} on {Repository} from {Head}", number, repository, head);
+
+            return new PullRequest(number, url);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new GitHubCliException(
+                $"The GitHub CLI did not list the open pull requests for {head} on {repository}. "
+                + $"It printed: {output.Trim()}",
+                ex);
+        }
     }
 
     public async Task UpdateBodyAsync(

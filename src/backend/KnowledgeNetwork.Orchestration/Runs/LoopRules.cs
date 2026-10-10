@@ -65,7 +65,7 @@ public sealed record LoopChange
 
     public IReadOnlyList<RunStep> Added { get; init; } = [];
 
-    /// <summary>The one added step is a decision, and the run is marked as having reached it.</summary>
+    /// <summary>The one added step is a decision, which the walk marks reached once the pull request is updated.</summary>
     public bool AddsADecision { get; init; }
 
     /// <summary>At an answer: the answer, recorded on the decision at InsertAfterPosition.</summary>

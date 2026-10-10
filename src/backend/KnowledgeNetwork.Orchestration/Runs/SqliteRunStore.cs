@@ -58,7 +58,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     };
 
     /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
-    private const long Version = 6;
+    private const long Version = 7;
 
     /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
     private const int PreparePosition = 0;
@@ -319,6 +319,28 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 "A started step's attempt, starting point and times change only through Move.");
         }
 
+        if (!StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(current, next))
+        {
+            throw new InvalidOperationException(
+                "Steps are added or dropped only directly after the step that just finished.");
+        }
+
+        // An update moves no step, so it may only redraw the list between steps: nothing running,
+        // and the next step not yet begun. A step that just ended writes its loop's steps itself.
+        if (StepListChanged(current, next) && !BetweenSteps(current))
+        {
+            throw new InvalidOperationException(
+                "Steps are added or dropped only directly after the step that just finished, "
+                + "before the next one starts.");
+        }
+
+        if (!DropsOnlyWaitingLoopSteps(current, next))
+        {
+            throw new InvalidOperationException(
+                "Only a waiting step of a loop is dropped, never a step from the person's list or Land.");
+        }
+
+        ShiftMovePositions(connection, transaction, current, next);
         WriteRow(connection, transaction, next);
 
         transaction.Commit();
@@ -428,7 +450,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Makes version 6's three tables in one transaction, for a brand-new file
+    /// Makes version 7's three tables in one transaction, for a brand-new file
     /// (<c>RUN_STORE_DESIGN.md</c> §11 and §14, ADR-009 §8).
     /// </summary>
     /// <remarks>
@@ -475,7 +497,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             transaction: transaction);
 
         connection.Execute(StepCostsTable, transaction: transaction);
-        connection.Execute("PRAGMA user_version = 6;", transaction: transaction);
+        connection.Execute("PRAGMA user_version = 7;", transaction: transaction);
 
         transaction.Commit();
 
@@ -521,8 +543,25 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             throw new InvalidOperationException("A move's other changes may not change any step's state.");
         }
 
+        // A move back to waiting leaves the last step that left waiting before the moved one, and
+        // its move is filed under its position, so nothing may be added or dropped in front of it.
+        if (!StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(moved, next)
+            || FirstShapeDifference(moved.Steps, next.Steps) <= position)
+        {
+            throw new InvalidOperationException(
+                "A move's other changes may add or drop steps only directly after the moved step.");
+        }
+
+        if (!DropsOnlyWaitingLoopSteps(moved, next))
+        {
+            throw new InvalidOperationException(
+                "A move's other changes may drop only waiting steps of the moved step's own loop, "
+                + "never a step from the person's list or Land.");
+        }
+
         var step = next.Steps[position];
 
+        ShiftMovePositions(connection, transaction, current, next);
         WriteRow(connection, transaction, next);
 
         // Written by name, never as the enum's number (RUN_STORE_DESIGN.md §5).
@@ -627,34 +666,218 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Whether two lists of steps agree on every state that is not waiting: every position where
-    /// either list's step has left waiting is in both, in the same state.
+    /// Whether every position that has left waiting is still the same position, in the same state.
     /// </summary>
     /// <remarks>
-    /// So waiting steps may be inserted or dropped directly after the step that just finished, as a
-    /// loop does, and a person's step may be marked reached, while no state moves.
+    /// So a loop may add or drop its waiting steps, and a person's step may be marked reached, while
+    /// no state moves (ADR-009 §1).
     /// </remarks>
     private static bool SameStates(Run before, Run after)
     {
-        var count = Math.Max(before.Steps.Count, after.Steps.Count);
+        var anchor = LastLeftWaiting(before);
 
-        for (var position = 0; position < count; position++)
+        if (LastLeftWaiting(after) != anchor)
         {
-            var was = position < before.Steps.Count ? before.Steps[position].State : (RunStepState?)null;
-            var now = position < after.Steps.Count ? after.Steps[position].State : (RunStepState?)null;
+            return false;
+        }
 
-            if (was is RunStepState.Waiting or null && now is RunStepState.Waiting or null)
-            {
-                continue;
-            }
-
-            if (was != now)
+        for (var position = 0; position <= anchor; position++)
+        {
+            if (before.Steps[position].State != after.Steps[position].State)
             {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether every step added or dropped sits in one run directly after the last step that has
+    /// left waiting, which is the only place a loop may add or drop its steps (ADR-009 §1; #269).
+    /// </summary>
+    /// <remarks>
+    /// The lists must first differ there, and the change must not keep a waiting step while adding
+    /// on both sides of it: <c>[X, Land]</c> to <c>[N, X, M, Land]</c> first differs in the right
+    /// place, yet puts <c>M</c> deeper in the tail. Read from the end, such a change drops <c>X</c>
+    /// and adds it back, so a step both dropped and added is the sign.
+    /// </remarks>
+    private static bool StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(Run before, Run after)
+    {
+        if (FirstShapeDifference(before.Steps, after.Steps) is not { } changed)
+        {
+            return true;
+        }
+
+        var anchor = LastLeftWaiting(before);
+
+        if (changed != anchor + 1)
+        {
+            return false;
+        }
+
+        var added = AddedAfter(before, after, anchor);
+
+        return !DroppedAfter(before, after, anchor).Any(dropped => added.Any(step => SameShape(step, dropped)));
+    }
+
+    /// <summary>
+    /// Whether a change drops only waiting steps a loop added, never a workflow step.
+    /// </summary>
+    /// <remarks>
+    /// The anchor is the last step that has left waiting. A workflow step is the person's own list —
+    /// Land included — and is never dropped, so an answer cannot take one off that list; only a
+    /// step a loop inserted may go, and only while it still waits (ADR-009 §1; #269). A pure add
+    /// drops nothing and always passes.
+    /// </remarks>
+    private static bool DropsOnlyWaitingLoopSteps(Run before, Run after)
+    {
+        var anchor = LastLeftWaiting(before);
+
+        return DroppedAfter(before, after, anchor)
+            .All(step => step.State == RunStepState.Waiting && step.Origin != RunStepOrigin.Workflow);
+    }
+
+    /// <summary>The last position whose step has left waiting, or -1 when every step still waits.</summary>
+    private static int LastLeftWaiting(Run run)
+    {
+        for (var position = run.Steps.Count - 1; position >= 0; position--)
+        {
+            if (run.Steps[position].State != RunStepState.Waiting)
+            {
+                return position;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Whether the two lists hold a different step, or a different length, at any position.</summary>
+    private static int? FirstShapeDifference(IReadOnlyList<RunStep> before, IReadOnlyList<RunStep> after)
+    {
+        var count = Math.Max(before.Count, after.Count);
+
+        for (var position = 0; position < count; position++)
+        {
+            if (position >= before.Count || position >= after.Count || !SameShape(before[position], after[position]))
+            {
+                return position;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether two positions hold the same step, ignoring the fields a step gains by moving.
+    /// </summary>
+    /// <remarks>
+    /// A move may keep the list and change a state; a loop's added step is told apart by its kind,
+    /// name, origin, round and performer, so a step inserted directly after the last one that left
+    /// waiting is seen as an addition rather than a redraw of the steps after it.
+    /// </remarks>
+    private static bool SameShape(RunStep first, RunStep second) =>
+        first.Kind == second.Kind
+        && first.Name == second.Name
+        && first.Origin == second.Origin
+        && first.Round == second.Round
+        && first.Performer == second.Performer;
+
+    /// <summary>
+    /// The steps a change dropped directly after the anchor: the before tail, with the tail it
+    /// still shares with the after list taken off. Additions and drops both land directly after the
+    /// anchor, so comparing from the end tells a dropped step from one that only moved up.
+    /// </summary>
+    private static IReadOnlyList<RunStep> DroppedAfter(Run before, Run after, int anchor) =>
+        TailNotShared(before, after, anchor);
+
+    /// <summary>
+    /// The steps a change added directly after the anchor: <see cref="DroppedAfter"/> read the
+    /// other way round.
+    /// </summary>
+    private static IReadOnlyList<RunStep> AddedAfter(Run before, Run after, int anchor) =>
+        TailNotShared(after, before, anchor);
+
+    /// <summary>The first list's steps after the anchor, less the tail it shares with the second.</summary>
+    private static IReadOnlyList<RunStep> TailNotShared(Run before, Run after, int anchor)
+    {
+        var beforeTail = before.Steps.Skip(anchor + 1).ToList();
+        var afterTail = after.Steps.Skip(anchor + 1).ToList();
+
+        var shared = 0;
+
+        while (shared < beforeTail.Count
+            && shared < afterTail.Count
+            && SameShape(
+                beforeTail[beforeTail.Count - 1 - shared],
+                afterTail[afterTail.Count - 1 - shared]))
+        {
+            shared++;
+        }
+
+        return beforeTail.Take(beforeTail.Count - shared).ToList();
+    }
+
+    /// <summary>
+    /// Whether a change adds, drops or replaces a step, as opposed to changing a field of one
+    /// already there.
+    /// </summary>
+    /// <remarks>
+    /// Any change in a step's shape is the signal, not only the count: replacing a reached gate in
+    /// place is the same redraw of the list as inserting one (ADR-009 §1; #269).
+    /// </remarks>
+    private static bool StepListChanged(Run before, Run after) =>
+        FirstShapeDifference(before.Steps, after.Steps) is not null;
+
+    /// <summary>
+    /// Whether nothing is running and the next step has not begun, which is the only moment an
+    /// update may redraw the list.
+    /// </summary>
+    private static bool BetweenSteps(Run run)
+    {
+        if (run.Steps.Any(step => step.State == RunStepState.Running))
+        {
+            return false;
+        }
+
+        var next = LastLeftWaiting(run) + 1;
+
+        return next >= run.Steps.Count || run.Steps[next].StartedAt is null;
+    }
+
+    /// <summary>
+    /// Moves each recorded move's position with its step when the list is redrawn around it.
+    /// </summary>
+    /// <remarks>
+    /// A step a retry returned to Waiting keeps its moves though it is no longer the last step that
+    /// left waiting, so the Land loop's Resolve and its Check, inserted before Land, would otherwise
+    /// leave Land's own history filed under them. Shifting it in the same write keeps the history
+    /// with its step (ADR-009 §5; #280).
+    /// </remarks>
+    private static void ShiftMovePositions(
+        SqliteConnection connection, SqliteTransaction transaction, Run before, Run after)
+    {
+        if (FirstShapeDifference(before.Steps, after.Steps) is not { } changed)
+        {
+            return;
+        }
+
+        var dropped = DroppedAfter(before, after, changed - 1).Count;
+        var added = AddedAfter(before, after, changed - 1).Count;
+
+        // A dropped step's history goes with it, rather than being filed under the steps before.
+        connection.Execute(
+            "DELETE FROM StepMoves WHERE RunId = @RunId AND Position >= @Changed AND Position < @Kept",
+            new { RunId = before.Id, Changed = changed, Kept = changed + dropped },
+            transaction);
+
+        if (added != dropped)
+        {
+            connection.Execute(
+                "UPDATE StepMoves SET Position = Position + @Delta WHERE RunId = @RunId AND Position >= @Kept",
+                new { RunId = before.Id, Delta = added - dropped, Kept = changed + dropped },
+                transaction);
+        }
     }
 
     /// <summary>

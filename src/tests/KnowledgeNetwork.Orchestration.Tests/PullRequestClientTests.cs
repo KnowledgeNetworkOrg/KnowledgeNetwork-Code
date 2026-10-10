@@ -81,6 +81,47 @@ public sealed class PullRequestClientTests
         Assert.Contains("did not say where the pull request is", thrown.Message);
     }
 
+    [Fact]
+    public async Task FindOpenAsync_AnOpenPullRequest_ReturnsIt()
+    {
+        // Find or open: a stop between creating the pull request and writing its number down must
+        // not leave the retry opening a second one (#194).
+        var gh = new PretendGh(
+            "[{\"number\":50,\"url\":\"https://github.com/someone/some-repo/pull/50\"}]");
+
+        var found = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe");
+
+        Assert.NotNull(found);
+        Assert.Equal(50, found!.Number);
+        Assert.Equal("https://github.com/someone/some-repo/pull/50", found.Url);
+
+        // The branch is named, so the search cannot pick up another run's pull request.
+        Assert.Equal(
+            ["pr", "list", "--repo", "someone/some-repo", "--head", "run/35-land-0badcafe", "--state", "open", "--json", "number,url"],
+            gh.Args);
+    }
+
+    [Fact]
+    public async Task FindOpenAsync_NoneOpen_ReturnsNull()
+    {
+        var gh = new PretendGh("[]");
+
+        Assert.Null(await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe"));
+    }
+
+    [Fact]
+    public async Task FindOpenAsync_ReplyNotJson_Throws()
+    {
+        // A reply that cannot be read must fail loudly rather than be taken as "none", which would
+        // open a second pull request.
+        var gh = new PretendGh("not json");
+
+        await Assert.ThrowsAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe"));
+    }
+
     private static Task<PullRequest> Open(IGhCliRunner gh, bool draft = false) =>
         new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance).OpenAsync(
             new NewPullRequest

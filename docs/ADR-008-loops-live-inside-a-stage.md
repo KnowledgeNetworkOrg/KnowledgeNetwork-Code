@@ -381,3 +381,25 @@ resting.
 - The code names follow: `IsDecision`, `DecisionName`, `AddsADecision`, `RunStep.Decision`,
   `DecideAnswer.ContinueWithFeedback`/`ContinueWithoutResolution`/`Pause`, `StepEvent.Pause`/
   `Resume`/`Retry`, and `RunCoordinator.RetryAsync` (ADR-009, addendum of 2026-10-06).
+
+## Addendum, 2026-10-08 — one decision, one write (#194)
+
+§2 said a loop adds its steps "directly after the current step, in the current stage", but the write
+that ended the step and the write that added the loop's steps were separate. A stop between them left
+a run whose list was not the one the loop had chosen, so the startup visit could not end it safely.
+
+- **A loop's steps are written with the ending that decides them.** A step's ending, or a person's
+  answer, and every step it adds or drops are one write; the pull request's body and the rest of the
+  outside world catch up afterwards. This is the save-rule addendum of ADR-009 of the same date.
+- **A run stopped between two steps is ended at the next start**, like C3: its next tool's or agent's
+  step becomes `Interrupted`, a person's step is marked reached, and it is never started by itself.
+  The startup visit sweeps the working copies as before (`STEP_MOVES_SPEC.md` §4, C4). Only a run
+  stored by an older build could sit between a step's ending and its loop's steps, and the visit
+  cannot always tell (a Review's REVISE is not stored on its step), so such runs are not carried
+  over: the store's layout version goes to 7, and an older file is refused until it is deleted
+  (`RUN_STORE_DESIGN.md` §16).
+- **§3's exception for a resumed Land is narrowed.** A Land that had started still lands as it
+  stands, but opening its pull request is "find or open": it adopts an open pull request from the
+  run's branch rather than opening a second one while the earlier one is still open. The trial
+  merge exception (#270) stays: the card keeps it until after #194, and this addendum does not
+  lift it.

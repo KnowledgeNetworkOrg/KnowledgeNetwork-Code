@@ -51,6 +51,111 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_DraftAlreadyOpen_AdoptsItInsteadOfOpeningAnother()
+    {
+        // A stop between creating the draft and writing its number down leaves an open pull request
+        // the run does not know about; the next attempt finds and adopts it (#194).
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests
+            {
+                Found = new PullRequest(50, "https://github.com/someone/some-repo/pull/50"),
+            };
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList(),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            Assert.Null(pullRequests.Asked);
+            Assert.DoesNotContain("open", pullRequests.Calls);
+            Assert.Contains("find", pullRequests.Calls);
+            Assert.Equal(50, waiting.PullRequestNumber);
+            Assert.Equal("https://github.com/someone/some-repo/pull/50", waiting.PullRequestUrl);
+
+            // An adopted draft keeps the account it was opened with until the next step rebuilds it,
+            // so the adoption itself refreshes its body (#194).
+            Assert.NotEmpty(pullRequests.Updated);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_DraftAlreadyOpenAndBodyUpdateRefused_StillHoldsItsNumber()
+    {
+        // The adopted draft's number is saved before its body is asked for, so a GitHub that
+        // refuses the body still leaves the run holding a draft it can close (#194).
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests
+            {
+                Found = new PullRequest(50, "https://github.com/someone/some-repo/pull/50"),
+                RefuseUpdate = "GitHub said no.",
+            };
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList(),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            Assert.Equal(["find", "update"], pullRequests.Calls.Take(2));
+            Assert.Empty(pullRequests.Updated);
+            Assert.Equal(50, waiting.PullRequestNumber);
+            Assert.Equal("https://github.com/someone/some-repo/pull/50", waiting.PullRequestUrl);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LookingForADraftRefused_OpensNoneAndCarriesOn()
+    {
+        // Opening without looking could make a second draft, so a find that failed opens nothing;
+        // the run's own step is not undone, and it carries on to the gate (#194).
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { RefuseFind = "GitHub said no." };
+
+            using var coordinator = Coordinated(
+                store,
+                new PretendSteps(PretendSteps.Fine),
+                new PretendPersonSteps(),
+                new PretendLanding(),
+                new PretendWorkspaces(),
+                ApproveList(),
+                pullRequests: pullRequests);
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+
+            Assert.Null(pullRequests.Asked);
+            Assert.DoesNotContain("open", pullRequests.Calls);
+            Assert.Null(waiting.PullRequestNumber);
+            Assert.Equal(RunState.Idle, waiting.State);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_RunWithAReview_OpensTheDraftBeforeThatStepRuns()
     {
         var reviewRan = false;
@@ -140,13 +245,14 @@ public sealed partial class RunCoordinatorTests
             discard: false);
 
         // A GitHub that refused the draft is not a step failure: the run's own work carries on,
-        // and the step after the boundary tries the draft again. The last write is the rebuild of
-        // the run block after landing, against the pull request landing reported.
+        // and the step after the boundary tries the draft again. Each attempt finds first, then
+        // opens (#194). The last write is the rebuild of the run block after landing, against the
+        // pull request landing reported.
         Assert.Equal(RunState.Finished, run.State);
 
-        await Eventually(() => pullRequests.Calls.Count >= 3);
+        await Eventually(() => pullRequests.Calls.Count >= 5);
 
-        Assert.Equal(["open", "open", "update"], pullRequests.Calls);
+        Assert.Equal(["find", "open", "find", "open", "update"], pullRequests.Calls);
     }
 
     [Fact]

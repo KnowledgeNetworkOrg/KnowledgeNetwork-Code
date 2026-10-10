@@ -419,6 +419,33 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_OpenPullRequestExists_AdoptsItAndMarksItReady()
+    {
+        // Landing never opened a draft, but an open pull request from the branch is there: a stop
+        // between creating it and writing its number down lost the number. Landing adopts it, puts
+        // the last account in and asks for review, rather than opening a second one (#194).
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests
+        {
+            Found = new PullRequest(50, "https://github.com/someone/some-repo/pull/50"),
+        };
+
+        var result = await Land(repository, github);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(github.Asked);
+        Assert.Equal(("someone/some-repo", 50), github.Ready);
+        Assert.Equal(["find", "update", "ready"], github.Calls);
+        Assert.Contains("## What the run did", Assert.Single(github.Updated).Body);
+        Assert.Equal(50, result.PullRequestNumber);
+        Assert.Equal("https://github.com/someone/some-repo/pull/50", result.PullRequestUrl);
+        Assert.Contains("marked pull request #50 ready", result.Detail);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_DraftAlreadyOpenAndBodyUpdateRefused_StillMarksItReady()
     {
         // The pull request exists and carries an earlier account of the run. A body one step stale
@@ -452,6 +479,51 @@ public sealed class LandingStepTests
         Assert.True(await repository.OriginHasBranchAsync(Branch));
         Assert.Contains("is on GitHub", result.Detail);
         Assert.Contains("could not be marked ready", result.Detail);
+        Assert.Contains("GitHub said no.", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AdoptedAndMarkReadyRefused_KeepsTheNumber()
+    {
+        // The pull request was found rather than opened, so the run did not hold its number yet.
+        // The failure carries it, or the board loses its link and Discard cannot close it (#194).
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests
+        {
+            Found = new PullRequest(50, "https://github.com/someone/some-repo/pull/50"),
+            RefuseReady = "GitHub said no.",
+        };
+
+        var result = await Land(repository, github);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(50, result.PullRequestNumber);
+        Assert.Equal("https://github.com/someone/some-repo/pull/50", result.PullRequestUrl);
+        Assert.Contains("could not be marked ready", result.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_LookingForAnOpenPullRequestRefused_OpensNoneAndSaysTheWorkIsOnGitHub()
+    {
+        // Opening without looking could make a second pull request for the same branch, so a find
+        // that failed fails landing rather than guessing (#194).
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var github = new PretendPullRequests { RefuseFind = "GitHub said no." };
+
+        var result = await Land(repository, github);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(["find"], github.Calls);
+        Assert.Null(result.PullRequestNumber);
+        Assert.True(await repository.OriginHasBranchAsync(Branch));
+        Assert.Contains("is on GitHub", result.Detail);
+        Assert.Contains("could not be looked for", result.Detail);
         Assert.Contains("GitHub said no.", result.Detail);
     }
 
