@@ -147,9 +147,11 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
       boxShadow: CARD_SELECTED.shadow, ...(style as CSSProperties),
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>
-        <span style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}><span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : blocked ? 'blocked' : 'none'} /><CardNumber number={number} /></span>
+        {/* The top row gives way on the left: the avatars and minimize/maximize never wrap, and when
+            the row is short the run chip wraps under the number. */}
+        <span data-top-left="" style={{ display: 'flex', alignItems: 'baseline', gap: 7, minWidth: 0, flexWrap: 'wrap' }}><span style={{ fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}><StatusDot state={done ? 'done' : run ? run.state : blocked ? 'blocked' : 'none'} /><CardNumber number={number} /></span>
         {done ? <RunChip state="done" label={done.label} /> : run ? <RunChip state={run.state} label={run.label} /> : blocked ? <BlockedMark>{inReview ? inReview + ' of ' + open.length + ' in review' : 'blocked'}</BlockedMark> : <RunChip state="none" />}</span>
-        {who || onOpen || onShrink ? <span data-top-right="" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 0, alignSelf: 'center' }}>{who ? <span style={{ marginRight: onOpen || onShrink ? 6 : 0 }}>{who}</span> : null}{onShrink ? <IconButton size={24} title="minimize to the card face" onClick={onShrink}><MinimizeMark /></IconButton> : null}{onOpen ? <IconButton size={24} title="maximize" onClick={onOpen}><MaximizeMark /></IconButton> : null}</span> : null}
+        {who || onOpen || onShrink ? <span data-top-right="" style={{ marginLeft: 'auto', flex: 'none', display: 'flex', alignItems: 'center', gap: 0, alignSelf: 'center' }}>{who ? <span style={{ marginRight: onOpen || onShrink ? 6 : 0 }}>{who}</span> : null}{onShrink ? <IconButton size={24} title="minimize to the card face" onClick={onShrink}><MinimizeMark /></IconButton> : null}{onOpen ? <IconButton size={24} title="maximize" onClick={onOpen}><MaximizeMark /></IconButton> : null}</span> : null}
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>

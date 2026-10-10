@@ -23,8 +23,9 @@ export const CARD_DROP_REASONS = {
   waiting: 'its run is waiting on you',
 }
 
-/** The run stages whose card stays put even while the run waits on a person. */
-const HELD_STAGES = ['Plan', 'PlanReview', 'Review']
+/** The run stages whose card stays put even while the run waits on a person. `run.stage` is the
+ *  stage of the run's current step. Chosen, not derived. */
+export const CARD_HELD_STAGES = ['Plan', 'PlanReview', 'Review']
 
 /**
  * Whether a card may be picked up at all, reorders included: not while its run is going, nor
@@ -36,15 +37,16 @@ export function CardPickRefusal(card: { state?: string | null; run?: { state?: s
   const run = !closed && card && card.run ? card.run : null
   if (!run) return null
   if (run.state === 'running') return CARD_DROP_REASONS.running
-  if ((run.state === 'asks' || run.state === 'paused') && run.stage && HELD_STAGES.includes(run.stage)) return CARD_DROP_REASONS.waiting
+  if ((run.state === 'asks' || run.state === 'paused') && run.stage && CARD_HELD_STAGES.includes(run.stage)) return CARD_DROP_REASONS.waiting
   return null
 }
 
 /**
  * The drag rule, as code, and the only place it lives:
  *
- *   a run on the card     never picked up, so not even reordered (`CardPickRefusal`)
- *   same role             always allowed: a reorder, or a move between two columns of one role
+ *   a card that may not   refused with `CardPickRefusal`'s reason, first after `offline`: a card
+ *   be picked up          already in hand when its run took it is refused on drop too
+ *   same role             otherwise always allowed: a reorder, or a move between two columns of one role
  *   a start held for undo refused: "its run is about to start" (`opts.starting`)
  *   a card with a run     never leaves its role: "stop its run first" while it runs, "merge or
  *                         discard its run first" otherwise. Runs move their own cards
@@ -135,6 +137,8 @@ export function ColumnRoles(columns: { name: string; cards?: { state?: string | 
 
 export interface BoardDragApi {
   verdict: typeof CardDropVerdict
+  pick: typeof CardPickRefusal
+  HELD_STAGES: typeof CARD_HELD_STAGES
   REASONS: typeof CARD_DROP_REASONS
   HeldCard: typeof HeldCard
   CardSlot: typeof CardSlot
@@ -142,4 +146,4 @@ export interface BoardDragApi {
   focusMove: typeof CardFocusMove
   roles: typeof ColumnRoles
 }
-export const BoardDrag: BoardDragApi = { verdict: CardDropVerdict, REASONS: CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, focusMove: CardFocusMove, roles: ColumnRoles }
+export const BoardDrag: BoardDragApi = { verdict: CardDropVerdict, pick: CardPickRefusal, HELD_STAGES: CARD_HELD_STAGES, REASONS: CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, focusMove: CardFocusMove, roles: ColumnRoles }

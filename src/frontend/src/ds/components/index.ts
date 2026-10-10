@@ -42,7 +42,7 @@ export { CardPopup, CardMeta, CardWhere, OpenedAt, RunPicker, CARD_POPUP_INSET, 
 export type { CardPopupProps, RunPickerProps } from './CardPopup'
 export { UndoNotice, UNDO_MS, GitHubUnreachable, SaveFailedNotice } from './UndoNotice'
 export type { UndoNoticeProps } from './UndoNotice'
-export { BoardDrag, CardDropVerdict, CardPickRefusal, CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, CardFocusMove, ColumnRoles } from './BoardDrag'
+export { BoardDrag, CardDropVerdict, CardPickRefusal, CARD_HELD_STAGES, CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, CardFocusMove, ColumnRoles } from './BoardDrag'
 export type { CardColumnRole, BoardDragApi } from './BoardDrag'
 export {
   NeedsYou, NeedsYouItems, NeedsYouList, BellButton, BellMark, SortMark, NeedsYouKind, NeedsYouSince, NeedsYouEntry, WaitingFor,

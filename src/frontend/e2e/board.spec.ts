@@ -95,6 +95,24 @@ test('Esc on an open filter menu closes only the menu, and the grown card stays 
   await expect(grown(page)).toBeVisible()
 })
 
+test('A grown card with a run and two assignees keeps the avatars side by side and wraps the chip', async ({
+  page,
+  app,
+}) => {
+  // The column is too narrow for the number, the chip and two avatars in one row: the chip gives way.
+  app.board = board({ Ready: [card({ assignees: ['ann', 'bob'] })], 'In progress': [], Done: [] })
+  app.runs = [decidingRun()]
+  await app.open()
+
+  await face(page).click()
+  const [ann, bob] = await Promise.all([0, 1].map((at) => grown(page).locator('[data-assignees] > *').nth(at).boundingBox()))
+  const [number, chip] = await Promise.all(['#101', 'needs answer'].map((text) => grown(page).getByText(text, { exact: true }).boundingBox()))
+  if (ann === null || bob === null || number === null || chip === null) throw new Error('the top row is not on the page')
+
+  expect(bob.y).toBe(ann.y)
+  expect(chip.y).toBeGreaterThanOrEqual(number.y + number.height)
+})
+
 test('Picking a card from the bell grows it on the board and opens its popup', async ({ page, app }) => {
   // The bell is the way to a card that waits on a person, so a pick has to land on that card.
   app.runs = [decidingRun()]
