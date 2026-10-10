@@ -147,9 +147,53 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer. (again)");
-        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+        var result = await Runner(repository, agent).RunAsync(
+            RunWithALoop(
+                repository.Path,
+                null,
+                (RunStepOrigin.ReviewLoop, 0),
+                (RunStepOrigin.ReviewLoop, 1)),
+            5,
+            Brief);
 
         Assert.True(result.HadNoProgress);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FirstReviewMarksAFindingAgain_ReadsNoProgressFalse()
+    {
+        // A run's first review has no earlier finding to repeat, so an (again) mark means nothing;
+        // reading it as no progress would pause a run that never went round.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer. (again)");
+        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.False(result.HadNoProgress);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewMarksAFindingAgainUnderADecoratedHeading_ReadsNoProgress()
+    {
+        // A reply may bold or head its Must fix list, and the mark still sits on a finding: the
+        // heading is read through the same decoration-stripping as a verdict.
+        using var repository = await TempRepository.NewAsync();
+
+        foreach (var heading in new[] { "**Must fix:**", "## Must fix:" })
+        {
+            var agent = ScriptedAgent.Saying($"REVISE\n\n{heading}\n1. src/Reader.cs:2 does not buffer. (again)");
+            var result = await Runner(repository, agent).RunAsync(
+                RunWithALoop(
+                    repository.Path,
+                    null,
+                    (RunStepOrigin.ReviewLoop, 0),
+                    (RunStepOrigin.ReviewLoop, 1)),
+                5,
+                Brief);
+
+            Assert.True(result.HadNoProgress, result.Detail);
+        }
     }
 
     [NeedsGitFact]
@@ -162,7 +206,14 @@ public sealed partial class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Saying(
             "MINOR\n\nMust fix: none.\n\nOptional:\n1. Consider buffering the reader (again).");
-        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+        var result = await Runner(repository, agent).RunAsync(
+            RunWithALoop(
+                repository.Path,
+                null,
+                (RunStepOrigin.ReviewLoop, 0),
+                (RunStepOrigin.ReviewLoop, 1)),
+            5,
+            Brief);
 
         Assert.False(result.HadNoProgress);
     }

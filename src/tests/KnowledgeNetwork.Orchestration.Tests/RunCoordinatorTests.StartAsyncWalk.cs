@@ -55,6 +55,99 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_WorkThrowsOutsideAStep_FailsTheStepItRestsOn()
+    {
+        // A failure in a run's background work outside any step used to leave it resting between two
+        // steps with nothing running and nothing to answer. It now fails the step the run stands at,
+        // so the board shows where it stopped and a retry can pick it up.
+        var reporter = new PretendReporter
+        {
+            WhenTold = moment =>
+            {
+                if (moment == RunMoment.Started)
+                {
+                    throw new InvalidOperationException("The board could not be told.");
+                }
+
+                return Task.CompletedTask;
+            },
+        };
+
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter: reporter);
+
+            var started = await coordinator.StartAsync(Request());
+            var failed = await WaitUntil(store, started.Id, run => run.State == RunState.Failed);
+
+            Assert.Equal(RunStepState.Failed, failed.Steps[0].State);
+            Assert.Contains("The run failed between its steps", failed.Steps[0].Detail ?? "");
+
+            await Discarded(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_WorkThrowsAfterAReviseIsWritten_RetryRunsTheFix()
+    {
+        // A throw after a REVISE's write fails the Fix the loop added, not the Check after it: the
+        // ending and its Fix and Review are one write (#194), so a retry fixes and reviews again
+        // rather than walking past the findings to Land.
+        var logger = new ThrowingOnceLogger("adds a Fix and another review");
+        var steps = Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass);
+
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(), logger: logger);
+
+            var started = await coordinator.StartAsync(Request());
+            var failed = await WaitUntil(store, started.Id, run => run.State == RunState.Failed);
+
+            var stoppedAt = failed.CurrentPosition!.Value;
+
+            Assert.Equal(("Fix", RunStepState.Failed), (failed.Steps[stoppedAt].Name, failed.Steps[stoppedAt].State));
+            Assert.Contains("The run failed between its steps", failed.Steps[stoppedAt].Detail ?? "");
+
+            Assert.True((await coordinator.RetryAsync(started.Id))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(["Plan", "Edit", "Review", "Fix", "Review", "Check"], steps.Ran.ToArray());
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    /// <summary>A logger that throws the first time a message containing the given words is logged.</summary>
+    private sealed class ThrowingOnceLogger(string words) : ILogger<RunCoordinator>
+    {
+        private int _thrown;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (formatter(state, exception).Contains(words, StringComparison.Ordinal)
+                && Interlocked.Exchange(ref _thrown, 1) == 0)
+            {
+                throw new InvalidOperationException("The log could not be written.");
+            }
+        }
+    }
+
+    [Fact]
     public async Task StartAsync_LandingFails_FailsRun()
     {
         // Failed rather than finished: calling the run finished would hide that nothing was

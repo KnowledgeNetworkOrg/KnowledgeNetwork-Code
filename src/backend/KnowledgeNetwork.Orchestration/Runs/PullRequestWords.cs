@@ -549,9 +549,14 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             {
                 var line = raw.Trim().TrimEnd('\r');
 
-                if (IsScopeHeading(line))
+                if (ScopeHeadingWords(line) is { } onTheHeading)
                 {
+                    Flush(current, notices);
                     collecting = true;
+
+                    // The heading may carry the notice's first words on its own line.
+                    current.Append(onTheHeading);
+
                     continue;
                 }
 
@@ -560,15 +565,15 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
                     continue;
                 }
 
-                // A new famous heading ends the notice: scope observations sit between headings.
-                if (line.Length == 0 && current.Length > 0)
+                // A new famous heading, or the FLAG line that closes a reply, ends the notice: a
+                // scope observation sits under its own heading and nowhere else.
+                if (IsSectionHeading(line)
+                    || Bare(line).StartsWith("FLAG:", StringComparison.OrdinalIgnoreCase))
                 {
-                    continue;
-                }
+                    Flush(current, notices);
+                    collecting = false;
 
-                if (current.Length > 0 && IsSectionHeading(line))
-                {
-                    break;
+                    continue;
                 }
 
                 if (line.Length > 0)
@@ -582,13 +587,30 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
                 }
             }
 
-            if (current.Length > 0)
-            {
-                notices.Add(current.ToString());
-            }
+            Flush(current, notices);
         }
 
         return notices;
+    }
+
+    /// <summary>
+    /// Adds a collected notice to the list, unless it is empty, says there was none, or was already
+    /// written in another round.
+    /// </summary>
+    private static void Flush(StringBuilder current, List<string> notices)
+    {
+        var notice = current.ToString().Trim();
+
+        current.Clear();
+
+        if (notice.Length == 0
+            || IsNone(notice)
+            || notices.Contains(notice, StringComparer.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        notices.Add(notice);
     }
 
     /// <summary>
@@ -623,6 +645,14 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         foreach (var line in mustFix)
         {
             section.AppendLine(line);
+        }
+
+        // A Fix that ran after this review may already have addressed some of what is listed, and
+        // leaving that unsaid would read as though every finding still stood.
+        if (LastReview(run) is { } review && EditRanAfter(run, review.Position))
+        {
+            section.AppendLine();
+            section.AppendLine(EditAfterReview);
         }
 
         return section.ToString().TrimEnd();
@@ -796,8 +826,32 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         return found;
     }
 
-    private static bool IsScopeHeading(string line) =>
-        Bare(line).TrimEnd(':', '.').Equals(ScopeNoticeHeading, StringComparison.OrdinalIgnoreCase);
+    private static bool IsScopeHeading(string line) => ScopeHeadingWords(line) is not null;
+
+    /// <summary>
+    /// The words after a scope heading on the heading's own line, empty when the heading stands
+    /// alone, or null when the line is not that heading at all.
+    /// </summary>
+    private static string? ScopeHeadingWords(string line)
+    {
+        var bare = Bare(line);
+
+        if (!bare.StartsWith(ScopeNoticeHeading, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var rest = bare[ScopeNoticeHeading.Length..];
+
+        // Only the heading itself, or the heading followed by its colon or full stop, is the
+        // heading: a sentence that merely begins with the same words is not.
+        if (rest.Length > 0 && rest[0] is not (':' or '.'))
+        {
+            return null;
+        }
+
+        return rest.TrimStart(':', '.', ' ').Trim();
+    }
 
     private static bool IsSectionHeading(string line)
     {
@@ -840,13 +894,15 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// Whether an Edit step ran after this review. Its commit is what says which findings it
-    /// fixed, so the sentence about it is only true once that step has finished.
+    /// Whether a Fix ran after this review. Its commit is what says which findings it fixed, so the
+    /// sentence about it is only true once that step has finished. A Land loop's Resolve is an Edit
+    /// too, but it answers a merge rather than a review, so it does not count.
     /// </summary>
     private static bool EditRanAfter(Run run, int position) =>
         run.Steps
             .Skip(position + 1)
-            .Any(step => step is { Kind: RunStepKind.Edit, State: RunStepState.Succeeded });
+            .Any(step => step is { Kind: RunStepKind.Edit, State: RunStepState.Succeeded }
+                && !LoopRules.IsResolve(step));
 
     /// <summary>
     /// A review's reply as the section shows it: the verdict line, the Must fix list, and the

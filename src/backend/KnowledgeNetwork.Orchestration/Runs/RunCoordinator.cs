@@ -456,9 +456,12 @@ public sealed class RunCoordinator(
             catch (Exception ex)
             {
                 // The work records its own failures on a step, so one that reaches here escaped the
-                // bookkeeping itself, and left a step where it stood. Nothing else awaits this task
-                // but a cancel, so it is said here rather than lost.
+                // bookkeeping itself. Nothing else awaits this task but a cancel, so it is said here
+                // rather than lost — and the run is failed at the step it rests on rather than left
+                // with nothing running and nothing to answer.
                 logger.LogError(ex, "Run {RunId} ended its work with an error that no step recorded", runId);
+
+                await FailUnrecordedAsync(runId, attempt, ex);
             }
             finally
             {
@@ -469,6 +472,48 @@ public sealed class RunCoordinator(
                 StartWaitingRuns();
             }
         });
+    }
+
+    /// <summary>
+    /// Ends a run whose background work threw outside any step, at the step it was sitting at, so it
+    /// does not rest between two steps with nothing running and nothing to report.
+    /// </summary>
+    /// <remarks>
+    /// Safe since #194: a step's ending and the loop's change to the list are one write, so the
+    /// step the run rests on is the one the loop chose, and a retry from it skips nothing.
+    /// <para>
+    /// A cancel or the tool stopping is left to its own path — the cancel records itself once the
+    /// work is at rest, and a restart ends the run as interrupted. A person's step already reached
+    /// is left waiting: the run is not stuck, it is waiting to be answered. A run that has already
+    /// ended, or gone, is left alone.
+    /// </para>
+    /// <para>
+    /// <b>Never throws</b>: it is the last line of a background task, and a failure to record the
+    /// failure must not fault the task a cancel awaits.
+    /// </para>
+    /// </remarks>
+    private async Task FailUnrecordedAsync(string runId, Attempt attempt, Exception ex)
+    {
+        if (attempt.Token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        try
+        {
+            if (runs.Find(runId) is not { CurrentPosition: { } position } run
+                || run.State.IsEnded()
+                || run.Steps[position] is { Performer: RunPerformer.Person, StartedAt: not null })
+            {
+                return;
+            }
+
+            await StopAsync(runId, position, $"The run failed between its steps: {ex.Message}");
+        }
+        catch (Exception recording)
+        {
+            logger.LogError(recording, "Run {RunId} failed, and its step could not be recorded either", runId);
+        }
     }
 
     /// <summary>Whether a run is stored and has not been started: its Prepare has not begun.</summary>

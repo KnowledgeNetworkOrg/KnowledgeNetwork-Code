@@ -148,8 +148,8 @@ public static class LoopRules
     public const string ContinueWithoutResolutionEnding = " — Continued without resolution.";
 
     /// <summary>
-    /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round on its
-    /// own; it still stops at a decision on a FLAG or a repeated finding.
+    /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round, and
+    /// never stops at a decision on a FLAG or a repeated finding either.
     /// </summary>
     public static readonly LoopForm Review = new()
     {
@@ -510,6 +510,14 @@ public static class LoopRules
 
         // A step that did not succeed has no flag, no findings and no verdict to read.
         if (!result.Succeeded)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Only a running review loop pauses: the workflow Review that starts one, with a bound, or a
+        // step the loop inserted. A Review with no bound starts no loop, and a workflow step in the
+        // Review stage is not the loop's, so a flag or an (again) from either is the run's own.
+        if (step.Origin != RunStepOrigin.ReviewLoop && step.MaxFixes is null)
         {
             return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
         }

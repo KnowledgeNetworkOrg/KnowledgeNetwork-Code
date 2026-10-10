@@ -78,9 +78,8 @@ public static class FlagCategories
     /// The category a reply named, or <c>ambiguous</c> when it named none of these.
     /// </summary>
     public static string Read(string category) =>
-        Names.Contains(category, StringComparer.OrdinalIgnoreCase)
-            ? Names[Array.FindIndex(Names, name => string.Equals(name, category, StringComparison.OrdinalIgnoreCase))]
-            : "ambiguous";
+        Array.Find(Names, name => string.Equals(name, category, StringComparison.OrdinalIgnoreCase))
+        ?? "ambiguous";
 }
 
 /// <summary>A question a reviewer or a fixer raised in its reply, read line by line off the reply.</summary>
@@ -209,6 +208,11 @@ public sealed class AgentStepRunner(
         // its review rather than the flagging fix that now sits before it.
         var afterAgentStep = AnsweredBy(run, position)?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
+
+        // A repeat review is one the review loop inserted, so it has an earlier review in its own
+        // thread to repeat. A workflow Review starts a thread of its own (ADR-008, addendum of
+        // 2026-09-30), so whatever it marks with (again) has nothing before it in that thread.
+        var reviewBefore = step.Origin == RunStepOrigin.ReviewLoop;
 
         // A Resolve is an Edit the Land loop inserted: the base branch is merged in here, and the
         // agent is handed the files it conflicted in. A base that now merges cleanly needs no
@@ -434,7 +438,7 @@ public sealed class AgentStepRunner(
             Flag = (step.Kind == RunStepKind.Review || usesFix) && succeeded
                 ? FlagOf(watched.Message)
                 : null,
-            HadNoProgress = step.Kind == RunStepKind.Review && succeeded
+            HadNoProgress = step.Kind == RunStepKind.Review && succeeded && reviewBefore
                 && NoProgressIn(watched.Message),
         };
     }
@@ -496,21 +500,17 @@ public sealed class AgentStepRunner(
     {
         var step = run.Steps[position];
 
-        // The nearest earlier agent step, and never one further back: a step that ran but whose
-        // commit could not be written leaves no words anywhere, and walking past it would present
-        // an older step's words as though the previous step had just said them. A person's step is
-        // not searched for here on purpose; it has its own lookup below. A plan step is handed no
-        // agent step's words, so it does not even ask.
+        // The nearest earlier agent step, except that a Fix answering a review skips an added Fix
+        // between them (see <see cref="AnsweredBy"/>). A person's step is not searched for here on
+        // purpose; it has its own lookup below. A plan step is handed no agent step's words, so it
+        // does not even ask.
         var handed = AnsweredBy(run, position);
 
-        // #99's lookup, one performer over: the nearest earlier step a person performed. The prompt
-        // carries an answer only when this finds one, so there is no second rule to disagree with
-        // it. Only that gate's answer is handed on as the person's answer, never an older gate's
-        // beside it or in its place: an answer the person has since followed with another is not
-        // their latest word. An older decision in the review loop is still in the thread, labelled
-        // as what was said then.
-        var gate = LastBefore(run, position, earlier => earlier.Performer == RunPerformer.Person);
-        var answer = await AnswerAsync(run, gate, directory, cancellationToken);
+        // #99's lookup, one performer over: the nearest earlier step a person performed whose answer
+        // is still their latest word. Only that gate's answer is handed on as the person's answer,
+        // never an older gate's beside it or in its place. An older decision in the review loop is
+        // still in the thread, labelled as what was said then.
+        var (gate, answer) = await LatestPersonWordAsync(run, position, directory, cancellationToken);
 
         // A Resolve is handed the files the base merge conflicted in and nothing else: it resolves
         // conflicts, it does not answer a review or fix a check.
@@ -855,6 +855,45 @@ public sealed class AgentStepRunner(
             position,
             earlier => earlier.Performer == RunPerformer.Agent
                 && !(answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow }));
+    }
+
+    /// <summary>
+    /// The nearest earlier step a person performed whose answer is still their latest word, and that
+    /// answer, or null and nothing when there is no such step.
+    /// </summary>
+    /// <remarks>
+    /// A decision the person answered Continue without resolution with no words is skipped: it
+    /// accepts the run as it is rather than saying anything, so the step keeps the gate before it as
+    /// the person's latest word. Every other answer — an ordinary gate's, even a wordless one, and a
+    /// Continue with feedback's — stops the walk, because the person did say something there.
+    /// </remarks>
+    private async Task<((int Position, RunStep Step)? Gate, string Words)> LatestPersonWordAsync(
+        Run run,
+        int position,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        for (var at = position - 1; at >= 0; at--)
+        {
+            var earlier = run.Steps[at];
+
+            if (earlier.Performer != RunPerformer.Person)
+            {
+                continue;
+            }
+
+            var words = await AnswerAsync(run, (at, earlier), directory, cancellationToken);
+
+            if (earlier is { Kind: RunStepKind.Approve, Decision: DecideAnswer.ContinueWithoutResolution }
+                && words.Length == 0)
+            {
+                continue;
+            }
+
+            return ((at, earlier), words);
+        }
+
+        return (null, "");
     }
 
     /// <summary>
@@ -1370,15 +1409,16 @@ public sealed class AgentStepRunner(
         foreach (var raw in message.Split('\n'))
         {
             var line = raw.Trim();
+            var bare = PullRequestWords.Bare(line);
 
-            if (line.StartsWith("Must fix:", StringComparison.OrdinalIgnoreCase))
+            if (bare.StartsWith("Must fix:", StringComparison.OrdinalIgnoreCase))
             {
                 inMustFix = true;
 
                 continue;
             }
 
-            if (inMustFix && line.StartsWith("Optional:", StringComparison.OrdinalIgnoreCase))
+            if (inMustFix && bare.StartsWith("Optional:", StringComparison.OrdinalIgnoreCase))
             {
                 break;
             }

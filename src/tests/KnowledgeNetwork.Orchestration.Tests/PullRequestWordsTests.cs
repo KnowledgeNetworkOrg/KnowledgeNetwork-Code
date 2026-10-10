@@ -260,6 +260,140 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public void ScopeNoticesIn_HeadingWithNoneUnderIt_ReturnsNothing()
+    {
+        // "None" is a step saying it noticed nothing, and carrying it would put an empty observation
+        // on the pull request.
+        Assert.Empty(PullRequestWords.ScopeNoticesIn(
+        [
+            "PASS\n\nMust fix: none.\n\nNoticed outside this card's scope:\nnone",
+        ]));
+    }
+
+    [Fact]
+    public void ScopeNoticesIn_TheSameNoteInTwoRounds_IsListedOnce()
+    {
+        // A note still open in a later round is the same note, not a second one: listing it once per
+        // round would repeat it on the pull request for every round the loop took.
+        var notices = PullRequestWords.ScopeNoticesIn(
+        [
+            "PASS\n\nNoticed outside this card's scope:\n1. src/Config.cs also reads the old key.",
+            "PASS\n\nNoticed outside this card's scope:\n1. src/Config.cs also reads the old key.",
+        ]);
+
+        Assert.Equal("1. src/Config.cs also reads the old key.", Assert.Single(notices));
+    }
+
+    [Fact]
+    public void ScopeNoticesIn_AFlagAfterTheNote_EndsTheNotice()
+    {
+        // The FLAG line closes a reply, so a note before it must not swallow the question after it.
+        var notices = PullRequestWords.ScopeNoticesIn(
+        [
+            "REVISE\n\nNoticed outside this card's scope:\n1. src/Config.cs also reads the old key.\n\n"
+            + "FLAG: scope: Does this change also touch the caller?",
+        ]);
+
+        Assert.Equal("1. src/Config.cs also reads the old key.", Assert.Single(notices));
+    }
+
+    [Fact]
+    public void ScopeNoticesIn_AHeadingWithTheNoteOnItsOwnLine_KeepsIt()
+    {
+        // A step may write its note on the heading's own line rather than below it, and dropping it
+        // would lose the observation altogether.
+        var notices = PullRequestWords.ScopeNoticesIn(
+        [
+            "PASS\n\nNoticed outside this card's scope: src/Config.cs also reads the old key.",
+        ]);
+
+        Assert.Equal("src/Config.cs also reads the old key.", Assert.Single(notices));
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionFindingsSection_AFixRanAfterTheReview_SaysSo()
+    {
+        // After a fixer's pause is accepted, a Fix has run since the review, so the section must not
+        // read as though every listed finding still stands.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(4, "Fixed what it could.")
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            });
+
+        var section = PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run,
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        Assert.NotNull(section);
+        Assert.Contains("src/Reader.cs:2 does not buffer.", section);
+        Assert.Contains("An edit step ran after this review", section);
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionFindingsSection_NoFixRanAfterTheReview_OmitsTheSentence()
+    {
+        // A review answered before any Fix ran has not been acted on, so nothing says one did.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            });
+
+        var section = PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run,
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        Assert.NotNull(section);
+        Assert.DoesNotContain("An edit step ran after this review", section);
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionFindingsSection_AResolveRanAfterTheReview_OmitsTheSentence()
+    {
+        // A Land loop's Resolve is an Edit too, but it answers a merge rather than the review, so it
+        // must not read as a Fix that acted on the listed findings.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(4, "Resolved the conflict.")
+            .WithStep(4, step => step with { Origin = RunStepOrigin.LandLoop, Stage = RunStage.Delivery })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            });
+
+        var section = PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run,
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        Assert.NotNull(section);
+        Assert.DoesNotContain("An edit step ran after this review", section);
+    }
+
+    [Fact]
     public void ContinueWithoutResolutionFindingsSection_WhenContinuedWithoutResolution_ListsTheOpenMustFixFindings()
     {
         // A review-loop decision answered with Continue without resolution leaves the review's open
@@ -682,9 +816,8 @@ public sealed class PullRequestWordsTests
         });
 
     /// <summary>
-    /// A step whose file is not in its commit has no words — a run stored before files existed, or
-    /// one whose file could not be written — and the page must show nothing rather than an empty
-    /// step to explain.
+    /// A body built from a run whose review reply is read back out of its commit, so the sections
+    /// that gather what the steps said are exercised without a working copy.
     /// </summary>
     private static async Task<string> BuildBodyAsync(string reviewReply, bool continuedWithoutResolution = false)
     {

@@ -581,6 +581,49 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_NoBoundReviewRaisesAFlag_DoesNotAskThePerson()
+    {
+        // A Review with no MaxFixes starts no loop, so a flag from it is the run's own business and
+        // must not pause a run that has nothing to go round with.
+        var run = Around(ReviewStep(W, null) with { MaxFixes = null }, CheckStep(W, null, stage: RunStage.Review));
+        var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
+
+        var decision = Ended(run, 3, flag: flag);
+
+        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        Assert.Null(decision.Change);
+    }
+
+    [Fact]
+    public void AfterStepEnded_NoBoundReviewMarksAFindingAgain_DoesNotAskThePerson()
+    {
+        // The same rule for an (again) mark: with no loop to send round, there is no no-progress to act on.
+        var run = Around(ReviewStep(W, null) with { MaxFixes = null }, CheckStep(W, null, stage: RunStage.Review));
+
+        var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, noProgress: true);
+
+        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        Assert.Null(decision.Change);
+    }
+
+    [Fact]
+    public void AfterStepEnded_WorkflowEditAfterANoBoundReviewRaisesAFlag_DoesNotAskThePerson()
+    {
+        // The Edit sits in the Review stage, but the workflow wrote it and the Review before it
+        // started no loop, so a flag from it is the run's own business.
+        var run = Around(
+            ReviewStep(W, null) with { MaxFixes = null },
+            EditStep() with { Stage = RunStage.Review },
+            CheckStep(W, null, stage: RunStage.Review));
+        var flag = new Flag { Category = "scope", Question = "Is this inside the card?" };
+
+        var decision = Ended(run, 4, flag: flag);
+
+        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        Assert.Null(decision.Change);
+    }
+
+    [Fact]
     public void AfterStepEnded_ReviewPasses_Passes()
     {
         // A Fix after a clean review would send the agent looking for findings that are not there.

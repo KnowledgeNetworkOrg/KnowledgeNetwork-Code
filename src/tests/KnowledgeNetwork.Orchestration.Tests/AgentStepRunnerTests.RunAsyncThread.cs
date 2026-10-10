@@ -686,6 +686,78 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_WordlessAccept_KeepsTheEarlierGatesAnswer()
+    {
+        // A review-loop Accept sent with no words says only that the run carries on, so the step
+        // after it keeps the earlier gate's answer rather than being handed a silence in place of
+        // what the person said.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await AnsweredAsync(repository, run, 2, "Keep the old reader.");
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
+        run = await AnsweredAsync(repository, run, 5, "", choice: DecideAnswer.ContinueWithoutResolution);
+
+        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        await Runner(repository, checker).RunAsync(run, 6, Brief);
+
+        var prompt = Assert.Single(checker.Prompts);
+
+        Assert.Contains("Keep the old reader.", prompt);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_WordlessContinueWithFeedback_KeepsItAsTheLatestWord()
+    {
+        // Only an Accept with no words is skipped. A Continue with feedback is the person choosing
+        // the loop, so even with nothing written it is their latest word, and the step after it is
+        // not handed the earlier gate's answer.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = (NewRun(repository.Path) with
+        {
+            BaseCommit = baseCommit,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Approve,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Check,
+                RunStepKind.Land)),
+        })
+            .WithStep(5, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await AnsweredAsync(repository, run, 2, "Keep the old reader.");
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
+        run = await AnsweredAsync(repository, run, 5, "", choice: DecideAnswer.ContinueWithFeedback);
+
+        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        await Runner(repository, checker).RunAsync(run, 6, Brief);
+
+        var prompt = Assert.Single(checker.Prompts);
+
+        Assert.DoesNotContain("Keep the old reader.", prompt);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_FixAfterReviewWithAGateBefore_SendsTheAnswer()
     {
         // PromptAsync builds a Fix after a Review in a return of its own, so the answer has to be
