@@ -16,13 +16,46 @@ export const CARD_DROP_REASONS = {
   /** ▶ run was just pressed and the start is held for undo (`UndoNotice`): there is no run to stop
    *  yet, and the way out is undo (owner 2026-10-07, KC-011's question 3) */
   starting: 'its run is about to start',
+  /** a run stopped in its plan or review stage for a person: an answer or a decision moves it on,
+   *  never a drag (owner 2026-10-07, in the app's PR #308; adopted here 2026-10-09) */
+  waiting: 'its run is waiting on you',
+}
+
+/** THE STAGES WHERE A WAITING RUN HOLDS ITS CARD (owner 2026-10-07): a run that has stopped for a
+ *  person in one of these keeps its card where it is. `run.stage` is the stage of the run's
+ *  current step, as the app names it. CHOSEN, not derived. */
+export const CARD_HELD_STAGES = ['Plan', 'PlanReview', 'Review']
+
+/**
+ * MAY THIS CARD BE PICKED UP AT ALL? (owner 2026-10-07, in the app's PR #308; adopted 2026-10-09.)
+ * Asked BEFORE the drag starts, by pointer or Space, so reorders are covered too: this reverses
+ * "reordering within a column is always allowed" for these two cases.
+ *
+ *   a closed card             its run is spent: may be picked up (the same rule as `CardDropVerdict`)
+ *   its run is going          refused, "stop its run first"
+ *   its run waits on a person refused, "its run is waiting on you", when the run's state is `asks`
+ *   in a held stage           (or the app's `paused`) and its `stage` is one of `CARD_HELD_STAGES`
+ *   anything else             may be picked up
+ *
+ * Returns null when it may; otherwise the reason, one of `CARD_DROP_REASONS`. Capitalised, so it
+ * reaches the namespace.
+ */
+export function CardPickRefusal(card) {
+  const closed = card && (card.state === 'CLOSED' || card.state === 'MERGED')
+  const run = !closed && card && card.run ? card.run : null
+  if (!run) return null
+  if (run.state === 'running') return CARD_DROP_REASONS.running
+  if ((run.state === 'asks' || run.state === 'paused') && run.stage && CARD_HELD_STAGES.indexOf(run.stage) >= 0) return CARD_DROP_REASONS.waiting
+  return null
 }
 
 /**
  * THE RULE, as code (owner 2026-10-04). `from` and `to` are column ROLES, which the host maps its
  * GitHub columns onto: 'backlog', 'progress' (In progress), 'review' (In review), 'done'.
  *
- *   same ROLE             always allowed: a reorder, or a move between two columns of one role
+ *   a card that may not   refused with `CardPickRefusal`'s reason, first after `offline`: a card
+ *   be picked up          already in hand when its run took it is refused on drop too
+ *   same ROLE             otherwise always allowed: a reorder, or a move between two columns of one role
  *                         (owner 2026-10-07, KC-011's question 1: compared by role on purpose,
  *                         so a card with a run may move between two backlog-role columns)
  *   a start held for undo refused, "its run is about to start" (`opts.starting`)
@@ -39,6 +72,8 @@ export const CARD_DROP_REASONS = {
  */
 export function CardDropVerdict(card, from, to, opts) {
   if (opts && opts.offline) return { ok: false, reason: CARD_DROP_REASONS.offline }
+  const held = CardPickRefusal(card)
+  if (held) return { ok: false, reason: held }
   if (from === to) return { ok: true }
   if (opts && opts.starting) return { ok: false, reason: CARD_DROP_REASONS.starting }
   const closed = card && (card.state === 'CLOSED' || card.state === 'MERGED')
@@ -111,4 +146,4 @@ export function ColumnRoles(columns) {
 
 /** THE PIECES AS ONE OBJECT, the file's own name: the same function objects, not copies (the
  *  pattern `DropVerdict` uses). */
-export const BoardDrag = { verdict: CardDropVerdict, REASONS: CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, focusMove: CardFocusMove, roles: ColumnRoles }
+export const BoardDrag = { verdict: CardDropVerdict, pick: CardPickRefusal, HELD_STAGES: CARD_HELD_STAGES, REASONS: CARD_DROP_REASONS, HeldCard, CardSlot, CardDropLine, focusMove: CardFocusMove, roles: ColumnRoles }

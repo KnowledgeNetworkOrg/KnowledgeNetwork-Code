@@ -7,6 +7,11 @@ import type { ReactNode } from 'react'
  * card in hand. A valid drop is SILENT: no green pill, no toast.
  *
  * WHAT THE HOST MUST DO
+ * - ASK BEFORE PICKING UP (owner 2026-10-07, adopted 2026-10-09). Call `CardPickRefusal(card)` before
+ *   a drag starts, by pointer or Space. Not null: the card does not lift, no slot, no line; the
+ *   cursor over it is `not-allowed` and its `title` is the reason. This covers REORDERS too: a card
+ *   whose run is going, or waiting on a person in a plan or review stage, is not even reordered.
+ *   Pass the run's `stage` (the stage of its current step) for the second case.
  * - OWN THE GESTURE. Map each GitHub column to a role ('backlog', 'progress', 'review', 'done') and
  *   ask `CardDropVerdict(card, fromRole, toRole)` on every move over a gap. Refused: draw
  *   `CardDropLine ok={false}` in the gap, put the reason in `HeldCard`'s `refusal`, set the cursor
@@ -29,14 +34,23 @@ import type { ReactNode } from 'react'
  */
 export type CardColumnRole = string
 /** `run` 'only a run moves cards here', `running` 'stop its run first', `open` 'merge or discard its
- *  run first', `starting` 'its run is about to start' (reworded 2026-10-04: say why, not an
+ *  run first', `starting` 'its run is about to start', `waiting` 'its run is waiting on you' (reworded 2026-10-04: say why, not an
  *  instruction). Pass these to `HeldCard`'s `refusal`; never retype them */
-export const CARD_DROP_REASONS: { run: string; running: string; open: string; offline: string; starting: string }
-/** may this card go from one column role to another? Same ROLE: always (a reorder, or between two
+export const CARD_DROP_REASONS: { run: string; running: string; open: string; offline: string; starting: string; waiting: string }
+/** the stages in which a run waiting on a person holds its card: 'Plan', 'PlanReview', 'Review',
+ *  as the app names a step's stage. CHOSEN (owner 2026-10-07), not derived */
+export const CARD_HELD_STAGES: string[]
+/** may this card be picked up at all, reorders included? Null when it may; else the reason. Refused
+ *  while its run is going (`running`), or while its run waits on a person (state `asks`, or the
+ *  app's `paused`) with `stage` in `CARD_HELD_STAGES` (`waiting`). A CLOSED/MERGED card's run is
+ *  spent: it may. `CardDropVerdict` asks it too, so a drop is refused if the run took the card while
+ *  it was in hand */
+export function CardPickRefusal(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }): string | null
+/** may this card go from one column role to another? First, `CardPickRefusal`'s reason if any. Same ROLE: otherwise always (a reorder, or between two
  *  columns of one role; owner 2026-10-07, on purpose). A start held for undo: refused. A card with a
  *  run never leaves its role, unless the card is CLOSED/MERGED (its run is spent). Into 'progress'
  *  or 'review': refused. 'backlog' ↔ 'done': allowed */
-export function CardDropVerdict(card: { state?: string | null; run?: { state?: string } | null }, from: CardColumnRole, to: CardColumnRole, /** `offline`: GitHub can't be reached, so every move, reorders included, is refused with `CARD_DROP_REASONS.offline`. `starting`: this card's ▶ run is held for undo; every move out is refused with `CARD_DROP_REASONS.starting` */ opts?: { offline?: boolean; starting?: boolean }): { ok: boolean; reason?: string }
+export function CardDropVerdict(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }, from: CardColumnRole, to: CardColumnRole, /** `offline`: GitHub can't be reached, so every move, reorders included, is refused with `CARD_DROP_REASONS.offline`. `starting`: this card's ▶ run is held for undo; every move out is refused with `CARD_DROP_REASONS.starting` */ opts?: { offline?: boolean; starting?: boolean }): { ok: boolean; reason?: string }
 /** the card in hand: lifted, never coloured; with `refusal`, the system's refusal pill under it */
 export function HeldCard(props: { refusal?: string; width?: number; children?: ReactNode; style?: Record<string, string | number> }): JSX.Element
 /** where the card came from, held open: a dashed outline at the card's own height */
@@ -46,6 +60,8 @@ export function CardDropLine(props: { ok: boolean }): JSX.Element
 /** the pieces as one object, under the file's name: the same function objects */
 export interface BoardDragApi {
   verdict: typeof CardDropVerdict
+  pick: typeof CardPickRefusal
+  HELD_STAGES: typeof CARD_HELD_STAGES
   REASONS: typeof CARD_DROP_REASONS
   HeldCard: typeof HeldCard
   CardSlot: typeof CardSlot
