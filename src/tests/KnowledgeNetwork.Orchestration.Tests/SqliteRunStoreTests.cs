@@ -1189,11 +1189,12 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Update_InsertsInFrontOfAStepThatHasMoves_ShiftsItsMovesWithIt()
+    public void Update_InsertsInFrontOfAStepThatHasHistory_ShiftsTheHistoryWithIt()
     {
         // A Land the visit interrupted before it began goes back to waiting on a retry and keeps
         // its moves; the Land loop's Resolve and Check inserted in front of it must not take them,
-        // and dropping those again gives them back (ADR-009 §5; #280).
+        // and dropping those again gives them back. The cost rows shift by the same rule, so the
+        // two tables never disagree (ADR-009 §5; #280).
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
@@ -1207,22 +1208,61 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 2, StepEvent.Interrupt, "The tool stopped before this step began."));
         MovedRun(store.Move(run.Id, 2, StepEvent.Retry));
 
+        store.Record(Cost(run.Id) with { Position = 2 });
+
         store.Update(run.Id, current => current.InsertingAfter(
             1,
             RunStage.Delivery,
             [LoopStep("Resolve", RunStepOrigin.LandLoop), LoopStep("Check", RunStepOrigin.LandLoop)]));
 
         Assert.Equal([4, 4], LandMoves(store, run.Id));
+        Assert.Equal([4L], CostPositions(run.Id));
 
         store.Update(run.Id, current => current with { Steps = [.. current.Steps.Take(2), current.Steps[^1]] });
 
         Assert.Equal([2, 2], LandMoves(store, run.Id));
+        Assert.Equal([2L], CostPositions(run.Id));
         Assert.Equal(2, store.Moves(run.Id).Count(move => move.Position == 1));
 
         static IEnumerable<int> LandMoves(SqliteRunStore store, string id) =>
             store.Moves(id)
                 .Where(move => move.Event is StepEvent.Interrupt or StepEvent.Retry)
                 .Select(move => move.Position);
+    }
+
+    [Fact]
+    public void Update_DropsAStepThatHasRecordedHistory_ThrowsAndWritesNothing()
+    {
+        // A waiting loop step can still carry history from an earlier attempt, so the drop is
+        // refused rather than losing it, and nothing is written (ADR-009 §5; #280).
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(
+                AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
+
+        store.Update(run.Id, current => current.InsertingAfter(
+            1,
+            RunStage.Delivery,
+            [LoopStep("Resolve", RunStepOrigin.LandLoop), LoopStep("Check", RunStepOrigin.LandLoop)]));
+
+        store.Record(Cost(run.Id) with { Position = 2 });
+
+        var before = store.Find(run.Id)!;
+        var moves = store.Moves(run.Id);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+            run.Id, current => current with { Steps = [.. current.Steps.Take(2), current.Steps[^1]] }));
+
+        Assert.Equal("A step with recorded history cannot be dropped.", exception.Message);
+        AssertSameRun(before, store.Find(run.Id)!);
+        Assert.Equal(moves, store.Moves(run.Id));
+        Assert.Equal([2L], CostPositions(run.Id));
     }
 
     [Fact]
@@ -1898,6 +1938,15 @@ public sealed class SqliteRunStoreTests : IDisposable
         connection.Open();
 
         return connection;
+    }
+
+    /// <summary>A run's cost rows' positions, in the order they were written.</summary>
+    private IReadOnlyList<long> CostPositions(string id)
+    {
+        using var connection = Open();
+
+        return [.. connection.Query<long>(
+            "SELECT Position FROM StepCosts WHERE RunId = @Id ORDER BY Number", new { Id = id })];
     }
 
     private static Run MovedRun(MoveResult result) => Assert.IsType<MoveResult.Moved>(result).Run;

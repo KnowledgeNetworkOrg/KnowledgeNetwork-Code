@@ -287,8 +287,9 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   loop's Resolve and its decision are the write of their own.
 - **A step's recorded history moves with its step.** When a step is inserted in front of one that has
   already moved — a Land step a retry returned to `Waiting`, say — the `StepMoves` positions after the
-  insert point shift in the same write, so no move is read as another step's (#280). A dropped
-  step's moves are removed with it rather than shifted onto the steps before.
+  insert point shift in the same write, so no move is read as another step's (#280). The
+  `StepCosts` positions shift by the same rule, so the two tables never disagree, and a drop that
+  would land on a step with recorded history is refused rather than losing it.
 - **Opening a pull request is "find or open".** The number is written down in a later write than the
   one that created the pull request, so a stop in between loses it. Every open looks for an open pull
   request from the run's branch first and adopts it, so a retry does not open a second one while

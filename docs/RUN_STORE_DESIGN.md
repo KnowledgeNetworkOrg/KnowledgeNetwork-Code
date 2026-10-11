@@ -441,7 +441,7 @@ CREATE TABLE StepMoves (
 | --- | --- |
 | `RunId` | the run, as `Runs.Id` |
 | `Number` | the move's number within its run, from 1: the order the moves happened in |
-| `Position` | the step's position in the run's list. Safe as a key, because the list changes only directly after the last step that has left waiting, before the next one starts, where nothing has moved yet. When a step is inserted in front of one that has already moved — a Land step a retry returned to `Waiting`, say — the positions after the insert point shift in the same write, so the history stays with its step (#194, #280) |
+| `Position` | the step's position in the run's list. Safe as a key, because the list changes only directly after the last step that has left waiting, before the next one starts, where nothing has moved yet. When a step is inserted in front of one that has already moved — a Land step a retry returned to `Waiting`, say — the positions after the insert point shift in the same write, so the history stays with its step; a drop that would land on a step with history is refused, and `StepCosts` shifts by the same rule (#194, #280) |
 | `FromState`, `ToState` | step states, §5's words |
 | `Event` | `STEP_MOVES_SPEC.md` §1's words, spelled as the `StepEvent` enum spells them |
 | `MovedAt` | UTC text, as every date is (§6) |
@@ -614,7 +614,7 @@ The table answers the money-and-token half of #182; its per-event timing table i
 | --- | --- |
 | `RunId` | the run, as `Runs.Id` |
 | `Number` | the row's number within its run, from 1: one per attempt, so a re-run adds a row |
-| `Position` | the step's position in the run's list |
+| `Position` | the step's position in the run's list; it shifts with `StepMoves` when the list is redrawn (#280) |
 | `Attempt` | how many times the step had been started when this attempt ran |
 | `Kind` | the step's kind, a word (§5) |
 | `Name` | the step's name: a label, and a name, never prose |

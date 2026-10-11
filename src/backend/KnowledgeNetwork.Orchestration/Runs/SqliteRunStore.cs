@@ -849,13 +849,14 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Moves each recorded move's position with its step when the list is redrawn around it.
+    /// Moves each recorded move's and cost's position with its step when the list is redrawn around it.
     /// </summary>
     /// <remarks>
     /// A step a retry returned to Waiting keeps its moves though it is no longer the last step that
     /// left waiting, so the Land loop's Resolve and its Check, inserted before Land, would otherwise
     /// leave Land's own history filed under them. Shifting it in the same write keeps the history
-    /// with its step (ADR-009 §5; #280).
+    /// with its step, and the cost rows shift by the same rule so the two tables never disagree
+    /// (ADR-009 §5; #280).
     /// </remarks>
     private static void ShiftMovePositions(
         SqliteConnection connection, SqliteTransaction transaction, Run before, Run after)
@@ -867,21 +868,41 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         var dropped = DroppedAfter(before, after, changed - 1).Count;
         var added = AddedAfter(before, after, changed - 1).Count;
+        var kept = changed + dropped;
 
-        // A dropped step's history goes with it, rather than being filed under the steps before.
-        connection.Execute(
-            "DELETE FROM StepMoves WHERE RunId = @RunId AND Position >= @Changed AND Position < @Kept",
-            new { RunId = before.Id, Changed = changed, Kept = changed + dropped },
-            transaction);
+        // A dropped step may be waiting and still carry history from an earlier attempt, so the
+        // drop is refused rather than losing it.
+        if (dropped > 0 && HasRecordedHistory(connection, transaction, before.Id, changed, kept))
+        {
+            throw new InvalidOperationException("A step with recorded history cannot be dropped.");
+        }
 
         if (added != dropped)
         {
+            var delta = added - dropped;
+
             connection.Execute(
                 "UPDATE StepMoves SET Position = Position + @Delta WHERE RunId = @RunId AND Position >= @Kept",
-                new { RunId = before.Id, Delta = added - dropped, Kept = changed + dropped },
+                new { RunId = before.Id, Delta = delta, Kept = kept },
+                transaction);
+
+            connection.Execute(
+                "UPDATE StepCosts SET Position = Position + @Delta WHERE RunId = @RunId AND Position >= @Kept",
+                new { RunId = before.Id, Delta = delta, Kept = kept },
                 transaction);
         }
     }
+
+    /// <summary>Whether any move or cost row sits at a position a change drops.</summary>
+    private static bool HasRecordedHistory(
+        SqliteConnection connection, SqliteTransaction transaction, string runId, int from, int to) =>
+        connection.ExecuteScalar<long>(
+            """
+            SELECT EXISTS(SELECT 1 FROM StepMoves WHERE RunId = @RunId AND Position >= @From AND Position < @To)
+                OR EXISTS(SELECT 1 FROM StepCosts WHERE RunId = @RunId AND Position >= @From AND Position < @To)
+            """,
+            new { RunId = runId, From = from, To = to },
+            transaction) != 0;
 
     /// <summary>
     /// Whether every step that has left waiting keeps the attempt, starting point and times it had.
