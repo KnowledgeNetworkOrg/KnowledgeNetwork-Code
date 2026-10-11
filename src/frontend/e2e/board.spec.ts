@@ -499,6 +499,20 @@ test('A card held by keyboard at the end of a long column stays inside the windo
   expect(held.y + held.height).toBeLessThanOrEqual(window.height)
 })
 
+test('A long column runs to the bottom of the window, and a short one ends above it', async ({ page, app }) => {
+  // A column cut at the window's edge says it scrolls; a rounded foot above the edge read as its end.
+  const many = Array.from({ length: 16 }, (_, i) => card({ itemId: `card-${i}`, number: 200 + i, title: `Card ${i}` }))
+  app.board = board({ Ready: [card(), ...many], 'In progress': [], Done: [] })
+  await app.open()
+
+  await expect(column(page, 'Ready')).toHaveAttribute('data-column-full', '')
+  await expect(column(page, 'Done')).not.toHaveAttribute('data-column-full')
+  const long = await column(page, 'Ready').boundingBox()
+  const window = page.viewportSize()
+  if (long === null || window === null) throw new Error('no Ready column')
+  expect(Math.abs(long.y + long.height - window.height)).toBeLessThanOrEqual(1)
+})
+
 test('A move GitHub refuses puts the card back and says so where it can be read, in plain words', async ({
   page,
   app,
