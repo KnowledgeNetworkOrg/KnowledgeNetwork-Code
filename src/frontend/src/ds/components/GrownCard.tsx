@@ -3,7 +3,7 @@ import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { MinimizeMark } from './VersionedGroup'
 import { Pipeline } from './Pipeline'
 import type { PipelineStep } from './Pipeline'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees, cardClick, cardPressNoWord } from './IssueCard'
+import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, CARD_ASKS, CardTint, ReopenedLine, CardNumber, CardAssignees, cardClick, cardPressNoWord } from './IssueCard'
 import type { IssueCardRun } from './IssueCard'
 import { PillButton } from './PillButton'
 import { IconButton } from './IconButton'
@@ -145,6 +145,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
   const run = done ? undefined : runProp
   const open = waitsOn.filter((w) => w.state !== 'done')
   const blocked = !done && open.length > 0
+  const asks = !!(run && run.state === 'asks')
   const inReview = open.filter((w) => w.state === 'review').length
   const [now, setNow] = useState(() => Date.now())
   const activityAt = run?.lastActivityAt
@@ -166,9 +167,11 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
     cardClick(e, number != null ? number : title, onShrink, onOpen)
   } : undefined
   return (
+    <CardTint.Provider value={asks}>
     <div data-grown="" onClick={click} onMouseDown={onOpen ? (e) => { if (!onControl(e)) cardPressNoWord(e) } : undefined} style={{
       boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 9, padding: 12, borderRadius: 12, fontFamily: 'var(--font-ui)',
-      background: blocked ? 'var(--surface-sunken-2)' : 'var(--surface-raised)', border: '1px solid ' + CARD_SELECTED.ring,
+      // a run's body wins over the blocked body below, so its amber face wins over the blocked grey too
+      background: asks ? CARD_ASKS.face : blocked ? 'var(--surface-sunken-2)' : 'var(--surface-raised)', border: '1px solid ' + CARD_SELECTED.ring,
       boxShadow: CARD_SELECTED.shadow, ...(style as CSSProperties),
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: 'var(--text-3)' }}>
@@ -216,5 +219,6 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
         </>
       )}
     </div>
+    </CardTint.Provider>
   )
 }

@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's states, metrics and helpers beside the components, as its module does. */
-import { isValidElement, useEffect, useState } from 'react'
+import { createContext, isValidElement, useContext, useEffect, useState } from 'react'
 import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from 'react'
 import { StepStrip } from './StepStrip'
 import type { StepState } from './StepStrip'
@@ -103,6 +103,11 @@ export function CardLink({ onClick, children, style }: { onClick?: () => void; c
 /** The selected card's ring is a soft brown ring with a halo and a lift: pond would read as "running", and a flat ring was hard to find on a busy board. `shadow` is the whole box-shadow. */
 export const CARD_SELECTED: { ring: string; shadow: string } = { ring: 'var(--border-frame)', shadow: '0 0 0 1px var(--border-frame), 0 0 0 5px rgba(53, 49, 42, 0.10), var(--lift-2)' }
 
+/** A card whose run needs an answer is tinted amber across its whole face, so it is found from across the board: only `asks`, and only while the run is in that state, so ready to judge and failed stay white and nothing remembers "seen". `faceLit`/`edgeLit` are its hover and focus; `chip` is white because a chip's own acorn-50 wash is the face's colour and would vanish. `IssueCard` and `GrownCard` draw it themselves; the host passes nothing. */
+export const CARD_ASKS: { face: string; faceLit: string; edge: string; edgeLit: string; chip: string } = { face: 'var(--acorn-50)', faceLit: 'var(--acorn-100)', edge: 'var(--acorn-200)', edgeLit: 'var(--acorn-300)', chip: 'var(--surface-raised)' }
+/** True inside a card drawn on `CARD_ASKS.face`: a chip whose wash is the face's own acorn-50 (needs answer, priority, blocked) turns white by itself, so no caller can forget one. */
+export const CardTint = createContext(false)
+
 /** The dot before a card's number is which GROUP the card is in, as a traffic light, and the pill
  *  beside it says exactly what: green going and nothing for you, amber your turn, red stopped
  *  (red means "cannot move", not "broken"), a hollow ring not started. Blue was not used because
@@ -186,7 +191,8 @@ export function BlockedMark({ children = 'blocked' }: { children?: ReactNode }) 
 
 export function RunChip({ state = 'none', label }: { state?: IssueCardRun['state'] | 'done'; label?: ReactNode }) {
   const p = RUN_CHIP[state] || RUN_CHIP.none
-  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{label || p.label}</span>
+  const onTint = useContext(CardTint) && p.wash === 'var(--accent-walk-wash)'
+  return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: onTint ? CARD_ASKS.chip : p.wash, color: p.ink }}>{label || p.label}</span>
 }
 
 /** The run's line on a board card stops at this many lines and ends in …; the whole line is its
@@ -307,12 +313,14 @@ export const STEP_VERB: Record<string, string> = { plan: 'planning', 'plan-revie
 export const SIZE_WORD: Record<string, string> = { XS: 'extra small', S: 'small', M: 'medium', L: 'large', XL: 'extra large' }
 
 export function CardChip({ tone = 'plain', quiet = false, children }: { tone?: 'priority' | 'size' | 'blocked' | 'plain'; /** a closed card's chips: neutral sunken wash and `--text-2` ink whatever the tone */ quiet?: boolean; children?: ReactNode }) {
+  const onTint = useContext(CardTint)
   // A host (or an editor) may wrap the letter in one element, so read through a single text child.
   const inner = isValidElement<{ children?: ReactNode }>(children) ? children.props.children : null
   const raw = typeof children === 'string' ? children : typeof inner === 'string' ? inner : null
   const shown = tone === 'size' && raw && SIZE_WORD[raw.trim().toUpperCase()] ? SIZE_WORD[raw.trim().toUpperCase()] : children
   const t = tone === 'priority' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : tone === 'size' ? ['var(--state-selected-wash)', 'var(--text-2)'] : tone === 'blocked' ? ['var(--accent-walk-wash)', 'var(--text-walk)'] : ['var(--surface-sunken-2)', 'var(--text-2)']
   if (quiet) { t[0] = 'var(--surface-sunken)'; t[1] = 'var(--text-2)' }
+  if (onTint && t[0] === 'var(--accent-walk-wash)') t[0] = CARD_ASKS.chip
   return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: t[0], color: t[1] }}>{shown}</span>
 }
 
@@ -378,19 +386,21 @@ export function IssueCard({ number, title, priority, size, run: runProp, blocked
   const isBlocked = !run && (blocked || waits)
   const [lit, litEv] = useLit(!onClick)
   const sel = relation === 'selected'
+  const asks = !!(run && run.state === 'asks') && !waits
   const now = useNow(!!(run && run.state === 'running' && run.lastActivityAt))
   const quiet = runIsQuiet(run, now)
   // A click that ends a text selection inside the card does not open it: the card's text can be selected and copied. Keys still open it.
   const click = onClick || onOpen ? (e: MouseEvent<HTMLDivElement>) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; cardClick(e, number != null ? number : title, onClick, onOpen) } : undefined
   return (
+    <CardTint.Provider value={asks}>
     <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click} onMouseDown={onOpen ? cardPressNoWord : undefined}
       onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(e) } } : undefined}
       {...(onClick ? litEv : undefined)} data-lit={lit ? '' : undefined}
       data-board-card="" data-relation={relation} style={{
         boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 7, padding: '10px 11px', borderRadius: 12,
         fontFamily: 'var(--font-ui)', cursor: onClick ? 'pointer' : 'default',
-        background: waits ? (lit ? 'linear-gradient(var(--surface-hover), var(--surface-hover)) var(--surface-sunken-2)' : 'var(--surface-sunken-2)') : lit && !sel ? 'var(--surface-hover-raised)' : 'var(--surface-raised)',
-        border: '1px ' + (waits ? 'dashed' : 'solid') + ' ' + (sel ? CARD_SELECTED.ring : lit ? 'var(--border-strong)' : waits ? 'var(--border-frame)' : 'var(--border-rule)'),
+        background: waits ? (lit ? 'linear-gradient(var(--surface-hover), var(--surface-hover)) var(--surface-sunken-2)' : 'var(--surface-sunken-2)') : asks ? (lit && !sel ? CARD_ASKS.faceLit : CARD_ASKS.face) : lit && !sel ? 'var(--surface-hover-raised)' : 'var(--surface-raised)',
+        border: '1px ' + (waits ? 'dashed' : 'solid') + ' ' + (sel ? CARD_SELECTED.ring : asks ? (lit ? CARD_ASKS.edgeLit : CARD_ASKS.edge) : lit ? 'var(--border-strong)' : waits ? 'var(--border-frame)' : 'var(--border-rule)'),
         boxShadow: sel ? CARD_SELECTED.shadow : 'none',
         opacity: relation === 'unrelated' || miss ? CARD_RELATION.unrelatedOpacity : 1, transition: 'opacity var(--dur-hover) var(--ease-soft), var(--transition-wash)', ...(style as CSSProperties),
       }}>
@@ -410,5 +420,6 @@ export function IssueCard({ number, title, priority, size, run: runProp, blocked
         </div>
       ) : null}
     </div>
+    </CardTint.Provider>
   )
 }
