@@ -1,6 +1,7 @@
 # The implementation order — what to run next, and why
 
-**Rewritten on 2026-10-08 from the owner's direction of 2026-10-07 and 2026-10-08.** The order is a
+**Rewritten on 2026-10-08 from the owner's direction of 2026-10-07 and 2026-10-08; amended on
+2026-10-11** for what merged since and for the append-only history (#373, #374, #375). The order is a
 recommendation; the cards and the ADRs decide *what* each piece does, and this file says *when*.
 Where this file and a card disagree about what a piece does, the card wins; where the tracker's
 links and this file disagree, the links win. The GitHub milestones are the live list of each
@@ -49,19 +50,26 @@ Today the owner does two jobs by hand that this order removes, one after the oth
   every run, so the bugs that strand a run or lose a pause go first.
 - **Automate review before the big rewrites.** Once the tool reviews its own pull requests, every
   later card is reviewed without the owner, the engine redesign's included.
+- **Make the record true before showing it.** The history is made append-only (#373, #374) before
+  anything draws it (#375), so what the board and the pull request show is never rewritten after.
 - **Split the big test files before the cards that edit them are written.** Splitting the
   coordinator itself is the engine redesign, so it waits for it rather than being done twice.
 - **Sharing across machines comes last.** It lets more people see runs; it does not make the tool
   run itself.
 
-## Where things stand on 2026-10-08
+## Where things stand on 2026-10-11
 
-- **Merged since the last revision:** #174, a step the machine slept through says so (PR #316);
-  #196, a Fix with nothing to answer stops failing (PR #327); KC-013 #291, the Runs page removed
-  (PR #317); #41, a restart sweeps up working copies nobody owns (PR #331). The loop refactor's
-  first two cards merged before that: #268 (PR #298) and #305 (PR #307).
-- **Waiting for the owner's review:** PR #333 (#94, the silence watch) and PR #332 (#297, KC-016,
-  a card with no run shows its steps).
+- **Merged since 2026-10-08:** #94, the silence watch (PR #333); the two largest test files split
+  (PR #339); #319, one set of pause facts (PR #340); #183, a Decide pause keeps its record (PR #346);
+  #194, a stopped run is ended at the next start, with "find or open" for the pull request
+  (PR #348); #269, where Land's conflict check adds its steps (PR #366). Design-system cards:
+  KC-015 #293 (PR #338), KC-016 #297 (PR #332), KC-017 #302 (PR #347), KC-018 #303 (PR #337),
+  KC-019 (PR #357), KC-020 (PR #360), KC-021 (PR #363), KC-022 #364.
+- **Merging now, as they are:** PR #367 (#270, a resumed Land is tested again) and PR #365 (#280,
+  a step's moves and costs shift with it). #365's shift is a stopgap that #373 removes.
+- **Decided on 2026-10-11 (owner): a run's history is append-only.** Steps the tool inserts add
+  their own history; nothing already written is renumbered or deleted; the final execution order
+  is shown on the board and in the pull request. Split into #373, #374 and #375 below.
 - **Runs at once:** up to five (`RunOptions.RunsAtOnce`). Cards that share no file outside the
   tests run side by side; cards that edit the coordinator or the step runner still run one at a
   time.
@@ -69,40 +77,25 @@ Today the owner does two jobs by hand that this order removes, one after the oth
 ## Milestone 1 — "Review stage": finish what a run already does
 
 **Ends with the recorded demo.** Everything the demo shows is built except what the cards below fix.
+Steps 1 to 4 of the 2026-10-08 version (the silence watch, the test-file split, #319, #194 and
+#183) have merged.
 
-1. **Merge the two run pull requests waiting for review.** PR #333 was opened before PR #331
-   merged, and both edit the coordinator and its tests in different places: bring PR #333 up to
-   date with `main` and run the tests again before merging it, keeping both sides if git reports a
-   conflict. PR #332 and PR #333 share two files, a browser-test helper (`e2e/support/data.ts`)
-   and the run reader, in different places, so either can merge first.
-2. **Split the two largest test files** — *not filed yet.* The coordinator's tests
-   (`RunCoordinatorTests.cs`, 10,669 lines) and the step runner's tests (`AgentStepRunnerTests.cs`,
-   4,012 lines) become several files, one per subject. Tests move; none changes its name or what it
-   asserts, and the same number pass before and after. After step 1, because PR #333 edits the
-   coordinator's tests; before steps 3 and 4, so those cards are written against the smaller files.
-   The coordinator itself (3,176 lines) is not split here: that is milestone 3.
-3. **#319 — the step runner, the pull-request writer and the card read one set of pause facts,**
-   the loop refactor's last card. Today each of the three works out for itself why a loop paused
-   and what the person may do; after it, the loop writes that down once and they all read it. It
-   waits on four owner decisions: what the facts carry; whether the record of a loop's change
-   (`LoopChange`) splits into one for after a step and one for after the person's answer; whether
-   the case where a review is accepted as it is, today tested in the pull-request text's tests,
-   becomes a kind of pause; and which screen reads the facts. #319 also closes #183's first
-   problem: answering a pause keeps its reason, then adds the person's choice. #319 is
-   rewritten against `main` first: it still names the Runs page (`RunsPage.tsx`), which KC-013
-   removed, and it edits the opened card and the run reader, which PR #332 edits before it.
-4. **#194, rewritten, then #183's remainder.** Both cards open with "being rewritten after the
-   engine card, #268. Do not run this card"; #268 merged on 2026-10-06, so both are due to be
-   rewritten against `main`. #194 comes first (owner, 2026-10-05) because it makes the saving rule
-   true: one decision, one write. It also carries #280 (a step's history moves with the step),
-   #269's rule for where steps may be added, opening the draft pull request as "find or open", and
-   a check that every action on git or GitHub after a save is safe to repeat. After a restart it
-   never starts a step by itself: a run whose next step is an agent's is marked interrupted, for
-   the person to resume. #270's fuller fix (a resumed Land that had started is tested again) is
-   reconsidered once #194 has merged.
-5. **The recorded demo** — *not filed yet.* One real card, end to end, on the owner's repository:
+1. **Merge PR #367 (#270) and PR #365 (#280).** They share no file outside the docs and merge
+   cleanly together (checked 2026-10-11).
+2. **#373 — a run's history is append-only, and each step has a lasting identity it is filed
+   under.** The store part: every step gets an identity when it is created, `StepMoves` and
+   `StepCosts` name it, and no row is updated or deleted while its run exists. It removes the
+   shift that #194 and #365 ship. Backend only; it edits the store and the coordinator, so it runs
+   alone.
+3. **#374 — a step's commits and files name it by its lasting identity.** Commit trailers gain
+   `Step-Id`, and step files are named by it, so an insert never changes which commit or file
+   belongs to which step. After #373.
+4. **The recorded demo** — *not filed yet.* One real card, end to end, on the owner's repository:
    the agent and model chosen, the review loop ending on a clean review, a pause answered, the pull
    request merged. It closes the milestone.
+
+The third part, showing the final execution order with each step's history (#375), is in
+milestone 4 beside #314, whose record builder renders it.
 
 **Taken out of the milestone on 2026-10-08:**
 
@@ -125,8 +118,8 @@ strictness level. It has six owner decisions, each with a proposed answer.
 2. **#251 — a reviewer gives its verdict by pressing a button.** A draft awaiting the owner's read
    since 2026-10-03. Before the panel, because the tool reads every reviewer's verdict and a panel
    multiplies that reading; a misread verdict failed a whole run on 2026-10-01 (#217). ADR-010 makes
-   a button the only way an agent decides. #251 and #319 both edit how the step runner reads a
-   verdict, so they never run side by side; this order keeps them in different milestones.
+   a button the only way an agent decides. #319, which also edits how the step runner reads a
+   verdict, merged on 2026-10-09; read #251 against it.
 3. **First slice of #328** — *to be filed.* Two reviewers that differ by model or by role each
    round, their reviews posted on the pull request's lines and signed. Today's limits stay as the
    backstop.
@@ -143,6 +136,9 @@ strictness level. It has six owner decisions, each with a proposed answer.
 **#201 — the effort is chosen where the model is.** Fits anywhere in this milestone: a reviewer is
 named by its model and effort, and the panel's cost grows with the effort. It edits
 the coordinator, so no other card that edits the coordinator runs beside it.
+
+**#356 — a Fix does what the person asked at a review pause, Optional findings included.** Small,
+prompts and ADR-008 only, so it runs beside any backend card; a draft awaiting the owner's read.
 
 Related and not scheduled: #188 (a reviewer may run a probe to prove a finding), #81 (a reviewer
 that catches cross-cutting problems), #187 (the reviewer is told which branches clash), #147
@@ -165,20 +161,20 @@ cards closed on 2026-10-07 (#320 to #326), are input to that design, not its pla
 **A finished run is read from its pull request on any computer** (ADR-011). The order, from
 ADR-011's cards:
 
-1. **#313** — each agent step's commit says what it spent; and **#302** (KC-017) — the pull
-   request carries the run, so a done card draws its steps on any computer. Both before #90: a run
-   whose row goes before them loses its cost and its board drawing.
+1. **#313** — each agent step's commit says what it spent. Before #90: a run whose row goes before
+   it loses its cost. (#302, KC-017, the pull request carries the run, merged on 2026-10-10.)
 2. **#90** — a merged pull request, or a closed one on a finished run, lets its run go, row
    included. Then **#91** — a failed
    or cancelled run lets go of its working copy after a set number of days.
 3. **#314** — one record builder for the run block, the run record page and its cost table. After
-   #302 and #313; before or after #90. Its trimming rules wait for the owner.
+   #313; before or after #90. Its trimming rules wait for the owner. It keys spending by step:
+   after #374 that key is `Step-Id`.
+4. **#375 — the board and the pull request show the run's final execution order, each step with
+   its own history.** With #314 or right after it, and after #373 and #374. Its three questions
+   (dropped steps, how much history in the pull request, where the board shows it) wait for the
+   owner.
 
-#313, #90, #91 and #314 are drafts awaiting the owner's review; #302 is a design-system card,
-written to run. #313 and #302 are small and could run earlier if the designer needs done runs
-readable sooner, but neither beside #319: #302 edits the pull-request writer and #313
-the step runner, and #319 edits both.
-#302 also asks for KC-016 (#297, PR #332) to merge first.
+#313, #90, #91, #314 and #375 are drafts awaiting the owner's review.
 
 **Not designed: seeing a run still in progress from another computer.** The owner and the designer
 asked for it on 2026-10-05; no card records it yet, so this paragraph is its written record. The
@@ -189,9 +185,9 @@ allows other computers to read finished runs only, so this needs its own decisio
 
 - **The design-system cards** (KC-0NN, from the claude.ai design system) are scheduled here, outside
   the milestones, and run beside the backend cards. The one exception is #302 (KC-017), which is in
-  milestone 4 because it must run before #90. #293 (KC-015, the new board) is clear to run.
-  #303 (KC-018, the opened card's text) asks for KC-016 (#297, PR #332) to merge first: both edit
-  the opened card. #329 (the board shows a run queue held because an allowance ran out, and lets
+  milestone 4 because it had to run before #90; it merged on 2026-10-10. Next: #355 (KC-023,
+  merge a finished run's pull request from the grown card), now that KC-022 has merged, then #362
+  (KC-024, at most three avatars). #329 (the board shows a run queue held because an allowance ran out, and lets
   a person release it) is not ready: where the board shows it is a design decision first, since
   KC-013 removed the only screen that showed it. Check each card's files against what is running;
   the board page (`BoardPage.tsx`), the opened card and the run reader are shared often.
@@ -209,12 +205,13 @@ allows other computers to read finished runs only, so this needs its own decisio
 
 ## What waits on the owner
 
-- Review and merge PR #333 and PR #332.
-- #319's four decisions, and whether #319 or #183 keeps a pause's reason.
-- #328's six decisions, then reading #251; #213's open questions, and reading #309.
-- Reading the drafts of milestone 4: #313, #90, #91 and #314.
+- Merge PR #367 and PR #365.
+- Reading #373 and #374 before they run.
+- #328's six decisions, then reading #251 and #356; #213's open questions, and reading #309.
+- Reading the drafts of milestone 4: #313, #90, #91, #314 and #375, with #375's three questions.
+- PR #344, ADR-012 (the tool is connectors and setup, run by each person on their own machine).
 - #172: rewrite the card or make an exception to ADR-010 §6; its `ready to run` label goes back on
   after.
 - #287's shape, and the trimming rules in #314.
 - #329: where the board shows a held run queue (a design decision).
-- Whether to file the test-file split and the recorded demo as cards.
+- Whether to file the recorded demo as a card.
