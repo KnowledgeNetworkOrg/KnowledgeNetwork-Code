@@ -104,9 +104,9 @@ public sealed class StepMoveTableTests
             [(RunStepState.Running, StepEvent.Finish)] = RunStepState.Succeeded,
             [(RunStepState.Running, StepEvent.Fail)] = RunStepState.Failed,
             [(RunStepState.Running, StepEvent.Interrupt)] = RunStepState.Interrupted,
-            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Running,
-            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Running,
-            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Running,
+            [(RunStepState.Failed, StepEvent.Retry)] = RunStepState.Waiting,
+            [(RunStepState.Interrupted, StepEvent.Retry)] = RunStepState.Waiting,
+            [(RunStepState.Cancelled, StepEvent.Retry)] = RunStepState.Waiting,
         });
     }
 
@@ -175,13 +175,16 @@ public sealed class StepMoveTableTests
     [InlineData(RunStepState.Failed)]
     [InlineData(RunStepState.Interrupted)]
     [InlineData(RunStepState.Cancelled)]
-    public void To_RetryOfALandStepThatNeverStarted_Waits(RunStepState ended)
+    public void To_RetryOfALandStep_WaitsWhetherOrNotItStarted(RunStepState ended)
     {
-        // A Land that never started has no starting point, and its trial merge is tried while it
-        // waits, so a retry puts it back to waiting rather than running.
+        // The trial merge is tried while Land waits, so a retry puts it back to waiting whether or
+        // not it had started; a Resolve can only be added in front of a waiting Land.
         Assert.Equal(
             RunStepState.Waiting,
             StepMoveTable.To(LandStep() with { State = ended, StartedAt = null }, StepEvent.Retry));
+        Assert.Equal(
+            RunStepState.Waiting,
+            StepMoveTable.To(LandStep() with { State = ended }, StepEvent.Retry));
     }
 
     [Fact]

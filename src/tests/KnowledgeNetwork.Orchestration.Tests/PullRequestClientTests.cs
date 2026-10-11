@@ -164,6 +164,30 @@ public sealed class PullRequestClientTests
     }
 
     [Fact]
+    public async Task MarkReadyAsync_PullRequestAlreadyReady_Succeeds()
+    {
+        // gh warns on stderr and exits zero for a pull request that is already ready, so a resumed
+        // Land marking its own ready pull request again is done, not failed.
+        var gh = new PretendGh("");
+
+        await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .MarkReadyAsync("someone/some-repo", 50);
+
+        Assert.Equal(["pr", "ready", "50", "--repo", "someone/some-repo"], gh.Args);
+    }
+
+    [Fact]
+    public async Task MarkReadyAsync_GhRefuses_Throws()
+    {
+        // Only "already ready" is taken as done, and gh says that with exit zero. Any refusal, such
+        // as a closed pull request, still fails Land rather than being read as marked.
+        var gh = new RefusingGh("Pull request someone/some-repo#50 is closed. Only draft pull requests can be marked as \"ready for review\"");
+
+        await Assert.ThrowsAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .MarkReadyAsync("someone/some-repo", 50));
+    }
+
+    [Fact]
     public async Task CloseAsync_Always_NamesRepositoryAndNumber()
     {
         var gh = new PretendGh("");
@@ -239,5 +263,12 @@ public sealed class PullRequestClientTests
         var client = new PullRequestClient(new PretendGh(output), NullLogger<PullRequestClient>.Instance);
 
         await Assert.ThrowsAsync<GitHubCliException>(() => client.StateAsync("someone/some-repo", 50));
+    }
+
+    /// <summary>A GitHub CLI that exits the way <see cref="GhCliRunner"/> reports a refusal.</summary>
+    private sealed class RefusingGh(string stderr) : IGhCliRunner
+    {
+        public Task<string> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken = default) =>
+            throw new GitHubCliException($"The GitHub CLI exited with code 1: {stderr}");
     }
 }

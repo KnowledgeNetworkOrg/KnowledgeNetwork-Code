@@ -821,16 +821,6 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
-    public void TriesBeforeLand_LandAlreadyRunning_ReturnsFalse()
-    {
-        // A retried Land lands as it stands until its outside work is safe to repeat (#270).
-        var run = Around(CheckStep(W, null));
-        run = run.WithStep(run.Steps.Count - 1, land => land with { State = RunStepState.Running });
-
-        Assert.False(LoopRules.TriesBeforeLand(run));
-    }
-
-    [Fact]
     public void TriesBeforeLand_LandContinuedWithoutResolution_ReturnsFalse()
     {
         // The person continued without resolution, landing without the base merged in; a trial would

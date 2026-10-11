@@ -376,13 +376,9 @@ public static class LoopRules
             _ => LoopDecision.NothingToDo,
         };
 
-    /// <summary>Whether the trial merge is made before Land: not for a retried Land, nor one continued without resolution.</summary>
-    /// <remarks>
-    /// A Land that had started, failed and is retried lands as it stands, without a fresh trial: a known
-    /// exception until its outside work is safe to repeat (#270).
-    /// </remarks>
-    public static bool TriesBeforeLand(Run run) =>
-        run.Steps[^1].State != RunStepState.Running && !LandContinuedWithoutResolution(run);
+    /// <summary>Whether the trial merge is made before Land: always, but for one continued without resolution.</summary>
+    /// <remarks>Land is always waiting when the walk reaches it, a retried one included (#270).</remarks>
+    public static bool TriesBeforeLand(Run run) => !LandContinuedWithoutResolution(run);
 
     /// <summary>What the Land loop decides once the trial merge has said which files conflict.</summary>
     public static LoopDecision AfterTrial(Run run, IReadOnlyList<string> conflicted)

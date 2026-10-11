@@ -300,6 +300,7 @@ Land, the merge open only inside a Resolve, and how a failing Check after a Reso
 - **A Land that never started is tried again on resume.** The trial's failed fetch ends the step
   before it began, so a resume returns it to Waiting rather than Running; the walk runs the trial
   and can add a Resolve in front of it. A Land that did start still lands as it stands.
+  **Lifted 2026-10-10 by #270:** a Land that did start is tried again on resume too.
 - **A Resolve that leaves a conflict marker fails its step,** as an Edit that changed nothing
   fails, and its merge is undone; resume runs the Resolve again from a fresh merge. The
   three-Resolve bound counts conflicts found again at Land, because the base moved again, not
@@ -349,7 +350,8 @@ two sentences above are narrowed and one exception is written down.
 - **A Land that had started, failed and is resumed lands as it stands,** without a fresh trial
   merge. This is a known exception to "a loop before a step is asked every time that step is about
   to start". It stays until #194 makes Land's outside work safe to repeat (#270, owner, 2026-10-05;
-  #271).
+  #271). **Lifted 2026-10-10 by #270:** a resumed Land retries to `Waiting` and runs the trial
+  again, exactly as a Land reached for the first time does.
 
 ## Addendum, 2026-10-06 — a decision's three choices, and a paused run (#305)
 
@@ -402,4 +404,5 @@ a run whose list was not the one the loop had chosen, so the startup visit could
   stands, but opening its pull request is "find or open": it adopts an open pull request from the
   run's branch rather than opening a second one while the earlier one is still open. The trial
   merge exception (#270) stays: the card keeps it until after #194, and this addendum does not
-  lift it.
+  lift it. **Lifted 2026-10-10 by #270:** a resumed Land now retries to `Waiting` and runs the
+  trial merge again.

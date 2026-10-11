@@ -49,10 +49,10 @@ public static class StepMoveTable
         (RunStepState.Paused, StepEvent.Cancel) when LoopRules.IsDecision(step) => RunStepState.Cancelled,
 
         // A person's step never runs: it waits until it is answered, so a retry puts it back there.
-        // A Land step that never started goes back to waiting too, so the trial merge is tried again
-        // before it lands and a Resolve can be added in front of it.
+        // A Land step goes back to waiting too, so the trial merge is tried again before it lands
+        // and a Resolve can be added in front of it.
         (RunStepState.Failed or RunStepState.Interrupted or RunStepState.Cancelled, StepEvent.Retry) =>
-            step.Performer == RunPerformer.Person || (step.Kind == RunStepKind.Land && step.StartedAt is null)
+            step.Performer == RunPerformer.Person || step.Kind == RunStepKind.Land
                 ? RunStepState.Waiting
                 : RunStepState.Running,
 

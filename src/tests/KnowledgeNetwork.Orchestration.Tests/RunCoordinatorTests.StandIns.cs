@@ -861,6 +861,25 @@ public sealed partial class RunCoordinatorTests
             throw new InvalidOperationException(message);
     }
 
+    /// <summary>Landing that records the run it was handed, so a test can read what reached it.</summary>
+    private sealed class RecordingLanding : ILandingStep
+    {
+        public Run? Handed { get; private set; }
+
+        public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+        {
+            Handed = run;
+
+            return Task.FromResult(new LandingResult
+            {
+                Succeeded = true,
+                Detail = "Pushed the branch and marked pull request #50 ready.",
+                PullRequestNumber = 50,
+                PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+            });
+        }
+    }
+
     /// <summary>A working copy that cannot be made, refused with a sentence.</summary>
     private sealed class RefusingWorkspaces(string sentence) : IWorkspaceProvider
     {
@@ -904,6 +923,39 @@ public sealed partial class RunCoordinatorTests
             stop();
 
             throw new OperationCanceledException();
+        }
+
+        public Task<IReadOnlyList<string>> StartAsync(Run run, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task AbortAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task CloseAnyAsync(string directory, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public IReadOnlyList<string> MarkersIn(string directory, IReadOnlyList<string> files) => [];
+    }
+
+    /// <summary>A base merge that holds its trial open until the test lets it go.</summary>
+    private sealed class HeldBaseMerge : IBaseMerge
+    {
+        private readonly TaskCompletionSource _trying = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Finishes once the trial is under way and holding.</summary>
+        public Task Trying => _trying.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public async Task<IReadOnlyList<string>> TrialAsync(Run run, CancellationToken cancellationToken = default)
+        {
+            _trying.TrySetResult();
+
+            await _released.Task;
+
+            return [];
         }
 
         public Task<IReadOnlyList<string>> StartAsync(Run run, CancellationToken cancellationToken = default) =>

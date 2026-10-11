@@ -91,8 +91,8 @@ while any step before is not done (added 2026-09-27, #190).
 | Running, not the Land step | `Cancel` | Cancelled | a person cancels while the step works |
 | Paused | `Resume` | Waiting | a person resumes a paused run, with the three choices back *(2026-10-06, #305)* |
 | Paused | `Cancel` | Cancelled | a person cancels a paused run *(2026-10-06, #305)* |
-| Failed, Interrupted, Cancelled — a tool's or an agent's step | `Retry` | Running | #74; the attempt goes up by one |
-| Failed, Interrupted, Cancelled — a Land step that never started | `Retry` | Waiting | #74; the trial merge is tried again while it waits *(2026-10-04, #167)* |
+| Failed, Interrupted, Cancelled — a tool's or an agent's step, but Land | `Retry` | Running | #74; the attempt goes up by one |
+| Failed, Interrupted, Cancelled — a Land step | `Retry` | Waiting | #74; the trial merge is tried again while it waits, whether or not it started *(2026-10-04, #167; #270)* |
 | Failed, Interrupted, Cancelled — a person's step | `Retry` | Waiting | #74; the attempt goes up by one |
 
 Everything else is refused.
@@ -102,10 +102,10 @@ Everything else is refused.
   #305)*.
 - **A person's step never runs.** It waits until it is answered, so retrying one puts it back to
   `Waiting`, marked reached, where it can be answered again. No move leaves `Running` on one.
-- **A Land step that never started retries to `Waiting`.** Its trial merge is run by the
+- **A Land step retries to `Waiting`, whether or not it started.** Its trial merge is run by the
   coordinator while it waits, and a Resolve can only be added in front of a waiting Land, so a
-  retry must not put a never-started Land back to `Running` (2026-10-04, #167). A Land that did
-  start still retries to `Running` and lands as it stands.
+  retry must not put Land back to `Running` (2026-10-04, #167; #270). A Land that had started runs
+  the trial again, so a base that moved on is caught before it publishes.
 - **Pause and Resume move only a decision.** `Pause` and `Resume` are refused on any step that is
   not a loop's own Decide step, so a workflow's approve step cannot rest a run *(2026-10-06, #305)*.
 - **Only a person's step is answered, and only a Check asks for a fix.** `Answer`,
@@ -170,7 +170,7 @@ stop found and ended at the next start (C4, closed by #194), and two cancels tha
 | A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)*, a Resolve that left a conflict marker *(2026-10-04, #167)*, a Review or Check whose words could not be written to its file or sealed by a commit *(2026-10-08, #196; before, it succeeded with a note, and the Fix after it failed as B7)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files". For lost words, the step's own sentence followed by "Its words could not be sealed by a commit, so no later step could read them." (or "…written to its file…") |
 | A4 | A Check said FAIL, and its loop has no rounds left — **no longer reached since #195 (2026-10-02):** the run stops at a decision (E3) rather than failing | Waiting `Start` Running `Fail` Failed | "The check step failed: " and the Check's first line |
 | A5 | Publishing was refused or went wrong: the push, or the pull request | Waiting `Start` Running `Fail` Failed | "The work could not be published: …", or landing's own sentence. The draft is left open |
-| A6 | The trial merge's fetch failed, so Land was never started *(2026-10-04, #167)* | Waiting `Fail` Failed | "Whether this branch conflicts with *base* could not be checked, so nothing was published. …" A retry returns the never-started Land to `Waiting` and tries the trial again |
+| A6 | The trial merge's fetch failed, so Land was never started *(2026-10-04, #167)* | Waiting `Fail` Failed | "Whether this branch conflicts with *base* could not be checked, so nothing was published. …" A retry returns Land to `Waiting` and tries the trial again, whether or not it started *(2026-10-10, #270)* |
 
 ### B. The step could not be done at all
 
@@ -313,7 +313,7 @@ remedy is outside anything the tool can do.
 | A1, A2, A3 | Retry, when the cause was passing: a crashed, timed-out or wordless agent often succeeds on a second try. A wrong card needs editing, then Run again | can recover | perhaps: a retry, capped at the ceiling |
 | A4 | Not an ending since #195: the run stops at a decision (E3), and the person continues with feedback, continues without resolution or pauses the run | **settled by #195** (§6) | no |
 | A5 | Retry, when the cause was the network or GitHub. A merge conflict is caught before Land by #167's trial (E6/E7) | can recover | perhaps |
-| A6 | Retry, when the cause was the network. The never-started Land returns to `Waiting`, so the trial runs again rather than publishing unchecked *(2026-10-04, #167)* | can recover | perhaps |
+| A6 | Retry, when the cause was the network. The Land returns to `Waiting` and the trial runs again rather than publishing unchecked, whether or not it started *(2026-10-04, #167; 2026-10-10, #270)* | can recover | perhaps |
 | B1 | Run again: there is no working copy to retry | can recover | perhaps: a new run after a wait |
 | B2 | Retry, reading the sentence first | can recover | no: the cause was unexpected |
 | B3 | The person fixes the agent's setup outside the tool, then retries | can recover | no: the setup is wrong |

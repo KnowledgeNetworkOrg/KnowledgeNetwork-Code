@@ -226,6 +226,7 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   time has no starting point to return to. The walk runs the trial merge while Land waits, and a
   Resolve can only be inserted in front of a waiting Land, so a Land whose trial fetch failed must
   not retry as `Running`: it waits, and the ordinary `Start` begins it once the trial is clean.
+  **Lifted 2026-10-10 by #270:** a Land that has started retries to `Waiting` too (addendum below).
 - **A retry returning a tool's or an agent's step to `Waiting` clears its start time** with its
   starting point, so the step still reads as never started however often it is retried. Otherwise
   the second retry after a failed trial fetch would read the step as started but without a
@@ -294,6 +295,28 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   the first is still open. A lookup that fails opens nothing. A draft adopted mid-run has its number
   written down before anything else is asked of GitHub; Land saves an adopted number with its
   ending, whether it succeeds or fails.
+
+**Addendum, 2026-10-10, #270.**
+
+- **`Retry` returns a Land step to `Waiting` whether or not it started.** The trial merge is run
+  while Land waits, so a Land that had started, failed and is resumed no longer lands as it stands:
+  it is tried again, and a base that moved on puts a Resolve in front of it, exactly as for a Land
+  reached for the first time. Opening the pull request being "find or open" and marking an
+  already-ready pull request ready being a no-op make Land's outside work safe to repeat.
+- **A resumed Land may be cancelled, and the cancel closes its pull request.** A retry clears the
+  step's start time, so a resumed Land reads exactly as one that never started, and
+  `Uncancellable` accepts a cancel. The pull request a failed Land left is almost always a draft, so
+  the cancel closes it as any other cancel does. It was already ready only when Land got past
+  marking it ready: gh reported a failure after GitHub had made the change, or the tool stopped
+  while Land cleared the run record. Nothing was merged either way, and the branch stays.
+- **A cancel that may have lost its pull request number looks for one by the run's branch** and
+  closes what it finds (owner, 2026-10-11). A run with no review or approve step opens its pull
+  request at Land, ready rather than a draft, and gh can fail after GitHub has made it, so the
+  number is never written down. A retry that went on would adopt it; a cancel would otherwise
+  leave it open. So a cancel with no number looks when the run is past its draft's boundary, or
+  has no draft and its Land has run before (at Land, or at a Resolve its trial put in front of
+  it); a first Land costs no lookup. What it closes there may be a ready pull request. A lookup
+  that fails is said in the step's words, and the cancel still goes ahead: it never refuses.
 
 ## Considered, and not taken
 

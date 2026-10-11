@@ -584,6 +584,168 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
+    [NeedsGitFact]
+    public async Task CancelAsync_ResumedLandWaitingAtItsTrial_CancelsAndClosesThePullRequest()
+    {
+        // A Land that started, failed and was retried waits while its trial runs, so it looks as it
+        // did before it started: a cancel is accepted and closes the run's pull request.
+        using var repository = await TempRepository.NewAsync();
+
+        var start = await RevAsync(repository, "HEAD");
+        var run = FailedLand(repository, start) with
+        {
+            PullRequestNumber = 50,
+            PullRequestUrl = "https://github.com/someone/some-repo/pull/50",
+        };
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var baseMerge = new HeldBaseMerge();
+            var pullRequests = new PretendPullRequests();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(),
+                commits: repository.Commits, baseMerge: baseMerge, pullRequests: pullRequests);
+
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+
+            await baseMerge.Trying.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(RunStepState.Waiting, State(store.Find(run.Id)!, "Land"));
+
+            var cancelling = coordinator.CancelAsync(run.Id);
+
+            baseMerge.Release();
+
+            var result = await cancelling;
+
+            Assert.True(result!.Succeeded);
+            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+            Assert.Equal(RunStepState.Cancelled, State(store.Find(run.Id)!, "Land"));
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [NeedsGitFact]
+    public async Task CancelAsync_ResumedLandWithAnUnrecordedPullRequest_FindsItByBranchAndClosesIt()
+    {
+        // gh failed after GitHub had opened the pull request, so its number was never written down.
+        // A retry that went on would adopt it, so the cancel looks for it rather than leaving it open.
+        var pullRequests = new PretendPullRequests
+        {
+            Found = new PullRequest(51, "https://github.com/someone/some-repo/pull/51"),
+        };
+
+        var cancelled = await CancelledAtResumedLand(pullRequests);
+
+        Assert.Equal(("someone/some-repo", "run/31-the-agent-steps-0badcafe"), pullRequests.FindAsked);
+        Assert.Equal(("someone/some-repo", 51), pullRequests.Closed);
+        Assert.Equal(51, cancelled.PullRequestNumber);
+    }
+
+    [NeedsGitFact]
+    public async Task CancelAsync_ResumedLandAndTheLookupRefused_CancelsAndSaysItCouldNotCheck()
+    {
+        // A cancel never refuses over GitHub: what could not be checked is said in words.
+        var pullRequests = new PretendPullRequests { RefuseFind = "gh: could not reach GitHub" };
+
+        var cancelled = await CancelledAtResumedLand(pullRequests);
+
+        Assert.Null(pullRequests.Closed);
+        Assert.Equal(RunStepState.Cancelled, cancelled.Steps[^1].State);
+        Assert.Contains("could not be checked", cancelled.Steps[^1].Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task CancelAsync_ResolveInFrontOfAResumedLand_FindsTheUnrecordedPullRequestAndClosesIt()
+    {
+        // The resumed Land's trial conflicts and puts a Resolve in front of it: a cancel there ends
+        // the same run, so it looks for the pull request the failed Land never wrote down too.
+        using var repository = await TempRepository.NewAsync();
+
+        var start = await RevAsync(repository, "HEAD");
+        var failed = FailedLand(repository, start);
+        var run = failed with { Steps = [.. failed.Steps.Where(step => step.Kind != RunStepKind.Review)] };
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var steps = new WaitingSteps(store, "Resolve");
+            var pullRequests = new PretendPullRequests
+            {
+                Found = new PullRequest(51, "https://github.com/someone/some-repo/pull/51"),
+            };
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(),
+                commits: repository.Commits, baseMerge: new PretendBaseMerge(["README.md"]),
+                pullRequests: pullRequests);
+
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+
+            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.True((await coordinator.CancelAsync(run.Id))!.Succeeded);
+
+            Assert.Equal(("someone/some-repo", 51), pullRequests.Closed);
+            Assert.Equal(51, store.Find(run.Id)!.PullRequestNumber);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    /// <summary>
+    /// Retries a Land that started and failed holding no pull request number, and cancels it while
+    /// its trial runs.
+    /// </summary>
+    /// <remarks>
+    /// The run has no review step, so it never had a draft and the retry does not look for one:
+    /// Land opened the pull request itself, and only the cancel can find it.
+    /// </remarks>
+    private async Task<Run> CancelledAtResumedLand(PretendPullRequests pullRequests)
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var start = await RevAsync(repository, "HEAD");
+        var failed = FailedLand(repository, start);
+        var run = failed with { Steps = [.. failed.Steps.Where(step => step.Kind != RunStepKind.Review)] };
+        Run? cancelled = null;
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var baseMerge = new HeldBaseMerge();
+
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource(),
+                commits: repository.Commits, baseMerge: baseMerge, pullRequests: pullRequests);
+
+            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+
+            await baseMerge.Trying.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var cancelling = coordinator.CancelAsync(run.Id);
+
+            baseMerge.Release();
+
+            Assert.True((await cancelling)!.Succeeded);
+
+            cancelled = store.Find(run.Id)!;
+
+            await Cleared(coordinator, run.Id);
+        });
+
+        return cancelled!;
+    }
+
     /// <summary>
     /// Starts a run whose Edit waits on its token, and cancels it once Edit is under way.
     /// </summary>

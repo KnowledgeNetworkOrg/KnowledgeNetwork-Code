@@ -1594,8 +1594,10 @@ public sealed class RunCoordinator(
 
             // Straight to the draft rather than through the failure path's rule, which spares a
             // draft at landing: a cancel never reaches a landing that has started.
-            var detail = await CloseDraftAsync(
-                run, started ? RunEdits.CancelledByAPerson : RunEdits.CancelledBeforeItStarted);
+            var cancelled = started ? RunEdits.CancelledByAPerson : RunEdits.CancelledBeforeItStarted;
+            var detail = MayHoldUnrecordedPullRequest(run, position)
+                ? await CloseUnrecordedAsync(run, cancelled)
+                : await CloseDraftAsync(run, cancelled);
 
             if (Moving(
                     id,
@@ -2409,7 +2411,7 @@ public sealed class RunCoordinator(
 
             // Land is the last step. The base branch is tried before it is reached: a conflict
             // inserts a Resolve at this very position, and the walk carries on from it; otherwise
-            // the run lands. A retried Land, or one continued without resolution, lands without a trial.
+            // the run lands.
             if (position == run.Steps.Count - 1)
             {
                 if (!await LandOrResolveAsync(runId, run, attempt))
@@ -2437,7 +2439,8 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            // A step already Running at the position the walk begins from was started by a retry:
+            // A step already Running at the position the walk begins from was started by a retry
+            // (never a Land, which a retry sends back to waiting):
             // its starting point is recorded and it was already moved, so it is run as it stands
             // rather than read for a starting point and started again. Nothing else reaches a
             // running step here — a fresh run and an answer both continue from a waiting step.
@@ -2748,8 +2751,20 @@ public sealed class RunCoordinator(
     {
         var land = run.Steps.Count - 1;
 
-        // A retried Land runs as it stands, and a Land the person continued without resolution runs
-        // without a trial.
+        // Every path reaches Land waiting, a retried one included (#270). One that did not would
+        // have its Start refused and sit running where no cancel reaches it, so it fails, said.
+        if (run.Steps[land].State != RunStepState.Waiting)
+        {
+            await StopAsync(
+                runId,
+                land,
+                $"Land was {run.Steps[land].State} when the run reached it, not waiting, so nothing was "
+                    + "published. Retry it to try again.");
+
+            return false;
+        }
+
+        // A Land the person continued without resolution runs without a trial.
         if (!LoopRules.TriesBeforeLand(run))
         {
             await LandAsync(runId, attempt);
@@ -2861,15 +2876,11 @@ public sealed class RunCoordinator(
 
         var land = walked.Steps.Count - 1;
 
-        // A Land step already Running was started by a retry: its starting point is recorded and
-        // it was already moved, so landing runs as it stands rather than being started again.
-        var retried = walked.Steps[land].State == RunStepState.Running;
-
         // Read before the lock, since nothing may be awaited inside one.
-        var startCommit = retried ? null : await StartingPointAsync(walked, attempt);
+        var startCommit = await StartingPointAsync(walked, attempt);
 
         // The tool stopping cut the read short, and landing is left to begin after the restart.
-        if (!retried && _stopping.IsCancellationRequested)
+        if (_stopping.IsCancellationRequested)
         {
             logger.LogInformation("Run {RunId} stopped with the tool before it landed.", runId);
 
@@ -2889,11 +2900,7 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            if (retried)
-            {
-                finished = walked;
-            }
-            else if (Moving(runId, land, StepEvent.Start, startCommit: startCommit) is { } started)
+            if (Moving(runId, land, StepEvent.Start, startCommit: startCommit) is { } started)
             {
                 finished = started;
             }
@@ -3344,13 +3351,74 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
+    /// Whether a run cancelled at this position may have opened a pull request it never wrote
+    /// down: it holds no number, and it is past the step whose push opens the draft, or it has no
+    /// draft and its Land has run before.
+    /// </summary>
+    /// <remarks>
+    /// Opening a pull request is "find or open" (#194), so a retry or the next step adopts one whose
+    /// number was lost when gh failed after GitHub had made it. A cancel ends the run instead, so it
+    /// looks for itself. Without a draft only Land opens one, so only a resumed Land, or a step its
+    /// trial put in front of it, is looked for: a first Land costs no lookup.
+    /// </remarks>
+    private static bool MayHoldUnrecordedPullRequest(Run run, int position) =>
+        run.PullRequestNumber is null
+        && (BoundaryIn(run.Steps.Select(step => step.Kind)) is { } boundary
+            ? position >= boundary
+            : run.Steps[^1].Attempt > 1);
+
+    /// <summary>
+    /// Closes the pull request of a cancelled run, looking for it by the run's branch when the run
+    /// holds no number, and says so after the sentence given.
+    /// </summary>
+    /// <remarks>
+    /// A resumed Land waits and may be cancelled (#270), and so may a Resolve its trial put in front
+    /// of it. The Land that failed may have opened its pull request without writing the number
+    /// down; a retry that went on would have adopted it, so the cancel looks for it rather than
+    /// leaving it open. Found, it is saved on the run as a retry would have saved it. A lookup that
+    /// fails is said in words and the cancel goes on: it never refuses.
+    /// </remarks>
+    private async Task<string> CloseUnrecordedAsync(Run run, string detail)
+    {
+        if (run.Branch is not { Length: > 0 } branch)
+        {
+            return detail;
+        }
+
+        if (_stopping.IsCancellationRequested)
+        {
+            return $"{detail} Whether its branch has an open pull request could not be checked.";
+        }
+
+        try
+        {
+            if (await pullRequests.FindOpenAsync(run.Repository, branch, _stopping.Token) is not { } found)
+            {
+                return detail;
+            }
+
+            Holding(run.Id, found);
+
+            // Found rather than opened as a draft: at Land it was opened ready.
+            return await CloseDraftAsync(runs.Find(run.Id) ?? run, detail, "pull request");
+        }
+        catch (Exception ex)
+        {
+            // Broad on purpose, as for the close itself: the cancel is recorded whatever GitHub says.
+            logger.LogWarning(ex, "Run {RunId} could not look for a pull request on its branch", run.Id);
+
+            return $"{detail} Whether its branch has an open pull request could not be checked.";
+        }
+    }
+
+    /// <summary>
     /// Closes the run's draft pull request, when it has one, and says so after the sentence given.
     /// </summary>
     /// <remarks>
     /// Shared by a failure and a cancel: neither opens a pull request, and a draft left open would
     /// be one nobody will finish asking to be reviewed.
     /// </remarks>
-    private async Task<string> CloseDraftAsync(Run run, string detail)
+    private async Task<string> CloseDraftAsync(Run run, string detail, string what = "draft pull request")
     {
         if (run.PullRequestNumber is not { } number)
         {

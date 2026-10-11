@@ -262,6 +262,8 @@ public sealed class PullRequestClient(IGhCliRunner gh, ILogger<PullRequestClient
         int number,
         CancellationToken cancellationToken = default)
     {
+        // A pull request that is already ready is not a refusal: gh prints a warning and exits zero,
+        // so a resumed Land marking its own ready pull request again is done. Checked 2026-10-10.
         await gh.RunAsync(
             [
                 "pr", "ready", number.ToString(CultureInfo.InvariantCulture),

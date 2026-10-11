@@ -630,9 +630,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
             // A step's fields are its current attempt's, so a retry clears what the ended one left.
             // A person's step goes back to waiting already reached, so it can be answered again.
-            // A tool's or an agent's step sent back to waiting never started, so its start time is
-            // cleared with its starting point: it still reads as never started however often it is
-            // retried.
+            // A tool's or an agent's step sent back to waiting starts afresh, so its start time is
+            // cleared with its starting point: it reads as never started however often it is
+            // retried, even a Land that had started (#270).
             StepEvent.Retry => step with
             {
                 State = to,
