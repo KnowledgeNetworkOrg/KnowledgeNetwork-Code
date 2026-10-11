@@ -229,6 +229,47 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task Dispose_TrialInFlight_RetryRunsTheTrialAgainAndLands()
+    {
+        // A Land stopped mid-trial never started, so a retry sends it back to waiting and the trial
+        // runs again before anything is published (#269).
+        await WithFreshStore(async store =>
+        {
+            var events = new PretendEventHub();
+            var landing = new PretendLanding();
+
+            RunCoordinator? coordinator = null;
+
+            coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events,
+                baseMerge: new StoppingBaseMerge(() => coordinator!.Dispose()));
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+
+            Assert.Null(stopped.Steps[^1].StartedAt);
+            Assert.False(landing.WasAsked);
+
+            var baseMerge = new PretendBaseMerge([]);
+
+            using var after = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
+                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+
+            Assert.True((await after.RetryAsync(started.Id))!.Succeeded);
+
+            var finished = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(1, baseMerge.Trials);
+            Assert.True(landing.WasAsked);
+
+            await Cleared(after, started.Id);
+        });
+    }
+
+    [Fact]
     public async Task Dispose_WhilePrepareCopies_RecordsInterruptOnThePrepareStep()
     {
         // C1 on Prepare: already running when the run is created, so its interrupt is its one move.

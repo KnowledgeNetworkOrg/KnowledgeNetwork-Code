@@ -1372,6 +1372,24 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Move_OtherChangesDropAnotherLoopsStepAfterADecision_ThrowsAndWritesNothing()
+    {
+        // A Review loop's decision does not drop a waiting step the Check loop added after it.
+        var store = NewStore();
+        var run = AddedAtADecision(store, afterIt: RunStepOrigin.CheckLoop);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 2, StepEvent.Answer, "Go on.",
+            otherChanges: current => current with
+            {
+                Steps = [.. current.Steps.Where((_, position) => position != 3)],
+            }));
+
+        Assert.Contains("own loop", exception.Message);
+        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+    }
+
+    [Fact]
     public void Move_OtherChangesDropTheLandStepAfterADecision_ThrowsAndWritesNothing()
     {
         // Land is on the person's list too, so an answer never drops it, however many steps it adds.
@@ -1924,15 +1942,19 @@ public sealed class SqliteRunStoreTests : IDisposable
         Round = 1,
     };
 
-    private Run AddedAtADecision(SqliteRunStore store)
+    private Run AddedAtADecision(SqliteRunStore store, RunStepOrigin afterIt = RunStepOrigin.Workflow)
     {
         var run = store.Add(NewRun() with
         {
             Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land))
-                .Select(step => step.Kind == RunStepKind.Approve
-                    ? step with { Name = LoopRules.DecisionName, Origin = RunStepOrigin.ReviewLoop, Round = 0 }
-                    : step)
+                .Select(step => step.Kind switch
+                {
+                    RunStepKind.Approve =>
+                        step with { Name = LoopRules.DecisionName, Origin = RunStepOrigin.ReviewLoop, Round = 0 },
+                    RunStepKind.Edit => step with { Origin = afterIt },
+                    _ => step,
+                })
                 .ToList(),
         });
 

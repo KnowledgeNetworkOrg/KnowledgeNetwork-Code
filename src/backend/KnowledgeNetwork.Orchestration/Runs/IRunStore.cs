@@ -43,14 +43,26 @@ public interface IRunStore
 
     /// <summary>
     /// Replaces a run with a changed copy of itself, for every change that moves no step: waiting
-    /// steps inserted or dropped directly after the step that just finished, a person's step marked
-    /// reached, a sentence, a commit, a pull request. A step that has left waiting keeps its attempt,
-    /// starting point, start time and finish time: only a move changes those.
+    /// steps inserted, dropped or replaced directly after the last step that has left waiting, a
+    /// person's step marked reached, a sentence, a commit, a pull request. A step that has left
+    /// waiting keeps its attempt, starting point, start time and finish time: only a move changes
+    /// those.
     /// </summary>
+    /// <remarks>
+    /// A change to the list rides the move of the last step that has left waiting
+    /// (<see cref="Move"/>'s other changes), or is a write of its own between steps (this method):
+    /// nothing running, and the step after the last one that has left waiting has no start time
+    /// yet. A person's step marked reached has one, so once it is reached the list is not redrawn
+    /// here. Only a waiting step a loop added is dropped, never a workflow step, Land included
+    /// (ADR-009 §1).
+    /// </remarks>
     /// <returns>The stored run after the change, or null if there is no such run.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The change moved a step's state, or changed the attempt, starting point, start time or finish
-    /// time of a step that is not waiting, which only <see cref="Move"/> does.
+    /// The change moved a step's state, or changed the attempt, starting point, start time or
+    /// finish time of a step that is not waiting, which only <see cref="Move"/> does; or it added,
+    /// dropped or replaced a step anywhere but directly after the last step that has left waiting,
+    /// or while a step runs or the next one has begun; or it dropped a workflow step or a step that
+    /// is not waiting.
     /// </exception>
     Run? Update(string id, Func<Run, Run> change);
 
@@ -73,10 +85,16 @@ public interface IRunStore
     /// for any other.
     /// </param>
     /// <param name="otherChanges">
-    /// Anything else to write with the move — the step's commit, the pull request, the branch — which
-    /// must leave every step's state as it is.
+    /// Anything else to write with the move — the step's commit, the pull request, the branch, the
+    /// steps its loop adds or drops directly after it — which must leave every step's state as it
+    /// is.
     /// </param>
-    /// <exception cref="InvalidOperationException"><paramref name="otherChanges"/> changed a step's state.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="otherChanges"/> changed a step's state; added, dropped or replaced a step
+    /// anywhere but directly after the moved step while it is the last step that has left waiting,
+    /// so never on a move back to waiting; or dropped a workflow step or a step that is not
+    /// waiting.
+    /// </exception>
     MoveResult Move(
         string id,
         int position,

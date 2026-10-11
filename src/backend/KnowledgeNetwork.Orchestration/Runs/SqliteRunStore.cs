@@ -552,7 +552,10 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 "A move's other changes may add or drop steps only directly after the moved step.");
         }
 
-        if (!DropsOnlyWaitingLoopSteps(moved, next))
+        // An answer drops only its own loop's steps, as RunEdits.RemovingLoopStepsAfter does.
+        if (!DropsOnlyWaitingLoopSteps(moved, next)
+            || DroppedAfter(moved, next, LastLeftWaiting(moved)).Any(
+                dropped => dropped.Origin != moved.Steps[position].Origin))
         {
             throw new InvalidOperationException(
                 "A move's other changes may drop only waiting steps of the moved step's own loop, "
