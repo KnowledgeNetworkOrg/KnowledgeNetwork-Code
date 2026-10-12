@@ -270,8 +270,11 @@ export const BOARD_INERT_SELECTOR = 'button, a, input, select, textarea, label, 
 
 /** A DRAG ON THE BOARD'S AIR SCROLLS IT (owner 2026-10-06): a press anywhere in a column that is
  *  not a card or a control, then a drag, scrolls that column up and down, like grabbing paper.
- *  Only up and down (owner 2026-10-06): sideways travel is ignored and the board never moves
- *  sideways from a drag. It never starts a text selection there (the well is selectable for its
+ *  SIDEWAYS TOO when the board scrolls sideways (owner 2026-10-12, reversing 2026-10-06's "only up
+ *  and down"): a drag that starts mostly sideways scrolls the row of columns, and a press in the gap
+ *  between columns, or past the last one, drags the board sideways only. A drag picks ONE direction
+ *  when it passes the slop and keeps it to the end, so an up-and-down drag that drifts never moves
+ *  the board (the worry behind the 10-06 rule). It never starts a text selection there (the well is selectable for its
  *  cards' sake, so the browser used to start one in the gap and catch the nearest card's text). A
  *  drag that starts INSIDE a card still selects its text. Mouse only: touch and pen already scroll.
  *  The slop is how far the pointer must move before it counts as a drag rather than a click: under
@@ -437,8 +440,10 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     if (t && getComputedStyle(t).userSelect !== 'none' && !t.closest('button, a, [role="button"]')) return
     s.removeAllRanges()
   }
-  /* DRAG THE AIR TO SCROLL (DRAG_SCROLL_SLOP): the column under the press scrolls up and down,
-     never sideways. A press on a scrollbar, or outside any column, is left alone. Because the press
+  /* DRAG THE AIR TO SCROLL (DRAG_SCROLL_SLOP): up and down scrolls the column under the press;
+     sideways scrolls the row, when it scrolls. The direction is locked once the slop is passed. A
+     press on a column's scrollbar, or outside the row, is left alone; the sideways bar stops its own
+     presses. A press in a gap does nothing unless the row scrolls sideways. Because the press
      is prevented (so no selection starts), the two things the browser would have done on it are
      done here: an old selection is cleared, and focus leaves whatever had it. */
   const panEnd = React.useRef(null)
@@ -447,9 +452,12 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     if (e.button !== 0 || e.shiftKey || e.defaultPrevented) return
     const t = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement
     if (!t || !t.closest || t.closest(BOARD_INERT_SELECTOR)) return
+    const row = rowEl.current
+    if (!row || !row.contains(t)) return
     const col = t.closest('[data-board-scroll] > section')
     const well = col ? col.querySelector('[data-column-scroll]') : null
-    if (!well) return
+    const canX = row.scrollWidth > row.clientWidth
+    if (!well && !canX) return
     /* a classic scrollbar sits past clientWidth (React's event has no offsetX, so measure) */
     if (t === well) { const r = well.getBoundingClientRect(); if (e.clientX - r.left - well.clientLeft >= well.clientWidth) return }
     e.preventDefault()
@@ -458,16 +466,27 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     const had = document.activeElement
     if (had && had !== document.body && had.blur) had.blur()
     panned.current = false
-    if (well.scrollHeight <= well.clientHeight) return
-    const y0 = e.clientY, top0 = well.scrollTop
+    const canY = !!well && well.scrollHeight > well.clientHeight
+    if (!canX && !canY) return
+    const x0 = e.clientX, y0 = e.clientY, top0 = well ? well.scrollTop : 0, rowLeft0 = row.scrollLeft
     const frame = frameEl.current
+    let axis = null, dx = 0, dy = 0, raf = 0
+    /* one scroll write per frame: a fast mouse sends moves faster than the screen draws */
+    const paint = () => { raf = 0; if (axis === 'x') row.scrollLeft = rowLeft0 - dx; else well.scrollTop = top0 - dy }
     const move = (ev) => {
-      const dy = ev.clientY - y0
-      if (!panned.current && Math.abs(dy) < DRAG_SCROLL_SLOP) return
+      dx = ev.clientX - x0; dy = ev.clientY - y0
+      if (!axis) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_SCROLL_SLOP) return
+        axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+      }
+      /* a drag along a way that cannot scroll moves nothing and stays a click, as before */
+      if (axis === 'x' ? !canX : !canY) return
       if (!panned.current) { panned.current = true; if (frame) frame.style.cursor = 'grabbing' }
-      well.scrollTop = top0 - dy
+      if (!raf) raf = requestAnimationFrame(paint)
     }
     const end = () => {
+      /* the last move is never dropped: a pending frame is painted now */
+      if (raf) { cancelAnimationFrame(raf); paint() }
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
       window.removeEventListener('blur', up)
