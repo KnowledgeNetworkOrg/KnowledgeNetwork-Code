@@ -102,7 +102,8 @@ function Column({ c }) {
   React.useLayoutEffect(() => {
     const el = ref.current, row = el && el.parentElement
     if (!el || !row || typeof ResizeObserver === 'undefined') return
-    const check = () => { const f = el.offsetHeight >= row.clientHeight - 1; setFull((o) => (o === f ? o : f)) }
+    // the row's bottom padding (`m.bottom`) is inside its clientHeight; leave it out, or at 2+ no column ever counts as full
+    const check = () => { const f = el.offsetHeight >= row.clientHeight - m.bottom - 1; setFull((o) => (o === f ? o : f)) }
     const ro = new ResizeObserver(check)
     ro.observe(el); ro.observe(row); check()
     return () => ro.disconnect()

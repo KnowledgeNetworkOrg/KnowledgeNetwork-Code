@@ -94,7 +94,9 @@ export interface GrownCardProps {
    *  "owner/name" only where two names clash (owner 2026-10-05). Never build it yourself. The link then
    *  reads it instead of "GitHub". On a one-repository board `RepoLabels` returns {}: leave it out.
    *  A done card whose `done.prUrl` equals `issueUrl` draws no foot link (the done body links it).
-   *  One line, never wrapped: a long name is cut with "…", the full name in the tooltip */
+   *  One line, never wrapped: a long name is cut with "…", the full name in the tooltip. It also
+   *  tells a double-click which card it began on (owner 2026-10-12): pass the SAME value to this
+   *  card's `IssueCard repository` */
   repository?: string
   style?: Record<string, string | number>
   /** THE ISSUE IS CLOSED (owner 2026-10-04, option B3): the softer ink, quiet chips, a grey "done"

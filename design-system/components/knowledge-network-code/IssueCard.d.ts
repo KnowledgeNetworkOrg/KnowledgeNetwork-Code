@@ -50,6 +50,12 @@ export interface IssueCardProps {
   /** leave out (or null) for a DRAFT: the card prints "draft" where the number goes (`CardNumber`).
    *  Never pass 0 or '' to mean "no number" yourself */
   number?: number | null
+  /** the card's repository, PASSED EXACTLY WHEN AND AS the grown card's `repository` is (owner
+   *  2026-10-12): `RepoLabels(everyRepoOnTheBoard)[thisRepo]` on a board of several repositories,
+   *  left out on a board of one. Nothing is drawn from it here: it tells a double-click which card
+   *  it began on, so two repositories' #12 never open each other. Two different values for one card
+   *  make a double-click across its face and grown card open nothing */
+  repository?: string
   title: ReactNode
   /** "P0".."P3", as GitHub has it. Acorn chip */
   priority?: string

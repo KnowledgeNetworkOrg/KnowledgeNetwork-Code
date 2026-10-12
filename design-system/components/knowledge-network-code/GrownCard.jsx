@@ -1,7 +1,7 @@
 import React from 'react'
 import { MinimizeMark } from '../group/VersionedGroup.jsx' // minimize at the top right; open went back to the foot (owner 2026-10-09)
 import { Pipeline } from './Pipeline.jsx'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardPressNoWord, CARD_ASKS, CardTint } from './IssueCard.jsx'
+import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardKey, cardPressNoWord, CARD_ASKS, CardTint } from './IssueCard.jsx'
 import { PillButton } from '../chrome/PillButton.jsx'
 import { IconButton } from '../chrome/IconButton.jsx'
 
@@ -86,7 +86,7 @@ function Link({ number, title, where, state }) {
  *
  * WHERE IT LIVES (owner 2026-10-05, option B): `issueUrl` draws a link at the foot's left, beside
  * ▶ run or stop run: "GitHub ↗", or the repository's name when `repository` is passed. On a blocked
- * or done card, whose foot holds no button, it is the foot alone. `assignees` draw as avatars in
+ * or done card its only neighbour is the open pill at the right. `assignees` draw as avatars in
  * the top row, before minimize (`CardAssignees`, owner 2026-10-05); nothing when nobody is. At most
  * three, then "+N" with the rest in its tooltip (`ASSIGNEE_MAX`, owner 2026-10-10).
  *
@@ -123,7 +123,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
     if (onControl(e)) return
     const s = window.getSelection && window.getSelection()
     if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return
-    cardClick(e, number != null ? number : title, onShrink, onOpen)
+    cardClick(e, cardKey(repository, number, title), onShrink, onOpen)
   } : undefined
   return (
     <CardTint.Provider value={asks}>

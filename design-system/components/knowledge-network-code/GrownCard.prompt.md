@@ -8,7 +8,7 @@ One-line: a card, clicked — it grows in its column and shows its run, what blo
 
 - **A running card's clock** ticks beside its "now" line, and its mini pipeline stops pulsing once the run goes quiet (same rule as `IssueCard`).
 - **Minimize at the top right, open at the bottom right** (owner 2026-10-09, replacing the maximize square): minimize (one line, `MinimizeMark`, `onShrink`) goes back to the face; a quiet "open" pill (`onOpen`) sits in the foot's right corner, after stop run or ▶ run, on every body. No ✕.
-- **Click the card to shrink it, double-click to open it** (owner 2026-10-09): a click anywhere that is not a button, link or field shrinks it; a double-click opens it, here or on the face. Pass the same `onOpen` to every face's `IssueCard`, and make it leave the card grown (set the grown number, then open).
+- **Click the card to shrink it, double-click to open it** (owner 2026-10-09): a click anywhere that is not a button, link or field shrinks it; a double-click opens it, here or on the face. Pass the same `onOpen` to every face's `IssueCard`, and make it leave the card grown (set the grown number, then open). Pass each face's `IssueCard repository` the same value as this card's `repository` (owner 2026-10-12): the double-click record is the repository and the number together.
 - **Taller, never wider.** The columns never move.
 - **Selected is raised**: a bark ring, a soft halo and `--lift-2` (`CARD_SELECTED.shadow`; owner 2026-10-05), not pond: pond means running here.
 - **Needs answer stays amber when grown** (owner 2026-10-09): a run in `asks` keeps the board card's amber face (`CARD_ASKS.face`) under the selected ring, over the blocked grey too (a run's body wins), and its acorn chips white.

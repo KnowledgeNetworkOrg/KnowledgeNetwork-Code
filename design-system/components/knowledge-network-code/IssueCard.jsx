@@ -348,7 +348,12 @@ export function CardFilterHit(title, filter) {
    Clicks past the second (a triple click) do nothing. No timer: the first click acts at once.
    EVERY first click anywhere clears the record first (a capture listener on window, which runs
    before React's), so only a first click that landed on a card can arm it: double-clicking
-   minimize, stop run or the board's background never opens the card that moved under the pointer. */
+   minimize, stop run or the board's background never opens the card that moved under the pointer.
+   THE RECORD IS THE REPOSITORY AND THE NUMBER TOGETHER (owner 2026-10-12, from KC-020's closing
+   comment): one board can show several repositories, and two of them can each have a #12. The same
+   pair `CardRunOf` and `NeedsYouItems` key by. A draft (no number) is keyed by its title, marked as a
+   draft so a draft titled "#12" never matches card #12. */
+export function cardKey(repository, number, title) { return number != null ? (repository || '') + '#' + number : typeof title === 'string' ? 'draft:' + title : title }
 let lastCardClick = null
 if (typeof window !== 'undefined') window.addEventListener('click', (e) => { if (e.detail === 1) lastCardClick = null }, true)
 export function cardClick(e, key, single, open) {
@@ -362,7 +367,7 @@ export function cardClick(e, key, single, open) {
 /* the second press of a double-click selects no word: the card opens instead */
 export function cardPressNoWord(e) { if (e.detail >= 2) e.preventDefault() }
 
-export function IssueCard({ number, title, priority, size, run, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, onOpen, style }) {
+export function IssueCard({ number, repository, title, priority, size, run, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, onOpen, style }) {
   if (done) run = null
   const miss = !CardFilterHit(title, filter)
   const titleClip = useClipped(typeof title === 'string' ? title : null)
@@ -376,7 +381,7 @@ export function IssueCard({ number, title, priority, size, run, blocked = false,
   const quiet = runIsQuiet(run, now)
   /* a click that ENDS a text selection inside the card does not open it (owner 2026-10-05: the
      card's text can be selected and copied). Keys still open it. */
-  const click = onClick || onOpen ? (e) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; cardClick(e, number != null ? number : title, onClick, onOpen) } : undefined
+  const click = onClick || onOpen ? (e) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; cardClick(e, cardKey(repository, number, title), onClick, onOpen) } : undefined
   return (
     <CardTint.Provider value={asks}>
     <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click} onMouseDown={onOpen ? cardPressNoWord : undefined}
