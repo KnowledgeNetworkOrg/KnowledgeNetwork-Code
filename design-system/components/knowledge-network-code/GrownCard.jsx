@@ -1,8 +1,9 @@
 import React from 'react'
 import { MinimizeMark } from '../group/VersionedGroup.jsx' // minimize at the top right; open went back to the foot (owner 2026-10-09)
 import { Pipeline } from './Pipeline.jsx'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardKey, cardPressNoWord, CARD_ASKS, CardTint } from './IssueCard.jsx'
+import { RunChip, CardChip, LabelChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardKey, cardPressNoWord, CARD_ASKS, CardTint } from './IssueCard.jsx'
 import { PillButton } from '../chrome/PillButton.jsx'
+import { LabelName } from '../graph/DomainDot.jsx'
 import { IconButton } from '../chrome/IconButton.jsx'
 
 function LinkList({ name, items }) {
@@ -142,7 +143,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <CardChip key={l} quiet={!!done}>{l}</CardChip>)}
+        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <LabelChip key={LabelName(l)} label={l} quiet={!!done} />)}
       </div>
       {summary && !blocked ? <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-2)' }}>{summary}</div> : null}
       {!blocked && blocks.length ? <LinkList name="blocks" items={blocks} /> : null}

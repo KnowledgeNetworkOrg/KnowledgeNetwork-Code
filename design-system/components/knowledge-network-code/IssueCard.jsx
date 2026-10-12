@@ -4,6 +4,7 @@ import { PillButton } from '../chrome/PillButton.jsx'
 import { IconButton, useClipped } from '../chrome/IconButton.jsx'
 import { MatchTitle, matchParts } from '../chrome/TextInput.jsx'
 import { SavingLine } from './BoardStates.jsx'
+import { LabelPaint, LabelName } from '../graph/DomainDot.jsx'
 
 /** the status chip per run state. Running pond, needs-answer acorn (renamed from "asks you", owner 2026-10-04) (caution), failed berry,
  *  ready-to-judge moss, no runs neutral. `label` is the word the chip says when the caller gives
@@ -299,6 +300,18 @@ export function CardChip({ tone = 'plain', quiet = false, children }) {
   if (React.useContext(CardTint) && t[0] === 'var(--accent-walk-wash)') t[0] = CARD_ASKS.chip
   /* a chip is a tag, not text: a drag across the card skips it (owner 2026-10-05) */
   return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: t[0], color: t[1] }}>{children}</span>
+}
+
+/** A GITHUB LABEL AS A CHIP, IN ITS OWN COLOUR (owner 2026-10-12). Pass `label` as GitHub has it,
+ *  `{ name, color }`, or a bare name. The hue is the GitHub colour snapped to the ring; a grey stays
+ *  neutral; a name with no colour gets a hue from the name (`LabelPaint`). Light wash, ink in the
+ *  hue: a label is a tag, and must not out-shout the run chip or ▶ run. `quiet` (a closed card)
+ *  draws it neutral, like every other chip on that card. Same box as `CardChip`. */
+export function LabelChip({ label, quiet = false }) {
+  const name = LabelName(label)
+  if (!name) return null
+  const p = quiet ? { wash: 'var(--surface-sunken)', ink: 'var(--text-2)' } : LabelPaint(label)
+  return <span data-label-hue={quiet ? undefined : p.hue || undefined} style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{name}</span>
 }
 
 /** the blocked STATUS: a stop sign and "blocked" in an OUTLINED chip, in the status slot where a run's

@@ -5,6 +5,7 @@ import { PillButton } from '../chrome/PillButton.jsx'
 import { Check } from '../group/VersionedGroup.jsx'
 import { NEEDS_YOU_STATES, NeedsYouEntry } from './NeedsYou.jsx'
 import { CardRunState } from './IssueCard.jsx'
+import { LabelName } from '../graph/DomainDot.jsx'
 
 /** THE CARD AS THE FILTER READS IT, from the app's own card (`BoardCard`) and its run (`CardRunOf`).
  *  Every field the filter needs is already in the app's board read; nothing new is fetched. */
@@ -12,7 +13,7 @@ export function FilterCard(card, run) {
   if (!card) return {}
   /* `needsMe` is the bell's own answer, so "needs me" and the bell list the same cards (a merged
      card whose run still reads Finished is in neither) */
-  return { title: card.title, labels: card.labels || [], assignees: card.assignees || [], priority: card.priority == null ? null : card.priority, runState: CardRunState(run || null), needsMe: !!NeedsYouEntry(card, run || null) }
+  return { title: card.title, labels: (card.labels || []).map(LabelName), assignees: card.assignees || [], priority: card.priority == null ? null : card.priority, runState: CardRunState(run || null), needsMe: !!NeedsYouEntry(card, run || null) }
 }
 
 /** no filter on */
@@ -33,7 +34,8 @@ export function FilterIsOn(f) {
 export function BoardFilterHit(card, f) {
   if (!FilterIsOn(f)) return true
   const q = (f.query || '').trim()
-  const labels = card.labels || []
+  /* names only, whichever shape arrived: a host that skips `FilterCard` may hand GitHub's `{ name, color }` */
+  const labels = (card.labels || []).map(LabelName)
   if (q && !matchParts(card.title || '', q) && !labels.some((l) => matchParts(l, q))) return false
   if (f.hasRun && !card.runState) return false
   if (f.needsMe && !(card.needsMe != null ? card.needsMe : NEEDS_YOU_STATES.indexOf(card.runState) >= 0)) return false
@@ -66,7 +68,7 @@ const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeri
 export function FilterOptions(cards = []) {
   const l = new Set(), a = new Set(), p = new Set()
   for (const c of cards) {
-    for (const x of c.labels || []) l.add(x)
+    for (const x of c.labels || []) { const n = LabelName(x); if (n) l.add(n) }
     for (const x of c.assignees || []) a.add(x)
     if (c.priority) p.add(c.priority)
   }

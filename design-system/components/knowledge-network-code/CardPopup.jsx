@@ -1,7 +1,8 @@
 import React from 'react'
 import { IconButton } from '../chrome/IconButton.jsx'
 import { Caret, CARET_INK } from '../nav/TreeRow.jsx'
-import { StatusDot, CardNumber, CardAssignees, CardChip } from './IssueCard.jsx'
+import { StatusDot, CardNumber, CardAssignees, LabelChip } from './IssueCard.jsx'
+import { LabelName } from '../graph/DomainDot.jsx'
 import { PaneScroller, SCROLLER_INSET } from '../chrome/Pane.jsx'
 
 /** where the popup sits over the board, in px from the board area's edges (under the app
@@ -175,8 +176,8 @@ export function OpenedAt(at, now = Date.now()) {
  *  breaks at the slash, never mid-word), and the assignees' avatars (`CardAssignees`). NO link to the
  *  issue here (owner 2026-10-06): the footer's "GitHub ↗" already opens it, and a second and third
  *  link to the same page were noise. Then what GitHub says about it, one line each: `status` (the
- *  board column), `labels` as quiet chips with no label word (they explain themselves; GitHub's
- *  colours are not read), and `comments` ("3, latest cookc 2 hours ago"; "none" at zero). Each is
+ *  board column), `labels` as chips with no label word (they explain themselves), each in its
+ *  GitHub colour snapped to the ring (`LabelChip`, owner 2026-10-12), and `comments` ("3, latest cookc 2 hours ago"; "none" at zero). Each is
  *  drawn only when passed. `number` and `issueUrl` are accepted and not drawn. `opened`
  *  (owner 2026-10-06): who opened the issue and when, "cookc, 5 Oct, 14:20", worded by `OpenedAt`. */
 export function CardWhere({ repository, assignees = [], status, column, labels = [], comments, opened }) {
@@ -193,7 +194,7 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
       {st ? <WhereFact label="status">{st}</WhereFact> : null}
       {opened && (opened.by || when) ? <WhereFact label="opened">{opened.by ? <>{opened.by}{when ? <span style={{ color: 'var(--text-2)' }}>, {when}</span> : null}</> : when}</WhereFact> : null}
       {comments ? <WhereFact label="comments">{nc ? <>{nc}{comments.latestBy ? <span style={{ color: 'var(--text-2)' }}>, latest {comments.latestBy}{comments.latestWhen ? <> {comments.latestWhen}</> : null}</span> : null}</> : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
-      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <CardChip key={l} tone="plain">{l}</CardChip>)}</span> : null}
+      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
     </div>
   )
 }

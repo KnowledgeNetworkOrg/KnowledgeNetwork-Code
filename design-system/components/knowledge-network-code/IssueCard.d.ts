@@ -212,6 +212,13 @@ export function RunChip(props: { state?: IssueCardRun['state']; label?: ReactNod
 /** a card chip: `priority` acorn, `size` pond, `blocked` acorn, `plain` neutral. On `CARD_ASKS`' amber face (`CardTint`) an acorn wash turns white by itself. A `size` chip given
  *  "S" / "M" / "L" says "small" / "medium" / "large" (`SIZE_WORD`); pass GitHub's value, not the word */
 export function CardChip(props: { tone?: 'priority' | 'size' | 'blocked' | 'plain'; /** a closed card's chips: neutral sunken wash, `--text-2` ink, whatever the tone. Pass it on a done card's grown and popup chips */ quiet?: boolean; children?: ReactNode }): JSX.Element
+/** A GITHUB LABEL AS A CHIP, IN ITS OWN COLOUR (owner 2026-10-12): the GitHub colour snapped to the
+ *  ring, a light wash with ink in the hue; a grey GitHub colour stays neutral; a label with no colour
+ *  gets a hue from its name (`LabelPaint`). Same box as `CardChip`. `GrownCard` and `CardWhere` draw
+ *  it themselves from `labels`; use it directly only to draw a label somewhere else.
+ *  WHAT THE HOST MUST DO: pass GitHub's `{ name, color }` (read `color` in the labels query). Bare
+ *  names still work, but then every hue comes from the name and the repo owner's colours are lost. */
+export function LabelChip(props: { label: string | { name: string; color?: string | null }; /** a closed card: neutral, like its other chips */ quiet?: boolean }): JSX.Element
 /** 2 — a board card's run line stops at this many lines and ends in …. CHOSEN */
 export const RUN_LINE_MAX: number
 /** step key → what the running line says it is doing ("implementation" → "implementing"). Unlisted keys show as given */

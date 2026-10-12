@@ -39,7 +39,7 @@ export interface FilterableCard {
   needsMe?: boolean
 }
 /** the app's `BoardCard` and its run (`CardRunOf`) → the fields a match reads */
-export function FilterCard(card: { title?: string; labels?: string[]; assignees?: string[]; priority?: string | null }, run?: unknown): FilterableCard
+export function FilterCard(card: { title?: string; /** GitHub's `{ name, color }` or bare names; the filter reads names only */ labels?: Array<string | { name: string; color?: string | null }>; assignees?: string[]; priority?: string | null }, run?: unknown): FilterableCard
 export function FilterRow(props: {
   value?: BoardFilter
   onChange?: (next: BoardFilter) => void

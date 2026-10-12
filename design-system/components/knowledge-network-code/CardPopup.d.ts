@@ -117,9 +117,9 @@ export function CardWhere(props: {
   status?: string
   /** @deprecated pass `status` (same value; renamed 2026-10-06, the label reads "status") */
   column?: string
-  /** the issue's label names, as GitHub has them. Drawn as neutral chips: label colours are not read.
-   *  Empty draws no row */
-  labels?: string[]
+  /** the issue's labels as GitHub has them, `{ name, color }`. Each draws in its GitHub colour snapped
+   *  to the ring (`LabelChip`, owner 2026-10-12); a bare name takes a hue from the name. Empty draws no row */
+  labels?: Array<string | { name: string; color?: string | null }>
   /** the issue's comments: `count` (0 says "none"), and the LATEST one's author login and when, in
    *  words ("2 days ago", the host's wording, as `RunPicker`'s `when`): one line, "3, latest cookc
    *  2 days ago". Not a link. Leave the whole prop out only while the comments have not loaded */

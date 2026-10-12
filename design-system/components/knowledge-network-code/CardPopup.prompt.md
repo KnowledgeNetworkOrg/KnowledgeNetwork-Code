@@ -25,6 +25,7 @@ One-line: the card opened — one popup over the board with header, pipeline, th
 - **The host** positions it (`CARD_POPUP_INSET`) and draws the `--scrim`.
 - **Where it lives** (owner 2026-10-05, reworked 2026-10-06): put `<CardWhere repository="KnowledgeNetworkOrg/KnowledgeNetwork-Code" assignees={…} status="In progress" labels={…} comments={…} />` at the top of `aside`: the full repository name always, as a link to the repository. No issue link here; the footer has it.
 - **Assignees** (owner 2026-10-05): pass `assignees` to `CardWhere`; it adds a row of avatars under the issue link, no text.
+- **Labels in colour** (owner 2026-10-12): pass `CardWhere` the labels as GitHub's `{ name, color }`; each draws as a `LabelChip` in its GitHub colour snapped to the ring. Replaces in the app: the neutral `CardChip tone="plain"` label chips in `CardPopup.tsx`'s `CardWhere`.
 - **A card that is its own pull request** (owner 2026-10-05): pass `prUrl` on every done card; when it equals `issueUrl` the footer's "GitHub ↗" is left out, because the done body already links that page. The component compares, not the host.
 
 **Replaces in the app:** in Knowledge Network Code (read at `e544d81`) — nothing one-to-one: it

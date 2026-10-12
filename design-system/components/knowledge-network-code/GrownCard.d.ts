@@ -54,7 +54,10 @@ export interface GrownCardProps {
   title: ReactNode
   priority?: string
   size?: string
-  labels?: string[]
+  /** the issue's labels, each in its GitHub colour snapped to the ring (`LabelChip`, owner 2026-10-12).
+   *  Pass GitHub's `{ name, color }`; a bare name still draws, its hue then taken from the name. A done
+   *  card draws them neutral */
+  labels?: Array<string | { name: string; color?: string | null }>
   /** the issue's assignees, GitHub logins (`BoardCard.assignees`). A row of avatars in the top row, before minimize, no text;
    *  pass every card's, an empty list draws nothing (owner 2026-10-05). Pass the WHOLE list: the card draws
    *  three and a "+N" pill for the rest (`ASSIGNEE_MAX`, owner 2026-10-10); never trim it yourself */
