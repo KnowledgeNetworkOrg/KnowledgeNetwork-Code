@@ -168,7 +168,7 @@ ADR-011's cards:
    or cancelled run lets go of its working copy after a set number of days.
 3. **#314** — one record builder for the run block, the run record page and its cost table. After
    #313; before or after #90. Its trimming rules wait for the owner. It keys spending by step:
-   after #374 that key is `Step-Id`.
+   since #374 that key is `Step-Id`.
 4. **#375 — the board and the pull request show the run's final execution order, each step with
    its own history.** With #314 or right after it, and after #373 and #374. Its three questions
    (dropped steps, how much history in the pull request, where the board shows it) wait for the

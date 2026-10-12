@@ -81,7 +81,7 @@ public sealed class PersonStepRunner(
             return Refused("The run's working copy could not be read, so the answer was not taken.");
         }
 
-        var wordsFile = StepFiles.PathOf(run, position, step.Name, "person");
+        var wordsFile = StepFiles.PathOf(run, step.Id, step.Name, "person");
 
         if (!await WriteWordsAsync(run, wordsFile, words, directory, cancellationToken))
         {
@@ -120,7 +120,12 @@ public sealed class PersonStepRunner(
                     // No agent and no session: a person's step has neither, and leaving an empty
                     // trailer behind would record a fact that never happened.
                     Trailers = StepTrailers.For(
-                        run, step.Name.ToLowerInvariant(), position, stepBase, StepOutcome.Succeeded),
+                        run,
+                        step.Name.ToLowerInvariant(),
+                        step.Id,
+                        position,
+                        stepBase,
+                        StepOutcome.Succeeded),
                 },
                 cancellationToken);
         }

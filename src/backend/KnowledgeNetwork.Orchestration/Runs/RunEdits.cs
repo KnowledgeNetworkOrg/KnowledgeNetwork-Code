@@ -58,10 +58,10 @@ public static class RunEdits
     /// <remarks>
     /// The one way the tool changes a run's list, and only for a loop adding its steps
     /// (<c>ADR-008-loops-live-inside-a-stage.md</c> §2); <see cref="Applying"/> is its one caller for
-    /// loops. Nothing before the new steps moves, so every finished step keeps the position its
-    /// commit and file are addressed by until #374 moves them to the step's identity. The stage is
-    /// set rather than left to a default, because a default follows the kind, and a Fix is an Edit
-    /// that belongs to the stage its loop runs in.
+    /// loops. Nothing before the new steps moves, and every finished step keeps the identity its
+    /// commit and file are addressed by, so an insert never changes which file belongs to which
+    /// step. The stage is set rather than left to a default, because a default follows the kind, and
+    /// a Fix is an Edit that belongs to the stage its loop runs in.
     /// <para>
     /// Each new step is given the run's next identity here, so call this only inside the store's
     /// write on the run as stored (<c>Update</c> or <c>Move</c>): a number taken from an earlier copy

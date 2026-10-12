@@ -57,8 +57,8 @@ public sealed partial class RunCoordinatorTests
             // the ones not reached yet — were never asked at all.
             Assert.Equal(
                 [
-                    ("c1", StepFiles.PathOf(run, 1, run.Steps[1])),
-                    ("c2", StepFiles.PathOf(run, 2, run.Steps[2])),
+                    ("c1", StepFiles.PathOf(run, run.Steps[1].Id, run.Steps[1])),
+                    ("c2", StepFiles.PathOf(run, run.Steps[2].Id, run.Steps[2])),
                 ],
                 commits.Asked);
         });
@@ -193,6 +193,70 @@ public sealed partial class RunCoordinatorTests
             using var coordinator = NewCoordinator(store);
 
             Assert.Null(await coordinator.WordsAsync("nope"));
+        });
+    }
+
+    /// <summary>
+    /// A step's file is sealed while it stands at one position, then another step is inserted in
+    /// front of it. The reader finds the words anyway, because the name follows the step's identity,
+    /// not where it now stands (#374).
+    /// </summary>
+    [NeedsGitFact]
+    public async Task WordsAsync_AStepInsertedInFront_StillFindsTheFirstStepsWords()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = (NewStoredRun() with { Directory = repository.Path })
+            .Succeeded(0, "Copied the repository and cut a branch.");
+
+        var plan = run.Steps[1];
+
+        await repository.WriteAsync(StepFiles.PathOf(run, plan.Id, plan), "The plan's words.");
+
+        var sealedIn = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Plan",
+            StageEverything = true,
+        });
+
+        run = run
+            .WithStep(1, step => step with { Commit = sealedIn })
+            .Succeeded(1, "Wrote a plan.");
+
+        // Two steps go in front, so the plan moves from position 1 to position 3 while its identity
+        // stays 2: a reader naming the file by position, or by position plus one, misses it.
+        run = run
+            .InsertingAfter(
+                0,
+                RunStage.Plan,
+                [
+                    new RunStep
+                    {
+                        Name = "In front",
+                        Kind = RunStepKind.Edit,
+                        Performer = RunPerformer.Agent,
+                    },
+                    new RunStep
+                    {
+                        Name = "Also in front",
+                        Kind = RunStepKind.Edit,
+                        Performer = RunPerformer.Agent,
+                    },
+                ])
+            .Succeeded(1, "Put in front.")
+            .Succeeded(2, "Also put in front.");
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            using var coordinator = NewCoordinator(store, commits: repository.Commits);
+
+            var words = await coordinator.WordsAsync(run.Id);
+
+            Assert.NotNull(words);
+            Assert.Equal("The plan's words.", Assert.Single(words, found => found.Name == "Plan").Words);
         });
     }
 }

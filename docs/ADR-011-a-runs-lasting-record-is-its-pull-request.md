@@ -234,8 +234,9 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
 - **People also commit to a run's branch.** #307's pull ref has nine commits pushed by hand after
   the run, one of them a merge of `main`. A `Run-Id` trailer is not enough to tell a step: the
   landing's cleanup commit, a retry's commit and a left-behind commit carry one too. A reader takes
-  a commit as a step's ending only when it has `Step`, `Step-Position` and `Outcome`, and reads the
-  `Attempt` trailer to tell a left-behind commit from the attempt that followed it.
+  a commit as a step's ending only when it has `Step`, `Step-Id` and `Outcome`, and reads the
+  `Attempt` trailer to tell a left-behind commit from the attempt that followed it. `Step-Position`
+  stays as where the step stood when the commit was made, but nothing finds a step by it (#374).
 
 ## What it changes in the cards
 

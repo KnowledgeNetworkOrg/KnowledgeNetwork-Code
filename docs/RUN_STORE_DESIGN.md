@@ -19,7 +19,7 @@ deserve an identity of its own or does it live inside something else?
 | Thing | Owned by | Identity | Relationship | Where it goes |
 | --- | --- | --- | --- | --- |
 | **Run** — one attempt at one card | this tool | its eight-character id | the root; everything else hangs off it | **a row** |
-| **Step** — one stage of one run | this tool | its position in the run's list. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17) | many per run, ordered; never read apart from its run; never exists alone | **inside the run's row**, as a list |
+| **Step** — one stage of one run | this tool | its position in the run's list. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17). **Narrowed 2026-10-12 by #374:** its commits and file are now filed by its `Id` too | many per run, ordered; never read apart from its run; never exists alone | **inside the run's row**, as a list |
 | **Working copy** — a folder on a fresh branch cut from a base commit | this tool | its own eight-character id, generated separately from the run's | exactly one per run, born in `prepare`, dies with the run | **columns on the run's row** |
 | **Pull request** | GitHub | its number | none or one per run | **a reference** on the run's row: number and link |
 | **Card** — an issue on the project board | GitHub | its issue number and project-item id | many runs per card, across restarts | **a reference** on the run's row: number, title, link, item id |
@@ -200,7 +200,7 @@ Position in the list is the step's identity. Today the code addresses a step by 
 a step repeats — a second review round — name stops being an identity and position is the only
 one left. The list already has positions; the code will need to use them. That is a finding
 about the code, surfaced by designing the schema, and it belongs to whichever card first makes
-a step repeat. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17).
+a step repeat. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17). **Narrowed 2026-10-12 by #374:** its commits and file are now filed by its `Id` too.
 
 `durationSeconds` is computed and is written because the serializer writes get-only properties;
 it is ignored on the way back in and not worth a second set of options. `RunStep` has `required`
@@ -840,4 +840,8 @@ both.
   and working one out from a position is the shift this replaces. The person loses only working
   memory (§15).
 
-Commit trailers and step files still name a step by position; moving them to the `Id` is #374's.
+Commit trailers and step files name a step by its `Id` (#374). Every step commit carries a
+`Step-Id` trailer beside the `Step-Position` it held when the commit was made, and nothing finds a
+step by `Step-Position` any more; a step's file is
+`.kncode/runs/<runId>/<NNN>-<stepname>-<performer>.md` with `NNN` the zero-padded `Id`
+(`ADR-007` §2, `ADR-009`).

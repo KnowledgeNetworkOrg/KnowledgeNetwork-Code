@@ -12,7 +12,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 public sealed class StepFilesTests
 {
     [Fact]
-    public void PathOf_PlanStepWithAModelAndEffort_NamesNumberNameAndPerformer()
+    public void PathOf_PlanStepWithAModelAndEffort_NamesIdentityNameAndPerformer()
     {
         var step = Step(RunStepKind.Plan, "Plan", RunPerformer.Agent) with
         {
@@ -25,18 +25,17 @@ public sealed class StepFilesTests
         };
 
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/02-plan-claude-sonnet-5-xhigh.md",
-            StepFiles.PathOf(Run(), 1, step));
+            ".kncode/runs/a3f21b9c/002-plan-claude-sonnet-5-xhigh.md",
+            StepFiles.PathOf(Run(), 2, step));
     }
 
     [Fact]
-    public void PathOf_StepAtTheFirstPosition_PadsToTwoDigits()
+    public void PathOf_FirstStep_PadsToThreeDigits()
     {
-        // So a folder listing sorts in the order the run ran. The number matches the one the run
-        // record prints.
+        // The name follows the identity, so an insert in front never moves it.
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/01-prepare-tool.md",
-            StepFiles.PathOf(Run(), 0, Step(RunStepKind.Prepare, "Prepare", RunPerformer.Tool)));
+            ".kncode/runs/a3f21b9c/001-prepare-tool.md",
+            StepFiles.PathOf(Run(), 1, Step(RunStepKind.Prepare, "Prepare", RunPerformer.Tool)));
     }
 
     [Fact]
@@ -48,16 +47,16 @@ public sealed class StepFilesTests
         };
 
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/02-think-it-over-twice-claude.md",
-            StepFiles.PathOf(Run(), 1, step));
+            ".kncode/runs/a3f21b9c/002-think-it-over-twice-claude.md",
+            StepFiles.PathOf(Run(), 2, step));
     }
 
     [Fact]
     public void PathOf_ToolStep_NamesItTool()
     {
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/05-land-tool.md",
-            StepFiles.PathOf(Run(), 4, Step(RunStepKind.Land, "Land", RunPerformer.Tool)));
+            ".kncode/runs/a3f21b9c/005-land-tool.md",
+            StepFiles.PathOf(Run(), 5, Step(RunStepKind.Land, "Land", RunPerformer.Tool)));
     }
 
     [Fact]
@@ -67,8 +66,8 @@ public sealed class StepFilesTests
         // the performer rather than reading it off a step. This is the file shape that card asks
         // for, decided here so both cards agree on it.
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/03-approve-person.md",
-            StepFiles.PathOf(Run(), 2, "Approve", "person"));
+            ".kncode/runs/a3f21b9c/003-approve-person.md",
+            StepFiles.PathOf(Run(), 3, "Approve", "person"));
     }
 
     [Fact]
@@ -80,8 +79,8 @@ public sealed class StepFilesTests
         };
 
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/03-edit-opencode-deepseek-v4.md",
-            StepFiles.PathOf(Run(), 2, step));
+            ".kncode/runs/a3f21b9c/003-edit-opencode-deepseek-v4.md",
+            StepFiles.PathOf(Run(), 3, step));
     }
 
     [Fact]
@@ -90,8 +89,8 @@ public sealed class StepFilesTests
         // Nothing is invented for a model that was never recorded: the agent's own name is the
         // honest stand-in.
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/02-plan-opencode.md",
-            StepFiles.PathOf(Run("opencode"), 1, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)));
+            ".kncode/runs/a3f21b9c/002-plan-opencode.md",
+            StepFiles.PathOf(Run("opencode"), 2, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)));
     }
 
     [Fact]
@@ -100,8 +99,37 @@ public sealed class StepFilesTests
         // The performer part is folded where the path is assembled, so the same agent must not
         // name a different file depending on how its name was typed.
         Assert.Equal(
-            ".kncode/runs/a3f21b9c/02-plan-claude.md",
-            StepFiles.PathOf(Run("Claude"), 1, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)));
+            ".kncode/runs/a3f21b9c/002-plan-claude.md",
+            StepFiles.PathOf(Run("Claude"), 2, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)));
+    }
+
+    [Fact]
+    public void PathOf_InsertingAStepInFront_KeepsTheEarlierStepsName()
+    {
+        // A loop inserts its steps after a decision, which can be in front of a step whose file was
+        // already written. The name follows the step's identity, so the reader computes the name the
+        // writer used however far the step has moved.
+        var run = Run();
+        var plan = run.Steps.Single(step => step.Kind == RunStepKind.Plan);
+        var written = StepFiles.PathOf(run, plan.Id, plan);
+
+        var grown = run.InsertingAfter(
+            0,
+            RunStage.Plan,
+            [
+                new RunStep
+                {
+                    Name = "Inserted",
+                    Kind = RunStepKind.Edit,
+                    Performer = RunPerformer.Agent,
+                    Stage = RunStage.Plan,
+                },
+            ]);
+
+        var planAfterInsert = grown.Steps.Single(step => step.Id == plan.Id);
+
+        Assert.NotEqual(run.Steps.ToList().IndexOf(plan), grown.Steps.ToList().IndexOf(planAfterInsert));
+        Assert.Equal(written, StepFiles.PathOf(grown, planAfterInsert.Id, planAfterInsert));
     }
 
     [Fact]
@@ -125,5 +153,6 @@ public sealed class StepFilesTests
         StartedAt = DateTimeOffset.UtcNow,
         Agent = agent,
         Steps = Workflow.Default.NewSteps(),
+        NextStepId = Workflow.Default.Steps.Count + 1,
     };
 }

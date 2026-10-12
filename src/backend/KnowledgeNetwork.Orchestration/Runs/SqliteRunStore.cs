@@ -589,9 +589,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         }
 
         // A move's other changes are the moved step's own loop, which adds and drops only directly
-        // after it (ADR-008 §2). The walk, and until #374 each step's commit and file, go by position,
-        // so nothing in front of the moved step may move, even when a move back to waiting leaves an
-        // earlier step the last that left waiting.
+        // after it (ADR-008 §2). The walk goes by position, so nothing in front of the moved step
+        // may move, even when a move back to waiting leaves an earlier step the last that left waiting.
         if (!StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(moved, next)
             || FirstShapeDifference(moved.Steps, next.Steps) <= position)
         {

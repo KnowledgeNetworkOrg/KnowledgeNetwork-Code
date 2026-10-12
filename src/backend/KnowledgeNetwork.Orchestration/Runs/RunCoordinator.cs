@@ -1061,7 +1061,7 @@ public sealed class RunCoordinator(
             try
             {
                 text = await commits.FileAsync(
-                    directory, commit, StepFiles.PathOf(run, position, step), cancellationToken);
+                    directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken);
             }
             catch (GitCommandException)
             {
@@ -1894,7 +1894,7 @@ public sealed class RunCoordinator(
                     Directory = directory,
                     Subject = $"Retry {name} {AgentStepRunner.Card(run)} — attempt {attempt + 1}",
                     StageEverything = true,
-                    Trailers = RetryTrailers(run, position, name, step.StartCommit!, attempt + 1),
+                    Trailers = RetryTrailers(run, step.Id, position, name, step.StartCommit!, attempt + 1),
                 },
                 _stopping.Token);
         }
@@ -1949,6 +1949,7 @@ public sealed class RunCoordinator(
                 Trailers = StepTrailers.For(
                     run,
                     name,
+                    step.Id,
                     position,
                     stepBase,
                     outcome,
@@ -1969,6 +1970,7 @@ public sealed class RunCoordinator(
     /// </summary>
     private static IReadOnlyList<KeyValuePair<string, string>> RetryTrailers(
         Run run,
+        int id,
         int position,
         string step,
         string stepBase,
@@ -1978,6 +1980,7 @@ public sealed class RunCoordinator(
         {
             new("Run-Id", run.Id),
             new("Step", step),
+            new("Step-Id", id.ToString(CultureInfo.InvariantCulture)),
             new("Step-Position", position.ToString(CultureInfo.InvariantCulture)),
             new("Step-Base", stepBase),
         };

@@ -107,8 +107,10 @@ public sealed partial class AgentStepRunnerTests
         var second = await repository.TrailersOfHeadAsync();
 
         Assert.Equal("check", first["Step"]);
+        Assert.Equal("3", first["Step-Id"]);
         Assert.Equal("2", first["Step-Position"]);
         Assert.Equal("check", second["Step"]);
+        Assert.Equal("4", second["Step-Id"]);
         Assert.Equal("3", second["Step-Position"]);
     }
 

@@ -318,7 +318,7 @@ public sealed class AgentStepRunner(
         // written any earlier they would look like a change the agent made, and written any later
         // there would be no commit to carry them. The file is also staged with the commit, the way
         // the record is.
-        var wordsFile = StepFiles.PathOf(run, position, step with { RanWith = ranWith });
+        var wordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith });
 
         var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, stoppingToken);
 
@@ -530,7 +530,7 @@ public sealed class AgentStepRunner(
         if (step.Kind != RunStepKind.Plan && handed is { } previousStep)
         {
             previous = previousStep.Step.Commit is { Length: > 0 }
-                ? await WordsOfAsync(run, previousStep.Position, previousStep.Step, directory, cancellationToken)
+                ? await WordsOfAsync(run, previousStep.Step, directory, cancellationToken)
                 : "";
         }
 
@@ -752,7 +752,7 @@ public sealed class AgentStepRunner(
 
         try
         {
-            var words = await WordsOfAsync(run, position, step, directory, cancellationToken);
+            var words = await WordsOfAsync(run, step, directory, cancellationToken);
 
             if (words.Length > 0)
             {
@@ -829,7 +829,7 @@ public sealed class AgentStepRunner(
         }
 
         return planned.Step.Commit is { Length: > 0 }
-            ? await WordsOfAsync(run, planned.Position, planned.Step, directory, cancellationToken)
+            ? await WordsOfAsync(run, planned.Step, directory, cancellationToken)
             : "";
     }
 
@@ -919,7 +919,7 @@ public sealed class AgentStepRunner(
 
         try
         {
-            return await WordsOfAsync(run, answered.Position, answered.Step, directory, cancellationToken);
+            return await WordsOfAsync(run, answered.Step, directory, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -936,12 +936,11 @@ public sealed class AgentStepRunner(
     /// <summary>An earlier step's words, read out of the commit that sealed its file.</summary>
     private async Task<string> WordsOfAsync(
         Run run,
-        int position,
         RunStep step,
         string directory,
         CancellationToken cancellationToken) =>
         await commits.FileAsync(
-            directory, step.Commit!, StepFiles.PathOf(run, position, step), cancellationToken);
+            directory, step.Commit!, StepFiles.PathOf(run, step.Id, step), cancellationToken);
 
     /// <summary>
     /// Writes the step's words to its file, so the commit about to be written can seal them.
@@ -1447,7 +1446,7 @@ public sealed class AgentStepRunner(
     {
         var detail = $"The base branch {run.BaseBranch} merged without a conflict this time.";
 
-        var wordsFile = StepFiles.PathOf(run, position, step);
+        var wordsFile = StepFiles.PathOf(run, step.Id, step);
         var wroteWords = await WriteWordsAsync(run, wordsFile, detail, directory, stoppingToken);
 
         string? commit = null;
@@ -1464,6 +1463,7 @@ public sealed class AgentStepRunner(
                     Trailers = StepTrailers.For(
                         run,
                         step.Name.ToLowerInvariant(),
+                        step.Id,
                         position,
                         stepBase,
                         StepOutcome.Succeeded,
@@ -1540,6 +1540,7 @@ public sealed class AgentStepRunner(
                     Trailers = StepTrailers.For(
                         run,
                         name,
+                        step.Id,
                         position,
                         stepBase,
                         ranOutOfAllowance ? StepOutcome.Interrupted
@@ -1612,6 +1613,7 @@ public sealed class AgentStepRunner(
                     Trailers = StepTrailers.For(
                         run,
                         name,
+                        step.Id,
                         position,
                         stepBase,
                         StepOutcome.Cancelled,

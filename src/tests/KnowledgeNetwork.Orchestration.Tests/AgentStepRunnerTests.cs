@@ -246,6 +246,7 @@ public sealed partial class AgentStepRunnerTests
         CardTitle = "The agent steps",
         StartedAt = DateTimeOffset.UtcNow,
         Steps = Workflow.Default.NewSteps(),
+        NextStepId = Workflow.Default.Steps.Count + 1,
         Directory = directory,
         Branch = "run/31-the-agent-steps-0badcafe",
     };

@@ -484,7 +484,7 @@ public sealed partial class AgentStepRunnerTests
         var run = RunWithAReview(repository.Path, baseCommit);
 
         Directory.CreateDirectory(Path.Combine(
-            repository.Path, ".kncode", "runs", "a3f21b9c", "04-review-claude.md"));
+            repository.Path, ".kncode", "runs", "a3f21b9c", "004-review-claude.md"));
 
         var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
         var reviewed = await Runner(repository, reviewer).RunAsync(run, 3, Brief);

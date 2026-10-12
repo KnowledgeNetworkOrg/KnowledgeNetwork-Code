@@ -9,7 +9,7 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// </summary>
 /// <remarks>
 /// Decided by <c>docs/ADR-007-step-words-live-in-files.md</c> §2: one file per turn,
-/// <c>.kncode/runs/&lt;runId&gt;/&lt;NN&gt;-&lt;stepname&gt;-&lt;performer&gt;.md</c>. Both the writer and a
+/// <c>.kncode/runs/&lt;runId&gt;/&lt;NNN&gt;-&lt;stepname&gt;-&lt;performer&gt;.md</c>. Both the writer and a
 /// later reader compute the name from the same step facts; the folder listing is never the source,
 /// so two computations that disagree mean the file is simply not found.
 /// </remarks>
@@ -19,8 +19,8 @@ public static class StepFiles
     public static string FolderOf(Run run) => $"{RunRecordFile.Folder}/runs/{run.Id}";
 
     /// <summary>The path of one step's file, as git names a path.</summary>
-    public static string PathOf(Run run, int position, RunStep step) =>
-        PathOf(run, position, step.Name, PerformerOf(run, step));
+    public static string PathOf(Run run, int id, RunStep step) =>
+        PathOf(run, id, step.Name, PerformerOf(run, step));
 
     /// <summary>
     /// The path of one turn's file, when the performer is already known rather than inferred from a
@@ -30,15 +30,16 @@ public static class StepFiles
     /// An approval step's words are written when the person answers, not when the step runs, so its
     /// caller names the performer itself rather than having a step to read it off (#145).
     /// </remarks>
-    public static string PathOf(Run run, int position, string stepName, string performer) =>
-        $"{FolderOf(run)}/{Number(position)}-{Slug(stepName)}-{Slug(performer)}.md";
+    public static string PathOf(Run run, int id, string stepName, string performer) =>
+        $"{FolderOf(run)}/{Number(id)}-{Slug(stepName)}-{Slug(performer)}.md";
 
     /// <summary>
-    /// A step's 1-based position zero-padded to two digits, so a listing sorts in the order the run
-    /// ran. It is the same number the run record prints; gaps are normal.
+    /// A step's lasting identity zero-padded to three digits. It is the number the step was given
+    /// when it was created, so a listing sorts near the order the run ran and the name never moves
+    /// when a step is inserted in front (#373, #374).
     /// </summary>
-    private static string Number(int position) =>
-        (position + 1).ToString("D2", CultureInfo.InvariantCulture);
+    private static string Number(int id) =>
+        id.ToString("D3", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Who performed a step, as the name spells it: <c>tool</c>, <c>person</c>, or the model and

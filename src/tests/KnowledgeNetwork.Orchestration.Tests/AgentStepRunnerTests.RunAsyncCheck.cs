@@ -364,7 +364,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         Directory.CreateDirectory(Path.Combine(
-            repository.Path, ".kncode", "runs", "a3f21b9c", "05-check-claude.md"));
+            repository.Path, ".kncode", "runs", "a3f21b9c", "005-check-claude.md"));
 
         var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
         var checkedResult = await Runner(repository, checker).RunAsync(NewRun(repository.Path), 4, Brief);

@@ -27,7 +27,7 @@ public sealed class PersonStepRunnerTests
         Assert.NotNull(result.Commit);
 
         var filed = await repository.Commits.FileAsync(
-            repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/03-approve-person.md");
+            repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/007-approve-person.md");
 
         Assert.Equal("Looks good.\nGo ahead.", filed);
 
@@ -36,7 +36,7 @@ public sealed class PersonStepRunnerTests
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
         Assert.Contains(".kncode/runs/a3f21b9c.md", committed.StandardOutput);
-        Assert.Contains(".kncode/runs/a3f21b9c/03-approve-person.md", committed.StandardOutput);
+        Assert.Contains(".kncode/runs/a3f21b9c/007-approve-person.md", committed.StandardOutput);
 
         // The words are the step's file, not the message: the message stays readable as a shape.
         Assert.DoesNotContain("Looks good.", await repository.MessageOfHeadAsync());
@@ -60,6 +60,7 @@ public sealed class PersonStepRunnerTests
 
         Assert.Equal(run.Id, trailers["Run-Id"]);
         Assert.Equal("approve", trailers["Step"]);
+        Assert.Equal("7", trailers["Step-Id"]);
         Assert.Equal("2", trailers["Step-Position"]);
         Assert.Equal(before, trailers["Step-Base"]);
         Assert.Equal("someone/some-repo#42", trailers["Card"]);
@@ -106,7 +107,7 @@ public sealed class PersonStepRunnerTests
 
         // A directory standing where the file goes is the portable way to make the write fail.
         Directory.CreateDirectory(Path.Combine(
-            repository.Path, ".kncode", "runs", "a3f21b9c", "03-approve-person.md"));
+            repository.Path, ".kncode", "runs", "a3f21b9c", "007-approve-person.md"));
 
         var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
 
@@ -204,19 +205,32 @@ public sealed class PersonStepRunnerTests
     /// A run sitting at its approve step: prepare, plan, the gate at position 2, then the rest. No
     /// branch, because the throwaway repository has no remote to push one to.
     /// </summary>
-    private static Run WaitingRun(string? directory) => new()
+    /// <remarks>
+    /// The gate's identity is 7, deliberately not its position plus one: a step keeps its identity
+    /// through inserts and drops, so a run that has been redrawn has gaps. The file the answer lands
+    /// in is named by that identity, which is what this run proves (#374).
+    /// </remarks>
+    private static Run WaitingRun(string? directory)
     {
-        Id = "a3f21b9c",
-        Repository = "someone/some-repo",
-        CardNumber = 42,
-        CardTitle = "The approval gate",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
             RunStepKind.Prepare,
             RunStepKind.Plan,
             RunStepKind.Approve,
             RunStepKind.Edit,
-            RunStepKind.Land)),
-        Directory = directory,
-    };
+            RunStepKind.Land)).ToList();
+
+        steps[2] = steps[2] with { Id = 7 };
+
+        return new Run
+        {
+            Id = "a3f21b9c",
+            Repository = "someone/some-repo",
+            CardNumber = 42,
+            CardTitle = "The approval gate",
+            StartedAt = DateTimeOffset.UtcNow,
+            Steps = steps,
+            NextStepId = 8,
+            Directory = directory,
+        };
+    }
 }

@@ -408,7 +408,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             }
 
             files.Add(await commits.FileAsync(
-                directory, commit, StepFiles.PathOf(run, position, step), cancellationToken));
+                directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken));
         }
 
         return files;
@@ -522,7 +522,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         return await commits.FileAsync(
             directory,
             commit,
-            StepFiles.PathOf(run, review.Position, review.Step),
+            StepFiles.PathOf(run, review.Step.Id, review.Step),
             cancellationToken);
     }
 
@@ -768,7 +768,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         return await commits.FileAsync(
             directory,
             commit,
-            StepFiles.PathOf(run, check.Position, check.Step),
+            StepFiles.PathOf(run, check.Step.Id, check.Step),
             cancellationToken);
     }
 

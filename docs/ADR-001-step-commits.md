@@ -155,6 +155,8 @@ What each is for:
 | --- | --- |
 | `Run-Id` | groups every commit belonging to one run |
 | `Step` | the step path — top-level name, then any sub-steps |
+| `Step-Id` | the step's lasting identity within its run, which a reader matches on (added 2026-10-12 by #374; the identity is #373's) |
+| `Step-Position` | where the step stood in the list when the commit was made; nothing finds a step by it (row added 2026-10-12 by #374) |
 | `Step-Base` | the commit the enclosing top-level step began at, so its whole diff is computable from any child |
 | `Card` | the issue this run is doing |
 | `Board-Item` | the project-board handle needed to move the card |

@@ -20,7 +20,7 @@ public sealed partial class AgentStepRunnerTests
         var result = await Run(repository, ScriptedAgent.Saying(""), RunStepKind.Plan);
 
         var file = await repository.Commits.FileAsync(
-            repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/02-plan-claude.md");
+            repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude.md");
 
         Assert.Equal("The agent said nothing.", file);
     }
@@ -34,7 +34,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         Directory.CreateDirectory(Path.Combine(
-            repository.Path, ".kncode", "runs", "a3f21b9c", "02-plan-claude.md"));
+            repository.Path, ".kncode", "runs", "a3f21b9c", "002-plan-claude.md"));
 
         var result = await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan);
 
@@ -64,7 +64,7 @@ public sealed partial class AgentStepRunnerTests
         Assert.Contains(
             "1. Read the card.",
             await repository.Commits.FileAsync(
-                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/02-plan-claude-sonnet-5-xhigh.md"));
+                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude-sonnet-5-xhigh.md"));
     }
 
     [NeedsGitFact]

@@ -184,6 +184,7 @@ public sealed partial class RunCoordinatorTests
             var leftTrailers = await TrailersOfAsync(repository, "HEAD^");
 
             Assert.Equal("edit", leftTrailers["Step"]);
+            Assert.Equal("3", leftTrailers["Step-Id"]);
             Assert.Equal("interrupted", leftTrailers["Outcome"]);
             Assert.Equal("1", leftTrailers["Attempt"]);
             Assert.Equal("card", leftTrailers["Cause"]);
@@ -191,6 +192,7 @@ public sealed partial class RunCoordinatorTests
             var retryTrailers = await TrailersOfAsync(repository, "HEAD");
 
             Assert.Equal("2", retryTrailers["Attempt"]);
+            Assert.Equal("3", retryTrailers["Step-Id"]);
             Assert.Equal("person", retryTrailers["Cause"]);
             Assert.Equal(start, retryTrailers["Step-Base"]);
 

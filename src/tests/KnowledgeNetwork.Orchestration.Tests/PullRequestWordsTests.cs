@@ -900,6 +900,72 @@ public sealed class PullRequestWordsTests
     }
 
     /// <summary>
+    /// A step's file is sealed while it stands at one position, then two steps are inserted in front
+    /// of it, so its position (3) differs from its identity (2) and from where it stood plus one. The
+    /// assumptions section reads every step's own file, so finding the guess is what proves the reader
+    /// named the file by the step's identity, not where it now stands (#374).
+    /// </summary>
+    [NeedsGitFact]
+    public async Task BodyAsync_AStepInsertedInFront_StillFindsTheStepsAssumptions()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = new Run
+        {
+            Id = "a3f21b9c",
+            Repository = "someone/some-repo",
+            CardNumber = 42,
+            CardTitle = "The plan file",
+            StartedAt = DateTimeOffset.UtcNow,
+            Agent = "claude",
+            Steps = Workflow.Default.NewSteps(),
+            NextStepId = Workflow.Default.Steps.Count + 1,
+            Directory = repository.Path,
+            Branch = "run/42-the-plan-file-0badcafe",
+            BaseBranch = "main",
+            BaseCommit = "0123456789012345678901234567890123456789",
+        };
+
+        var plan = run.Steps[1];
+
+        await repository.WriteAsync(
+            StepFiles.PathOf(run, plan.Id, plan),
+            "1. Buffer the reads.\nAssumptions: The cache is shared.");
+
+        var sealedIn = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Plan",
+            StageEverything = true,
+        });
+
+        run = run
+            .WithStep(1, step => step with { Commit = sealedIn })
+            .InsertingAfter(
+                0,
+                RunStage.Plan,
+                [
+                    new RunStep
+                    {
+                        Name = "In front",
+                        Kind = RunStepKind.Edit,
+                        Performer = RunPerformer.Agent,
+                    },
+                    new RunStep
+                    {
+                        Name = "Also in front",
+                        Kind = RunStepKind.Edit,
+                        Performer = RunPerformer.Agent,
+                    },
+                ]);
+
+        var body = await new PullRequestWords(repository.Commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Contains("- The cache is shared.", body);
+    }
+
+    /// <summary>
     /// A run with no working copy behind it, carrying exactly these steps, for the reviewer
     /// section's own rules rather than for a repository.
     /// </summary>

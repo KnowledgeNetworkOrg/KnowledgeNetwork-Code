@@ -39,15 +39,22 @@ exactly what the step's commit body holds today, verbatim — the agent's closin
 person's answer — so a prompt that quotes it quotes what was said. The tool writes it; the agent
 never does (`ADR-001` §8). A step that says nothing — prepare, land — writes no file.
 
-### 2. The name is the step's number, its name, and its performer
+### 2. The name is the step's identity, its name, and its performer
+
+**Amended 2026-10-12 by #374:** until then the number was the step's 1-based position in the run's
+list, two digits (`<NN>`, so `02-plan-…`). A step inserted in front of a step that had a file moved
+its position, and a reader would have looked under the wrong number, so the number is now the step's
+identity.
+Branches written before #374 still hold two-digit names.
 
 ```
-<NN>-<stepname>-<performer>.md
+<NNN>-<stepname>-<performer>.md
 ```
 
-- **`NN`** — the step's 1-based position in the run's list, zero-padded to two digits, so a
-  directory listing sorts in the order the run ran. It is the same number the run record prints.
-  Gaps are normal.
+- **`NNN`** — the step's lasting identity (`ADR-004`, `#373`), zero-padded to three digits. The
+  identity is given when the step is created and never reused, so a directory listing sorts near the
+  order the run ran and the name never moves when a step is inserted in front of it (`#374`). The
+  run record page (`#375`) gives the exact order. Gaps are normal.
 - **`stepname`** — the step's own name, lowercased, with every run of characters outside
   `[a-z0-9]` folded to one `-`. Names are free text and two steps may share one (`ADR-004`); the
   number is what tells them apart.
@@ -62,13 +69,13 @@ never does (`ADR-001` §8). A step that says nothing — prepare, land — write
 So a default run's folder reads:
 
 ```
-02-plan-claude-sonnet-5-xhigh.md
-03-edit-claude-sonnet-5-xhigh.md
-04-check-claude-sonnet-5-xhigh.md
+002-plan-claude-sonnet-5-xhigh.md
+003-edit-claude-sonnet-5-xhigh.md
+004-check-claude-sonnet-5-xhigh.md
 ```
 
-A run with one review round adds `04-review-…` and `05-fix-…` before the check; an approval step
-after the plan writes `03-approve-person.md`.
+A run with one review round adds files for the review and the fix, under their own identities; an
+approval step after the plan writes `003-approve-person.md`.
 
 ### 3. The commit is the seal, and the file is read from the commit
 
@@ -142,5 +149,5 @@ record says only that the words they carry live in files.
 - **Whether a resumed old run backfills its files.** Nothing reads an old run's words today; the
   rule is needed when resume (`#74`) is built.
 - **What a second attempt at the same step does to its file** (a retry, `#74`). One file per
-  position means the later attempt overwrites the earlier in the working copy while the branch
+  identity means the later attempt overwrites the earlier in the working copy while the branch
   keeps both commits. Not decided.

@@ -45,7 +45,7 @@ public sealed partial class AgentStepRunnerTests
 
         Assert.True(result.Succeeded);
 
-        var path = ".kncode/runs/a3f21b9c/02-plan-claude.md";
+        var path = ".kncode/runs/a3f21b9c/002-plan-claude.md";
 
         Assert.Contains(
             "1. Read the card.",
@@ -74,11 +74,12 @@ public sealed partial class AgentStepRunnerTests
         Assert.Contains(
             "Change the reader",
             await repository.Commits.FileAsync(
-                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/02-plan-claude.md"));
+                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude.md"));
 
         var trailers = await repository.TrailersOfHeadAsync();
 
         Assert.Equal("plan", trailers["Step"]);
+        Assert.Equal("2", trailers["Step-Id"]);
         Assert.Equal("1", trailers["Step-Position"]);
         Assert.Equal("someone/some-repo#31", trailers["Card"]);
         Assert.Equal("succeeded", trailers["Outcome"]);
@@ -205,6 +206,47 @@ public sealed partial class AgentStepRunnerTests
 
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
         var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+
+        Assert.True(edited.Succeeded);
+        Assert.Contains("1. Buffer the reads.", Assert.Single(editor.Prompts));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepInsertedInFrontOfThePlan_StillSendsThePlansFile()
+    {
+        // The plan's file is sealed while the plan stands at position 1; two steps are then put in
+        // front of it, so the edit finds the plan at position 3 while its identity stays 2. Finding
+        // the words is what makes the hand-over name the file by the plan's identity, not by its new
+        // position or by that position plus one (#374).
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path);
+
+        var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
+        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+
+        Assert.True(planned.Succeeded);
+
+        var grown = run.InsertingAfter(
+            0,
+            RunStage.Plan,
+            [
+                new RunStep
+                {
+                    Name = "In front",
+                    Kind = RunStepKind.Edit,
+                    Performer = RunPerformer.Agent,
+                },
+                new RunStep
+                {
+                    Name = "Also in front",
+                    Kind = RunStepKind.Edit,
+                    Performer = RunPerformer.Agent,
+                },
+            ]);
+
+        // The plan is at position 3 now, and the edit it is handed to sits at position 4.
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await Runner(repository, editor).RunAsync(After(grown, (3, planned)), 4, Brief);
 
         Assert.True(edited.Succeeded);
         Assert.Contains("1. Buffer the reads.", Assert.Single(editor.Prompts));

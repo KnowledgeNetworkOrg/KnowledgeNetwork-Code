@@ -291,7 +291,7 @@ public sealed class StepCommitsTests
         using var repository = await TempRepository.NewAsync();
 
         await repository.WriteAsync(
-            ".kncode/runs/a3f21b9c/02-plan-claude.md", "1. Read the card.\n2. Change the reader.\n");
+            ".kncode/runs/a3f21b9c/002-plan-claude.md", "1. Read the card.\n2. Change the reader.\n");
 
         var commit = await repository.Commits.WriteAsync(new StepCommitRequest
         {
@@ -302,7 +302,7 @@ public sealed class StepCommitsTests
         });
 
         var file = await repository.Commits.FileAsync(
-            repository.Path, commit, ".kncode/runs/a3f21b9c/02-plan-claude.md");
+            repository.Path, commit, ".kncode/runs/a3f21b9c/002-plan-claude.md");
 
         Assert.Contains("1. Read the card.", file);
         Assert.Contains("2. Change the reader.", file);
@@ -320,7 +320,7 @@ public sealed class StepCommitsTests
         Assert.Equal(
             "",
             await repository.Commits.FileAsync(
-                repository.Path, commit, ".kncode/runs/a3f21b9c/02-plan-claude.md"));
+                repository.Path, commit, ".kncode/runs/a3f21b9c/002-plan-claude.md"));
     }
 
     [NeedsGitFact]
@@ -333,7 +333,7 @@ public sealed class StepCommitsTests
             await repository.Commits.FileAsync(
                 repository.Path,
                 "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-                ".kncode/runs/a3f21b9c/02-plan-claude.md"));
+                ".kncode/runs/a3f21b9c/002-plan-claude.md"));
     }
 
     [NeedsGitFact]

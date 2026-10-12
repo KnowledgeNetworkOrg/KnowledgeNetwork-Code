@@ -62,7 +62,7 @@ public sealed partial class AgentStepRunnerTests
         Assert.NotEmpty(await repository.Commits.FileAsync(
             repository.Path,
             understood.Commit!,
-            StepFiles.PathOf(run, 1, run.Steps[1] with { RanWith = understood.RanWith })));
+            StepFiles.PathOf(run, run.Steps[1].Id, run.Steps[1] with { RanWith = understood.RanWith })));
 
         var afterPlanning = await repository.TrailersOfHeadAsync();
 

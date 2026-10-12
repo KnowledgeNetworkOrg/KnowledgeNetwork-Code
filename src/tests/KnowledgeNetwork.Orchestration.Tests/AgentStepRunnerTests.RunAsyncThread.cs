@@ -389,7 +389,7 @@ public sealed partial class AgentStepRunnerTests
 
         var reviewed = await new AgentStepRunner(
             new TestAgentRegistry(reviewer),
-            new CommitsThatLoseAFile(repository.Commits, StepFiles.PathOf(run, 5, run.Steps[5])),
+            new CommitsThatLoseAFile(repository.Commits, StepFiles.PathOf(run, run.Steps[5].Id, run.Steps[5])),
             Record,
             new RunEventHub(),
             log).RunAsync(run, 8, Brief);

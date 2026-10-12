@@ -59,13 +59,13 @@ public sealed class LandingStepTests
 
         var plan = await repository.CommitAsync(
             "Plan #35 — Land a finished run as a pull request",
-            ".kncode/runs/0badcafe/02-plan-claude.md",
+            ".kncode/runs/0badcafe/002-plan-claude.md",
             "1. Write the landing step.\n\nAssumptions: none");
 
         // The edit step's file, alongside a real change of its own so landing has something to
         // publish: bookkeeping alone is never work the run did, and never opens a pull request.
         await repository.WriteAsync(
-            ".kncode/runs/0badcafe/03-edit-claude.md",
+            ".kncode/runs/0badcafe/003-edit-claude.md",
             "Wrote the step.\n\n**Assumptions:** the card meant an ordinary pull request rather than a draft");
 
         var edit = await repository.CommitAsync(
@@ -114,7 +114,7 @@ public sealed class LandingStepTests
 
         var plan = await repository.CommitAsync(
             "Plan #35 — Land a finished run as a pull request",
-            ".kncode/runs/0badcafe/02-plan-claude.md",
+            ".kncode/runs/0badcafe/002-plan-claude.md",
             "1. The plan.\n");
 
         await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
@@ -161,13 +161,13 @@ public sealed class LandingStepTests
 
         var first = await repository.CommitAsync(
             "Review #35 — first round",
-            ".kncode/runs/0badcafe/04-review-claude.md",
+            ".kncode/runs/0badcafe/004-review-claude.md",
             "REVISE\n\nMust fix:\n1. The card's Done-when line is not implemented.\n\n"
             + "Optional:\n1. The first round's optional finding.\n\nAssumptions: none\n");
 
         var second = await repository.CommitAsync(
             "Review #35 — second round",
-            ".kncode/runs/0badcafe/06-review-claude.md",
+            ".kncode/runs/0badcafe/006-review-claude.md",
             "MINOR\n\nMust fix:\n1. none\n\nOptional:\n1. The second round's optional finding.\n\n"
             + "Assumptions: none\n");
 
@@ -213,7 +213,7 @@ public sealed class LandingStepTests
 
         var review = await repository.CommitAsync(
             "Review #35 — the review",
-            ".kncode/runs/0badcafe/04-review-claude.md",
+            ".kncode/runs/0badcafe/004-review-claude.md",
             "REVISE\n\nMust fix:\n1. The fix is missing.\n\nOptional:\n1. none\n\nAssumptions: none\n");
 
         await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
@@ -249,7 +249,7 @@ public sealed class LandingStepTests
 
         var review = await repository.CommitAsync(
             "Review #35 — the review",
-            ".kncode/runs/0badcafe/04-review-claude.md",
+            ".kncode/runs/0badcafe/004-review-claude.md",
             "REVISE\n\nMust fix:\n1. See this:\n\n```csharp\n" + new string('x', 25_000) + "\n");
 
         await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
@@ -695,7 +695,7 @@ public sealed class LandingStepTests
         await RecordOnBranchAsync(repository, run);
         await repository.CommitAsync(
             "Plan #35 — Land a finished run as a pull request",
-            ".kncode/runs/0badcafe/02-plan-claude.md",
+            ".kncode/runs/0badcafe/002-plan-claude.md",
             "1. The plan.\n");
         await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
 
@@ -712,7 +712,7 @@ public sealed class LandingStepTests
         var cleared = await repository.FilesInHeadAsync();
 
         Assert.Contains(".kncode/runs/0badcafe.md", cleared);
-        Assert.Contains(".kncode/runs/0badcafe/02-plan-claude.md", cleared);
+        Assert.Contains(".kncode/runs/0badcafe/002-plan-claude.md", cleared);
     }
 
     [NeedsGitFact]
@@ -727,7 +727,7 @@ public sealed class LandingStepTests
         await RecordOnBranchAsync(repository, run);
         await repository.CommitAsync(
             "Plan #35 — Land a finished run as a pull request",
-            ".kncode/runs/0badcafe/02-plan-claude.md",
+            ".kncode/runs/0badcafe/002-plan-claude.md",
             "1. The plan.\n");
         await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
 
@@ -737,7 +737,7 @@ public sealed class LandingStepTests
         var result = await Land(repository, github);
 
         Assert.True(result.Succeeded);
-        Assert.Contains(".kncode/runs/0badcafe/02-plan-claude.md", await repository.FilesInHeadAsync());
+        Assert.Contains(".kncode/runs/0badcafe/002-plan-claude.md", await repository.FilesInHeadAsync());
     }
 
     [NeedsGitFact]

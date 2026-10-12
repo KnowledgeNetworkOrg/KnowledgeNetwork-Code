@@ -327,6 +327,12 @@ keep the position the step held when they were written as a fact of that moment,
 updated, or deleted while the run exists, which the database refuses. A dropped step leaves the list
 and the run keeps it in `DroppedSteps`.
 
+**Addendum, 2026-10-12, #374.** A step's commit and its file are named by the same identity.
+Every step commit carries a `Step-Id` trailer beside `Step-Position`, and the words file is
+`.kncode/runs/<runId>/<NNN>-<stepname>-<performer>.md` with `NNN` the zero-padded `Id`
+(`ADR-007` §2). `Step-Position` stays as where the step stood when the commit was made, but nothing
+finds a step by it.
+
 ## Considered, and not taken
 
 - **A steps table.** The fresh start would make it free to adopt. A run is still read whole, and

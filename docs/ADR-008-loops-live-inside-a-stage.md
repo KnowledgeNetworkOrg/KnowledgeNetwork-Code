@@ -60,7 +60,7 @@ A loop shows as steps added while it runs. When a loop goes round again, the too
 
 - It inserts only the kinds that loop names in §3.
 - It never removes or reorders a step.
-- It never touches another stage or any position before the current one. Finished work is addressed by position (ADR-003, ADR-007).
+- It never touches another stage or any position before the current one. Finished work is addressed by position (ADR-003, ADR-007). *(Narrowed 2026-10-12 by #374: a finished step's commit and file are named by its `Id`, which an insert never changes; the live list still goes by position.)*
 - Every inserted step is an ordinary step:
   - it is committed and pushed as it finishes;
   - a restart or a resume finds it by its position;

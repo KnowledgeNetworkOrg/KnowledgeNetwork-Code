@@ -38,12 +38,14 @@ public enum StepOutcome
 public static class StepTrailers
 {
     /// <param name="agent">Which agent and version produced the step, or null for a person or the tool.</param>
+    /// <param name="id">The step's lasting identity, which a reader matches on.</param>
     /// <param name="sessionId">The agent's own id for the conversation, when it announced one.</param>
     /// <param name="attempt">Left out for a commit that is no attempt's record: a person's answer, landing's.</param>
     /// <param name="cause">From <see cref="CauseOf"/>.</param>
     public static IReadOnlyList<KeyValuePair<string, string>> For(
         Run run,
         string step,
+        int id,
         int position,
         string stepBase,
         StepOutcome outcome,
@@ -56,6 +58,7 @@ public static class StepTrailers
         {
             new("Run-Id", run.Id),
             new("Step", step),
+            new("Step-Id", id.ToString(CultureInfo.InvariantCulture)),
             new("Step-Position", position.ToString(CultureInfo.InvariantCulture)),
             new("Step-Base", stepBase),
         };
