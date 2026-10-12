@@ -32,7 +32,6 @@ import {
   ended,
   fetchPullRequestRun,
   gateOf,
-  mergeRun,
   retryRun,
   resumeRun,
   shownRun,
@@ -48,6 +47,7 @@ import { useRunWords } from '../hooks/useRunWords'
 import { useWorkflow } from '../hooks/useWorkflow'
 import type { RunChoice } from '../hooks/useHeldStart'
 import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
+import { mergePullRequest, MERGE_FAILED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
 import { StepStop } from './StepStop'
 import {
@@ -410,10 +410,11 @@ export function OpenedCard({
 
   const merge = (run: Run) => {
     if (offline) return
-    if (!window.confirm(`Merge pull request #${run.pullRequestNumber}? This cannot be undone.`)) return
+    const pending = mergePullRequest(run)
+    if (pending === undefined) return
 
-    return act('Could not merge the pull request', async () => {
-      await mergeRun(run.id)
+    return act(MERGE_FAILED_TITLE, async () => {
+      await pending
       setMergedHere(run)
       onMerged()
       onChanged(true)

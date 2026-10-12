@@ -35,11 +35,11 @@ export interface GrownCardProps {
   blocks?: GrownCardLink[]
   /** who a new run would use */
   startWith?: { agent: string; reviewer: string }
-  /** the issue's URL: draws a link at the foot's left, "GitHub ↗", beside ▶ run or cancel run. Pass it on every card that has an issue; a draft has none */
+  /** the issue's URL: draws a link at the foot's left, "GitHub ↗", beside the foot's pills. Pass it on every card that has an issue; a draft has none */
   issueUrl?: string
   /** the repository's label, passed ONLY when the board spans more than one: take it from `RepoLabels(everyRepoOnTheBoard)[thisRepo]`, the name alone ("KnowledgeNetwork-Code") or "owner/name" only where two names clash. Never build it yourself. The link reads it instead of "GitHub". A done card whose `done.prUrl` equals `issueUrl` draws no foot link: the done body links that page. On one line, cut with … when too long, so never wrap or shorten it yourself */
   repository?: string
-  /** opens the popup: the quiet "open" pill in the foot's right corner, after stop run or ▶ run, on
+  /** opens the popup: the quiet "open" pill in the foot's right corner, after the foot's other pills, on
    *  every body, and a double-click on the card. Must leave this card grown */
   onOpen?: () => void
   /** minimize, the line at the top right, and a click on the card itself: back to the `IssueCard` face */
@@ -48,6 +48,9 @@ export interface GrownCardProps {
   onCancel?: () => void
   /** a paused run's way back to its decision: drawn beside cancel run, only on a run that is paused */
   onResume?: () => void
+  /** merge the run's pull request: a primary pill in the foot, before open, only on a ready run.
+   *  Return the merge's promise and the pill is disabled and reads "merging…" until it settles */
+  onMerge?: () => void | Promise<unknown>
   onChange?: () => void
   style?: Record<string, string | number>
   /** the issue is CLOSED on GitHub, never a column name: softer ink, quiet chips, a grey "done" chip, one line and a link to the pull request, and no buttons but open. `run` and `waitsOn` are ignored */
@@ -114,34 +117,34 @@ function onControl(e: MouseEvent<HTMLDivElement>) {
  * A card, clicked: it grows where it sits, taller and never wider, so the columns never move. It
  * shows one of three bodies, by what the card is doing:
  *
- * - a run (`run`): a mini `Pipeline` and what the current step is doing now, with Cancel, and
- *   Resume while it is paused;
+ * - a run (`run`): a mini `Pipeline` and what the current step is doing now, with Cancel, Resume
+ *   while it is paused, and Merge once it is ready with a pull request;
  * - blocked (`waitsOn` has an open item): what it waits on and what it blocks, and Run locked
  *   with its reason. A done blocker is struck through and does not count;
  * - neither: who will run it (`startWith`), Change… and ▶ Run. This and the popup's footer are
  *   the only two places a run starts.
  *
  * Minimize stays alone at the top right (one line, `MinimizeMark`, calls `onShrink`); open is a
- * quiet "open" pill in the foot's right corner, after cancel run or ▶ run, on every body, done
- * included. There is no ✕. Done keeps the same ink as its board face, so opening it never changes
- * its colours. The bark ring, halo and lift (`CARD_SELECTED`) say it is raised, never pond: pond
- * means running in this app.
+ * quiet "open" pill in the foot's right corner, after cancel run, resume, merge or ▶ run, on every
+ * body, done included. There is no ✕. Done keeps the same ink as its board face, so opening it
+ * never changes its colours. The bark ring, halo and lift (`CARD_SELECTED`) say it is raised, never
+ * pond: pond means running in this app.
  *
  * A click on the card itself shrinks it; a double-click opens it, here or on the face. A click
  * anywhere that is not a button, link or field (`GROWN_INERT`) calls `onShrink`, as minimize does;
  * a click that ends a text selection does not. The host's `onOpen` runs once, for this card only,
  * and must leave the card GROWN (`cardClick` in IssueCard.tsx).
  *
- * Where it lives: `issueUrl` draws a link at the foot's left, beside ▶ run or cancel run, "GitHub ↗"
+ * Where it lives: `issueUrl` draws a link at the foot's left, beside the foot's pills, "GitHub ↗"
  * or the repository's name when `repository` is passed. On a blocked or done card, whose foot holds
  * no button, it is the foot alone. `assignees` draw as avatars in the top row, before minimize;
  * nothing when nobody is.
  *
- * No handler, no button: minimize, open, cancel run, resume, ▶ run and Change… are drawn only
- * when their handler is passed, since a button that does nothing is a fault. The blocked body's
- * locked ▶ run is the one exception: it is drawn disabled on purpose, with its reason.
+ * No handler, no button: minimize, open, cancel run, resume, merge, ▶ run and Change… are drawn
+ * only when their handler is passed, since a button that does nothing is a fault. The blocked
+ * body's locked ▶ run is the one exception: it is drawn disabled on purpose, with its reason.
  */
-export function GrownCard({ number, title, priority, size, labels = [], assignees = [], summary, run: runProp, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onCancel, onResume, onChange, style }: GrownCardProps) {
+export function GrownCard({ number, title, priority, size, labels = [], assignees = [], summary, run: runProp, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onCancel, onResume, onMerge, onChange, style }: GrownCardProps) {
   const run = done ? undefined : runProp
   const open = waitsOn.filter((w) => w.state !== 'done')
   const blocked = !done && open.length > 0
@@ -155,6 +158,16 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
     return () => clearInterval(t)
   }, [activityAt])
   const quiet = runIsQuiet(run, now)
+  // A merge in flight: a second press must not ask the same question twice.
+  const [merging, setMerging] = useState(false)
+  const merge = onMerge ? () => {
+    if (merging) return
+    const pending: unknown = onMerge()
+    if (pending && typeof (pending as Promise<unknown>).then === 'function') {
+      setMerging(true)
+      void (pending as Promise<unknown>).then(() => setMerging(false), () => setMerging(false))
+    }
+  } : null
   // A card that is its merged pull request: the done body's link already goes there.
   const gh = issueUrl && !(done && done.prUrl === issueUrl) ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
   // Minimize touches (gap 0): its 24px box already carries air round its glyph, and the avatars keep 6px before it.
@@ -200,7 +213,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
             <b style={{ color: 'var(--text-1)', fontWeight: 500, display: 'flex', gap: 6 }}><span style={{ minWidth: 0 }}>{run.now.title}</span>{run.startedAt ? <span style={{ marginLeft: 'auto', fontWeight: 400 }}><RunClock run={run} /></span> : null}</b>{(run.now.lines || []).map((l, i) => <span key={i} style={{ overflowWrap: 'anywhere' }}>▸ {l}</span>)}
           </div> : null}
           {reopened.length ? <ReopenedLine numbers={reopened} /> : null}
-          <Foot link={gh} open={openPill}>{onCancel ? <PillButton tone="danger" onClick={onCancel}>cancel run</PillButton> : null}{onResume ? <PillButton tone="primary" glyph="▶" onClick={onResume}>resume</PillButton> : null}</Foot>
+          <Foot link={gh} open={openPill}>{onCancel ? <PillButton tone="danger" onClick={onCancel}>cancel run</PillButton> : null}{onResume ? <PillButton tone="primary" glyph="▶" onClick={onResume}>resume</PillButton> : null}{merge && run.state === 'ready' ? <PillButton tone="primary" onClick={merge} disabled={merging} title="merge the pull request on GitHub">{merging ? 'merging…' : run.label ? 'merge ' + run.label : 'merge'}</PillButton> : null}</Foot>
         </>
       ) : blocked ? (
         <>

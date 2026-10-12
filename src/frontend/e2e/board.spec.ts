@@ -339,6 +339,46 @@ test('Cancel run on a paused run’s card asks first, says its draft pull reques
   await expect.poll(() => app.sent('POST', '/api/runs/run-1/cancel')).toHaveLength(1)
 })
 
+test('A merge pressed again while it is on its way asks nothing and sends nothing, though the card shrank between', async ({
+  page,
+  app,
+}) => {
+  // A shrunk card forgets its "merging…", and a second request the server refuses as busy would
+  // leave a "Could not merge" notice over a merge that went through.
+  let answer = () => {}
+  const answered = new Promise<void>((resolve) => (answer = resolve))
+  app.runs = [mergeableRun()]
+  app.answer('POST', '/api/runs/run-1/merge', async () => {
+    await answered
+    return { status: 204 }
+  })
+  const asked: string[] = []
+  page.on('dialog', (question) => {
+    asked.push(question.message())
+    void question.accept()
+  })
+  await app.open()
+  await face(page).click()
+
+  await grown(page).getByRole('button', { name: 'merge PR #12' }).click()
+  await expect(grown(page).getByRole('button', { name: 'merging…' })).toBeDisabled()
+
+  await grown(page).getByRole('button', { name: /minimize/ }).click()
+  await face(page).click()
+  await grown(page).getByRole('button', { name: 'merge PR #12' }).click()
+
+  await expect(grown(page).getByRole('button', { name: 'merging…' })).toBeDisabled()
+  await app.settle()
+  expect(asked).toHaveLength(1)
+  expect(app.sent('POST', '/api/runs/run-1/merge')).toHaveLength(1)
+
+  answer()
+
+  await expect(grown(page).getByRole('button', { name: 'merging…' })).toHaveCount(0)
+  await app.settle()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 /** Pick a card up by the pointer and carry it over a point in a column, still held. */
 async function carryCard(page: Page, title: string, into: string, y = 60) {
   const from = await page.getByRole('button', { name: title }).boundingBox()

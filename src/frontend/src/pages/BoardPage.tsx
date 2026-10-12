@@ -68,6 +68,7 @@ import { reasonOf } from '../api/http'
 import { useNotice } from '../hooks/useNotice'
 import type { RunChoice } from '../hooks/useHeldStart'
 import { ArchiveButton } from '../components/ArchiveButton'
+import { mergePullRequest, MERGE_FAILED_TITLE } from '../components/mergePullRequest'
 import { OpenedCard } from '../components/OpenedCard'
 import { ConfirmationText, RunChoices } from '../components/RunChoices'
 
@@ -81,6 +82,8 @@ interface CardActions {
   hold: (card: BoardCard, choice: RunChoice | null) => void
   cancel: (run: Run) => Promise<void>
   resume: (run: Run) => Promise<void>
+  /** Merge the run's pull request; undefined when the person declines the confirm. */
+  merge: (card: BoardCard, run: Run) => Promise<void> | undefined
   archiving: () => void
   archived: (itemId: string) => Promise<void>
   fail: (title: string, caught: unknown) => void
@@ -430,6 +433,27 @@ export function BoardPage({
   const changed = (withBoard: boolean) => {
     refreshRuns()
     if (withBoard) void load()
+  }
+
+  // The grown card's merge: the same question, the same request and the same failure title as the
+  // popup's footer, and a press while either one's merge is on its way waits on that merge instead
+  // of asking again.
+  const merge = (card: BoardCard, run: Run) => {
+    if (offline) return
+
+    const pending = mergePullRequest(run)
+    if (pending === undefined) return
+
+    setActionError(null)
+
+    return pending
+      .then(() => {
+        onMerged(card.itemId)
+        // As the popup's merge does: the merge moves the card itself, past any drop still drawn.
+        forget(card.itemId)
+        changed(true)
+      })
+      .catch((caught) => fail(MERGE_FAILED_TITLE, caught))
   }
 
   const archiving = () => setActionError(null)
@@ -1043,6 +1067,7 @@ export function BoardPage({
     hold,
     cancel,
     resume,
+    merge,
     archiving,
     archived,
     fail,
@@ -1453,6 +1478,7 @@ const cardRun = (run: Run): (IssueCardRun & { steps: PipelineStep[] }) | undefin
 
   return {
     state,
+    ...(run.state === 'Finished' && run.pullRequestNumber !== null && { label: `PR #${run.pullRequestNumber}` }),
     steps: run.steps.map((step) => ({ name: step.name, state: CardStepState(run.state, step) })),
     line: runLine(run),
     ...(run.state !== 'Queued' && { startedAt: new Date(run.startedAt).getTime() }),
@@ -1527,7 +1553,8 @@ function ColumnCard({
 
   // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
   // is worse. A paused run, or one at a gate, has no agent going, and cancelling it closes its
-  // draft on GitHub, so offline it waits; GrownCard's pills have no disabled state, so it is left out.
+  // draft on GitHub, so offline it waits; GrownCard's cancel pill has no disabled state, so it is
+  // left out.
   const canCancelRun = run !== null && canCancel(run) && !(offline && cancelWaitsOffline(run))
 
   if (!isGrown) {
@@ -1591,6 +1618,12 @@ function ColumnCard({
             onRun={offline ? undefined : actions.choose}
             onCancel={canCancelRun && run ? () => void actions.cancel(run) : undefined}
             onResume={run && canResume(run) ? () => void actions.resume(run) : undefined}
+            // A merge pill has no offline-disabled state, so offline it is left out like ▶ run.
+            onMerge={
+              !offline && run && run.state === 'Finished' && run.pullRequestNumber !== null
+                ? () => actions.merge(card, run)
+                : undefined
+            }
           />
 
           {closed && (
