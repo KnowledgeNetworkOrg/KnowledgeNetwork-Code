@@ -16,7 +16,13 @@ import type { ReactNode, RefObject } from 'react'
  * - LOAD THE SYSTEM'S SCROLLBARS: `tokens/base.css` draws them and `assets/scrollbars.js` hides
  *   them at rest and shows them while the pointer is in a column (one `<script>` or import, once,
  *   for the whole app). Without the script a column's bar never fades. Never style a column's
- *   scrollbar yourself.
+ *   scrollbar yourself. A column's bar is ALWAYS SHOWN (owner 2026-10-12): 4px at rest, 7px while
+ *   the pointer is in the column, narrowing the moment it leaves. That needs BOTH files at this
+ *   build: `base.css`'s `data-sb-shown` rules and `scrollbars.js`'s `data-sb-leave`. With an older
+ *   copy of either, the bar silently hides at rest or lags on the way out.
+ * - DRAW NOTHING OVER A COLUMN'S TOP. Its title floats there as frosted glass over the cards
+ *   (`COLUMN_GLASS`, owner 2026-10-12); a card scrolls visibly under it. Do not add a shadow, a
+ *   rule or a solid background under the title.
  * - DRAW COLUMNS ONLY THROUGH `columns`. Each title and its well are one element here; do not
  *   draw a column header or a well of your own, and do not give a well a height.
  * - PUT `FilterRow` IN `filters` (its own line, left-aligned) and `RefreshButton` IN `tools` (the
@@ -115,11 +121,28 @@ export function ColumnCount(props: { count: number; matches?: number }): JSX.Ele
 /** `column` 270 DERIVED (a 250px card plus the 10px well each side); `gap` 12, `pad` 18, `radius`
  *  16, `well` 10, `titleTop` 16, `titleBottom` 12, `bottom` 0 CHOSEN (`bottom`, owner 2026-10-09: a long column
  *  runs to the board's bottom edge, its bottom corners square, so its cut-off cards say it scrolls; when
- *  the board scrolls sideways, the scrollbar's own strip, about 12px, stays under the columns ON PURPOSE:
- *  never hide that scrollbar to remove it). Every well reserves a THIN scrollbar's
+ *  the board scrolls sideways, the columns STILL reach the edge and the frame's own sideways bar
+ *  (`SIDEWAYS_BAR`) floats over their foot (owner 2026-10-12, reversing 2026-10-09's kept strip). The
+ *  row hides the browser's bar (`data-sb-none`, `tokens/base.css`) and still scrolls natively. Never
+ *  give the row a scrollbar back, and never pad under the frame for it). Every well reserves a THIN scrollbar's
  *  gutter whether it scrolls or not, so all cards share one width: 250 with overlay scrollbars,
  *  about 242 with classic (Windows) ones. Do not drop the gutter to win the 8px back: a column
- *  that starts scrolling would then narrow its cards and re-wrap their titles */
-export const BOARD_METRICS: { column: number; gap: number; pad: number; radius: number; well: number; titleTop: number; titleBottom: number; bottom: number }
-/** the soft one-sided shadow under a column's title once a card has scrolled beneath it. CHOSEN */
+ *  that starts scrolling would then narrow its cards and re-wrap their titles. `head` 40 CHOSEN: the
+ *  column title's height; the title floats over the well's top `head` px, so the well's top padding
+ *  is `head + well`. The bar starts BELOW the title, up arrow included (`--sb-inset-top` on the
+ *  well, read by `tokens/base.css`): never under the glass, and never up into the rounded corner */
+export const BOARD_METRICS: { column: number; gap: number; pad: number; radius: number; well: number; titleTop: number; titleBottom: number; bottom: number; head: number }
+/** @deprecated no longer drawn (owner 2026-10-12): the title is frosted glass now and needs no
+ *  shadow. Kept so an import does not break; draw nothing with it */
 export const BOARD_STUCK_SHADOW: string
+/** the column title's frosted glass (owner 2026-10-12): `fill` the column's colour at 74%, `blur`
+ *  10px; both CHOSEN. Over an empty column it is the column's colour exactly */
+export const COLUMN_GLASS: { fill: string; blur: string }
+/** the board's sideways bar, drawn by the frame over the columns' foot (owner 2026-10-12): a browser
+ *  bar cannot overlap content. All CHOSEN to match the system bar: `hit` 12 (also each end arrow's
+ *  square), `rest` 4, `near` 7, `inset` 2, `min` 32 (shortest thumb), `flash` 900ms, `step` 40px per
+ *  arrow press, `hold` 350 and `repeat` 40ms while an arrow is held. Hidden at rest, shown while the
+ *  pointer is over the columns; near the bottom or while dragged it widens and shows its two end
+ *  arrows, as the vertical bars do. A press on the track beside the thumb does NOTHING (owner
+ *  2026-10-12). Only the picture is drawn: scrolling stays the browser's. Built in: pass nothing */
+export const SIDEWAYS_BAR: { hit: number; rest: number; near: number; inset: number; min: number; flash: number; step: number; hold: number; repeat: number }

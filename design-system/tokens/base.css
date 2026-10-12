@@ -72,6 +72,7 @@ a:hover { color: var(--moss-700); text-decoration-color: var(--moss-400); }
   [data-sb-js] * { scrollbar-color: transparent transparent; }
   [data-sb-js] [data-sb="on"] { scrollbar-color: var(--bark-300) transparent; }
   [data-sb-js] [data-sb="near"] { scrollbar-color: var(--bark-300) var(--surface-hover); }
+  [data-sb-js] [data-sb-shown]:not([data-sb]) { scrollbar-color: var(--bark-300) transparent; }
 }
 ::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
 ::-webkit-scrollbar-track { background: transparent; border: none; box-shadow: none; }
@@ -110,6 +111,24 @@ a:hover { color: var(--moss-700); text-decoration-color: var(--moss-400); }
 [data-sb-js] [data-sb="near"]::-webkit-scrollbar-track:vertical,
 [data-sb-js] [data-sb="near"]::-webkit-scrollbar-track:horizontal { background-color: var(--surface-hover); }
 [data-sb-js] [data-sb="near"]::-webkit-scrollbar-corner { background-color: var(--surface-hover); }
+/* ALWAYS SHOWN (owner 2026-10-12, the board's columns): a scroller carrying data-sb-shown keeps
+   the resting 4px bar even at rest, and while the pointer is in it (`on`) the bar is the 7px
+   `near` width, without the wash or the arrows, which still wait for the gutter. For a pane that
+   must say "I scroll on my own" before it is touched; every other pane still hides at rest.
+   --sb-inset-top (set on the scroller) starts the bar lower, under a title floating over the
+   scroller's top: the up button grows by the inset, and a transparent top border of the same
+   size keeps its wash and arrow in its bottom 12px. A track margin is NOT enough: it moves only
+   the track, and the button stays at the top, under the title (owner 2026-10-12). */
+[data-sb-shown]::-webkit-scrollbar-button:vertical:start:decrement { height: calc(12px + var(--sb-inset-top, 0px)); border-top: var(--sb-inset-top, 0px) solid transparent; background-clip: padding-box; }
+/* NO BAR (owner 2026-10-12, the board's sideways row): a scroller carrying data-sb-none draws no
+   bar of its own, in every engine — the standard property for Firefox, Chromium 121+ and Safari
+   18.2+, the -webkit- rule for older WebKit and Chromium. It still scrolls natively (wheel, trackpad,
+   touch, keys). For a scroller whose host draws its bar OVER the content, which a classic browser
+   bar can never do; the host owns that bar. Never on a scroller with no drawn replacement. */
+[data-sb-none] { scrollbar-width: none; }
+[data-sb-none]::-webkit-scrollbar { display: none; }
+[data-sb-js] [data-sb-shown]:not([data-sb])::-webkit-scrollbar-thumb { background-color: var(--bark-300); }
+[data-sb-js] [data-sb-shown][data-sb="on"]::-webkit-scrollbar-thumb { border-width: 2px 2px 2px 3px; border-radius: 6.5px 5.5px 5.5px 6.5px / 5.5px; }
 /* The corner stays plain wash. Do NOT paint the horizontal end arrow into it to
    line up under the down arrow: ::-webkit-scrollbar-corner is inert, so the
    glyph would look like a button and do nothing, and three arrowheads converge
@@ -122,7 +141,9 @@ a:hover { color: var(--moss-700); text-decoration-color: var(--moss-400); }
    spreads its colour over partial pixels and reads lighter than the solid bar at
    the identical hex. The fix is a shade of ink, not a thicker line: thickening
    would make the arrows the heaviest thing in a gutter built to disappear.
-   Re-derive this hex if --bark-300 or --bark-400 ever changes. */
+   Re-derive this hex if --bark-300 or --bark-400 ever changes — and change it in the board's drawn
+   sideways bar too (`BarArrow` in components/knowledge-network-code/BoardFrame.jsx), which draws the
+   same two horizontal arrowheads as SVG because it is not a browser scrollbar. */
 [data-sb-js] [data-sb="near"]::-webkit-scrollbar-button { background-color: var(--surface-hover); }
 [data-sb-js] [data-sb="near"]::-webkit-scrollbar-button:hover { background-color: var(--surface-press); }
 [data-sb-js] [data-sb="near"]::-webkit-scrollbar-button:vertical:start:decrement { background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2012%2012'%3E%3Cpath%20d='M2.4%207.8L6%204.2l3.6%203.6'%20fill='none'%20stroke='%23c8bfaf'%20stroke-width='1.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E"); }
