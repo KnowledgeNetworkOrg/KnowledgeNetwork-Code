@@ -23,6 +23,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// different from one still coming. What one step hands the next is no longer this class's business
 /// — the words travel in files, read by the step runner itself.
 /// </remarks>
+[Collection(TestsUsingARealSqliteFile.Name)]
 public sealed partial class RunCoordinatorTests
 {
     // Short names for the three origins, so a run's list of steps reads a round to a line.

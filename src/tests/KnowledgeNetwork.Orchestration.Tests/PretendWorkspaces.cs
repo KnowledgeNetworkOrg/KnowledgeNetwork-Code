@@ -7,6 +7,15 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
 {
     public List<Workspace> Released { get; } = [];
 
+    /// <summary>Folders whose release fails, as git refusing and the folder staying put would.</summary>
+    public HashSet<string> FailToRelease { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Folders that release "succeeds" for but stay on disk, as the real provider does when something
+    /// holds a file in the folder: it logs the failed delete and carries on.
+    /// </summary>
+    public HashSet<string> StayOnDisk { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public Task<Workspace> CreateAsync(
         WorkspaceRequest request,
         CancellationToken cancellationToken = default)
@@ -28,7 +37,17 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
 
     public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
     {
+        if (FailToRelease.Contains(workspace.Directory))
+        {
+            throw new WorkspaceException($"Pretend failure releasing {workspace.Directory}.");
+        }
+
         Released.Add(workspace);
+
+        if (StayOnDisk.Contains(workspace.Directory))
+        {
+            return Task.CompletedTask;
+        }
 
         try
         {

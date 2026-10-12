@@ -20,6 +20,9 @@ rem  answer, and opening your board. The one exception is the .NET SDK and Node,
 rem  asked about just before the build - they are needed before there is an engine
 rem  to check anything at all.
 rem
+rem  Any arguments given to this file are handed to the engine, so a script can
+rem  pass --yes and never be asked a question.
+rem
 rem  Before any of that it asks whether the tool is already running, and hands
 rem  over to it if so: no build, no second engine, just your board. A running
 rem  program holds its own program file open, so compiling on top of one fails
@@ -204,7 +207,7 @@ call :roll "%ENGINELOG%"
 where wt.exe >nul 2>&1
 if errorlevel 1 goto :onewindow
 
-wt.exe -w new --title "Engine" "%EXE%" --launch --pause-on-exit --urls %ENGINEURL% --environment Development --contentRoot "%OUTPUT%" ; split-pane -V --size 0.4 --title "Page server" "%EXE%" --watch-page-server %ENGINEURL%
+wt.exe -w new --title "Engine" "%EXE%" --launch --pause-on-exit %* --urls %ENGINEURL% --environment Development --contentRoot "%OUTPUT%" ; split-pane -V --size 0.4 --title "Page server" "%EXE%" --watch-page-server %ENGINEURL%
 if errorlevel 1 goto :onewindow
 
 endlocal
@@ -221,7 +224,7 @@ set "ASPNETCORE_CONTENTROOT=%OUTPUT%"
 set "KN_LAUNCH=1"
 set "KN_ECHO_PAGE_SERVER=1"
 
-"%EXE%"
+"%EXE%" %*
 if errorlevel 1 goto :failed
 
 endlocal

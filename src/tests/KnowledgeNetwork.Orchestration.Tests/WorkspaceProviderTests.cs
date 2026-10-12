@@ -19,6 +19,7 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// the options, never the machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>, which holds
 /// the working copy of whatever tool launched these tests.
 /// </remarks>
+[Collection(TestsUsingARealSqliteFile.Name)]
 public sealed class WorkspaceProviderTests
 {
     [Fact]

@@ -256,17 +256,55 @@ order, which is all "newest first" needs. Dapper does not map `DateTimeOffset` f
 store's private row class holds strings and converts in one place, rather than a global type
 handler.
 
-**Layout version.** `PRAGMA user_version = 1` at creation. A file reading 0 was never created by
-this store; a file reading higher than the store knows was written by a newer build and is
-refused with a sentence rather than read as if current. Since #194 the layout is version 7: a file
-at version 1 to 6 is refused with a sentence telling the person to delete `runs.db` (and its
-`-wal` and `-shm` side files), because the renamed and retired words are not mapped and a version 6
-run may sit between a step's ending and its loop's steps (§16). A file at version 0 with no
-tables is started afresh at version 7; one with tables and no version is
-refused and left alone, since dropping them would lose rows nobody asked to lose. The in-place
-upgrades written for #202 and #89 are gone (§14). **Superseded 2026-10-11 by #373:** the layout is
-version 8; a file at version 1 to 7 is refused with the same sentence, and an empty file is started
-afresh at version 8 (§17).
+**Layout version.** `PRAGMA user_version` names the layout. Since #373 the layout is version 8. A
+file at version 1 to 7 is refused, because the renamed and retired words are not mapped and a
+version 7 run may sit between a step's ending and its loop's steps (§16, §17). A file reading
+higher than the store knows was written by a newer build and is refused rather than read as if
+current. Either refusal needs this tool's runs table beside the version — a table called `Runs`
+with the columns every layout has carried since the first (`Id`, `Repository`, `CardTitle`,
+`StartedAt`, `Steps`, `Branch`, `Directory`, `BaseCommit`). Other programs keep their own number in
+the same place and may have a table of that common name, so a versioned file without them is not
+this tool's and is left alone like a restored dump.
+
+**The wipe (#381).** Rather than tell the person to delete by hand, a start offers the wipe for an
+older or newer file. It prints the store's sentence saying what was found and what wiping costs, and
+then names the runs whose working copy holds, or may hold, work that is not on GitHub. "May hold"
+covers a copy git cannot answer for and a copy that is no longer on the run's own branch, because a
+copy wrongly called empty would be deleted unannounced. The start-up clean-up that follows a
+successful wipe removes every working copy under the runs folder that no stored run owns, and with
+the store emptied that is all of them, so the question also names any folder there that the file
+does not list but that holds or may hold work, and it says when the file's list of runs could not
+be read. It asks once; a yes first checks that every file to be deleted can go, and only then
+releases each run's working copy through the workspace provider, deletes the side files
+`runs.db-wal` and `runs.db-shm` and then `runs.db`, opens an empty file at version 8 and carries
+on. `--yes` does it without asking and still names those runs and folders. Without a person to ask
+and without `--yes`, nothing is deleted and the start stops with a hint.
+
+The wipe only releases a working copy that sits directly inside the workspace root's `runs` folder:
+the path comes from a file this version cannot vouch for, and releasing falls back to deleting the
+folder, so anything else — a shared clone above all — is left where it is and named. A copy that
+will not release — git refuses, or the folder is still on disk afterwards because something holds a
+file in it — is named and does not stop the rest. A working copy given back cannot be undone, so
+before releasing anything the wipe tries every file it will delete; if one is held open it says
+which file, and the start stops with the tool not started and nothing changed. A file that refuses
+only when the delete is tried (a read-only flag, a permission) is reported after the copies are
+released, and the message says how many files and copies are already gone. A side file that is held
+also leaves the database in place, so the next start meets one consistent old file rather than a
+fresh database beside an old log.
+
+What the wipe loses is the working memory and each working copy's uncommitted changes. Commits that
+were never pushed stay on the run's branch in the shared clone, because releasing deletes a branch
+only while it still sits at its starting commit. Files git is told to ignore are not looked at, so
+they are lost unnamed.
+
+The lock file `runs.db.lock` is never deleted: the open handle is the lock, not the file, so the
+running copy holds it from start-up until the program exits — or until a failed start lets go to
+wait for a key — and no second start can slip in during the wipe.
+
+A file at version 0 with no tables is started afresh; one with tables and no version is refused and
+left alone, since dropping them would lose rows nobody asked to lose — that one was not made by this
+tool and its files are deleted by hand. The in-place upgrades written for #202 and #89 are gone
+(§14).
 
 **The database is the only copy.** No in-memory mirror. Reads go to the file; at this scale they
 cost microseconds, and a cache that mirrors a database is a second copy of the same field.
@@ -798,8 +836,8 @@ and this store the working memory of a run whose pull request has not merged or 
 The layout does not change; only `user_version` goes from 6 to 7. A version 6 file may hold a run
 an older build stopped between a step's ending and the steps that ending added, which the startup
 visit cannot always tell apart (a Review's REVISE is not stored on its step). Rather than guard
-against such runs, a version 6 file is refused like any older one, and the person deletes it,
-losing only working memory (§15).
+against such runs, a version 6 file is refused like any older one, and the person is offered the
+wipe (§6), which loses the working memory (§15) and removes each run's working copy.
 
 ## 17. Addendum, 2026-10-11 — version 8: steps have an identity (#373)
 
@@ -835,10 +873,10 @@ both.
   `StepMovesStayWhileTheirRunDoes` and `StepCostsStayWhileTheirRunDoes` abort a `DELETE` while the
   row's run is still in `Runs`. `Remove` therefore deletes the run's row first and its moves and
   costs after. An inserted step adds its own rows, and the steps around it keep theirs.
-- **Version 8, from an empty file only.** A version 7 file is refused like any older one, with the
-  sentence telling the person to delete it, as §16 did for version 6: its rows carry no `StepId`,
-  and working one out from a position is the shift this replaces. The person loses only working
-  memory (§15).
+- **Version 8, from an empty file only.** A version 7 file is refused like any older one, and the
+  start offers the wipe (§6), as §16 did for version 6: its rows carry no `StepId`, and working one
+  out from a position is the shift this replaces. The person loses the working memory (§15) and
+  each run's working copy.
 
 Commit trailers and step files name a step by its `Id` (#374). Every step commit carries a
 `Step-Id` trailer beside the `Step-Position` it held when the commit was made, and nothing finds a

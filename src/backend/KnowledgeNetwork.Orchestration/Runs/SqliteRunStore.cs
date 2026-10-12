@@ -38,9 +38,24 @@ public static class RunsDatabaseFile
 
 /// <summary>
 /// The runs database is a file this version will not open. Its message is a sentence for the
-/// person, printed as it stands, so a start catches this type and nothing wider.
+/// person, and its fields say which refusal it is, so a start can act on a layout mismatch while
+/// printing the rest as they stand.
 /// </summary>
-public sealed class RunsDatabaseRefusedException(string message) : Exception(message);
+public sealed class RunsDatabaseRefusedException(
+    string message,
+    RunsDatabaseProblem problem,
+    string databasePath,
+    long version) : Exception(message)
+{
+    /// <summary>Which refusal this is, so a caller can tell a wipeable mismatch from a foreign file.</summary>
+    public RunsDatabaseProblem Problem { get; } = problem;
+
+    /// <summary>The database file that was refused, as the store resolved it.</summary>
+    public string DatabasePath { get; } = databasePath;
+
+    /// <summary>The layout version the file carries.</summary>
+    public long Version { get; } = version;
+}
 
 /// <summary>
 /// The durable half of <see cref="IRunStore"/>: a SQLite file instead of a dictionary.
@@ -58,7 +73,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     };
 
     /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
-    private const long Version = 8;
+    private const long Version = RunsDatabaseLayout.Version;
 
     /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
     private const int PreparePosition = 0;
@@ -116,33 +131,47 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         var version = connection.ExecuteScalar<long>("PRAGMA user_version");
 
-        if (version > Version)
-        {
-            throw new RunsDatabaseRefusedException(
-                $"The runs database at '{fullPath}' was written by a newer version of this tool " +
-                "and cannot be opened here.");
-        }
+        // Read only where it can matter: a file at this version is read as it stands, and any other
+        // is judged by whether it carries tables, and this tool's table among them.
+        var tables = version == RunsDatabaseLayout.Version
+            ? []
+            : connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ToList();
 
-        // A file at any other version is one this code cannot read: the new words are not the old
-        // ones, and an old Resume row must never be read as un-pausing a run. Rather than map them,
-        // the person deletes the file and loses only execution history.
-        if (version != 0 && version != Version)
-        {
-            throw new RunsDatabaseRefusedException(
-                $"The runs database at '{fullPath}' was written by an older version of this tool, " +
-                "and this one cannot read it. Delete it (and its '-wal' and '-shm' side files) and " +
-                "start the tool again. A run still live in it keeps its working copy, branch and " +
-                "draft pull request, but the tool will no longer know it.");
-        }
+        var holdsTables = tables.Count > 0;
 
-        // A restored dump carries tables and no version. Dropping them to start afresh would lose
-        // rows nobody asked to lose.
-        if (version == 0 && connection.ExecuteScalar<long>(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'") > 0)
+        var holdsRunsTable = tables.Contains("Runs", StringComparer.OrdinalIgnoreCase)
+            && RunsDatabaseLayout.LooksLikeRunsTable(
+                connection.Query<string>("SELECT name FROM pragma_table_info('Runs')"));
+
+        // A file at any version but this one is one this code cannot read: the new words are not the
+        // old ones, and an old Resume row must never be read as un-pausing a run. Rather than map
+        // them, the person starts again and loses only working memory. A restored dump carries
+        // tables and no version, and another program's file carries a version and no Runs table;
+        // neither is this tool's, and both are left alone.
+        switch (RunsDatabaseLayout.Classify(version, holdsTables, holdsRunsTable))
         {
-            throw new RunsDatabaseRefusedException(
-                $"The runs database at '{fullPath}' holds tables but no layout version, so it was " +
-                "not made by this tool and is left alone. Move or delete it and start the tool again.");
+            case RunsDatabaseProblem.Newer:
+                throw new RunsDatabaseRefusedException(
+                    $"The runs database at '{fullPath}' was written by a newer version of this tool. " +
+                    "Wiping it would lose a newer checkout's working memory — runs a newer copy of the " +
+                    "tool is ahead on — and remove each run's working copy.",
+                    RunsDatabaseProblem.Newer, fullPath, version);
+
+            case RunsDatabaseProblem.Older:
+                throw new RunsDatabaseRefusedException(
+                    $"The runs database at '{fullPath}' was written by an older version of this tool " +
+                    "and cannot be read here. Wiping it loses only this checkout's working memory and " +
+                    "removes each run's working copy: whatever was pushed stays on GitHub, and commits that " +
+                    "were never pushed stay on the run's branch in the shared clone, but changes that " +
+                    "were never committed, and files git is told to ignore, are lost with the copy.",
+                    RunsDatabaseProblem.Older, fullPath, version);
+
+            case RunsDatabaseProblem.ForeignTables:
+                throw new RunsDatabaseRefusedException(
+                    $"The runs database at '{fullPath}' was not made by this tool (it holds tables but no " +
+                    "layout version, or a layout version but no Runs table), so it is left alone. Delete " +
+                    "it by hand, along with its runs.db-wal and runs.db-shm files, and start the tool again.",
+                    RunsDatabaseProblem.ForeignTables, fullPath, version);
         }
 
         if (version == 0)

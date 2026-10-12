@@ -18,8 +18,13 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// new one per operation. <see cref="Dispose"/> clears the connection pool before deleting the
 /// folder, because the pool otherwise keeps the file open and the delete fails.
 /// </remarks>
+[Collection(TestsUsingARealSqliteFile.Name)]
 public sealed class SqliteRunStoreTests : IDisposable
 {
+    /// <summary>The smallest <c>Runs</c> table this tool's wipe will accept as its own: the columns every layout has had.</summary>
+    private static readonly string OldFileRunsTable =
+        $"CREATE TABLE Runs ({string.Join(", ", RunsDatabaseLayout.RunsTableColumns.Select(column => $"{column} TEXT"))});";
+
     private readonly string _folder = Directory.CreateTempSubdirectory("kn-runs-").FullName;
     private readonly string _path;
 
@@ -311,12 +316,58 @@ public sealed class SqliteRunStoreTests : IDisposable
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 9;");
+            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 9;");
         }
 
         var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
 
+        Assert.Equal(RunsDatabaseProblem.Newer, exception.Problem);
+        Assert.Equal(9, exception.Version);
         Assert.Contains("newer version of this tool", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(9)]
+    public void Constructor_VersionedFileWhoseRunsTableIsAnotherProgramsOwn_IsLeftAlone(int version)
+    {
+        // Runs is a common name, so a table called that proves nothing without this tool's columns.
+        using (var connection = Open())
+        {
+            connection.Execute($"CREATE TABLE Runs (Id TEXT, Distance REAL); PRAGMA user_version = {version};");
+        }
+
+        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+
+        Assert.Equal(RunsDatabaseProblem.ForeignTables, exception.Problem);
+
+        using var after = Open();
+
+        Assert.Equal(version, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(["Id", "Distance"], after.Query<string>("SELECT name FROM pragma_table_info('Runs')"));
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(9)]
+    public void Constructor_VersionedFileWithNoRunsTable_IsAnotherProgramsAndLeftAlone(int version)
+    {
+        // Other programs keep their own number in the layout version's place, so a number alone is
+        // not enough to offer to wipe a file.
+        using (var connection = Open())
+        {
+            connection.Execute($"CREATE TABLE Cookies (Id TEXT NOT NULL PRIMARY KEY); PRAGMA user_version = {version};");
+        }
+
+        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+
+        Assert.Equal(RunsDatabaseProblem.ForeignTables, exception.Problem);
+        Assert.Contains("was not made by this tool", exception.Message);
+
+        using var after = Open();
+
+        Assert.Equal(version, after.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(["Cookies"], after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'"));
     }
 
     [Fact]
@@ -548,22 +599,26 @@ public sealed class SqliteRunStoreTests : IDisposable
     [InlineData(5)]
     [InlineData(6)]
     [InlineData(7)]
-    public void Constructor_PreviousVersionFile_IsRefusedWithTheDeleteSentence(int version)
+    public void Constructor_PreviousVersionFile_IsRefusedAsOlder(int version)
     {
         // The old words are not the new ones, an old Resume row must never be read as un-pausing a
         // run, and a version 6 run may sit between a step's ending and its loop's steps (#194), so
-        // no earlier layout is read or mapped: the person deletes the file.
+        // no earlier layout is read or mapped: the start offers to wipe the file instead.
         using (var connection = Open())
         {
-            connection.Execute($"PRAGMA user_version = {version};");
+            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = {version};");
         }
 
         var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
 
+        Assert.Equal(RunsDatabaseProblem.Older, exception.Problem);
+        Assert.Equal(version, exception.Version);
+        Assert.Equal(_path, exception.DatabasePath);
         Assert.Contains("older version of this tool", exception.Message);
         Assert.Contains($"'{_path}'", exception.Message);
-        Assert.Contains("Delete it (and its '-wal' and '-shm' side files)", exception.Message);
-        Assert.Contains("keeps its working copy, branch and draft pull request", exception.Message);
+        Assert.Contains("Wiping it loses only this checkout's working memory", exception.Message);
+        Assert.Contains("changes that were never committed", exception.Message);
+        Assert.Contains("stay on the run's branch in the shared clone", exception.Message);
     }
 
     [Fact]
@@ -613,9 +668,11 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
 
+        Assert.Equal(RunsDatabaseProblem.ForeignTables, exception.Problem);
         Assert.Contains("holds tables but no layout version", exception.Message);
+        Assert.Contains("was not made by this tool", exception.Message);
         Assert.Contains($"'{_path}'", exception.Message);
-        Assert.Contains("Move or delete it and start the tool again", exception.Message);
+        Assert.Contains("runs.db-wal and runs.db-shm", exception.Message);
 
         using var after = Open();
 

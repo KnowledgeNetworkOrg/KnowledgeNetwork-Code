@@ -58,7 +58,11 @@ var launching = args.Contains("--launch") || Environment.GetEnvironmentVariable(
 // one case where the message mattered most.
 var pauseOnExit = args.Contains("--pause-on-exit");
 
-var hostArgs = args.Where(a => a is not ("--launch" or "--pause-on-exit")).ToArray();
+// Given by a script or a test that cannot answer a question, so a runs database this version will
+// not read is wiped without asking.
+var assumeYes = args.Contains("--yes");
+
+var hostArgs = args.Where(a => a is not ("--launch" or "--pause-on-exit" or "--yes")).ToArray();
 
 ConsoleTee? kept = null;
 string? keptFailure = null;
@@ -148,7 +152,8 @@ var failedWhileOpening = false;
 
 // One copy at a time, settled before the clean-up below: it interrupts the previous start's runs,
 // which is only right when no other copy is still running them.
-var lockPath = InstanceLock.PathFor(RunsDatabaseFile.Resolve(builder.Configuration[RunsDatabaseFile.PathKey]));
+var databasePath = RunsDatabaseFile.Resolve(builder.Configuration[RunsDatabaseFile.PathKey]);
+var lockPath = InstanceLock.PathFor(databasePath);
 using var instanceLock = InstanceLock.TryAcquire(lockPath);
 
 if (instanceLock is null)
@@ -174,11 +179,32 @@ else
     {
         await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
     }
-    catch (RunsDatabaseRefusedException ex)
+    catch (RunsDatabaseRefusedException ex) when (ex.Problem is RunsDatabaseProblem.Older or RunsDatabaseProblem.Newer)
     {
         // The store opens with the coordinator, so a database this version will not read surfaces
-        // here. Said in its own sentence and held on screen below, not dumped as a stack trace in a
-        // pane that closes at once.
+        // here. A layout mismatch is the one refusal the start can undo itself: it explains, asks,
+        // and on a yes releases every run's working copy and deletes the database, then carries on.
+        // The lock stays held throughout: the wipe leaves the lock file alone, so there is never a
+        // moment when no copy is marked as running and a second start could slip in.
+        var dialogue = new RunsDatabaseWipeDialogue(
+            app.Services.GetRequiredService<IRunsDatabaseWipe>(),
+            Console.Out,
+            Console.In.ReadLine);
+
+        var outcome = await dialogue.RunAsync(
+            ex,
+            canAsk: launching,
+            assumeYes,
+            startAgain: () => app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync());
+
+        if (outcome != RunsDatabaseWipeOutcome.Wiped)
+        {
+            exitCode = 1;
+        }
+    }
+    catch (RunsDatabaseRefusedException ex)
+    {
+        // A restored dump is not this tool's file and is never wiped for the person.
         Console.Out.WriteLine(ex.Message);
 
         exitCode = 1;

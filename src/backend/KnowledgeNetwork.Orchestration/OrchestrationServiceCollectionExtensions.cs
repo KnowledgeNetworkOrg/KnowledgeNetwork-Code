@@ -59,6 +59,10 @@ public static class OrchestrationServiceCollectionExtensions
         // that two runs starting together cannot both decide a clone is missing.
         services.AddSingleton<IWorkspaceProvider, WorkspaceProvider>();
 
+        // The offer to remove a runs database this version cannot read, made before there is a
+        // store to use, so it depends on the workspace provider and git rather than on the store.
+        services.AddSingleton<IRunsDatabaseWipe, RunsDatabaseWipe>();
+
         // One owner of the settings file, so two saves cannot interleave into a half-written one.
         services.AddSingleton<ISettingsStore, SettingsStore>();
 
