@@ -19,6 +19,9 @@ export const CARD_DROP_REASONS = {
   /** a run stopped in its plan or review stage for a person: an answer or a decision moves it on,
    *  never a drag (owner 2026-10-07, in the app's PR #308; adopted here 2026-10-09) */
   waiting: 'its run is waiting on you',
+  /** a reorder inside a column the person has sorted (owner 2026-10-12): a sort is a view, and a
+   *  drop place in it means nothing. Moving to ANOTHER column is unaffected */
+  sorted: 'sorted: clear the sort to move cards',
 }
 
 /** THE STAGES WHERE A WAITING RUN HOLDS ITS CARD (owner 2026-10-07): a run that has stopped for a
@@ -55,6 +58,8 @@ export function CardPickRefusal(card) {
  *
  *   a card that may not   refused with `CardPickRefusal`'s reason, first after `offline`: a card
  *   be picked up          already in hand when its run took it is refused on drop too
+ *   a sorted reorder      refused, "sorted: clear the sort to move cards" (`opts.sortedReorder`,
+ *                         owner 2026-10-12): the drop is inside the card's own column and it is sorted
  *   same ROLE             otherwise always allowed: a reorder, or a move between two columns of one role
  *                         (owner 2026-10-07, KC-011's question 1: compared by role on purpose,
  *                         so a card with a run may move between two backlog-role columns)
@@ -74,6 +79,9 @@ export function CardDropVerdict(card, from, to, opts) {
   if (opts && opts.offline) return { ok: false, reason: CARD_DROP_REASONS.offline }
   const held = CardPickRefusal(card)
   if (held) return { ok: false, reason: held }
+  /* `sortedReorder`: the drop column IS the card's own column and that column is sorted. Asked by
+     the host, because two columns can share a role and only it knows which column is which */
+  if (opts && opts.sortedReorder) return { ok: false, reason: CARD_DROP_REASONS.sorted }
   if (from === to) return { ok: true }
   if (opts && opts.starting) return { ok: false, reason: CARD_DROP_REASONS.starting }
   const closed = card && (card.state === 'CLOSED' || card.state === 'MERGED')

@@ -34,6 +34,12 @@ import type { ReactNode, RefObject } from 'react'
  * - TO BRING A CARD INTO VIEW (after a bell pick, owner 2026-10-05), call `CardIntoView(cardEl)`
  *   with the card's own element, AFTER the render that grows it. Never scroll a column or the
  *   board yourself, and never `scrollIntoView`.
+ * - SORT A COLUMN ONLY AS A VIEW (owner 2026-10-12). Pass `sort` and `onSort` on every column; draw
+ *   its cards through `SortColumnCards(cardsInGitHubOrder, sort)`; keep each column's sort with
+ *   `ColumnSortStore.read(boardId)` on load and `.write(boardId, map)` on every pick. NEVER write a
+ *   sorted order to GitHub. While a column is sorted, a reorder inside it is refused: pass
+ *   `{ sortedReorder: true }` to `CardDropVerdict` for gaps in the card's own column
+ *   (`BoardDrag.d.ts`). A filter still fades what misses in a sorted column; nothing else changes.
  * - DONE IS NOT NARROWED (owner 2026-10-05): every column is `BOARD_METRICS.column` wide, because a
  *   board can have any number of columns; one that does not fit scrolls sideways.
  */
@@ -47,6 +53,14 @@ export interface BoardFrameColumn {
   matches?: number
   /** the cards, or `EmptyColumn`, or placeholders */
   children?: ReactNode
+  /** THIS COLUMN'S SORT (owner 2026-10-12): a sort value (`'created'`, `'created:asc'`, see
+   *  `ParseColumnSort`), `'own'` (GitHub's order) when
+   *  omitted. The frame does NOT reorder `children`: sort them yourself with
+   *  `SortColumnCards(cards, sort)`, the same order the keyboard's `CardFocusMove` columns use */
+  sort?: string
+  /** pass it and the column's title draws `ColumnSortButton` before the count; omit it and there is
+   *  no button. Called with the NEW value (direction included): store it as given, per column, and remember it (`ColumnSortStore`) */
+  onSort?: (sort: string) => void
 }
 export interface BoardFrameProps {
   /** the board's name, from GitHub */
@@ -120,6 +134,45 @@ export const DRAG_SCROLL_SLOP: number
 export function RefreshButton(props: { busy?: boolean; onClick?: () => void; title?: string }): JSX.Element
 /** the drawn refresh mark, 14px */
 export function RefreshMark(props?: { size?: number }): JSX.Element
+/** what a column can be sorted by (owner 2026-10-12), in menu order. A sort is a TEMPORARY VIEW:
+ *  remembered on this computer, never written to GitHub. No sort is the value `'own'` (GitHub's
+ *  order, the default); it is NOT a choice row: while sorted, the menu's last row "clear sort" clears it.
+ *  `created` "created" (by `createdAt`; owner 2026-10-12, replacing "issue number", which mixes up
+ *  a board spanning several repositories and has nothing for a draft), `updated` "last updated" (by
+ *  `updatedAt`). A card without the time goes last. BOTH WAYS: picking the sort already on flips it, and the
+ *  first pick is newest first, CHOSEN. `down`/`up` are the two directions in words */
+export const COLUMN_SORTS: { key: string; label: string; down: string; up: string }[]
+/** a sort value read apart. A value is a key, newest first (`'created'`), or the key and `:asc`,
+ *  oldest first (`'created:asc'`). A stored `'number'` from an earlier build reads as `own`. Unknown keys read as `own`. Never build or split the string yourself */
+export function ParseColumnSort(sort?: string): { key: string; asc: boolean }
+/** the value a pick of `key` gives while `sort` is on: the same key flips its direction, another key
+ *  starts newest first, `own` is `own`. `ColumnSortButton` already calls it before `onSort` */
+export function NextColumnSort(sort: string | undefined, key: string): string
+/** a NEW array in `sort` order, stable, `cards` untouched. Pass the cards in GitHub's order every
+ *  time. Reads `createdAt` and `updatedAt` (GitHub's ISO times of the issue, pull request or
+ *  draft; ms also accepted). `sort` is a value as `ParseColumnSort` reads it (`'created'`, `'created:asc'`); `'own'` or an unknown key returns GitHub's order. A card with no value goes last in both directions */
+export function SortColumnCards<T extends { createdAt?: string | number | null; updatedAt?: string | number | null }>(cards: T[], sort?: string): T[]
+/** each column's sort, remembered on this computer per board: `read(board)` gives
+ *  `{ [columnKey]: sortKey }` (unknown keys dropped), `write(board, map)` stores it (`own` dropped).
+ *  `board`: any stable id, e.g. the project's node id. localStorage under `COLUMN_SORT_STORE_KEY` */
+export const ColumnSortStore: { read(board: string): Record<string, string>; write(board: string, map: Record<string, string>): void }
+export const COLUMN_SORT_STORE_KEY: string
+/** the clear-sort mark, 12px: the sort mark's three lines with a small RED cross (`--berry-600`, owner 2026-10-12) in place of its arrow.
+ *  Drawn by `ColumnSortButton`'s "clear sort" row; exported for anything that must name the same action */
+export function SortClearMark(): JSX.Element
+/** the sort button in a column's title. The frame draws it when a column has `onSort`; draw it
+ *  yourself nowhere else. The bell list's `SortMark`, no words; ON state (moss ring and wash) while
+ *  sorted, tooltip naming the sort and its direction; while sorted the menu ends with a "clear sort"
+ *  row under a hairline (`SortClearMark` in the dot column, so its words line up with the sort names),
+ *  calling `onSort('own')`; the title never changes width; the mark's arrow points down newest first, up
+ *  oldest first; a menu of `COLUMN_SORTS` whose ticked row says what picking it again does.
+ *  KEYBOARD (built in): focus moves into the menu on open, to the ticked row or the first; ↑ ↓ move,
+ *  Enter picks, Tab closes it and moves on, Esc closes it; after a pick or Esc focus is on the button */
+export function ColumnSortButton(props: { sort?: string; onSort?: (sort: string) => void; column?: string }): JSX.Element
+/** `button` 24, `menu` 216 (the width outside a column only), `drop` 4, all CHOSEN. Inside a column
+ *  the open menu lies over the cards' own column, their left edge and width exactly, `drop` under the
+ *  title, lifted (`--lift-3`) and edged (`--border-strong`) so it never reads as one more card */
+export const COLUMN_SORT_METRICS: { button: number; menu: number; drop: number }
 /** a column's count: "12", or "3 of 12" while a filter is on */
 export function ColumnCount(props: { count: number; matches?: number }): JSX.Element
 /** `column` 270 DERIVED (a 250px card plus the 10px well each side); `gap` 12, `pad` 18, `radius`
@@ -131,7 +184,11 @@ export function ColumnCount(props: { count: number; matches?: number }): JSX.Ele
  *  give the row a scrollbar back, and never pad under the frame for it). Every well reserves a THIN scrollbar's
  *  gutter whether it scrolls or not, so all cards share one width: 250 with overlay scrollbars,
  *  about 242 with classic (Windows) ones. Do not drop the gutter to win the 8px back: a column
- *  that starts scrolling would then narrow its cards and re-wrap their titles. `head` 40 CHOSEN: the
+ *  that starts scrolling would then narrow its cards and re-wrap their titles. THE CARDS ARE CENTRED
+ *  in the column all the same (owner 2026-10-12): the frame measures the gutter and moves half of it
+ *  into the left padding (16 left, 4 + 12 gutter right with classic bars; 10/10 with overlay), so the
+ *  card width does not change. The column title follows: its name starts on the cards' left edge and
+ *  its count ends on their right. Built in: never pad a column's cards or title yourself. `head` 40 CHOSEN: the
  *  column title's height; the title floats over the well's top `head` px, so the well's top padding
  *  is `head + well`. The bar starts BELOW the title, up arrow included (`--sb-inset-top` on the
  *  well, read by `tokens/base.css`): never under the glass, and never up into the rounded corner */

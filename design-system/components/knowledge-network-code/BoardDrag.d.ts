@@ -28,6 +28,11 @@ import type { ReactNode } from 'react'
  * - Pass the card WITH its GitHub `state` (OPEN/CLOSED/MERGED): a closed card's last run counts as no
  *   run, so a merged card leaves Done. Pass `{ starting: true }` while this card's ▶ run is held for
  *   undo (`UndoNotice` showing for it).
+ * - A SORTED COLUMN IS A VIEW (owner 2026-10-12). While the card's own column is sorted, pass
+ *   `{ sortedReorder: true }` for every gap in THAT column: a reorder there is refused, because a
+ *   place in a sorted list means nothing and GitHub's order must not change behind the person's
+ *   back. A move to another column is asked as usual; it lands where the host's move rule puts it
+ *   in GitHub's order, and a sorted target column shows it in its sorted place.
  * - Keyboard: a card is picked up with Space, moved with the arrow keys (up/down within a column,
  *   left/right between columns), dropped with Space and cancelled with Esc, asking the same verdict.
  *   Announce "refused: <reason>" or "moved to <column>" in a live region.
@@ -36,7 +41,7 @@ export type CardColumnRole = string
 /** `run` 'only a run moves cards here', `running` 'stop its run first', `open` 'merge or discard its
  *  run first', `starting` 'its run is about to start', `waiting` 'its run is waiting on you' (reworded 2026-10-04: say why, not an
  *  instruction). Pass these to `HeldCard`'s `refusal`; never retype them */
-export const CARD_DROP_REASONS: { run: string; running: string; open: string; offline: string; starting: string; waiting: string }
+export const CARD_DROP_REASONS: { run: string; running: string; open: string; offline: string; starting: string; waiting: string; /** 'sorted: clear the sort to move cards' (owner 2026-10-12) */ sorted: string }
 /** the stages in which a run waiting on a person holds its card: 'Plan', 'PlanReview', 'Review',
  *  as the app names a step's stage. CHOSEN (owner 2026-10-07), not derived */
 export const CARD_HELD_STAGES: string[]
@@ -50,7 +55,7 @@ export function CardPickRefusal(card: { state?: string | null; run?: { state?: s
  *  columns of one role; owner 2026-10-07, on purpose). A start held for undo: refused. A card with a
  *  run never leaves its role, unless the card is CLOSED/MERGED (its run is spent). Into 'progress'
  *  or 'review': refused. 'backlog' ↔ 'done': allowed */
-export function CardDropVerdict(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }, from: CardColumnRole, to: CardColumnRole, /** `offline`: GitHub can't be reached, so every move, reorders included, is refused with `CARD_DROP_REASONS.offline`. `starting`: this card's ▶ run is held for undo; every move out is refused with `CARD_DROP_REASONS.starting` */ opts?: { offline?: boolean; starting?: boolean }): { ok: boolean; reason?: string }
+export function CardDropVerdict(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }, from: CardColumnRole, to: CardColumnRole, /** `offline`: GitHub can't be reached, so every move, reorders included, is refused with `CARD_DROP_REASONS.offline`. `starting`: this card's ▶ run is held for undo; every move out is refused with `CARD_DROP_REASONS.starting`. `sortedReorder` (owner 2026-10-12): the drop is inside the card's OWN column and that column is sorted (`SortColumnCards`, BoardFrame.d.ts); refused with `CARD_DROP_REASONS.sorted`. Pass it only for the card's own column: a move to another column, sorted or not, is unaffected */ opts?: { offline?: boolean; starting?: boolean; sortedReorder?: boolean }): { ok: boolean; reason?: string }
 /** the card in hand: lifted, never coloured; with `refusal`, the system's refusal pill under it */
 export function HeldCard(props: { refusal?: string; width?: number; children?: ReactNode; style?: Record<string, string | number> }): JSX.Element
 /** where the card came from, held open: a dashed outline at the card's own height */

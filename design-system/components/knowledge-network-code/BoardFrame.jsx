@@ -1,6 +1,6 @@
 import React from 'react'
 import { Spinner } from '../chrome/Spinner.jsx'
-import { DIGIT_DROP } from './NeedsYou.jsx'
+import { DIGIT_DROP, SortMark } from './NeedsYou.jsx'
 
 /** THE BOARD'S NUMBERS (owner 2026-10-05, from `ideas/kn-code-redesign.html` section 5).
  *  `column` 270 is DERIVED: a 250px card, the width `TITLE_LINE_MAX` was judged at, plus the
@@ -194,6 +194,188 @@ export function ColumnCount({ count, matches }) {
   return <span data-column-count="" style={{ flex: 'none', boxSizing: 'border-box', minWidth: 20, height: 18, padding: '0 6px', paddingTop: DIGIT_DROP, borderRadius: 9, background: 'var(--surface-sunken-2)', color: 'var(--text-2)', fontFamily: 'var(--font-ui)', fontSize: 11, fontWeight: 600, lineHeight: 1, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{text}</span>
 }
 
+/** WHAT A COLUMN CAN BE SORTED BY (owner 2026-10-12). A sort is a TEMPORARY VIEW in the app,
+ *  remembered on this computer and never written to GitHub. No sort (`'own'`) is GitHub's order and
+ *  the default; it is NOT a choice row (owner 2026-10-12): while sorted, the menu's last row
+ *  "clear sort" clears it. `created`: by when the card was made on GitHub, the card's `createdAt`
+ *  (owner 2026-10-12, replacing "issue number": numbers count from #1 in each repository, so they
+ *  mix up a board spanning several, and a draft has none; a creation time is right for both). `updated`: most recently updated on GitHub
+ *  first, by the card's `updatedAt` (a card without one goes last).
+ *  BOTH WAYS (owner 2026-10-12): picking the sort that is already on flips it. A sort value is the
+ *  key, newest first (`'created'`), or the key and `:asc`, oldest first (`'created:asc'`); `down` and
+ *  `up` are the two directions in words. The first pick is always newest first, CHOSEN. `own` has
+ *  no direction. A card with no value still goes last either way. */
+export const COLUMN_SORTS = [
+  { key: 'created', label: 'created', down: 'newest first', up: 'oldest first' },
+  { key: 'updated', label: 'last updated', down: 'most recent first', up: 'least recent first' },
+]
+/* `own` is no sort: GitHub's order. It is not a menu row (owner 2026-10-12): "clear sort", the menu's last row while sorted, returns to it */
+const OWN = { key: 'own' }
+const sortOf = (key) => COLUMN_SORTS.find((s) => s.key === key) || OWN
+/** a sort value read apart: `{ key, asc }`. Unknown keys read as `own` */
+export function ParseColumnSort(sort) {
+  const [k, d] = String(sort || 'own').split(':')
+  const s = sortOf(k)
+  return { key: s.key, asc: s.key !== 'own' && d === 'asc' }
+}
+/** the value a pick of `key` gives while `sort` is on: the same key flips, another starts newest first */
+export function NextColumnSort(sort, key) {
+  const cur = ParseColumnSort(sort)
+  if (key === 'own') return 'own'
+  if (key !== cur.key) return key
+  return cur.asc ? key : key + ':asc'
+}
+
+/** THE SORT, as code: a NEW array of the column's cards in `sort` order; `cards` is never touched.
+ *  Stable, so equal cards keep GitHub's order. Pass the cards in GitHub's order every time. Each
+ *  card needs `createdAt` (for `created`) and `updatedAt` (for `updated`), GitHub's ISO times or ms. */
+export function SortColumnCards(cards, sort) {
+  const list = (cards || []).slice()
+  const { key, asc } = ParseColumnSort(sort)
+  if (key === 'own' || list.length < 2) return list
+  const time = (f) => (c) => { const t = c && c[f] != null ? new Date(c[f]).getTime() : NaN; return isNaN(t) ? null : t }
+  const v = key === 'created' ? time('createdAt') : key === 'updated' ? time('updatedAt') : null
+  if (!v) return list
+  return list.map((c, i) => ({ c, i, k: v(c) })).sort((a, b) => (a.k == null) - (b.k == null) || (a.k == null ? 0 : asc ? a.k - b.k : b.k - a.k) || a.i - b.i).map((x) => x.c)
+}
+
+/** A COLUMN'S SORT IS REMEMBERED (owner 2026-10-12), on this computer, per board and column:
+ *  `read(board)` gives `{ [columnKey]: sortKey }`, `write(board, map)` keeps it. `board` is any
+ *  stable id the host has (the project's node id). A sort key this build does not know reads as
+ *  `own`. localStorage; a browser that refuses it just forgets. */
+export const COLUMN_SORT_STORE_KEY = 'kn-code.column-sort.'
+export const ColumnSortStore = {
+  read(board) {
+    try { const m = JSON.parse(localStorage.getItem(COLUMN_SORT_STORE_KEY + board) || '{}'); const out = {}; for (const k in m) { const p = ParseColumnSort(m[k]); if (p.key !== 'own') out[k] = p.asc ? p.key + ':asc' : p.key } return out } catch (e) { return {} }
+  },
+  write(board, map) {
+    try { const out = {}; for (const k in map || {}) if (map[k] && map[k] !== 'own') out[k] = map[k]; localStorage.setItem(COLUMN_SORT_STORE_KEY + board, JSON.stringify(out)) } catch (e) { /* forgets */ }
+  },
+}
+
+/** the sort button's numbers. CHOSEN: `button` 24 (the small pill's height, inside the 40px
+ *  title), `menu` 216 (the menu's width only outside a column: in one it takes the cards' width),
+ *  `drop` 4 (the menu's air under the column title) */
+export const COLUMN_SORT_METRICS = { button: 24, menu: 216, drop: 4 }
+
+/** THE SORT BUTTON in a column's title, just before its count (owner 2026-10-12): the bell list's
+ *  sort mark, no words, so the title never changes width. While sorted, its menu ends with "clear
+ *  sort" (`SortClear`, owner 2026-10-12, option B). Quiet at rest (`--text-3`), `--text-1`
+ *  under the pointer; while a sort is on it takes the pill's ON state (moss ring, wash, ink) and its
+ *  tooltip names the sort. Opens a menu of `COLUMN_SORTS`, the current one ticked (none while
+ *  unsorted); a pick closes it and focus returns to the button. Focus moves into the menu on open
+ *  (the ticked row, else the first); ↑ ↓ move, Tab closes it and moves on. Esc closes it alone
+ *  (preventDefault: the board's Esc must not also shrink the grown card). */
+export function ColumnSortButton({ sort = 'own', onSort, column }) {
+  const [open, setOpen] = React.useState(false)
+  const [lit, setLit] = React.useState(false)
+  const box = React.useRef(null)
+  const p = ParseColumnSort(sort)
+  const cur = sortOf(p.key)
+  const on = cur.key !== 'own'
+  const way = on ? (p.asc ? cur.up : cur.down) : ''
+  const trigger = React.useRef(null)
+  /* close, and give focus back to the button: a picked row unmounts with the menu, and focus on a
+     removed element falls to the page */
+  const close = () => { setOpen(false); if (trigger.current) trigger.current.focus() }
+  React.useEffect(() => {
+    if (!open) return
+    const down = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false) }
+    const key = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close() }
+      /* Tab leaves the menu and closes it; the focus moves on as Tab would */
+      else if (e.key === 'Tab' && box.current && box.current.contains(document.activeElement)) setOpen(false)
+    }
+    document.addEventListener('mousedown', down)
+    document.addEventListener('keydown', key)
+    const first = box.current && (box.current.querySelector('[role="menuitemradio"][aria-checked="true"]') || box.current.querySelector('[role="menuitemradio"]'))
+    if (first) first.focus({ preventScroll: true })
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key) }
+  }, [open])
+  /* THE MENU LIES OVER THE CARDS' OWN COLUMN (owner 2026-10-12: anchored to the small button it hung
+     a few px off the card edges, so a sliver of the card under it showed beside it and the two read
+     as one muddle). Measured on open: the menu takes the cards' left edge and width exactly, and
+     starts `COLUMN_SORT_METRICS.drop` under the title. Outside a column it falls back to the button */
+  const [place, setPlace] = React.useState(null)
+  React.useLayoutEffect(() => {
+    if (!open) { setPlace(null); return }
+    const el = box.current, sec = el && el.closest('section'), well = sec && sec.querySelector('[data-column-scroll]')
+    if (!well) return
+    const b = el.getBoundingClientRect(), w = well.getBoundingClientRect(), st = getComputedStyle(well)
+    const left = w.left + well.clientLeft + parseFloat(st.paddingLeft), width = well.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)
+    setPlace({ left: left - b.left, width, top: sec.getBoundingClientRect().top + BOARD_METRICS.head + COLUMN_SORT_METRICS.drop - b.top })
+  }, [open])
+  const tip = on ? 'Sorted by ' + cur.label + ', ' + way + '. Only your view: GitHub’s order is unchanged.' : 'Sort ' + (column ? column : 'this column')
+  const clearTip = 'Clear the sort'
+  const moveIn = (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const rows = Array.from(box.current.querySelectorAll('[role="menuitemradio"], [role="menuitem"]'))
+    const i = rows.indexOf(document.activeElement)
+    const n = rows[(i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]
+    n && n.focus()
+  }
+  return (
+    <div ref={box} data-column-sort="" style={{ position: 'relative', flex: 'none', display: 'flex', alignItems: 'center' }}>
+      <button ref={trigger} type="button" title={tip} aria-label={tip} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+        style={{ boxSizing: 'border-box', width: COLUMN_SORT_METRICS.button, height: COLUMN_SORT_METRICS.button, padding: 0, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid ' + (on ? 'var(--moss-400)' : 'transparent'), background: on ? 'var(--accent-primary-wash)' : lit || open ? 'var(--surface-hover)' : 'transparent', color: on ? 'var(--accent-primary-ink)' : lit || open ? 'var(--text-1)' : 'var(--text-3)', cursor: 'pointer', transition: 'var(--transition-wash)' }}>
+        <SortMark newest={!p.asc} />
+      </button>
+      {open ? (
+        <div role="menu" aria-label={'Sort ' + (column || 'this column')} onKeyDown={moveIn} style={{ position: 'absolute', ...(place ? { top: place.top, left: place.left, width: place.width } : { top: 'calc(100% + 6px)', right: 0, width: COLUMN_SORT_METRICS.menu }), zIndex: 6, boxSizing: 'border-box', padding: 4, background: 'var(--surface-raised)', border: '1px solid var(--border-strong)', borderRadius: 12, boxShadow: 'var(--lift-3)', fontFamily: 'var(--font-ui)' }}>
+          {COLUMN_SORTS.map((s) => <SortRow key={s.key} s={s} on={s.key === cur.key} asc={s.key === cur.key && p.asc} onPick={() => { close(); onSort && onSort(NextColumnSort(sort, s.key)) }} />)}
+          {on ? <SortClear title={clearTip} onClear={() => { close(); onSort && onSort('own') }} /> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+/* THE CLEAR-SORT MARK (owner 2026-10-12). Drawn as the sort mark with a cross where its arrow
+   is (owner 2026-10-12: "the same icon but with an x"), so it reads as "no sort" and never as
+   closing the column. The lines are quiet like the mark at rest; the cross is red, berry-600 (owner
+   2026-10-12), so the clear reads at a glance */
+export function SortClearMark() {
+  return (
+    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
+      <path d="M1.5 3h5M1.5 6h3.6M1.5 9h2.2" />
+      <path d="M7.6 6.6l3 3M10.6 6.6l-3 3" stroke="var(--berry-600)" />
+    </svg>
+  )
+}
+/* "CLEAR SORT", THE MENU'S LAST ROW (owner 2026-10-12, option B of ideas/kn-code-sort-clear-rig.html),
+   shown only while the column is sorted, under a hairline, the way the filter menus end with "clear
+   labels". Laid on the sort rows' own grid: `SortClearMark` in their 14px dot column, so "clear sort"
+   starts where the sort names above it start (owner 2026-10-12). One line, no hint. Focus goes back
+   to the sort button after it */
+function SortClear({ title, onClear }) {
+  const [lit, setLit] = React.useState(false)
+  return (
+    <button type="button" role="menuitem" data-column-sort-clear="" title={title} onClick={onClear}
+      onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+      style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr)', columnGap: 8, alignItems: 'center', width: '100%', boxSizing: 'border-box', marginTop: 4, textAlign: 'left', border: 0, borderTop: '1px solid var(--border-hair)', borderRadius: '0 0 7px 7px', padding: '8px 8px 7px', background: lit ? 'var(--surface-hover)' : 'transparent', font: 'inherit', fontSize: 12.5, color: 'var(--text-1)', cursor: 'pointer', outline: 'none' }}>
+      <span style={{ display: 'flex', justifyContent: 'center', color: 'var(--text-3)' }}><SortClearMark /></span>
+      <span>clear sort</span>
+    </button>
+  )
+}
+/* a row's second line: what it does now. The ticked row says what a pick does NEXT ("oldest first;
+   pick again for newest first"), so the flip is discoverable; an unticked row says where it starts */
+function SortRow({ s, on, asc, onPick }) {
+  const [lit, setLit] = React.useState(false)
+  const hint = on ? (asc ? s.up : s.down) + '; pick again for ' + (asc ? s.down : s.up) : s.down
+  return (
+    <button type="button" role="menuitemradio" aria-checked={on} onClick={onPick}
+      onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+      style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr)', columnGap: 8, rowGap: 1, alignItems: 'baseline', width: '100%', textAlign: 'left', border: 0, borderRadius: 7, padding: '6px 8px', background: lit ? 'var(--surface-hover)' : 'transparent', font: 'inherit', cursor: 'pointer', outline: 'none' }}>
+      <span aria-hidden="true" style={{ alignSelf: 'center', width: 6, height: 6, justifySelf: 'center', borderRadius: 999, background: on ? 'var(--accent-primary)' : 'transparent' }}></span>
+      <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12.5, fontWeight: on ? 600 : 400, color: 'var(--text-1)' }}>{s.label}{on ? <span style={{ color: 'var(--accent-primary-ink)' }}><SortMark newest={!asc} /></span> : null}</span>
+      <span></span>
+      <span style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{hint}</span>
+    </button>
+  )
+}
+
 /** BRING A CARD INTO VIEW (owner 2026-10-05: a card picked from the bell must be on screen). Pass
  *  the card's own element; the helper finds its column's scrolling well and the board's sideways
  *  scroller itself, and scrolls each only as far as needed to show the whole card with
@@ -235,24 +417,39 @@ export function CardIntoView(cardEl) {
 function Column({ c }) {
   const m = BOARD_METRICS
   const ref = React.useRef(null)
+  const scroller = React.useRef(null)
+  /* the scrollbar gutter's width as this browser draws it: 12 with classic bars, 0 with overlay ones */
+  const [gut, setGut] = React.useState(0)
   const [full, setFull] = React.useState(false)
   React.useLayoutEffect(() => {
     const el = ref.current, row = el && el.parentElement
     if (!el || !row || typeof ResizeObserver === 'undefined') return
     // the row's bottom padding (`m.bottom`) is inside its clientHeight; leave it out, or at 2+ no column ever counts as full
-    const check = () => { const f = el.offsetHeight >= row.clientHeight - m.bottom - 1; setFull((o) => (o === f ? o : f)) }
+    const check = () => {
+      const f = el.offsetHeight >= row.clientHeight - m.bottom - 1; setFull((o) => (o === f ? o : f))
+      const sc = scroller.current, g = sc ? Math.max(0, sc.offsetWidth - sc.clientWidth) : 0; setGut((o) => (o === g ? o : g))
+    }
     const ro = new ResizeObserver(check)
     ro.observe(el); ro.observe(row); check()
     return () => ro.disconnect()
   }, [])
   const foot = full ? 0 : m.radius
+  /* CARDS CENTRED IN THE COLUMN (owner 2026-10-12: with the gutter on the right only, they sat 12px
+     nearer the left edge). The gutter stays (cards keep one width across the board); half of it is
+     moved into the LEFT padding and taken off the right, so the air either side is equal and the
+     card width is unchanged: 10/10 with overlay bars, 16 left, 4 + the 12px gutter right with classic */
+  const half = Math.min(m.well, gut / 2), pl = m.well + half, pr = m.well - half
+  /* THE TITLE ROW SPANS EXACTLY THE CARDS (owner 2026-10-12: at a fixed 14px the name started 2px
+     left of the card edge below it, and 4px off with overlay bars). Its padding is `pl` both sides:
+     `pr + gut` equals `pl`, so the name starts on the cards' left edge and the count ends on their right */
   return (
     <section ref={ref} data-sb-group="" data-column-full={full ? '' : undefined} aria-label={typeof c.name === 'string' ? c.name : undefined} style={{ position: 'relative', width: m.column, flex: 'none', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: '100%', background: 'var(--surface-sunken)', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' }}>
-      <div data-head="" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, boxSizing: 'border-box', height: m.head, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 14px', borderRadius: m.radius + 'px ' + m.radius + 'px 0 0', background: COLUMN_GLASS.fill, backdropFilter: COLUMN_GLASS.blur, WebkitBackdropFilter: COLUMN_GLASS.blur }}>
-        <h3 style={{ margin: 0, fontSize: 13, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</h3>
+      <div data-head="" data-sorted={c.sort && c.sort !== 'own' ? c.sort : undefined} style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, boxSizing: 'border-box', height: m.head, display: 'flex', alignItems: 'center', gap: 6, padding: '0 ' + pl + 'px', borderRadius: m.radius + 'px ' + m.radius + 'px 0 0', background: COLUMN_GLASS.fill, backdropFilter: COLUMN_GLASS.blur, WebkitBackdropFilter: COLUMN_GLASS.blur }}>
+        <h3 style={{ margin: 0, fontSize: 13, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: 'auto' }}>{c.name}</h3>
+        {c.onSort ? <ColumnSortButton sort={c.sort} onSort={c.onSort} column={typeof c.name === 'string' ? c.name : undefined} /> : null}
         <ColumnCount count={c.count} matches={c.matches} />
       </div>
-      <div data-column-scroll="" data-sb-shown="" data-sb-leave="0" data-column={c.key == null ? c.name : c.key} style={{ '--sb-inset-top': m.head + 'px', flex: '0 1 auto', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable', scrollPaddingTop: m.head + m.well, userSelect: 'text', WebkitUserSelect: 'text', display: 'flex', flexDirection: 'column', gap: 8, padding: (m.head + m.well) + 'px ' + m.well + 'px ' + m.well + 'px', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' }}>
+      <div ref={scroller} data-column-scroll="" data-sb-shown="" data-sb-leave="0" data-column={c.key == null ? c.name : c.key} style={{ '--sb-inset-top': m.head + 'px', flex: '0 1 auto', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable', scrollPaddingTop: m.head + m.well, userSelect: 'text', WebkitUserSelect: 'text', display: 'flex', flexDirection: 'column', gap: 8, padding: (m.head + m.well) + 'px ' + pr + 'px ' + m.well + 'px ' + pl + 'px', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' }}>
         {c.children}
       </div>
     </section>

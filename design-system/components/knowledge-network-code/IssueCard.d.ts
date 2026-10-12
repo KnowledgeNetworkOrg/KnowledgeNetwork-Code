@@ -7,7 +7,9 @@ import type { StepState } from './StepStrip'
  * one line. Everything else is a click away (`GrownCard`, then `CardPopup`).
  *
  * WHAT THE HOST MUST DO
- * - Keep GitHub's order inside a column (owner, 2026-10-03). The card does not sort itself.
+ * - Keep GitHub's order inside a column (owner, 2026-10-03), unless the person has sorted that
+ *   column (owner 2026-10-12): then draw it through `SortColumnCards` (BoardFrame.d.ts), as a view
+ *   only. The card does not sort itself.
  * - While a card is selected, pass every OTHER card its `relation` to it: `blocks`, `waits` or
  *   `unrelated`. A blocker that is DONE is `unrelated` (owner 2026-10-04): it fades with the rest
  *   and gets no line and no arrow. The card writes no words about the relation (owner
