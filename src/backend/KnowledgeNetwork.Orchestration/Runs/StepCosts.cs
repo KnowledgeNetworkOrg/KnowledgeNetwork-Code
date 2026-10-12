@@ -7,7 +7,10 @@ public sealed record StepCost
 {
     public required string RunId { get; init; }
 
-    public required int Position { get; init; }
+    public required int PositionWhenWritten { get; init; }
+
+    /// <summary>The step this cost is filed under: its <see cref="RunStep.Id"/>.</summary>
+    public required int StepId { get; init; }
 
     public required int Attempt { get; init; }
 

@@ -12,8 +12,11 @@ public sealed record StepMove
     /// <summary>The move's number within its run, from 1: the order the moves happened in.</summary>
     public required int Number { get; init; }
 
-    /// <summary>The step's position in the run's list.</summary>
-    public required int Position { get; init; }
+    /// <summary>The step's position in the run's list when this move was made: a fact about that moment.</summary>
+    public required int PositionWhenWritten { get; init; }
+
+    /// <summary>The step this move is filed under: its <see cref="RunStep.Id"/>.</summary>
+    public required int StepId { get; init; }
 
     public required RunStepState FromState { get; init; }
 

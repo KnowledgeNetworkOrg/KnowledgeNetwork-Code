@@ -22,6 +22,8 @@ internal static class StoredRuns
     /// </exception>
     public static Run AddWithMoves(IRunStore store, Run run)
     {
+        run = run.Numbered();
+
         store.Add(run with { Steps = [.. run.Steps.Select(step => step with { State = RunStepState.Waiting })] });
 
         for (var position = 0; position < run.Steps.Count; position++)
@@ -48,6 +50,27 @@ internal static class StoredRuns
 
         return store.Find(run.Id)
             ?? throw new InvalidOperationException("The run was stored and is gone.");
+    }
+
+    /// <summary>
+    /// The run as the tool would have numbered it: each step without an identity given the next one
+    /// in list order, and the run's next identity past them all.
+    /// </summary>
+    /// <remarks>
+    /// For a run a test builds by hand. The store numbers nothing and refuses a step without an
+    /// identity, so the test gives them, as <c>Workflow.NewSteps</c> does when a run starts.
+    /// </remarks>
+    public static Run Numbered(this Run run)
+    {
+        var next = Math.Max(run.NextStepId, run.Steps.Select(step => step.Id).DefaultIfEmpty(0).Max() + 1);
+        var steps = new List<RunStep>(run.Steps.Count);
+
+        foreach (var step in run.Steps)
+        {
+            steps.Add(step.Id == 0 ? step with { Id = next++ } : step);
+        }
+
+        return run with { Steps = steps, NextStepId = next };
     }
 
     /// <summary>The events that take a step from where it stands once added to its state in the run.</summary>

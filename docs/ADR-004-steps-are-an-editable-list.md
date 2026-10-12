@@ -63,7 +63,7 @@ chose, free text, shown on the board. Today's five steps map as: Prepare is of k
 Understand of kind Plan, Change of kind Edit, Check of kind Check, Land of kind Land. Names may
 repeat — two review rounds are two steps named alike — so a step is addressed by its position
 in the run's list, never by its name. The run store already keys steps by position; the code
-moves to match.
+moves to match. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id`.
 
 ### 3. Prepare is always first and Land is always last
 

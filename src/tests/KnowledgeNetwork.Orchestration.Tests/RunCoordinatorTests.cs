@@ -113,10 +113,10 @@ public sealed partial class RunCoordinatorTests
     private static List<(string Name, RunStepOrigin Origin, int? Round)> Marks(Run run, int from = 3) =>
         [.. run.Steps.Skip(from).Select(step => (step.Name, step.Origin, step.Round))];
 
-    /// <summary>A run's moves as position, from-state, event and to-state, in order.</summary>
-    private static List<(int Position, RunStepState From, StepEvent Event, RunStepState To)> Tuples(
+    /// <summary>A run's moves as the position each was written at, from-state, event and to-state, in order.</summary>
+    private static List<(int PositionWhenWritten, RunStepState From, StepEvent Event, RunStepState To)> Tuples(
         IEnumerable<StepMove> moves) =>
-        [.. moves.Select(move => (move.Position, move.FromState, move.Event, move.ToState))];
+        [.. moves.Select(move => (move.PositionWhenWritten, move.FromState, move.Event, move.ToState))];
 
     private static async Task<Run> RunToCompletion(
         IAgentStepRunner steps,
@@ -220,6 +220,7 @@ public sealed partial class RunCoordinatorTests
         CardTitle = "The agent steps",
         StartedAt = DateTimeOffset.UtcNow,
         Steps = Workflow.Default.NewSteps(),
+        NextStepId = Workflow.Default.Steps.Count + 1,
     };
 
     /// <summary>A run that walked every step and opened a pull request — what Merge acts on.</summary>

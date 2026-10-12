@@ -432,7 +432,7 @@ public sealed partial class RunCoordinatorTests
             var stuck = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
             Assert.Equal(RunStepState.Waiting, State(stuck, "Edit"));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position >= 2);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten >= 2);
             Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Message.Contains("could not move step 2"));
 
             await Cleared(coordinator, started.Id);

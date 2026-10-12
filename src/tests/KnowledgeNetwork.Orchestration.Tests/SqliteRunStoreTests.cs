@@ -282,7 +282,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         var store = NewStore();
 
-        var run = NewRun() with
+        var run = (NewRun() with
         {
             Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
                 RunStepKind.Prepare,
@@ -294,7 +294,7 @@ public sealed class SqliteRunStoreTests : IDisposable
                 RunStepKind.Edit,
                 RunStepKind.Check,
                 RunStepKind.Land)),
-        };
+        }).Numbered();
 
         var stored = store.Add(run);
 
@@ -306,12 +306,12 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_UserVersionAboveSeven_Throws()
+    public void Constructor_UserVersionAboveEight_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute("PRAGMA user_version = 8;");
+            connection.Execute("PRAGMA user_version = 9;");
         }
 
         var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
@@ -442,13 +442,13 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_NewFile_CreatesVersionSevenWithThreeTables()
+    public void Constructor_NewFile_CreatesVersionEightWithThreeTables()
     {
         NewStore();
 
         using var connection = Open();
 
-        Assert.Equal(7, connection.ExecuteScalar<long>("PRAGMA user_version"));
+        Assert.Equal(8, connection.ExecuteScalar<long>("PRAGMA user_version"));
 
         Assert.Equal(
             ["Runs", "StepCosts", "StepMoves"],
@@ -456,18 +456,88 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         // Exactly RUN_STORE_DESIGN.md §11's columns, in its order.
         Assert.Equal(
-            ["RunId", "Number", "Position", "FromState", "Event", "ToState", "MovedAt", "BranchCommit"],
+            [
+                "RunId", "Number", "PositionWhenWritten", "StepId", "FromState", "Event", "ToState", "MovedAt",
+                "BranchCommit",
+            ],
             connection.Query<string>("SELECT name FROM pragma_table_info('StepMoves') ORDER BY cid"));
 
         // And exactly §14's columns, in its order.
         Assert.Equal(
             [
-                "RunId", "Number", "Position", "Attempt", "Kind", "Name", "Origin", "Round", "Agent",
+                "RunId", "Number", "PositionWhenWritten", "StepId", "Attempt", "Kind", "Name", "Origin", "Round", "Agent",
                 "Program", "Model", "Effort", "Outcome", "FinishedAt", "DurationMs", "ModelMs", "Turns",
                 "SizeInDollars", "InputTokens", "OutputTokens", "CacheReadTokens", "CacheWriteTokens",
                 "ReasoningTokens",
             ],
             connection.Query<string>("SELECT name FROM pragma_table_info('StepCosts') ORDER BY cid"));
+
+        // §17: a run keeps the next identity to give and the steps it dropped, and the history
+        // tables are guarded by the database itself.
+        Assert.Equal(
+            ["Steps", "NextStepId", "DroppedSteps"],
+            connection.Query<string>("SELECT name FROM pragma_table_info('Runs') ORDER BY cid").TakeLast(3));
+        Assert.Equal(
+            [
+                "StepCostsAreNeverChanged", "StepCostsStayWhileTheirRunDoes",
+                "StepMovesAreNeverChanged", "StepMovesStayWhileTheirRunDoes",
+            ],
+            connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name"));
+    }
+
+    [Fact]
+    public void Constructor_NewFile_RefusesToChangeAMoveRow()
+    {
+        // A run's history is written once (#373): the database refuses an update from any code.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        using var connection = Open();
+
+        var exception = Assert.Throws<SqliteException>(() => connection.Execute(
+            "UPDATE StepMoves SET PositionWhenWritten = 9 WHERE RunId = @Id", new { run.Id }));
+
+        Assert.Contains("written once and never changed", exception.Message);
+    }
+
+    [Fact]
+    public void Constructor_NewFile_RefusesToChangeACostRow()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        store.Record(Cost(run.Id));
+
+        using var connection = Open();
+
+        var exception = Assert.Throws<SqliteException>(() => connection.Execute(
+            "UPDATE StepCosts SET PositionWhenWritten = 9 WHERE RunId = @Id", new { run.Id }));
+
+        Assert.Contains("written once and never changed", exception.Message);
+    }
+
+    [Fact]
+    public void Constructor_NewFile_RefusesToDeleteALiveRunsHistory()
+    {
+        // Only the run's own removal takes its rows, and only once the run is gone.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        store.Record(Cost(run.Id));
+
+        using var connection = Open();
+
+        Assert.Contains(
+            "deleted only with its run",
+            Assert.Throws<SqliteException>(() => connection.Execute(
+                "DELETE FROM StepMoves WHERE RunId = @Id", new { run.Id })).Message);
+        Assert.Contains(
+            "deleted only with its run",
+            Assert.Throws<SqliteException>(() => connection.Execute(
+                "DELETE FROM StepCosts WHERE RunId = @Id", new { run.Id })).Message);
+
+        Assert.Single(store.Moves(run.Id));
+        Assert.Single(CostRows(run.Id));
     }
 
     [Theory]
@@ -477,6 +547,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [InlineData(4)]
     [InlineData(5)]
     [InlineData(6)]
+    [InlineData(7)]
     public void Constructor_PreviousVersionFile_IsRefusedWithTheDeleteSentence(int version)
     {
         // The old words are not the new ones, an old Resume row must never be read as un-pausing a
@@ -569,7 +640,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         Assert.Equal(stored.Id, move.RunId);
         Assert.Equal(1, move.Number);
-        Assert.Equal(0, move.Position);
+        Assert.Equal(0, move.PositionWhenWritten);
         Assert.Equal(RunStepState.Waiting, move.FromState);
         Assert.Equal(StepEvent.Start, move.Event);
         Assert.Equal(RunStepState.Running, move.ToState);
@@ -1064,16 +1135,22 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-
+        // The database refuses to change a row, so the unreadable one is inserted as such.
         using (var connection = Open())
         {
-            connection.Execute("UPDATE StepMoves SET Event = 'Leap' WHERE RunId = @Id AND Number = 1", new { run.Id });
+            connection.Execute(
+                """
+                INSERT INTO StepMoves (RunId, Number, PositionWhenWritten, StepId, FromState, Event, ToState, MovedAt)
+                VALUES (@Id, 2, 0, 1, 'Running', 'Leap', 'Succeeded', '2026-10-11T00:00:00.0000000+00:00')
+                """,
+                new { run.Id });
         }
 
-        var move = Assert.Single(store.Moves(run.Id));
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
-        Assert.Equal((2, StepEvent.Finish), (move.Number, move.Event));
+        Assert.Equal(
+            [(1, StepEvent.Start), (3, StepEvent.Finish)],
+            store.Moves(run.Id).Select(move => (move.Number, move.Event)));
     }
 
     [Fact]
@@ -1132,10 +1209,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         Assert.NotNull(updated);
         Assert.Equal("Fix", store.Find(run.Id)!.Steps[1].Name);
 
-        var dropped = store.Update(run.Id, current => current with
-        {
-            Steps = [current.Steps[0], .. current.Steps.Skip(2)],
-        });
+        var dropped = store.Update(run.Id, current => Dropping(current, 1, 1));
 
         Assert.NotNull(dropped);
         Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
@@ -1189,12 +1263,12 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Update_InsertsInFrontOfAStepThatHasHistory_ShiftsTheHistoryWithIt()
+    public void Update_InsertsInFrontOfAStepThatHasHistory_KeepsEveryRowAsWritten()
     {
-        // A Land the visit interrupted before it began goes back to waiting on a retry and keeps
-        // its moves; the Land loop's Resolve and Check inserted in front of it must not take them,
-        // and dropping those again gives them back. The cost rows shift by the same rule, so the
-        // two tables never disagree (ADR-009 §5; #280).
+        // A Land the visit interrupted before it began goes back to waiting on a retry and keeps its
+        // moves; the Land loop's Resolve and Check inserted in front of it must not take them. Every
+        // row keeps the position it held when it was written and names its step by identity, so the
+        // history is never rewritten (#373).
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
@@ -1208,33 +1282,39 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 2, StepEvent.Interrupt, "The tool stopped before this step began."));
         MovedRun(store.Move(run.Id, 2, StepEvent.Retry));
 
-        store.Record(Cost(run.Id) with { Position = 2 });
+        var landId = store.Find(run.Id)!.Steps[2].Id;
+        store.Record(Cost(run.Id) with { PositionWhenWritten = 2, StepId = landId });
 
-        store.Update(run.Id, current => current.InsertingAfter(
+        var moves = MoveRows(run.Id);
+        var costs = CostRows(run.Id);
+
+        var inserted = store.Update(run.Id, current => current.InsertingAfter(
             1,
             RunStage.Delivery,
             [LoopStep("Resolve", RunStepOrigin.LandLoop), LoopStep("Check", RunStepOrigin.LandLoop)]));
 
-        Assert.Equal([4, 4], LandMoves(store, run.Id));
-        Assert.Equal([4L], CostPositions(run.Id));
+        // Every row that existed before the insert reads the same after it.
+        Assert.Equal(moves, MoveRows(run.Id));
+        Assert.Equal(costs, CostRows(run.Id));
 
-        store.Update(run.Id, current => current with { Steps = [.. current.Steps.Take(2), current.Steps[^1]] });
+        // Land sits after the inserted pair; its rows still name it, and the inserted steps have none.
+        var stored = store.Find(run.Id)!;
 
-        Assert.Equal([2, 2], LandMoves(store, run.Id));
-        Assert.Equal([2L], CostPositions(run.Id));
-        Assert.Equal(2, store.Moves(run.Id).Count(move => move.Position == 1));
-
-        static IEnumerable<int> LandMoves(SqliteRunStore store, string id) =>
-            store.Moves(id)
-                .Where(move => move.Event is StepEvent.Interrupt or StepEvent.Retry)
-                .Select(move => move.Position);
+        Assert.NotNull(inserted);
+        Assert.Equal(landId, stored.Steps[4].Id);
+        Assert.Equal(
+            [2, 2],
+            store.Moves(run.Id)
+                .Where(move => move.StepId == landId && move.Event is StepEvent.Interrupt or StepEvent.Retry)
+                .Select(move => move.PositionWhenWritten));
+        Assert.DoesNotContain(store.Moves(run.Id), move => move.StepId == stored.Steps[2].Id);
+        Assert.DoesNotContain(store.Moves(run.Id), move => move.StepId == stored.Steps[3].Id);
     }
 
     [Fact]
-    public void Update_DropsAStepThatHasRecordedHistory_ThrowsAndWritesNothing()
+    public void Update_DropsAStepThatHasRecordedHistory_KeepsItAndItsRows()
     {
-        // A waiting loop step can still carry history from an earlier attempt, so the drop is
-        // refused rather than losing it, and nothing is written (ADR-009 §5; #280).
+        // A dropped step leaves the list but the run keeps it, and its rows still name it (#373).
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
@@ -1251,18 +1331,86 @@ public sealed class SqliteRunStoreTests : IDisposable
             RunStage.Delivery,
             [LoopStep("Resolve", RunStepOrigin.LandLoop), LoopStep("Check", RunStepOrigin.LandLoop)]));
 
-        store.Record(Cost(run.Id) with { Position = 2 });
+        var resolve = store.Find(run.Id)!.Steps[2];
+        store.Record(Cost(run.Id) with { PositionWhenWritten = 2, StepId = resolve.Id });
 
-        var before = store.Find(run.Id)!;
-        var moves = store.Moves(run.Id);
+        var moves = MoveRows(run.Id);
+        var costs = CostRows(run.Id);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
-            run.Id, current => current with { Steps = [.. current.Steps.Take(2), current.Steps[^1]] }));
+        // Drop both waiting loop steps directly after the step that finished.
+        store.Update(run.Id, current => Dropping(current, 2, 2));
 
-        Assert.Equal("A step with recorded history cannot be dropped.", exception.Message);
-        AssertSameRun(before, store.Find(run.Id)!);
-        Assert.Equal(moves, store.Moves(run.Id));
-        Assert.Equal([2L], CostPositions(run.Id));
+        Assert.Equal(moves, MoveRows(run.Id));
+        Assert.Equal(costs, CostRows(run.Id));
+        Assert.Equal(resolve.Id.ToString(), Assert.Single(costs).Split('|')[3]);
+
+        // Read back as a restart would: the cost's step is not in the list, and is in the dropped ones.
+        var restarted = NewStore().Find(run.Id)!;
+
+        Assert.Equal(3, restarted.Steps.Count);
+        Assert.DoesNotContain(restarted.Steps, step => step.Id == resolve.Id);
+        Assert.Equal(["Resolve", "Check"], restarted.DroppedSteps.Select(step => step.Name));
+        Assert.Equal(resolve.Id, restarted.DroppedSteps[0].Id);
+    }
+
+    [Fact]
+    public void Move_AnAnswerThatDropsItsLoopsWaitingSteps_OnlyAppendsHistoryRows()
+    {
+        // A person's answer drops the decision's own loop's waiting steps and inserts fresh ones in
+        // the same write as the move (#194), the second place the list changes shape (#373).
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land))
+                .Select(step => step.Kind switch
+                {
+                    RunStepKind.Approve =>
+                        step with { Name = LoopRules.DecisionName, Origin = RunStepOrigin.ReviewLoop, Round = 0 },
+                    RunStepKind.Edit => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 },
+                    _ => step,
+                })
+                .ToList(),
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Wrote a plan."));
+        store.Update(run.Id, current => current.Waiting(2));
+
+        var decisionId = store.Find(run.Id)!.Steps[2].Id;
+        var dropped = store.Find(run.Id)!.Steps[3];
+        store.Record(Cost(run.Id) with { PositionWhenWritten = 2, StepId = decisionId });
+        store.Record(Cost(run.Id) with { PositionWhenWritten = 3, StepId = dropped.Id });
+
+        var moves = MoveRows(run.Id);
+        var costs = CostRows(run.Id);
+
+        var change = new LoopChange
+        {
+            InsertAfterPosition = 2,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = RunStepKind.Approve,
+            Stage = RunStage.Review,
+            Answer = DecideAnswer.ContinueWithFeedback,
+            DropsTheLoopsWaitingSteps = true,
+            Added = [LoopStep("Fix", RunStepOrigin.ReviewLoop), LoopStep("Review", RunStepOrigin.ReviewLoop)],
+        };
+
+        MovedRun(store.Move(
+            run.Id, 2, StepEvent.Answer, "Go on.", otherChanges: current => current.Applying(change)));
+
+        // The answer appends its own move; every row written before it reads the same.
+        Assert.Equal(moves.Count + 1, MoveRows(run.Id).Count);
+        Assert.Equal(moves, MoveRows(run.Id).Take(moves.Count));
+        Assert.Equal(costs, CostRows(run.Id));
+
+        // The dropped step left the list for the run's dropped steps, and its cost still names it.
+        var answered = store.Find(run.Id)!;
+
+        Assert.DoesNotContain(answered.Steps, step => step.Id == dropped.Id);
+        Assert.Equal(dropped.Id, Assert.Single(answered.DroppedSteps).Id);
+        Assert.Contains(CostRows(run.Id), row => row.Split('|')[3] == dropped.Id.ToString());
     }
 
     [Fact]
@@ -1632,6 +1780,192 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Find_AfterARetryACancelAndARestart_KeepsEveryStepsId()
+    {
+        // The identity lives on the step, so a retry, a cancel and a restart leave it unchanged (#373).
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var ids = store.Find(run.Id)!.Steps.Select(step => step.Id).ToList();
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Fail, "The plan step failed."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "c0ffee2"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Cancel, "Cancelled by a person."));
+
+        var restarted = NewStore().Find(run.Id)!;
+
+        Assert.Equal([1, 2, 3, 4, 5, 6], ids);
+        Assert.Equal(ids, restarted.Steps.Select(step => step.Id));
+        Assert.Equal(7, restarted.NextStepId);
+    }
+
+    [Fact]
+    public void Update_InsertedAndDroppedSteps_NeverReuseAnIdentity()
+    {
+        // A step's number is never reused within its run, so a dropped step's number is not given
+        // again (#373).
+        var store = NewStore();
+        var run = store.Add(NewRun() with
+        {
+            Steps = Workflow.NewSteps(
+                AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
+            NextStepId = 4,
+        });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
+
+        RunStep[] FixAndReview() => [LoopStep("Fix", RunStepOrigin.ReviewLoop), LoopStep("Review", RunStepOrigin.ReviewLoop)];
+
+        var first = store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Review, FixAndReview()))!;
+
+        store.Update(run.Id, current => Dropping(current, 2, 2));
+
+        var second = store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Review, FixAndReview()))!;
+
+        Assert.Equal([4, 5], first.Steps.Skip(2).Take(2).Select(step => step.Id));
+        Assert.Equal([6, 7], second.Steps.Skip(2).Take(2).Select(step => step.Id));
+        Assert.Equal(8, NewStore().Find(run.Id)!.NextStepId);
+    }
+
+    [Fact]
+    public void Add_StepWithoutAnIdentity_Throws()
+    {
+        // The store numbers nothing: a run's steps arrive numbered from Workflow.NewSteps (#373).
+        var run = NewRun();
+
+        var exception = Assert.Throws<ArgumentException>(
+            () => NewStore().Add(run.WithStep(2, step => step with { Id = 0 })));
+
+        Assert.Contains("identity of 1 or more", exception.Message);
+    }
+
+    [Fact]
+    public void Add_TwoStepsShareAnIdentity_Throws()
+    {
+        var run = NewRun();
+
+        var exception = Assert.Throws<ArgumentException>(
+            () => NewStore().Add(run.WithStep(2, step => step with { Id = 2 })));
+
+        Assert.Contains("share the identity 2", exception.Message);
+    }
+
+    [Fact]
+    public void Add_NextStepIdNotPastEveryStep_Throws()
+    {
+        // A next number at or below a step's would give that number a second time.
+        var exception = Assert.Throws<ArgumentException>(() => NewStore().Add(NewRun() with { NextStepId = 6 }));
+
+        Assert.Contains("must be past it", exception.Message);
+    }
+
+    [Fact]
+    public void Add_RunWithDroppedSteps_Throws()
+    {
+        var run = NewRun();
+
+        var exception = Assert.Throws<ArgumentException>(
+            () => NewStore().Add(run with { DroppedSteps = [run.Steps[1] with { Id = 7 }], NextStepId = 8 }));
+
+        Assert.Equal("A new run cannot have dropped steps. (Parameter 'run')", exception.Message);
+    }
+
+    [Fact]
+    public void Update_ChangesAKeptStepsIdentity_ThrowsAndWritesNothing()
+    {
+        // A waiting step keeps its number too: Land a retry sent back to waiting may have history.
+        AssertUpdateRefusedForItsIdentities(
+            current => current.WithStep(6, step => step with { Id = 9 }) with { NextStepId = 10 },
+            "A step keeps its identity for good.");
+    }
+
+    [Fact]
+    public void Update_AddsAStepWithADroppedStepsIdentity_ThrowsAndWritesNothing()
+    {
+        // 7 was given and dropped, so an added step must not take it again.
+        AssertUpdateRefusedForItsIdentities(
+            current => current with
+            {
+                Steps = [current.Steps[0], LoopStep("Fix") with { Id = 7 }, .. current.Steps.Skip(1)],
+            },
+            "share the identity 7");
+    }
+
+    [Fact]
+    public void Update_AddsAStepWithAnIdBelowNextStepId_ThrowsAndWritesNothing()
+    {
+        // A number below the next one is spent even when no step holds it: 7 is in no list, but the
+        // run moved past it to 10.
+        var store = NewStore();
+        var run = store.Add(NewRun() with { NextStepId = 10 });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+
+        var stored = store.Find(run.Id)!;
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+            run.Id,
+            current => current with
+            {
+                Steps = [current.Steps[0], LoopStep("Fix") with { Id = 7 }, .. current.Steps.Skip(1)],
+            }));
+
+        Assert.Contains("which this run has already given", exception.Message);
+        AssertSameRun(stored, store.Find(run.Id)!);
+    }
+
+    [Fact]
+    public void Update_LowersNextStepId_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForItsIdentities(
+            current => current with { NextStepId = current.NextStepId - 1 },
+            "only rises");
+    }
+
+    [Fact]
+    public void Update_DropsAStepWithoutKeepingIt_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForItsIdentities(
+            current => current with { Steps = [current.Steps[0], .. current.Steps.Skip(2)] },
+            "joins the run's dropped steps as it was");
+    }
+
+    [Fact]
+    public void Update_ChangesADroppedStep_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForItsIdentities(
+            current => current with { DroppedSteps = [current.DroppedSteps[0] with { Name = "Renamed" }] },
+            "stays there as it was");
+    }
+
+    [Fact]
+    public void Update_LosesADroppedStep_ThrowsAndWritesNothing()
+    {
+        AssertUpdateRefusedForItsIdentities(
+            current => current with { DroppedSteps = [] },
+            "stays there as it was");
+    }
+
+    [Fact]
+    public void Move_OtherChangesChangeAStepsIdentity_ThrowsAndWritesNothing()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var moves = MoveRows(run.Id);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+            run.Id, 0, StepEvent.Finish, "Copied.",
+            otherChanges: current => current.WithStep(3, step => step with { Id = 9 }) with { NextStepId = 10 }));
+
+        Assert.Contains("keeps its identity for good", exception.Message);
+        AssertSameRun(run, store.Find(run.Id)!);
+        Assert.Equal(moves, MoveRows(run.Id));
+    }
+
+    [Fact]
     public void Find_StepsStoredWithoutAttemptOrStartCommit_ReadAsAttemptOneWithNone()
     {
         // A step list grows a field without a version change, so a list written without these reads
@@ -1742,7 +2076,8 @@ public sealed class SqliteRunStoreTests : IDisposable
         store.Record(new StepCost
         {
             RunId = "a3f21b9c",
-            Position = 3,
+            PositionWhenWritten = 3,
+            StepId = 3,
             Attempt = 2,
             Kind = RunStepKind.Edit,
             Name = "Fix",
@@ -1766,9 +2101,9 @@ public sealed class SqliteRunStoreTests : IDisposable
             "SELECT * FROM StepCosts WHERE RunId = @RunId",
             new { RunId = "a3f21b9c" });
 
-        Assert.Equal(("a3f21b9c", 1L, 3L, 2L, "Edit", "Fix", "ReviewLoop", 2L, "claude",
+        Assert.Equal(("a3f21b9c", 1L, 3L, 3L, 2L, "Edit", "Fix", "ReviewLoop", 2L, "claude",
             "claude-code 2.1.269", "claude-sonnet-5", "xhigh", "Failed"),
-            (row.RunId, row.Number, row.Position, row.Attempt, row.Kind, row.Name, row.Origin, row.Round,
+            (row.RunId, row.Number, row.PositionWhenWritten, row.StepId, row.Attempt, row.Kind, row.Name, row.Origin, row.Round,
                 row.Agent, row.Program, row.Model, row.Effort, row.Outcome));
 
         // Whole milliseconds, and the time is UTC round-trip text (§6, §14).
@@ -1862,7 +2197,8 @@ public sealed class SqliteRunStoreTests : IDisposable
     private static StepCost Cost(string runId, AgentUsage? usage = null) => new()
     {
         RunId = runId,
-        Position = 1,
+        PositionWhenWritten = 1,
+        StepId = 1,
         Attempt = 1,
         Kind = RunStepKind.Plan,
         Name = "Plan",
@@ -1884,7 +2220,8 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         public required string RunId { get; init; }
         public required long Number { get; init; }
-        public required long Position { get; init; }
+        public required long PositionWhenWritten { get; init; }
+        public required long StepId { get; init; }
         public required long Attempt { get; init; }
         public required string Kind { get; init; }
         public required string Name { get; init; }
@@ -1940,13 +2277,27 @@ public sealed class SqliteRunStoreTests : IDisposable
         return connection;
     }
 
-    /// <summary>A run's cost rows' positions, in the order they were written.</summary>
-    private IReadOnlyList<long> CostPositions(string id)
+    /// <summary>A run's move rows as text, in the order they were written, to compare before and after.</summary>
+    private IReadOnlyList<string> MoveRows(string id)
     {
         using var connection = Open();
 
-        return [.. connection.Query<long>(
-            "SELECT Position FROM StepCosts WHERE RunId = @Id ORDER BY Number", new { Id = id })];
+        return [.. connection.Query<string>(
+            "SELECT RunId || '|' || Number || '|' || PositionWhenWritten || '|' || StepId || '|' || FromState "
+            + "|| '|' || Event || '|' || ToState || '|' || COALESCE(BranchCommit, '') "
+            + "FROM StepMoves WHERE RunId = @Id ORDER BY Number", new { Id = id })];
+    }
+
+    /// <summary>A run's cost rows as text, in the order they were written, to compare before and after.</summary>
+    private IReadOnlyList<string> CostRows(string id)
+    {
+        using var connection = Open();
+
+        return [.. connection.Query<string>(
+            "SELECT RunId || '|' || Number || '|' || PositionWhenWritten || '|' || StepId || '|' || Attempt "
+            + "|| '|' || Kind || '|' || Name || '|' || Origin || '|' || COALESCE(Round, -1) "
+            + "|| '|' || Outcome "
+            + "FROM StepCosts WHERE RunId = @Id ORDER BY Number", new { Id = id })];
     }
 
     private static Run MovedRun(MoveResult result) => Assert.IsType<MoveResult.Moved>(result).Run;
@@ -2023,8 +2374,48 @@ public sealed class SqliteRunStoreTests : IDisposable
         return (
             [.. connection.Query<string>("SELECT Id || '|' || Steps FROM Runs ORDER BY Id")],
             [.. connection.Query<string>(
-                "SELECT RunId || '|' || Number || '|' || Position || '|' || FromState || '|' || Event || '|' || ToState "
+                "SELECT RunId || '|' || Number || '|' || PositionWhenWritten || '|' || FromState || '|' || Event || '|' || ToState "
                 + "FROM StepMoves ORDER BY RunId, Number")]);
+    }
+
+    /// <summary>
+    /// Drops <paramref name="count"/> steps from <paramref name="position"/> by hand, keeping them in
+    /// the run's dropped steps as <c>RunEdits.RemovingLoopStepsAfter</c> does.
+    /// </summary>
+    private static Run Dropping(Run run, int position, int count) => run with
+    {
+        Steps = [.. run.Steps.Take(position), .. run.Steps.Skip(position + count)],
+        DroppedSteps = [.. run.DroppedSteps, .. run.Steps.Skip(position).Take(count)],
+    };
+
+    /// <summary>
+    /// Stores a run whose Prepare has finished and whose loop added steps 7 and 8 and dropped 7, and
+    /// checks that <paramref name="change"/> is refused for its identities and writes nothing.
+    /// </summary>
+    private void AssertUpdateRefusedForItsIdentities(Func<Run, Run> change, string because)
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [LoopStep("Fix"), LoopStep("Check")]));
+        store.Update(run.Id, current => Dropping(current, 1, 1));
+
+        var stored = store.Find(run.Id)!;
+        var moves = MoveRows(run.Id);
+
+        Assert.Equal((8, 7, 9), (stored.Steps[1].Id, stored.DroppedSteps[0].Id, stored.NextStepId));
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(run.Id, change));
+
+        Assert.Contains(because, exception.Message);
+
+        var after = store.Find(run.Id)!;
+
+        AssertSameRun(stored, after);
+        Assert.Equal(stored.NextStepId, after.NextStepId);
+        Assert.Equal(stored.DroppedSteps.Select(step => step.Name), after.DroppedSteps.Select(step => step.Name));
+        Assert.Equal(moves, MoveRows(run.Id));
     }
 
     /// <summary>
@@ -2117,6 +2508,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         ItemId = "PVTI_abc123",
         StartedAt = DateTimeOffset.UtcNow,
         Steps = Workflow.Default.NewSteps(),
+        NextStepId = Workflow.Default.Steps.Count + 1,
         Branch = "run/31-the-agent-steps-a3f21b9c",
         Directory = @"C:\work\a3f21b9c",
         BaseBranch = "main",

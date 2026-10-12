@@ -67,7 +67,7 @@ public sealed partial class RunCoordinatorTests
                     (decideAt, RunStepState.Paused, StepEvent.Cancel, RunStepState.Cancelled),
                     (decideAt, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Waiting),
                 ],
-                Tuples(store.Moves(id)).Where(move => move.Position == decideAt));
+                Tuples(store.Moves(id)).Where(move => move.PositionWhenWritten == decideAt));
             Assert.Equal(("someone/some-repo", 50), pullRequests.Reopened);
             Assert.Equal(["Plan", "Edit", "Review"], steps.Ran.ToArray());
 
@@ -137,7 +137,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 (2, RunStepState.Failed, StepEvent.Retry, RunStepState.Running),
-                (move.Position, move.FromState, move.Event, move.ToState));
+                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
             Assert.Equal(retry, move.BranchCommit);
 
             await coordinator.DiscardAsync(run.Id);
@@ -471,7 +471,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 (2, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Running),
-                (move.Position, move.FromState, move.Event, move.ToState));
+                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
             Assert.Equal(start, move.BranchCommit);
 
             Assert.Contains(2, steps.RanAt);
@@ -1130,11 +1130,12 @@ public sealed partial class RunCoordinatorTests
 
             var move = store.Moves(id).Single(one => one.Event == StepEvent.Retry);
 
-            // The Resolve and its Check are inserted before Land, so Land's own history moves with it
-            // (#280).
+            // The Resolve and its Check are inserted before Land, and Land keeps the move it made:
+            // filed by its identity, at the position it held at the time (#373).
+            Assert.Equal(Step(retried, "Land").Id, move.StepId);
             Assert.Equal(
-                (7, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
-                (move.Position, move.FromState, move.Event, move.ToState));
+                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
+                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
 
             Assert.Contains(retried.Steps, step => step.Name == "Resolve");
             Assert.Equal(3, baseMerge.Trials);
@@ -1201,12 +1202,13 @@ public sealed partial class RunCoordinatorTests
 
             var moves = store.Moves(id).Where(one => one.Event == StepEvent.Retry).ToList();
 
-            // The Resolve and its Check are inserted before Land, so Land's own history moves with it
-            // (#280).
+            // The Resolve and its Check are inserted before Land, and each retry keeps the position
+            // it was made at: history is filed by identity, never renumbered (#373).
             Assert.Equal(2, moves.Count);
+            Assert.All(moves, move => Assert.Equal(Step(retried, "Land").Id, move.StepId));
             Assert.All(moves, move => Assert.Equal(
-                (7, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
-                (move.Position, move.FromState, move.Event, move.ToState)));
+                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
+                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState)));
 
             Assert.Contains(retried.Steps, step => step.Name == "Resolve");
             Assert.Equal(4, baseMerge.Trials);
@@ -1249,7 +1251,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
-                (move.Position, move.FromState, move.Event, move.ToState));
+                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
             Assert.Equal(1, baseMerge.Trials);
             Assert.True(landing.WasAsked);
             Assert.DoesNotContain(ended.Steps, step => step.Name == "Resolve");
@@ -1262,7 +1264,8 @@ public sealed partial class RunCoordinatorTests
     public async Task RetryAsync_FailedLandThatStartedAndConflicts_InsertsAResolveWithLandsMovesReadBack()
     {
         // A started Land retried against a base that moved on runs the trial, finds the conflict,
-        // and gets a Resolve in front of it; Land's own earlier moves are read back under it (#280).
+        // and gets a Resolve in front of it; Land's own earlier moves are read back under its
+        // identity (#373).
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
@@ -1293,17 +1296,16 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal("Check", names[resolveAt + 1]);
             Assert.Equal("Land", names[resolveAt + 2]);
 
-            // The retry's move was at 5 and is read back under Land at its new position (#280).
-            var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Retry);
+            // Land's history is whole and filed under Land's identity, whatever position each move
+            // was made at: the retry stays at 5 where Land stood then, never renumbered (#373).
+            var land = Step(ended, "Land");
 
-            Assert.Equal(
-                (resolveAt + 2, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
-                (move.Position, move.FromState, move.Event, move.ToState));
+            var moves = store.Moves(run.Id).Where(one => one.StepId == land.Id).ToList();
 
-            // So are the first attempt's start and failure: Land's history moves whole.
             Assert.Equal(
                 [StepEvent.Start, StepEvent.Fail, StepEvent.Retry],
-                store.Moves(run.Id).Where(one => one.Position == resolveAt + 2).Select(one => one.Event).Take(3));
+                moves.Select(one => one.Event).Take(3));
+            Assert.Equal([5, 5, 5], moves.Take(3).Select(one => one.PositionWhenWritten));
             Assert.Single(store.Moves(run.Id), one => one.Event == StepEvent.Fail);
             Assert.True(landing.WasAsked);
 

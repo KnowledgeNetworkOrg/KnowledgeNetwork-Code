@@ -97,6 +97,22 @@ public sealed class RunEditsTests
     }
 
     [Fact]
+    public void InsertingAfter_Always_GivesTheRunsNextIdsAndAdvancesNextStepId()
+    {
+        // The identity is given here, from the run's own next number, and nowhere else (#373).
+        var run = NewRun() with { NextStepId = 12 };
+
+        var edited = run.InsertingAfter(3, RunStage.Review,
+        [
+            Step("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 2),
+            Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2),
+        ]);
+
+        Assert.Equal([1, 2, 3, 4, 12, 13, 5, 6], edited.Steps.Select(step => step.Id));
+        Assert.Equal(14, edited.NextStepId);
+    }
+
+    [Fact]
     public void InsertingAfter_StepsWithOriginAndRound_KeepsThem()
     {
         var run = NewRun();
@@ -260,6 +276,9 @@ public sealed class RunEditsTests
         Assert.Equal(
             ["Prepare", "Plan", "Edit", "Review", "Decide", "Check", "Land"],
             edited.Steps.Select(step => step.Name));
+
+        // The run keeps what it dropped, as it was, in the order dropped (#373).
+        Assert.Equal([run.Steps[5], run.Steps[6]], edited.DroppedSteps);
     }
 
     [Fact]

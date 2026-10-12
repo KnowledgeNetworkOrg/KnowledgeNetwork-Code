@@ -127,7 +127,7 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 
 - A new append-only table, `StepMoves`, holds one row per move (`RUN_STORE_DESIGN.md` §11).
 - A step's previous state is its last move's `FromState`; a step with no moves has never left
-  Waiting.
+  Waiting. **Narrowed 2026-10-11 by #373:** its last move with its `StepId`.
 - A Decide step's move names the answer, `ContinueWithFeedback`, `ContinueWithoutResolution` or
   `Pause`, so the choice outlives the process (#183 §1).
 - The step keeps its `State`. It is a copy of its last move's `ToState`, written by the same
@@ -285,11 +285,13 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   list at or in front of the moved step. An answer drops only the waiting steps of
   the pause's own loop directly after it, never a step from the person's list or Land. The Land
   loop's Resolve and its decision are the write of their own.
-- **A step's recorded history moves with its step.** When a step is inserted in front of one that has
+- ~~**A step's recorded history moves with its step.** When a step is inserted in front of one that has
   already moved — a Land step a retry returned to `Waiting`, say — the `StepMoves` positions after the
   insert point shift in the same write, so no move is read as another step's (#280). The
   `StepCosts` positions shift by the same rule, so the two tables never disagree, and a drop that
-  would land on a step with recorded history is refused rather than losing it.
+  would land on a step with recorded history is refused rather than losing it.~~
+  **Superseded 2026-10-11 by #373:** nothing is shifted and no drop is refused. Every row names its
+  step by the step's `Id`, and a dropped step is kept in `DroppedSteps` (addendum below).
 - **Opening a pull request is "find or open".** The number is written down in a later write than the
   one that created the pull request, so a stop in between loses it. Every open looks for an open pull
   request from the run's branch first and adopts it, so a retry does not open a second one while
@@ -319,10 +321,18 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   it); a first Land costs no lookup. What it closes there may be a ready pull request. A lookup
   that fails is said in the step's words, and the cancel still goes ahead: it never refuses.
 
+**Addendum, 2026-10-11, #373.** A run's history is append-only. Every step has an `Id`, given when
+it is created and never changed or reused; `StepMoves` and `StepCosts` rows name their step by it,
+keep the position the step held when they were written as a fact of that moment, and are never
+updated, or deleted while the run exists, which the database refuses. A dropped step leaves the list
+and the run keeps it in `DroppedSteps`.
+
 ## Considered, and not taken
 
 - **A steps table.** The fresh start would make it free to adopt. A run is still read whole, and
   the moves are the only thing read apart from it, so `RUN_STORE_DESIGN.md` §3's reasons stand.
+  **Narrowed 2026-10-11 by #373:** steps now have an identity, and it stays inside the list
+  (`RUN_STORE_DESIGN.md` §13 rule 3).
 - **Stages as rows with a state of their own.** Every fact about a stage is read off its steps,
   so a stored stage state would be a second copy that could disagree with them.
 - **A workflow engine.** The table says whether a move is allowed, never which step comes next

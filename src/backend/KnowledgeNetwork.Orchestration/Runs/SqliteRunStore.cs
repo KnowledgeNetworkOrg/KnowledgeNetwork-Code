@@ -58,7 +58,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     };
 
     /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
-    private const long Version = 7;
+    private const long Version = 8;
 
     /// <summary>Prepare is always the first step, and a new run's first move is its start.</summary>
     private const int PreparePosition = 0;
@@ -67,29 +67,30 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     private const string StepCostsTable =
         """
         CREATE TABLE StepCosts (
-            RunId            TEXT    NOT NULL COLLATE NOCASE,
-            Number           INTEGER NOT NULL,
-            Position         INTEGER NOT NULL,
-            Attempt          INTEGER NOT NULL,
-            Kind             TEXT    NOT NULL,
-            Name             TEXT    NOT NULL,
-            Origin           TEXT    NOT NULL,
-            Round            INTEGER,
-            Agent            TEXT    NOT NULL,
-            Program          TEXT    NOT NULL,
-            Model            TEXT,
-            Effort           TEXT,
-            Outcome          TEXT    NOT NULL,
-            FinishedAt       TEXT    NOT NULL,
-            DurationMs       INTEGER NOT NULL,
-            ModelMs          INTEGER,
-            Turns            INTEGER NOT NULL,
-            SizeInDollars    REAL,
-            InputTokens      INTEGER,
-            OutputTokens     INTEGER,
-            CacheReadTokens  INTEGER,
-            CacheWriteTokens INTEGER,
-            ReasoningTokens  INTEGER,
+            RunId               TEXT    NOT NULL COLLATE NOCASE,
+            Number              INTEGER NOT NULL,
+            PositionWhenWritten INTEGER NOT NULL,
+            StepId              INTEGER NOT NULL,
+            Attempt             INTEGER NOT NULL,
+            Kind                TEXT    NOT NULL,
+            Name                TEXT    NOT NULL,
+            Origin              TEXT    NOT NULL,
+            Round               INTEGER,
+            Agent               TEXT    NOT NULL,
+            Program             TEXT    NOT NULL,
+            Model               TEXT,
+            Effort              TEXT,
+            Outcome             TEXT    NOT NULL,
+            FinishedAt          TEXT    NOT NULL,
+            DurationMs          INTEGER NOT NULL,
+            ModelMs             INTEGER,
+            Turns               INTEGER NOT NULL,
+            SizeInDollars       REAL,
+            InputTokens         INTEGER,
+            OutputTokens        INTEGER,
+            CacheReadTokens     INTEGER,
+            CacheWriteTokens    INTEGER,
+            ReasoningTokens     INTEGER,
             PRIMARY KEY (RunId, Number)
         );
         """;
@@ -160,20 +161,21 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         connection.Execute(
             """
             INSERT INTO StepCosts
-                (RunId, Number, Position, Attempt, Kind, Name, Origin, Round, Agent, Program, Model,
+                (RunId, Number, PositionWhenWritten, StepId, Attempt, Kind, Name, Origin, Round, Agent, Program, Model,
                  Effort, Outcome, FinishedAt, DurationMs, ModelMs, Turns, SizeInDollars,
                  InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens, ReasoningTokens)
             VALUES
                 (@RunId,
                  (SELECT COALESCE(MAX(Number), 0) + 1 FROM StepCosts WHERE RunId = @RunId),
-                 @Position, @Attempt, @Kind, @Name, @Origin, @Round, @Agent, @Program, @Model,
+                 @PositionWhenWritten, @StepId, @Attempt, @Kind, @Name, @Origin, @Round, @Agent, @Program, @Model,
                  @Effort, @Outcome, @FinishedAt, @DurationMs, @ModelMs, @Turns, @SizeInDollars,
                  @InputTokens, @OutputTokens, @CacheReadTokens, @CacheWriteTokens, @ReasoningTokens)
             """,
             new
             {
                 RunId = cost.RunId,
-                cost.Position,
+                cost.PositionWhenWritten,
+                cost.StepId,
                 cost.Attempt,
                 Kind = cost.Kind.ToString(),
                 cost.Name,
@@ -224,6 +226,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 nameof(run));
         }
 
+        if (NewRunIdentityProblem(run) is { } identity)
+        {
+            throw new ArgumentException(identity, nameof(run));
+        }
+
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction(deferred: false);
 
@@ -231,10 +238,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             """
             INSERT INTO Runs
                 (Id, Repository, Agent, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
-                 Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps)
+                 Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps, NextStepId,
+                 DroppedSteps)
             VALUES
                 (@Id, @Repository, @Agent, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
-                 @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps)
+                 @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps, @NextStepId,
+                 @DroppedSteps)
             """,
             RunRow.From(run),
             transaction);
@@ -340,7 +349,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 "Only a waiting step of a loop is dropped, never a step from the person's list or Land.");
         }
 
-        ShiftMovePositions(connection, transaction, current, next);
+        if (IdentityProblem(current, next) is { } identity)
+        {
+            throw new InvalidOperationException(identity);
+        }
+
         WriteRow(connection, transaction, next);
 
         transaction.Commit();
@@ -439,10 +452,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction(deferred: false);
 
+        // The run's row goes first: the database refuses to delete a live run's history (§17).
+        var affected = connection.Execute("DELETE FROM Runs WHERE Id = @Id", new { Id = id }, transaction);
+
         connection.Execute("DELETE FROM StepMoves WHERE RunId = @Id", new { Id = id }, transaction);
         connection.Execute("DELETE FROM StepCosts WHERE RunId = @Id", new { Id = id }, transaction);
-
-        var affected = connection.Execute("DELETE FROM Runs WHERE Id = @Id", new { Id = id }, transaction);
 
         transaction.Commit();
 
@@ -450,8 +464,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Makes version 7's three tables in one transaction, for a brand-new file
-    /// (<c>RUN_STORE_DESIGN.md</c> §11 and §14, ADR-009 §8).
+    /// Makes version 8's three tables, and the triggers that keep their history as written, in one
+    /// transaction, for a brand-new file (<c>RUN_STORE_DESIGN.md</c> §11, §14 and §17, ADR-009 §8).
     /// </summary>
     /// <remarks>
     /// Reached only for an empty file at version 0. A file at any other version is refused before
@@ -479,25 +493,56 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 BaseCommit        TEXT,
                 PullRequestNumber INTEGER,
                 PullRequestUrl    TEXT,
-                Steps             TEXT    NOT NULL
+                Steps             TEXT    NOT NULL,
+                NextStepId        INTEGER NOT NULL,
+                DroppedSteps      TEXT    NOT NULL
             );
 
             CREATE TABLE StepMoves (
-                RunId        TEXT    NOT NULL COLLATE NOCASE,
-                Number       INTEGER NOT NULL,
-                Position     INTEGER NOT NULL,
-                FromState    TEXT    NOT NULL,
-                Event        TEXT    NOT NULL,
-                ToState      TEXT    NOT NULL,
-                MovedAt      TEXT    NOT NULL,
-                BranchCommit TEXT,
+                RunId               TEXT    NOT NULL COLLATE NOCASE,
+                Number              INTEGER NOT NULL,
+                PositionWhenWritten INTEGER NOT NULL,
+                StepId              INTEGER NOT NULL,
+                FromState           TEXT    NOT NULL,
+                Event               TEXT    NOT NULL,
+                ToState             TEXT    NOT NULL,
+                MovedAt             TEXT    NOT NULL,
+                BranchCommit        TEXT,
                 PRIMARY KEY (RunId, Number)
             );
             """,
             transaction: transaction);
 
         connection.Execute(StepCostsTable, transaction: transaction);
-        connection.Execute("PRAGMA user_version = 7;", transaction: transaction);
+
+        // A run's history is written once (ADR-009, addendum of 2026-10-11; RUN_STORE_DESIGN.md §17).
+        connection.Execute(
+            """
+            CREATE TRIGGER StepMovesAreNeverChanged BEFORE UPDATE ON StepMoves
+            BEGIN
+                SELECT RAISE(ABORT, 'A step move is written once and never changed.');
+            END;
+
+            CREATE TRIGGER StepMovesStayWhileTheirRunDoes BEFORE DELETE ON StepMoves
+            WHEN EXISTS (SELECT 1 FROM Runs WHERE Id = OLD.RunId)
+            BEGIN
+                SELECT RAISE(ABORT, 'A step move is deleted only with its run.');
+            END;
+
+            CREATE TRIGGER StepCostsAreNeverChanged BEFORE UPDATE ON StepCosts
+            BEGIN
+                SELECT RAISE(ABORT, 'A step cost is written once and never changed.');
+            END;
+
+            CREATE TRIGGER StepCostsStayWhileTheirRunDoes BEFORE DELETE ON StepCosts
+            WHEN EXISTS (SELECT 1 FROM Runs WHERE Id = OLD.RunId)
+            BEGIN
+                SELECT RAISE(ABORT, 'A step cost is deleted only with its run.');
+            END;
+            """,
+            transaction: transaction);
+
+        connection.Execute($"PRAGMA user_version = {Version};", transaction: transaction);
 
         transaction.Commit();
 
@@ -543,8 +588,10 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             throw new InvalidOperationException("A move's other changes may not change any step's state.");
         }
 
-        // A move back to waiting leaves the last step that left waiting before the moved one, and
-        // its move is filed under its position, so nothing may be added or dropped in front of it.
+        // A move's other changes are the moved step's own loop, which adds and drops only directly
+        // after it (ADR-008 §2). The walk, and until #374 each step's commit and file, go by position,
+        // so nothing in front of the moved step may move, even when a move back to waiting leaves an
+        // earlier step the last that left waiting.
         if (!StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(moved, next)
             || FirstShapeDifference(moved.Steps, next.Steps) <= position)
         {
@@ -562,24 +609,30 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 + "never a step from the person's list or Land.");
         }
 
+        if (IdentityProblem(moved, next) is { } identity)
+        {
+            throw new InvalidOperationException(identity);
+        }
+
         var step = next.Steps[position];
 
-        ShiftMovePositions(connection, transaction, current, next);
         WriteRow(connection, transaction, next);
 
         // Written by name, never as the enum's number (RUN_STORE_DESIGN.md §5).
         connection.Execute(
             """
-            INSERT INTO StepMoves (RunId, Number, Position, FromState, Event, ToState, MovedAt, BranchCommit)
+            INSERT INTO StepMoves
+                (RunId, Number, PositionWhenWritten, StepId, FromState, Event, ToState, MovedAt, BranchCommit)
             VALUES (
                 @RunId,
                 (SELECT COALESCE(MAX(Number), 0) + 1 FROM StepMoves WHERE RunId = @RunId),
-                @Position, @FromState, @Event, @ToState, @MovedAt, @BranchCommit)
+                @PositionWhenWritten, @StepId, @FromState, @Event, @ToState, @MovedAt, @BranchCommit)
             """,
             new
             {
                 RunId = current.Id,
-                Position = position,
+                PositionWhenWritten = position,
+                StepId = from.Id,
                 FromState = from.State.ToString(),
                 Event = @event.ToString(),
                 ToState = to.ToString(),
@@ -613,7 +666,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 BaseCommit = @BaseCommit,
                 PullRequestNumber = @PullRequestNumber,
                 PullRequestUrl = @PullRequestUrl,
-                Steps = @Steps
+                Steps = @Steps,
+                NextStepId = @NextStepId,
+                DroppedSteps = @DroppedSteps
             WHERE Id = @Id
             """,
             RunRow.From(run),
@@ -849,60 +904,102 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Moves each recorded move's and cost's position with its step when the list is redrawn around it.
+    /// Why a new run's step identities are wrong, or null when each step has its own number from 1,
+    /// the run's next number is past them all, and nothing has been dropped yet (#373).
     /// </summary>
-    /// <remarks>
-    /// A step a retry returned to Waiting keeps its moves though it is no longer the last step that
-    /// left waiting, so the Land loop's Resolve and its Check, inserted before Land, would otherwise
-    /// leave Land's own history filed under them. Shifting it in the same write keeps the history
-    /// with its step, and the cost rows shift by the same rule so the two tables never disagree
-    /// (ADR-009 §5; #280).
-    /// </remarks>
-    private static void ShiftMovePositions(
-        SqliteConnection connection, SqliteTransaction transaction, Run before, Run after)
+    private static string? NewRunIdentityProblem(Run run)
     {
-        if (FirstShapeDifference(before.Steps, after.Steps) is not { } changed)
+        if (run.DroppedSteps.Count > 0)
         {
-            return;
+            return "A new run cannot have dropped steps.";
         }
 
-        var dropped = DroppedAfter(before, after, changed - 1).Count;
-        var added = AddedAfter(before, after, changed - 1).Count;
-        var kept = changed + dropped;
-
-        // A dropped step may be waiting and still carry history from an earlier attempt, so the
-        // drop is refused rather than losing it.
-        if (dropped > 0 && HasRecordedHistory(connection, transaction, before.Id, changed, kept))
-        {
-            throw new InvalidOperationException("A step with recorded history cannot be dropped.");
-        }
-
-        if (added != dropped)
-        {
-            var delta = added - dropped;
-
-            connection.Execute(
-                "UPDATE StepMoves SET Position = Position + @Delta WHERE RunId = @RunId AND Position >= @Kept",
-                new { RunId = before.Id, Delta = delta, Kept = kept },
-                transaction);
-
-            connection.Execute(
-                "UPDATE StepCosts SET Position = Position + @Delta WHERE RunId = @RunId AND Position >= @Kept",
-                new { RunId = before.Id, Delta = delta, Kept = kept },
-                transaction);
-        }
+        return IdsProblem(run);
     }
 
-    /// <summary>Whether any move or cost row sits at a position a change drops.</summary>
-    private static bool HasRecordedHistory(
-        SqliteConnection connection, SqliteTransaction transaction, string runId, int from, int to) =>
-        connection.ExecuteScalar<long>(
-            """
-            SELECT EXISTS(SELECT 1 FROM StepMoves WHERE RunId = @RunId AND Position >= @From AND Position < @To)
-                OR EXISTS(SELECT 1 FROM StepCosts WHERE RunId = @RunId AND Position >= @From AND Position < @To)
-            """,
-            new { RunId = runId, From = from, To = to },
-            transaction) != 0;
+    /// <summary>
+    /// Why a change breaks its run's step identities, or null when it keeps them (#373).
+    /// </summary>
+    /// <remarks>
+    /// Run after the list rules, and read from the same tails they read. Steps are paired by shape,
+    /// as those rules pair them, so one write that drops a waiting step and adds another of the same
+    /// shape is refused as a changed identity; no loop does that today, since an added step takes the
+    /// next round.
+    /// </remarks>
+    private static string? IdentityProblem(Run before, Run after)
+    {
+        if (after.NextStepId < before.NextStepId)
+        {
+            return $"A run's next step identity only rises, and this change takes it from {before.NextStepId} to {after.NextStepId}.";
+        }
+
+        if (IdsProblem(after) is { } ids)
+        {
+            return ids;
+        }
+
+        var anchor = LastLeftWaiting(before);
+        var dropped = DroppedAfter(before, after, anchor);
+        var added = AddedAfter(before, after, anchor);
+
+        var keptBefore = before.Steps.Where((_, position) => position <= anchor || position > anchor + dropped.Count);
+        var keptAfter = after.Steps.Where((_, position) => position <= anchor || position > anchor + added.Count);
+
+        foreach (var (was, now) in keptBefore.Zip(keptAfter))
+        {
+            if (was.Id != now.Id)
+            {
+                return $"The {was.Name} step's identity is {was.Id}, and this change makes it {now.Id}. A step keeps its identity for good.";
+            }
+        }
+
+        if (added.FirstOrDefault(step => step.Id < before.NextStepId) is { } reused)
+        {
+            return $"The added {reused.Name} step has identity {reused.Id}, which this run has already given. "
+                + $"A new step takes the run's next one, {before.NextStepId}.";
+        }
+
+        if (after.DroppedSteps.Count != before.DroppedSteps.Count + dropped.Count
+            || !before.DroppedSteps.Concat(dropped).Zip(after.DroppedSteps).All(pair => SameStep(pair.First, pair.Second)))
+        {
+            return "A step that leaves the list joins the run's dropped steps as it was, and a step dropped earlier stays there as it was.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why a run's identities are wrong, or null when every step it holds or dropped has its own
+    /// identity from 1, below the run's next one.
+    /// </summary>
+    private static string? IdsProblem(Run run)
+    {
+        var seen = new HashSet<int>();
+
+        foreach (var step in run.Steps.Concat(run.DroppedSteps))
+        {
+            if (step.Id < 1)
+            {
+                return $"Every step has an identity of 1 or more, and the {step.Name} step's is {step.Id}.";
+            }
+
+            if (!seen.Add(step.Id))
+            {
+                return $"Two steps share the identity {step.Id}.";
+            }
+
+            if (step.Id >= run.NextStepId)
+            {
+                return $"The {step.Name} step's identity is {step.Id}, and the run's next one is {run.NextStepId}, which must be past it.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether two steps are the same in every field, as the store writes them.</summary>
+    private static bool SameStep(RunStep first, RunStep second) =>
+        JsonSerializer.Serialize(first, JsonOptions) == JsonSerializer.Serialize(second, JsonOptions);
 
     /// <summary>
     /// Whether every step that has left waiting keeps the attempt, starting point and times it had.
@@ -956,37 +1053,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     {
         try
         {
-            var stored = JsonSerializer.Deserialize<List<StoredStep>>(row.Steps, JsonOptions) ?? [];
-
-            var steps = stored
-                .Select(step => new RunStep
-                {
-                    Name = step.Name,
-                    Kind = step.Kind,
-                    Performer = step.Performer,
-                    Stage = step.Stage,
-                    State = step.State,
-                    Attempt = step.Attempt,
-                    StartCommit = step.StartCommit,
-                    StartedAt = step.StartedAt,
-                    FinishedAt = step.FinishedAt,
-                    Detail = step.Detail,
-                    AskedWhenCancelled = step.AskedWhenCancelled,
-                    Commit = step.Commit,
-                    SessionId = step.SessionId,
-                    Agent = step.Agent,
-                    Model = step.Model,
-                    MaxFixes = step.MaxFixes,
-                    Origin = step.Origin,
-                    Round = step.Round,
-                    CheckVerdict = step.CheckVerdict,
-                    RanWith = step.RanWith,
-                    Decision = step.Decision,
-                    QueueReleasedAt = step.QueueReleasedAt,
-                })
-                .ToList();
-
-            run = row.ToRun(steps);
+            run = row.ToRun(ToSteps(row.Steps), ToSteps(row.DroppedSteps));
 
             return true;
         }
@@ -1000,17 +1067,51 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         }
     }
 
+    /// <summary>A step list as the store wrote it, read back through <see cref="StoredStep"/>.</summary>
+    /// <exception cref="JsonException">The list will not parse, or a step lacks a required field.</exception>
+    private static List<RunStep> ToSteps(string json) =>
+        (JsonSerializer.Deserialize<List<StoredStep>>(json, JsonOptions) ?? [])
+            .Select(step => new RunStep
+            {
+                Id = step.Id,
+                Name = step.Name,
+                Kind = step.Kind,
+                Performer = step.Performer,
+                Stage = step.Stage,
+                State = step.State,
+                Attempt = step.Attempt,
+                StartCommit = step.StartCommit,
+                StartedAt = step.StartedAt,
+                FinishedAt = step.FinishedAt,
+                Detail = step.Detail,
+                AskedWhenCancelled = step.AskedWhenCancelled,
+                Commit = step.Commit,
+                SessionId = step.SessionId,
+                Agent = step.Agent,
+                Model = step.Model,
+                MaxFixes = step.MaxFixes,
+                Origin = step.Origin,
+                Round = step.Round,
+                CheckVerdict = step.CheckVerdict,
+                RanWith = step.RanWith,
+                Decision = step.Decision,
+                QueueReleasedAt = step.QueueReleasedAt,
+            })
+            .ToList();
+
     /// <summary>
     /// A step exactly as it is stored, read before it becomes a <see cref="RunStep"/>.
     /// </summary>
     /// <remarks>
     /// A field a later card adds reads here as its default, with no version change
-    /// (<c>RUN_STORE_DESIGN.md</c> §11). A stage is required: every row since the fresh start has
-    /// one, and a row without one is damaged, and skipped, rather than read as stage Plan, its zero
-    /// value.
+    /// (<c>RUN_STORE_DESIGN.md</c> §11). A stage and an identity are required: every row since the
+    /// fresh start has both, and a row without one is damaged, and skipped, rather than read as stage
+    /// Plan or identity 0, their zero values.
     /// </remarks>
     private sealed record StoredStep
     {
+        public required int Id { get; init; }
+
         public required string Name { get; init; }
 
         public required RunStepKind Kind { get; init; }
@@ -1110,7 +1211,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         public required long Number { get; init; }
 
-        public required long Position { get; init; }
+        public required long PositionWhenWritten { get; init; }
+
+        public required long StepId { get; init; }
 
         public required string FromState { get; init; }
 
@@ -1138,7 +1241,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             {
                 RunId = RunId,
                 Number = checked((int)Number),
-                Position = checked((int)Position),
+                PositionWhenWritten = checked((int)PositionWhenWritten),
+                StepId = checked((int)StepId),
                 FromState = from,
                 Event = @event,
                 ToState = to,
@@ -1188,6 +1292,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         /// <summary>The step list, serialised with the same options the web endpoints use.</summary>
         public required string Steps { get; init; }
 
+        public required int NextStepId { get; init; }
+
+        /// <summary>The steps the run dropped, serialised as <see cref="Steps"/> is.</summary>
+        public required string DroppedSteps { get; init; }
+
         public static RunRow From(Run run) => new()
         {
             Id = run.Id,
@@ -1206,9 +1315,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             PullRequestNumber = run.PullRequestNumber,
             PullRequestUrl = run.PullRequestUrl,
             Steps = JsonSerializer.Serialize(run.Steps, JsonOptions),
+            NextStepId = run.NextStepId,
+            DroppedSteps = JsonSerializer.Serialize(run.DroppedSteps, JsonOptions),
         };
 
-        public Run ToRun(IReadOnlyList<RunStep> steps) => new()
+        public Run ToRun(IReadOnlyList<RunStep> steps, IReadOnlyList<RunStep> droppedSteps) => new()
         {
             Id = Id,
             Repository = Repository,
@@ -1220,6 +1331,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             StartedFromStatus = StartedFromStatus,
             StartedAt = DateTimeOffset.Parse(StartedAt, CultureInfo.InvariantCulture),
             Steps = steps,
+            NextStepId = NextStepId,
+            DroppedSteps = droppedSteps,
             Branch = Branch,
             Directory = Directory,
             BaseBranch = BaseBranch,

@@ -46,11 +46,11 @@ public sealed partial class RunCoordinatorTests
                     (2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (2, RunStepState.Running, StepEvent.RunOutOfAllowance, RunStepState.Interrupted),
                 ],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == 2));
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 2));
 
             Assert.Equal(RunState.Interrupted, stopped.State);
             Assert.All(stopped.Steps.Skip(3), step => Assert.Equal(RunStepState.Waiting, step.State));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position > 2);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten > 2);
             Assert.DoesNotContain("Check", steps.Ran);
 
             await coordinator.DiscardAsync(started.Id);

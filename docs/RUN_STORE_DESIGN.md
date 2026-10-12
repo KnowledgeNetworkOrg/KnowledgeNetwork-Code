@@ -19,7 +19,7 @@ deserve an identity of its own or does it live inside something else?
 | Thing | Owned by | Identity | Relationship | Where it goes |
 | --- | --- | --- | --- | --- |
 | **Run** — one attempt at one card | this tool | its eight-character id | the root; everything else hangs off it | **a row** |
-| **Step** — one stage of one run | this tool | its position in the run's list | many per run, ordered; never read apart from its run; never exists alone | **inside the run's row**, as a list |
+| **Step** — one stage of one run | this tool | its position in the run's list. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17) | many per run, ordered; never read apart from its run; never exists alone | **inside the run's row**, as a list |
 | **Working copy** — a folder on a fresh branch cut from a base commit | this tool | its own eight-character id, generated separately from the run's | exactly one per run, born in `prepare`, dies with the run | **columns on the run's row** |
 | **Pull request** | GitHub | its number | none or one per run | **a reference** on the run's row: number and link |
 | **Card** — an issue on the project board | GitHub | its issue number and project-item id | many runs per card, across restarts | **a reference** on the run's row: number, title, link, item id |
@@ -200,7 +200,7 @@ Position in the list is the step's identity. Today the code addresses a step by 
 a step repeats — a second review round — name stops being an identity and position is the only
 one left. The list already has positions; the code will need to use them. That is a finding
 about the code, surfaced by designing the schema, and it belongs to whichever card first makes
-a step repeat.
+a step repeat. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17).
 
 `durationSeconds` is computed and is written because the serializer writes get-only properties;
 it is ignored on the way back in and not worth a second set of options. `RunStep` has `required`
@@ -264,7 +264,9 @@ at version 1 to 6 is refused with a sentence telling the person to delete `runs.
 run may sit between a step's ending and its loop's steps (§16). A file at version 0 with no
 tables is started afresh at version 7; one with tables and no version is
 refused and left alone, since dropping them would lose rows nobody asked to lose. The in-place
-upgrades written for #202 and #89 are gone (§14).
+upgrades written for #202 and #89 are gone (§14). **Superseded 2026-10-11 by #373:** the layout is
+version 8; a file at version 1 to 7 is refused with the same sentence, and an empty file is started
+afresh at version 8 (§17).
 
 **The database is the only copy.** No in-memory mirror. Reads go to the file; at this scale they
 cost microseconds, and a cache that mirrors a database is a second copy of the same field.
@@ -407,7 +409,7 @@ below created, in one transaction that ends by setting `user_version = 3`. No ro
 §10's `Workflows` never took version 2: that went to the run's `Agent` column. #202's `StepCosts`
 took version 4, #89's `StartedFromStatus` took version 5, and #77's `Workflows` and #182's event
 table take the versions after it. *Since #305 (2026-10-06) none of these upgrades runs: only a new
-file is started afresh, at version 7 since #194 (§6).*
+file is started afresh, at version 7 since #194 and version 8 since #373 (§6, §17).*
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
 every other field in the list. `attempt` and `startCommit` are written from version 3; `loop` and
@@ -425,14 +427,15 @@ grows a field without a version change:
 
 ```sql
 CREATE TABLE StepMoves (
-    RunId        TEXT    NOT NULL COLLATE NOCASE,
-    Number       INTEGER NOT NULL,
-    Position     INTEGER NOT NULL,
-    FromState    TEXT    NOT NULL,
-    Event        TEXT    NOT NULL,
-    ToState      TEXT    NOT NULL,
-    MovedAt      TEXT    NOT NULL,
-    BranchCommit TEXT,
+    RunId               TEXT    NOT NULL COLLATE NOCASE,
+    Number              INTEGER NOT NULL,
+    PositionWhenWritten INTEGER NOT NULL,
+    StepId              INTEGER NOT NULL,
+    FromState           TEXT    NOT NULL,
+    Event               TEXT    NOT NULL,
+    ToState             TEXT    NOT NULL,
+    MovedAt             TEXT    NOT NULL,
+    BranchCommit        TEXT,
     PRIMARY KEY (RunId, Number)
 );
 ```
@@ -441,7 +444,8 @@ CREATE TABLE StepMoves (
 | --- | --- |
 | `RunId` | the run, as `Runs.Id` |
 | `Number` | the move's number within its run, from 1: the order the moves happened in |
-| `Position` | the step's position in the run's list. Safe as a key, because the list changes only directly after the last step that has left waiting, before the next one starts, where nothing has moved yet. When a step is inserted in front of one that has already moved — a Land step a retry returned to `Waiting`, say — the positions after the insert point shift in the same write, so the history stays with its step; a drop that would land on a step with history is refused, and `StepCosts` shifts by the same rule (#194, #280) |
+| `PositionWhenWritten` | the step's position in the run's list when the move was made: a fact about that moment, never rewritten and never used to find the step. Until #373 it was `Position`, the step's key, shifted in the same write when a step was inserted in front of one that had moved (#194, #280) |
+| `StepId` | the step's `Id` (§17): the step the move belongs to, whatever the list has become since. Found in the live list, or in the run's `DroppedSteps` when it was dropped |
 | `FromState`, `ToState` | step states, §5's words |
 | `Event` | `STEP_MOVES_SPEC.md` §1's words, spelled as the `StepEvent` enum spells them |
 | `MovedAt` | UTC text, as every date is (§6) |
@@ -570,6 +574,8 @@ first. Any one of these moves it out:
 2. It grows or changes on its own. In the list, every change rewrites the whole list, which is why
    the moves are a table.
 3. Other rows must refer to it by an identity of its own, not by its step's position.
+   **Narrowed 2026-10-11 by #373:** an identity inside the list is enough while rows are only read
+   with their run, so steps gaining an `Id` does not move them into a table (§17).
 4. It is read without its run, and is large enough that reading the whole run for it costs.
 
 A kind of step with fields of its own keeps them in the list until one of these holds; a table per
@@ -614,7 +620,8 @@ The table answers the money-and-token half of #182; its per-event timing table i
 | --- | --- |
 | `RunId` | the run, as `Runs.Id` |
 | `Number` | the row's number within its run, from 1: one per attempt, so a re-run adds a row |
-| `Position` | the step's position in the run's list; it shifts with `StepMoves` when the list is redrawn (#280) |
+| `PositionWhenWritten` | the step's position in the run's list when the row was written: a fact about that moment, never rewritten. Until #373 it was `Position`, shifted with `StepMoves` when the list was redrawn (#280) |
+| `StepId` | the step's `Id` (§17): the step the row belongs to, in the live list or the run's `DroppedSteps` |
 | `Attempt` | how many times the step had been started when this attempt ran |
 | `Kind` | the step's kind, a word (§5) |
 | `Name` | the step's name: a label, and a name, never prose |
@@ -638,35 +645,37 @@ The table answers the money-and-token half of #182; its per-event timing table i
 
 ```sql
 CREATE TABLE StepCosts (
-    RunId            TEXT    NOT NULL COLLATE NOCASE,
-    Number           INTEGER NOT NULL,
-    Position         INTEGER NOT NULL,
-    Attempt          INTEGER NOT NULL,
-    Kind             TEXT    NOT NULL,
-    Name             TEXT    NOT NULL,
-    Origin           TEXT    NOT NULL,
-    Round            INTEGER,
-    Agent            TEXT    NOT NULL,
-    Program          TEXT    NOT NULL,
-    Model            TEXT,
-    Effort           TEXT,
-    Outcome          TEXT    NOT NULL,
-    FinishedAt       TEXT    NOT NULL,
-    DurationMs       INTEGER NOT NULL,
-    ModelMs          INTEGER,
-    Turns            INTEGER NOT NULL,
-    SizeInDollars    REAL,
-    InputTokens      INTEGER,
-    OutputTokens     INTEGER,
-    CacheReadTokens  INTEGER,
-    CacheWriteTokens INTEGER,
-    ReasoningTokens  INTEGER,
+    RunId               TEXT    NOT NULL COLLATE NOCASE,
+    Number              INTEGER NOT NULL,
+    PositionWhenWritten INTEGER NOT NULL,
+    StepId              INTEGER NOT NULL,
+    Attempt             INTEGER NOT NULL,
+    Kind                TEXT    NOT NULL,
+    Name                TEXT    NOT NULL,
+    Origin              TEXT    NOT NULL,
+    Round               INTEGER,
+    Agent               TEXT    NOT NULL,
+    Program             TEXT    NOT NULL,
+    Model               TEXT,
+    Effort              TEXT,
+    Outcome             TEXT    NOT NULL,
+    FinishedAt          TEXT    NOT NULL,
+    DurationMs          INTEGER NOT NULL,
+    ModelMs             INTEGER,
+    Turns               INTEGER NOT NULL,
+    SizeInDollars       REAL,
+    InputTokens         INTEGER,
+    OutputTokens        INTEGER,
+    CacheReadTokens     INTEGER,
+    CacheWriteTokens    INTEGER,
+    ReasoningTokens     INTEGER,
     PRIMARY KEY (RunId, Number)
 );
 ```
 
 **Versions 4 and 5 are history, no longer run since #305 (2026-10-06).** The store reads only a file
-at the current version, 7 since #194, and a new file gets both changes below in its layout (§6).
+at the current version, 7 since #194 and 8 since #373, and a new file gets both changes below in its
+layout (§6).
 
 **Version 4 (2026-09-30, #202).** A file at version 3 was upgraded in place: `StepCosts` was
 created and `user_version = 4` set, in one immediate transaction, and every run and every move was
@@ -791,3 +800,44 @@ an older build stopped between a step's ending and the steps that ending added, 
 visit cannot always tell apart (a Review's REVISE is not stored on its step). Rather than guard
 against such runs, a version 6 file is refused like any older one, and the person deletes it,
 losing only working memory (§15).
+
+## 17. Addendum, 2026-10-11 — version 8: steps have an identity (#373)
+
+ADR-009's addendum of 2026-10-11 makes a run's history append-only. Until now a step's moves and
+costs were filed under its position, so inserting a step in front of one that had moved rewrote
+them (§11), and dropping one with history was refused. This section is the layout that replaces
+both.
+
+- **Every step has an `Id`**, a field of the step list: a number counting up within the run, from
+  1. Exactly two places give one. `Workflow.NewSteps` numbers the steps a run copies 1, 2, 3… in
+  list order, and `RunEdits.InsertingAfter` gives each step a loop adds the run's next number,
+  inside the store's write on the run as stored. A step list read without an `id` is damaged and
+  skipped, as one without a `stage` is.
+- **The store holds the rule, and numbers nothing.** `Add`, `Update` and `Move` refuse a run where
+  two steps share an `Id`, a step has an `Id` below 1 or not below `NextStepId`, a step already
+  there changed its `Id`, an added step has an `Id` below the old `NextStepId`, or `NextStepId`
+  went down. A new run has dropped no steps.
+- **`Runs` gains `NextStepId INTEGER NOT NULL`**: the next number to give, written in the same
+  write as the list it numbers. It is never worked out from the list: a dropped step's number may
+  be the highest, and would come back.
+- **`Runs` gains `DroppedSteps TEXT NOT NULL`**: a JSON list in the same shape as `Steps`, holding
+  each step the run dropped, as it was when dropped, in the order dropped. A dropped step's rows
+  still name it, and this is where what it was is read; most dropped steps never ran, and this is
+  their only trace. The store refuses a write where a step left the list without joining it, or
+  where an entry was lost or changed.
+- **`StepMoves` and `StepCosts` gain `StepId`**, the step's `Id` when the row is written, and
+  their `Position` is renamed `PositionWhenWritten`, so nobody joins on it by mistake. A reader
+  finds a row's step by `StepId`: `RunCoordinator.HoldingRuns` finds the step an allowance ending
+  holds the queue for, and makes no hold when no step in the list has that `Id`. The walk still
+  goes by position (#75).
+- **The database refuses rewrites.** The fresh start creates four triggers:
+  `StepMovesAreNeverChanged` and `StepCostsAreNeverChanged` abort any `UPDATE`, and
+  `StepMovesStayWhileTheirRunDoes` and `StepCostsStayWhileTheirRunDoes` abort a `DELETE` while the
+  row's run is still in `Runs`. `Remove` therefore deletes the run's row first and its moves and
+  costs after. An inserted step adds its own rows, and the steps around it keep theirs.
+- **Version 8, from an empty file only.** A version 7 file is refused like any older one, with the
+  sentence telling the person to delete it, as §16 did for version 6: its rows carry no `StepId`,
+  and working one out from a position is the shift this replaces. The person loses only working
+  memory (§15).
+
+Commit trailers and step files still name a step by position; moving them to the `Id` is #374's.

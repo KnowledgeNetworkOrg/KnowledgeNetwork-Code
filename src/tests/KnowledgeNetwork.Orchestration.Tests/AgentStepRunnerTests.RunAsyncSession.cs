@@ -90,6 +90,7 @@ public sealed partial class AgentStepRunnerTests
 
         var run = NewRun(repository.Path).WithStep(1, step => step with
         {
+            Id = 9,
             Origin = RunStepOrigin.ReviewLoop,
             Round = 2,
             Attempt = 2,
@@ -104,7 +105,8 @@ public sealed partial class AgentStepRunnerTests
         var cost = Assert.Single(costs.Recorded);
 
         Assert.Equal("a3f21b9c", cost.RunId);
-        Assert.Equal(1, cost.Position);
+        Assert.Equal(1, cost.PositionWhenWritten);
+        Assert.Equal(9, cost.StepId);
         Assert.Equal(2, cost.Attempt);
         Assert.Equal(RunStepKind.Plan, cost.Kind);
         Assert.Equal("Plan", cost.Name);

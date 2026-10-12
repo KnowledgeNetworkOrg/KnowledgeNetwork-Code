@@ -73,7 +73,7 @@ public sealed partial class RunCoordinatorTests
                     (checkAt, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (checkAt, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested),
                 ],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == checkAt));
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == checkAt));
 
             // The Decide sits directly after the Check: no Fix was inserted between them.
             Assert.Equal(checkAt + 1, decideAt);

@@ -1110,7 +1110,8 @@ public sealed class AgentStepRunner(
             costs!.Record(new StepCost
             {
                 RunId = run.Id,
-                Position = position,
+                PositionWhenWritten = position,
+                StepId = step.Id,
                 Attempt = step.Attempt,
                 Kind = step.Kind,
                 Name = step.Name,

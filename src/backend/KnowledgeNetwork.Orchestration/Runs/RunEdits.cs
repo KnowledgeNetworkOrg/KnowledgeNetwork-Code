@@ -5,7 +5,8 @@ namespace KnowledgeNetwork.Orchestration.Runs;
 /// Every edit addresses a step by its <b>position</b> — a zero-based index into
 /// <see cref="Run.Steps"/> — and never by its name. A run's steps are a list a person edits
 /// (<c>docs/ADR-004-steps-are-an-editable-list.md</c>), so two review rounds are two steps with
-/// the same name, and only the position tells them apart.
+/// the same name, and only the position tells them apart. The position is for walking the run; its
+/// record is filed by <see cref="RunStep.Id"/>.
 /// </remarks>
 public static class RunEdits
 {
@@ -57,24 +58,40 @@ public static class RunEdits
     /// <remarks>
     /// The one way the tool changes a run's list, and only for a loop adding its steps
     /// (<c>ADR-008-loops-live-inside-a-stage.md</c> §2); <see cref="Applying"/> is its one caller for
-    /// loops. Nothing before the new steps moves, so
-    /// every finished step keeps the position its commit and file are addressed by. The stage is
+    /// loops. Nothing before the new steps moves, so every finished step keeps the position its
+    /// commit and file are addressed by until #374 moves them to the step's identity. The stage is
     /// set rather than left to a default, because a default follows the kind, and a Fix is an Edit
     /// that belongs to the stage its loop runs in.
+    /// <para>
+    /// Each new step is given the run's next identity here, so call this only inside the store's
+    /// write on the run as stored (<c>Update</c> or <c>Move</c>): a number taken from an earlier copy
+    /// could already be spent.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The run has no step at that position.</exception>
     public static Run InsertingAfter(this Run run, int position, RunStage stage, IEnumerable<RunStep> steps)
     {
         Within(run, position);
 
+        var next = run.NextStepId;
+        var added = new List<RunStep>();
+
+        foreach (var step in steps)
+        {
+            added.Add(step with { Id = next, Stage = stage });
+
+            next++;
+        }
+
         return run with
         {
             Steps =
             [
                 .. run.Steps.Take(position + 1),
-                .. steps.Select(step => step with { Stage = stage }),
+                .. added,
                 .. run.Steps.Skip(position + 1),
             ],
+            NextStepId = next,
         };
     }
 
@@ -135,9 +152,8 @@ public static class RunEdits
     /// that does not is kept, along with everything after it. So a workflow step after the
     /// decision — a Review the workflow wrote — is kept. The step at
     /// <paramref name="position"/> must be the decision itself: a workflow step there is no
-    /// decision, and nothing is dropped, or every workflow step after it would be. Nothing
-    /// recorded points at a dropped step: it had not run, and the steps after it had not run
-    /// either, so their positions moving up is harmless.
+    /// decision, and nothing is dropped, or every workflow step after it would be. A dropped step
+    /// is kept in <see cref="Run.DroppedSteps"/>.
     /// </summary>
     public static Run RemovingLoopStepsAfter(this Run run, int position)
     {
@@ -151,6 +167,7 @@ public static class RunEdits
         }
 
         var kept = new List<RunStep>(run.Steps.Count);
+        var dropped = new List<RunStep>();
 
         foreach (var (step, index) in run.Steps.Select((step, index) => (step, index)))
         {
@@ -163,6 +180,8 @@ public static class RunEdits
 
             if (step.Origin == pause.Origin)
             {
+                dropped.Add(step);
+
                 continue;
             }
 
@@ -171,7 +190,7 @@ public static class RunEdits
             break;
         }
 
-        return run with { Steps = kept };
+        return run with { Steps = kept, DroppedSteps = [.. run.DroppedSteps, .. dropped] };
     }
 
     /// <summary>

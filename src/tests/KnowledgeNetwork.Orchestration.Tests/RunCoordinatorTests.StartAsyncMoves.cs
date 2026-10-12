@@ -125,7 +125,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 [(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.Position == 2));
+                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2));
 
             Assert.Equal("The edit step failed: the agent finished but changed no files.", Step(run, "Edit").Detail);
             Assert.Equal(RunStepState.Succeeded, State(run, "Plan"));
@@ -135,7 +135,7 @@ public sealed partial class RunCoordinatorTests
             // of an ended run as skipped, so a run that failed at step three does not leave two steps
             // looking like they are coming.
             Assert.All(run.Steps.Skip(3), step => Assert.Equal(RunStepState.Waiting, step.State));
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 2);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 2);
 
             // Check never ran, rather than running and being ignored.
             Assert.DoesNotContain("Check", steps.Ran);
@@ -156,10 +156,10 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 [(1, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (1, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.Position == 1));
+                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 1));
 
             Assert.Equal("The plan step could not be run: Something nobody expected.", Step(run, "Plan").Detail);
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 1);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 1);
         });
     }
 
@@ -177,10 +177,10 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 [(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.Position == 2));
+                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2));
 
             Assert.Equal("This tool cannot run a step of kind Prepare yet.", run.Steps[2].Detail);
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 2);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 2);
         });
     }
 
@@ -200,7 +200,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 [(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.Position == 4));
+                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4));
 
             Assert.Equal("The branch could not be pushed to GitHub, so nothing was published.", Step(run, "Land").Detail);
         });
@@ -217,7 +217,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 [(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.Position == 4));
+                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4));
 
             Assert.Equal("The work could not be published: GitHub is down.", Step(run, "Land").Detail);
         });
@@ -260,10 +260,10 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 [(1, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.Position == 1));
+                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 1));
 
             Assert.Equal("The card could not be read: The brief went wrong.", Step(run, "Plan").Detail);
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.Position > 1);
+            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 1);
         });
     }
 
@@ -316,7 +316,7 @@ public sealed partial class RunCoordinatorTests
                     (last, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (last, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested),
                 ],
-                Tuples(moves).Where(move => move.Position == last));
+                Tuples(moves).Where(move => move.PositionWhenWritten == last));
 
             var earlierChecks = Enumerable.Range(0, last).Where(position => waiting.Steps[position].Kind == RunStepKind.Check).ToList();
 
@@ -351,7 +351,7 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal(RunStepState.Succeeded, finished.Steps[3].State);
             Assert.Equal(
                 [(3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded)],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == 3));
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3));
 
             // What it asked for came next: a Fix, then a new Review.
             Assert.Equal(["Fix", "Review"], finished.Steps.Skip(4).Take(2).Select(step => step.Name));

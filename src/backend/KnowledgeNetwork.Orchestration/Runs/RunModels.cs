@@ -268,6 +268,18 @@ public enum RunStage
 public sealed record RunStep
 {
     /// <summary>
+    /// This step's lasting identity within its run: a number from 1, given when the step is created
+    /// and never reused. History rows name their step by this, so a row keeps meaning its step
+    /// though the list is redrawn around it (#373).
+    /// </summary>
+    /// <remarks>
+    /// Not <c>required</c>, because a loop builds its steps from an earlier copy of the run and leaves
+    /// this 0: only <see cref="Workflow.NewSteps(IEnumerable{WorkflowStep})"/> and
+    /// <see cref="RunEdits.InsertingAfter"/> give a number, and the store refuses a step without one.
+    /// </remarks>
+    public int Id { get; init; }
+
+    /// <summary>
     /// The label a person sees. Free text, and two steps in one run may share it; nothing in the
     /// engine decides by it — <see cref="Kind"/> is what decides.
     /// </summary>
@@ -528,6 +540,7 @@ public sealed record Workflow
         return list
             .Select((step, index) => new RunStep
             {
+                Id = index + 1,
                 Name = step.Name,
                 Kind = step.Kind,
                 Performer = step.Performer,
@@ -651,6 +664,22 @@ public sealed record Run
     public required DateTimeOffset StartedAt { get; init; }
 
     public required IReadOnlyList<RunStep> Steps { get; init; }
+
+    /// <summary>
+    /// The number the next step this run creates is given. It only ever rises, so a dropped step's
+    /// number is never given again (#373).
+    /// </summary>
+    /// <remarks>
+    /// Stored rather than worked out from <see cref="Steps"/>: a dropped step's number may be the
+    /// highest, and would then come back.
+    /// </remarks>
+    public int NextStepId { get; init; }
+
+    /// <summary>
+    /// The steps this run dropped from <see cref="Steps"/>, each as it was when dropped, in the order
+    /// dropped. A step's history still names it after it leaves the list (#373).
+    /// </summary>
+    public IReadOnlyList<RunStep> DroppedSteps { get; init; } = [];
 
     /// <summary>The branch this run works on. Known once <c>prepare</c> has succeeded.</summary>
     public string? Branch { get; init; }

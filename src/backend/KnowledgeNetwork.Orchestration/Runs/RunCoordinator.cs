@@ -373,6 +373,8 @@ public sealed class RunCoordinator(
             .FirstOrDefault(status => status is not null)
             ?? request.StartedFromStatus;
 
+        var numbered = Workflow.NewSteps(steps);
+
         var run = new Run
         {
             Id = WorkspaceNames.NewId(),
@@ -384,7 +386,8 @@ public sealed class RunCoordinator(
             ItemId = request.ItemId,
             StartedFromStatus = startedFrom,
             StartedAt = DateTimeOffset.UtcNow,
-            Steps = Workflow.NewSteps(steps),
+            Steps = numbered,
+            NextStepId = numbered.Count + 1,
         };
 
         Run queued;
@@ -524,7 +527,7 @@ public sealed class RunCoordinator(
         [.. stored.Where(IsQueued).OrderBy(run => run.StartedAt).ThenBy(run => run.Id, StringComparer.Ordinal)];
 
     /// <summary>A step whose allowance ending is holding the queue.</summary>
-    private sealed record Hold(string RunId, int Position);
+    private sealed record Hold(string RunId, int StepId);
 
     /// <summary>
     /// The last move of an interrupted run, read once for the step and attempt that ended it.
@@ -579,9 +582,15 @@ public sealed class RunCoordinator(
                 continue;
             }
 
-            if (run.Steps[last.Position].QueueReleasedAt is not { } released || released < last.MovedAt)
+            // A hold on a step no longer in the list could never be released, and would stop the queue for good.
+            if (PositionOf(run, last.StepId) is not { } heldAt)
             {
-                holds.Add(new Hold(run.Id, last.Position));
+                continue;
+            }
+
+            if (run.Steps[heldAt].QueueReleasedAt is not { } released || released < last.MovedAt)
+            {
+                holds.Add(new Hold(run.Id, last.StepId));
             }
         }
 
@@ -697,9 +706,10 @@ public sealed class RunCoordinator(
 
             foreach (var hold in holds)
             {
-                runs.Update(
-                    hold.RunId,
-                    current => current.WithStep(hold.Position, step => step with { QueueReleasedAt = releasedAt }));
+                runs.Update(hold.RunId, current =>
+                    PositionOf(current, hold.StepId) is { } position
+                        ? current.WithStep(position, step => step with { QueueReleasedAt = releasedAt })
+                        : current);
             }
         }
 
@@ -708,6 +718,20 @@ public sealed class RunCoordinator(
         StartWaitingRuns();
 
         return true;
+    }
+
+    /// <summary>The position of the step an identity names, or null when the run no longer holds it.</summary>
+    private static int? PositionOf(Run run, int stepId)
+    {
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            if (run.Steps[position].Id == stepId)
+            {
+                return position;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

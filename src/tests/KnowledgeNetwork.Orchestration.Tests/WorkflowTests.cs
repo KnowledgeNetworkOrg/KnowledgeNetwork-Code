@@ -33,6 +33,13 @@ public sealed class WorkflowTests
     }
 
     [Fact]
+    public void NewSteps_Always_NumbersStepsFromOneInListOrder()
+    {
+        // A run's steps take their identities here when it copies its workflow (#373).
+        Assert.Equal([1, 2, 3, 4, 5, 6], Workflow.Default.NewSteps().Select(step => step.Id));
+    }
+
+    [Fact]
     public void NewSteps_DefaultList_GivesDefaultStages()
     {
         Assert.Equal(

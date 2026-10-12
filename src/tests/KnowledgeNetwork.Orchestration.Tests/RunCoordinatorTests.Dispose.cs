@@ -91,7 +91,7 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal(RunStepState.Interrupted, State(stopped, "Review"));
             Assert.StartsWith("The tool stopped before this step began.", Step(stopped, "Review").Detail);
             Assert.Null(Step(stopped, "Review").StartedAt);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position == 3 && move.Event == StepEvent.Start);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten == 3 && move.Event == StepEvent.Start);
         });
     }
 
@@ -329,8 +329,8 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal("The tool stopped before this step began.", Step(stopped, "Plan").Detail);
             Assert.Equal(
                 [(1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == 1));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position > 1);
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 1));
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten > 1);
 
             Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
         });
@@ -366,7 +366,7 @@ public sealed partial class RunCoordinatorTests
             Assert.Null(Step(stopped, name).StartedAt);
             Assert.Equal(
                 [(position, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == position));
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == position));
 
             Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
         });
@@ -441,7 +441,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(RunStepState.Waiting, reached.Steps[3].State);
             Assert.Equal(RunState.Idle, reached.State);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position == 3);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten == 3);
 
             // A second coordinator on the same store is the tool after its restart.
             using var after = NewCoordinator(store);

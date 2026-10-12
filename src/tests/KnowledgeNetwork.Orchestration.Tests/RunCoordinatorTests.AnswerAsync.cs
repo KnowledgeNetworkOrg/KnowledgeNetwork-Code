@@ -229,6 +229,39 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task AnswerAsync_ContinueWithoutResolutionDropsTheWaitingReview_KeepsItAndEveryEarlierMove()
+    {
+        // The drop is a list change, never a history edit (#373): every move written before the
+        // answer stays as it was, and the run keeps the dropped Review as it was when dropped.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, FlaggingFixOnce(), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(), new DefaultWorkflowSource());
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitUntil(
+                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+
+            var moves = store.Moves(started.Id);
+            var review = waiting.Steps[waiting.Steps.ToList().FindIndex(step => step.Name == "Decide") + 1];
+
+            Assert.Equal((RunStepKind.Review, RunStepState.Waiting), (review.Kind, review.State));
+
+            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+
+            var finished = await WaitUntil(
+                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+
+            Assert.Equal(moves, store.Moves(started.Id).Take(moves.Count));
+            Assert.DoesNotContain(finished.Steps, step => step.Id == review.Id);
+            Assert.Equal(review, Assert.Single(finished.DroppedSteps));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
     public async Task AnswerAsync_Pause_RestsTheRunWithoutCancellingIt()
     {
         // Pause is not a cancel: the run rests, still live, with its working copy and draft kept.
@@ -354,7 +387,7 @@ public sealed partial class RunCoordinatorTests
             Assert.Equal(ends, ended.State);
             Assert.Equal(
                 (decideAt, RunStepState.Waiting, recorded, to),
-                Tuples(store.Moves(id)).Where(move => move.Position == decideAt).Last());
+                Tuples(store.Moves(id)).Where(move => move.PositionWhenWritten == decideAt).Last());
 
             await Cleared(coordinator, id);
         });
@@ -939,7 +972,7 @@ public sealed partial class RunCoordinatorTests
                 store, started.Id, run => run.State is RunState.Finished or RunState.Failed or RunState.Cancelled);
 
             Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(StepEvent.Answer, store.Moves(started.Id).Last(move => move.Position == 2).Event);
+            Assert.Equal(StepEvent.Answer, store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event);
             Assert.Null(Step(finished, "Decide").Decision);
             Assert.Equal(6, finished.Steps.Count);
 
@@ -996,7 +1029,7 @@ public sealed partial class RunCoordinatorTests
 
             var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
 
-            Assert.Equal(StepEvent.ContinueWithoutResolution, store.Moves(started.Id).Last(move => move.Position == 2).Event);
+            Assert.Equal(StepEvent.ContinueWithoutResolution, store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event);
             Assert.Equal(DecideAnswer.ContinueWithoutResolution, Step(finished, "Wait here").Decision);
 
             await coordinator.DiscardAsync(started.Id);
@@ -1112,7 +1145,7 @@ public sealed partial class RunCoordinatorTests
                     (approve, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Waiting),
                     (approve, RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded),
                 ],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == approve));
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == approve));
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
             await coordinator.DiscardAsync(started.Id);
@@ -1465,8 +1498,8 @@ public sealed partial class RunCoordinatorTests
                 failed.Steps[3].Detail);
             Assert.Equal(
                 [(3, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == 3));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position > 3);
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3));
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten > 3);
         });
     }
 
@@ -1550,7 +1583,7 @@ public sealed partial class RunCoordinatorTests
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
 
-            var move = store.Moves(started.Id).Single(move => move.Position == 2);
+            var move = store.Moves(started.Id).Single(move => move.PositionWhenWritten == 2);
 
             Assert.Equal((RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded), (move.FromState, move.Event, move.ToState));
 
@@ -1584,7 +1617,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 [(decideAt, RunStepState.Waiting, recorded, to)],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == decideAt));
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == decideAt));
 
             await coordinator.CancelAsync(started.Id);
             await coordinator.DiscardAsync(started.Id);
@@ -1616,7 +1649,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Empty(person.Answered);
             Assert.Equal(RunStepState.Waiting, store.Find(started.Id)!.Steps[decideAt].State);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Position == decideAt);
+            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten == decideAt);
 
             await Cleared(coordinator, started.Id);
         });

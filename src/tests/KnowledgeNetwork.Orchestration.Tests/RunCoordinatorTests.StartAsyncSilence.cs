@@ -109,7 +109,7 @@ public sealed partial class RunCoordinatorTests
                     (3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (3, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
                 ],
-                Tuples(store.Moves(started.Id)).Where(move => move.Position == 3));
+                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3));
 
             Assert.StartsWith(
                 "No word from the agent for 2 minutes, so this step was stopped.",

@@ -278,7 +278,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 (2, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted),
-                (move.Position, move.FromState, move.Event, move.ToState));
+                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
 
             // The steps after it stay waiting; the board is never told.
             Assert.Equal(RunStepState.Waiting, after.Steps[3].State);
@@ -668,7 +668,7 @@ public sealed partial class RunCoordinatorTests
             Assert.True(answer.Succeeded, answer.Detail);
             Assert.Contains(
                 store.Moves(stored.Id),
-                move => move.Position == 4 && move.Event == StepEvent.ContinueWithoutResolution);
+                move => move.PositionWhenWritten == 4 && move.Event == StepEvent.ContinueWithoutResolution);
 
             await WaitUntil(store, stored.Id, current => current.State.IsEnded());
             await Cleared(coordinator, stored.Id);

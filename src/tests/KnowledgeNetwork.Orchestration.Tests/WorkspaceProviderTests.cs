@@ -249,6 +249,7 @@ public sealed class WorkspaceProviderTests
         CardTitle = "A card",
         StartedAt = DateTimeOffset.UtcNow,
         Steps = Workflow.Default.NewSteps(),
+        NextStepId = Workflow.Default.Steps.Count + 1,
         Directory = directory,
     };
 
