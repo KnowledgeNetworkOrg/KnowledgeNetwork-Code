@@ -268,10 +268,14 @@ function Avatar({ login, src }: { login: string; src?: string }) {
     </span>
   )
 }
-/** Who the issue is assigned to, with no text: one GitHub avatar per assignee, 20px circles, the login as tooltip and alt; the row reads "assigned to …" to assistive tech. Only the expanded card and the popup draw it. */
-export function CardAssignees({ names = [], avatars }: { names?: string[]; avatars?: Record<string, string> }) {
+/** 3 is chosen: three plus the count leave the run chip its room on the narrowest column, where four avatars would push minimize out of the card. */
+export const ASSIGNEE_MAX = 3
+/** Who the issue is assigned to, with no text: one GitHub avatar per assignee, 20px circles, the login as tooltip and alt; the row reads "assigned to …" to assistive tech. Only the expanded card and the popup draw it. `max` caps the row at that many avatars, then a "+N" pill whose tooltip lists the rest, so a narrow column keeps minimize inside the card; the label still names everyone. Without it every avatar is drawn, wrapping. */
+export function CardAssignees({ names = [], avatars, max }: { names?: string[]; avatars?: Record<string, string>; max?: number }) {
   if (!names || !names.length) return null
-  return <div data-assignees="" role="group" aria-label={'assigned to ' + names.join(', ')} style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>{names.map((l) => <Avatar key={l} login={l} src={avatars && avatars[l]} />)}</div>
+  const over = max != null && max > 0 && names.length > max ? names.slice(max) : []
+  const shown = over.length && max != null ? names.slice(0, max) : names
+  return <div data-assignees="" role="group" aria-label={'assigned to ' + names.join(', ')} style={{ display: 'flex', flexWrap: over.length ? 'nowrap' : 'wrap', gap: 4, alignItems: 'center' }}>{shown.map((l) => <Avatar key={l} login={l} src={avatars && avatars[l]} />)}{over.length ? <span data-assignees-more="" title={over.join(', ')} aria-hidden="true" style={{ userSelect: 'none', WebkitUserSelect: 'none', flex: 'none', boxSizing: 'border-box', height: ASSIGNEE_AVATAR, minWidth: ASSIGNEE_AVATAR, padding: '0 5px', borderRadius: ASSIGNEE_AVATAR / 2, border: '1px solid var(--border-hair)', background: 'var(--surface-sunken-2)', color: 'var(--text-2)', fontSize: 11, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', fontVariantNumeric: 'tabular-nums' }}>+{over.length}</span> : null}</div>
 }
 
 /** The person mark, drawn: a head and a shoulders arc. 12px, 1.4 stroke, `currentColor`. */

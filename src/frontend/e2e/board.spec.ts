@@ -113,6 +113,42 @@ test('A grown card with a run and three assignees keeps the avatars side by side
   expect(chip.y).toBeGreaterThanOrEqual(number.y + number.height)
 })
 
+test('A grown card with ten assignees shows three and "+7", keeping minimize inside it, and the popup shows all ten', async ({
+  page,
+  app,
+}) => {
+  // Ten, not five: five avatars still fitted before the cap, so only a long list shows minimize pushed out of the card.
+  const names = ['ann', 'bob', 'cam', 'dan', 'eve', 'fay', 'gus', 'hal', 'ivy', 'jon']
+  app.board = board({ Ready: [card({ assignees: names })], 'In progress': [], Done: [] })
+  app.runs = [decidingRun()]
+  await app.open()
+
+  await face(page).click()
+  // Slots, not img: the test's avatars cannot load and fall back to a drawn mark.
+  const row = grown(page).locator('[data-assignees]')
+  const more = row.locator('[data-assignees-more]')
+  await expect(row.locator('> *')).toHaveCount(4)
+  await expect(more).toHaveText('+7')
+  await expect(more).toHaveAttribute('title', names.slice(3).join(', '))
+  await expect(grown(page).getByRole('group', { name: 'assigned to ' + names.join(', ') })).toBeVisible()
+
+  const [cardBox, firstAvatar, bubble, minimize] = await Promise.all([
+    grown(page).boundingBox(),
+    row.locator('> *').first().boundingBox(),
+    more.boundingBox(),
+    grown(page).getByRole('button', { name: /minimize/ }).boundingBox(),
+  ])
+  if (cardBox === null || firstAvatar === null || bubble === null || minimize === null) throw new Error('the top row is not on the page')
+  expect(bubble.y).toBe(firstAvatar.y)
+  expect(bubble.x + bubble.width).toBeLessThanOrEqual(minimize.x)
+  expect(minimize.x + minimize.width).toBeLessThanOrEqual(cardBox.x + cardBox.width)
+
+  await openButton(page).click()
+  const everyone = dialog(page).locator('[data-assignees]')
+  await expect(everyone.locator('> *')).toHaveCount(10)
+  await expect(everyone.locator('[data-assignees-more]')).toHaveCount(0)
+})
+
 test('A click on a grown card’s text shrinks it to its face', async ({ page, app }) => {
   // The whole grown card shrinks it, not only minimize.
   await app.open()

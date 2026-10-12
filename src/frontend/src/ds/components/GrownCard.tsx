@@ -3,7 +3,7 @@ import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { MinimizeMark } from './VersionedGroup'
 import { Pipeline } from './Pipeline'
 import type { PipelineStep } from './Pipeline'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, CARD_ASKS, CardTint, ReopenedLine, CardNumber, CardAssignees, cardClick, cardPressNoWord } from './IssueCard'
+import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, CARD_ASKS, CardTint, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardPressNoWord } from './IssueCard'
 import type { IssueCardRun } from './IssueCard'
 import { PillButton } from './PillButton'
 import { IconButton } from './IconButton'
@@ -23,7 +23,7 @@ export interface GrownCardProps {
   priority?: string
   size?: string
   labels?: string[]
-  /** the issue's assignees, GitHub logins: a row of avatars in the top row, before minimize, no text; empty draws nothing */
+  /** the issue's assignees, GitHub logins: a row of avatars in the top row, before minimize, no text, capped at `ASSIGNEE_MAX` with a "+N" pill; empty draws nothing. Pass the whole list, never a trimmed one */
   assignees?: string[]
   /** one or two sentences: what the card is about */
   summary?: ReactNode
@@ -138,7 +138,7 @@ function onControl(e: MouseEvent<HTMLDivElement>) {
  * Where it lives: `issueUrl` draws a link at the foot's left, beside the foot's pills, "GitHub ↗"
  * or the repository's name when `repository` is passed. On a blocked or done card, whose foot holds
  * no button, it is the foot alone. `assignees` draw as avatars in the top row, before minimize;
- * nothing when nobody is.
+ * nothing when nobody is. At most three, then "+N" with the rest in its tooltip (`ASSIGNEE_MAX`).
  *
  * No handler, no button: minimize, open, cancel run, resume, merge, ▶ run and Change… are drawn
  * only when their handler is passed, since a button that does nothing is a fault. The blocked
@@ -171,7 +171,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
   // A card that is its merged pull request: the done body's link already goes there.
   const gh = issueUrl && !(done && done.prUrl === issueUrl) ? <CardGitHubLink href={issueUrl} repository={repository} /> : null
   // Minimize touches (gap 0): its 24px box already carries air round its glyph, and the avatars keep 6px before it.
-  const who = assignees.length ? <CardAssignees names={assignees} /> : null
+  const who = assignees.length ? <CardAssignees names={assignees} max={ASSIGNEE_MAX} /> : null
   const openPill = onOpen ? <PillButton onClick={onOpen} title="open the card">open</PillButton> : null
   const click = onShrink || onOpen ? (e: MouseEvent<HTMLDivElement>) => {
     if (onControl(e)) return
