@@ -188,6 +188,12 @@ already the durable state machine for issue → branch → pull request → merg
 already the durable state machine for what happened inside a branch. Neither needs a
 second copy of itself.
 
+*(Marked 2026-10-12. ADR-011 narrows "the branch becomes the run record": the lasting
+record is the pull request's pull ref and description, because the branch may be deleted
+when the pull request merges, by the repository's own setting. `VISION.md`'s addendum of
+2026-10-04 narrows "rejected a workflow engine": the tool may have one engine of its own,
+with rules in its code that no person writes.)*
+
 **The measurements for size guardrails come free.** Because every step is a commit, how
 many pieces a card became, how deep it recursed, how many files each piece touched and how
 often it retried are all queries over history rather than a new subsystem.

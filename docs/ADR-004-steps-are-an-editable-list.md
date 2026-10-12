@@ -13,6 +13,9 @@ This record **reverses** three earlier statements, deliberately and in writing:
 It **keeps** everything those statements were protecting: no step has a condition; the person
 stands at the two ends of a run and never in the middle; GitHub owns task state; and there is
 no workflow engine. What changes is only who decides the membership and order of the list.
+*(Marked 2026-10-12. "Never in the middle" was narrowed by ADR-008 §5: a person may be asked
+between two steps. "No workflow engine" was narrowed by `VISION.md`'s addendum of 2026-10-04: the
+tool may have one engine of its own, with rules in its code that no person writes.)*
 
 ## The problem
 
@@ -79,6 +82,11 @@ performer, which no card has built. Both kinds exist in the vocabulary now, so t
 are decided before any row holds them, and each appears in the editor the day its card lands.
 
 ### 5. The definition is a table in the run store, and every run keeps its own copy
+
+*(Narrowed 2026-10-09 by ADR-012 §5; marked 2026-10-12. A workflow is no longer a table: it is a
+file in a profile, `.kncode/profiles/<name>/workflow.json`, committed to the repository and
+changed by pull request. What stands is that every run copies its list when it starts. #77 is
+rewritten to match.)*
 
 One table, `Workflows`, in the same database as runs, holding for a workflow its steps in
 order: position, kind, name, performer, and any per-step setting. One workflow to begin with,

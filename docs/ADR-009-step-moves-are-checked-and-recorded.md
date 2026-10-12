@@ -342,7 +342,9 @@ finds a step by it.
 - **Stages as rows with a state of their own.** Every fact about a stage is read off its steps,
   so a stored stage state would be a second copy that could disagree with them.
 - **A workflow engine.** The table says whether a move is allowed, never which step comes next
-  (`VISION.md`).
+  (`VISION.md`). *(Marked 2026-10-12: `VISION.md`'s addendum of 2026-10-04 since allows one engine
+  of the tool's own, which decides what follows an event by rules in its code. The table still
+  says only what is allowed.)*
 - **An interrupted step that stays `Failed`, with its move saying why.** Fewer states, but the
   board reads states, so it would go on drawing a switched-off machine as a red failure.
 - **A separate state for every cause of failure.** The causes that fail a step — the agent, the

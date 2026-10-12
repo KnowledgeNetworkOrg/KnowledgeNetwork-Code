@@ -114,7 +114,8 @@ Held under `#113`, in this order:
 1. **A run resolves the agent for each step, and the run's name is a default** — §1, §2, §4,
    §5's storage, and the per-step validation at start (a step naming an unknown agent is refused
    before any run exists, as the run's name already is). No visible change on its own.
-2. **A workflow step carries its agent and model** — §3, with the workflow table (`#77`) it
+2. **A workflow step carries its agent and model** — §3, with the workflow (`#77`; a profile's
+   file since ADR-012 §5, not a table) it
    belongs to.
 3. **Show which agent did each step** — the run record, the pull request and the run board above.
    This is the second "still to do" of `#113` and becomes per-step rather than one name.

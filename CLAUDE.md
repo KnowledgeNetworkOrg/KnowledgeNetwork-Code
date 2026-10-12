@@ -27,6 +27,10 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
 - The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` stay parked; do not delete them.
   Generated files are compilation inputs, never graph nodes.
 - Do not reinstate deleted work, and do not start an unbuilt part, without saying so.
+- When a card and an ADR disagree, the ADR wins. A card decides only what the ADRs leave open.
+  The person writing or reviewing the card corrects it, or changes the ADR first by an addendum.
+  An agent in a run never edits an ADR to settle one: a Review or a Fix raises `FLAG: adr`, a
+  Check says so in its reply, and any other step names it under its Assumptions.
 
 ## Where to look
 

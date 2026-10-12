@@ -159,6 +159,12 @@ which keeps the run store at one writer, and pushes on a resumed run only add co
 same branch. The reason for pushing is not that other machines could read the branch. It is
 that GitHub is where the person already looks, and that the local clone is deletable by design.
 
+**Narrowed 2026-10-07 by ADR-011 and 2026-10-09 by ADR-012; marked 2026-10-12.** Finished runs
+are now read from their pull request on any computer, and several people run the tool, each on
+their own computer. What this section protects still holds for each run: it has one writer, the
+computer that ran it, and one copy of the tool on that computer keeps the runs database at one
+writer.
+
 ## What is deliberately not here
 
 - **The brief exactly as it was sent to the agent.** Card text can be edited afterwards, so

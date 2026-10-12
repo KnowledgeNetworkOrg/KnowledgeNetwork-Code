@@ -85,7 +85,8 @@ Decided by the owner (decision B of #251).
 ### 6. A run neither inherits the person's setup nor leaves anything in it
 
 The owner's requirement (2026-10-03): the tool's button server stays isolated. It holds both
-ways, for buttons and for everything else a run loads.
+ways, for buttons and for everything else a run loads. *(Decided, not built yet: #251 builds it.
+What "the person's setup" covers, and where the tool may write, is the addendum of 2026-10-12.)*
 
 - **Nothing left behind.** No file is written into the person's own settings or into the working
   copy. The tool keeps what it needs in its own folder (`%LocalAppData%\KnowledgeNetwork-Code`).
@@ -184,3 +185,49 @@ refused the first press on purpose.
 - Whether to count missed presses, and at what rate to add asking again.
 - The Check and stuck buttons, and #213's finding button, each a card of its own.
 - Whether the person's `~/.claude/rules` folder needs excluding too. The owner has none.
+
+## Addendum, 2026-10-12 — what "the person's setup" is, and where the tool writes
+
+Accepted by the owner on 2026-10-12, after a review of the standing rules found §6 could be read
+two ways. Read word for word, "No file is written into the person's own settings or into the
+working copy" forbids what ADR-007 and ADR-011 require, a run's record under `.kncode/runs/` in
+the working copy, and could be read to forbid the personal settings files ADR-012 §5 has the tool
+write. Read as the agents' own setup, it fits them all. This addendum takes the second reading and
+writes it down.
+
+- **The person's setup is each agent's own configuration**, and nothing else:
+  - Claude Code's: the person's `~/.claude/` folder (settings, `CLAUDE.md`, rules, plugins,
+    skills, memory) and `~/.claude.json`;
+  - opencode's: its global configuration folder and configuration file.
+- **The tool never writes into it**: not during a run, not from the Settings page, and not when a
+  person presses a button. A change there is the person's to make, in the agent itself.
+- **On this computer, the tool writes only what is its own**:
+  - its folder on this computer, `%LocalAppData%\KnowledgeNetwork-Code` (the working copies, the
+    logs, the runs database);
+  - `~/.kncode/`, and in the home checkout `.kncode/settings.local.json` with its line in
+    `.git/info/exclude` (ADR-012 §5);
+  - in a run's working copy, the agent's edits and the run's own record under `.kncode/runs/`
+    (ADR-007, ADR-011). §6's "nor into the working copy" means no agent configuration file is
+    written there for a run: no `.claude/settings.local.json`, no `.mcp.json`, no `opencode.json`.
+    The settings an agent needs travel on its command line or in its environment (§3, §6).
+  - `.kncode/settings.json` and `.kncode/profiles/` are committed files, changed only by a pull
+    request (ADR-012 §5).
+
+  What it writes on the forge, branches, pull requests and their comments, a card's assignee,
+  and a person's private settings repository, is ADR-012 §3 and §5's, and this list does not
+  touch it.
+- **What an agent itself writes about its own sessions is the agent's**: its session history,
+  and any record it keeps of the folders it ran in. It writes them for every run, as §6 says; the
+  tool neither writes them nor prunes them. **A lasting cost, accepted:** they grow with every
+  run's working copy, for example Claude Code's session history under `~/.claude/projects/`, and
+  nothing in the tool removes them; the person clears them in the agent if they want them gone.
+- **What it settles: #172.** The fix decided there on 2026-10-02, a "Trust this repository" button
+  that sets `hasTrustDialogAccepted` in `~/.claude.json`, writes into the person's setup, so it is
+  not built. The card keeps its first half: Claude Code's trust warning shows as a quiet note, not
+  a red error. Trusting the tool's copy of a repository stays something the person does in Claude
+  Code itself, as the warning's own text says. The effect of not trusting it is nothing today,
+  because a run already passes `--permission-mode bypassPermissions`. **The lasting cost:** until
+  the person trusts that copy themselves, Claude Code ignores the repository's own
+  `.claude/settings.json` permission list in runs, and by #172's comment of 2026-10-02 its hooks
+  too. Once §6 is built and runs read only the repository's settings, that is the only way the
+  repository's own permission list and hooks could apply to a run.

@@ -51,7 +51,7 @@ All four have the same shape: *do this again until it is right, but not forever*
     (ADR-004, addendum of 2026-09-27).*
 - **Tier 2: inside a stage, the tool decides.** Loops exist only here.
   - Every loop is defined in code and listed in §3.
-  - The list in §3 grows only by an ADR. It belongs to the fixed layer of ADR-004's addendum of 2026-09-22.
+  - The list in §3 grows only by an ADR. It belongs to the fixed layer of ADR-004's addendum of 2026-09-22. *(Milestone 2 changes it only through the addendum of 2026-10-12, whose points on the loops are proposed.)*
   - A person never authors a loop.
 
 ### 2. The tool may add steps inside the stage the run is in
@@ -157,7 +157,8 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 
 - **Editing the card at a pause.** That is a new run.
 - **A loop in Plan or PlanReview, and a Plan step handed a review of its plan.** Whether a card's plan is sound is checked on the card, before the run (#95), which moved to the next milestone.
-- **A pause anywhere other than the review loop, the check loop and Land.**
+- **A pause anywhere other than the review loop, the check loop and Land.** *(The addendum of
+  2026-10-12 proposes one: a cost ceiling.)*
 - **Resuming an agent's session across steps.**
 - **A limit on how long a paused run waits.** For now it waits until it is answered or discarded (#151).
 - **The tool filing a new card for something noticed outside a card's scope.**
@@ -406,3 +407,96 @@ a run whose list was not the one the loop had chosen, so the startup visit could
   merge exception (#270) stays: the card keeps it until after #194, and this addendum does not
   lift it. **Lifted 2026-10-10 by #270:** a resumed Land now retries to `Waiting` and runs the
   trial merge again.
+
+## Addendum, 2026-10-12 — what review automation changes here (milestone 2, #328)
+
+Status: **points 5 and 6 accepted** (owner, 2026-10-12); **points 1 to 4 proposed.** Written on
+the owner's word of 2026-10-12, after a review of the standing rules found that milestone 2,
+"Review automation", changes rules this record says change only by an ADR. This is that ADR.
+Points 1 to 4 are accepted one by one as #328's decisions are made, and each is marked here when
+it is; no card of milestone 2 that rests on a point runs before that point is accepted. #328 holds
+the numbers and the options. This addendum says which rules give way, and leaves the answers to
+#328. The passages a proposed point would narrow are marked when it is accepted, not before.
+
+1. **Fixed round limits give way to measured progress** (#328 decisions 1 and 6). §3's "At most"
+   column and §4's "the upper bound is reached" are replaced, for each loop, by a progress rule
+   the tool measures:
+   - the review loop: the number of open Must fix findings, which needs #213's findings ledger. A
+     round that does not lower it counts as a round without progress, and the strictness level
+     (point 3) says how many such rounds come before a pause;
+   - the check loop: the same check failing the same way twice;
+   - the Land loop: the same files conflicting again.
+
+   **The numbers stay until the progress rule is built.** A loop whose every review finds
+   something new trips neither a flag nor `(again)`, so §3's limits are what stop it today. The
+   loops stay forms fixed in code (the addendum of 2026-10-06, #268); only what ends them changes.
+2. **A cost ceiling is a fourth reason to pause** (#328 decision 1). A pause for cost sits in no
+   loop, so it narrows more than §4:
+   - §4's "Only the review loop, the check loop and the Land loop pause", §5's "for one of the
+     reasons in §4", and *Not now*'s "A pause anywhere other than…";
+   - §2's "It inserts only the kinds that loop names in §3", and the addendum of 2026-09-25, under
+     which a pause is a step a loop inserted and carries that loop and its round. How a cost pause
+     is marked, with no loop of its own, is #328's to design;
+   - `VISION.md`'s addendum of 2026-09-24 and its addendum of 2026-10-04 ("asked between two steps
+     only where a loop pauses").
+
+   The rest of its shape:
+   - It is checked **between two steps only, never inside one**, so a step may go past the
+     ceiling. A step is never interrupted for cost.
+   - It **pauses the run and never fails it.** The decision is the ordinary Decide step, with the
+     same three choices (the addendum of 2026-10-06, #305); what Continue does to the ceiling is
+     #328's.
+   - **It needs a running total that does not depend on a diagnostics switch, built before the
+     ceiling.** Today a step's cost is stored while `Diagnostics:RecordRunActivity` is on. That
+     switch is off in the shipped `appsettings.json` and on under Development, which `start.cmd`
+     uses (`RUN_STORE_DESIGN.md`), so a tool started with `start.cmd` records cost today, but a
+     host started outside Development, a packaged release for one, would not. #313 commits each step's own spend (ADR-011 §6); the running total the ceiling compares
+     against is added beside it.
+3. **A strictness level is a row fixed in code, and a person picks one** (#328 decision 2).
+   - A level is a form, like a loop's: plain data in code. A person picks a level by name and
+     never writes one, so the addendum of 2026-10-06 (#268)'s "never read from settings" still
+     holds for the form itself; only the name picked is a setting. Where the pick lives, Settings,
+     a profile (ADR-012 §5) or the run's start, is #328's.
+   - This narrows `VISION.md`'s addendum of 2026-10-04, "what a person may set is still a
+     quantity": a level is a choice among fixed rows, not a quantity.
+   - **A level decides which verdicts end the review loop.** It changes §3's "Ends when", not
+     what a verdict means: MINOR still means the review found only Optional findings (the Review
+     prompt, `AgentPrompts.Review`; ADR-010 §1 says the meanings do not change). Under a level that
+     gives a MINOR's Optional findings a round, MINOR goes round, and ADR-010's "a REVISE goes
+     round, anything else moves on" becomes "what goes round is the level's". The Fix in such a
+     round has Optional findings to answer, which today's Fix prompt lets it leave alone ("You may
+     leave findings under 'Optional' alone", `AgentPrompts.Fix`; #356 is related); what it is told
+     is #328's.
+   - It also says how many reviewers a round has (point 4) and how many rounds without progress
+     come before a pause (point 1).
+4. **A panel of reviewers is several Review steps, one after another** (#328 decisions 3 and 5).
+   - Each reviewer is its own Review step, inserted by the review loop, so one step stays one
+     agent session (§6 above). §6's "Who reviews" widens from one reviewer to the level's panel,
+     and ADR-006 §7's "a review round is a step" reads "a round is its reviewers' steps".
+   - **They run one after another, never at the same time.** Running steps side by side is a new
+     decision, not a setting (ADR-001 §6), and would need its own ADR.
+   - **How a round of several reviewers is judged is #328's to decide**: when a round counts as
+     clean, how many Fixes answer it, and which reviewers review again. A reviewer with a
+     different job, such as a verifier that can only remove a finding (#328 decision 3), may give
+     no verdict of its own.
+5. **Reviews posted on the pull request are copies, and the tool keeps its own count of open
+   objections** (#328 decision 4; accepted, owner, 2026-10-12).
+   - The tool, not the agent, posts each review on the pull request, signed `<model>-<effort>`.
+     Its words are the step's words file (ADR-007). *Proposed, not part of the acceptance:* the
+     line each finding is placed on comes from the finding's own button press (#213), not from
+     reading file and line out of the prose, as ADR-010 §5 already rules for the verdict.
+   - It posts under the person's own forge sign-in, because the tool has no identity of its own
+     (ADR-012 §1). GitHub does not let a pull request's author approve it or request changes on
+     it, so the tool never posts an approval or a request for changes, and GitHub's review state
+     is never used.
+   - **Open objections are tracked in the tool's own record** (#213's ledger) and never read back
+     from GitHub. Telling the agents' comments from the person's own by the signature alone is not
+     relied on (#147 stays parked).
+6. **"Reviewed to agreement" is the aim, not a promise** (accepted, owner, 2026-10-12: best
+   effort). §3's accepted cost stands: a fix made by the check loop is not reviewed. Nor is a
+   Resolve's conflict fix in the Land loop, nor what a person lets through with "Continue without
+   resolution". The pull request's description names each change that reached it unreviewed, so
+   the owner knows what to read before merging. Today it names only the third kind, under
+   "Continued with open findings", "Continued without a passing check" and "Landed with a
+   conflict". A check loop's Fix that went on to pass and a Resolve that succeeded are not named
+   anywhere yet; #328's cards add both.

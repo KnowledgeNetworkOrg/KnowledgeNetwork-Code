@@ -46,7 +46,9 @@ Two rules follow from that split, and both are load-bearing:
   makes.
 - **No workflow engine.** Issue → branch → pull request → review → merge is already
   a durable state machine, and GitHub runs it. A second one buys complexity, not
-  safety.
+  safety. *(Narrowed 2026-10-04 in `docs/VISION.md`: the tool may have one engine of
+  its own, which decides what happens next inside a run by rules in its code. A person
+  never programs it, and GitHub still owns the work.)*
 
 ## Where it stands
 
@@ -113,8 +115,9 @@ copies runs are given.** On a new machine you need the prerequisites above, a
 logged-in GitHub CLI, and one visit to the Settings page. Nothing else is carried
 outside the tree.
 
-The shipped defaults name this author's own board on purpose: this is a personal
-instrument, not something distributed. Change them, or override them from Settings.
+The shipped defaults name this team's own board. A different team, or a person working
+on their own, changes them, or overrides them from Settings, to point the tool at their
+board (`docs/ADR-012-connectors-not-a-host.md`).
 
 Then **double-click `start.cmd`** in the root of the repository.
 

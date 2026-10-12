@@ -20,7 +20,13 @@ It **narrows**:
   tool. What is shared is shared through the forge (§3);
 - `VISION.md`, *Breadth is never a reason to build*: a second forge or a third agent may now be
   built because somebody using the tool needs it, but only as a connector (§2), never as a change
-  to what a run is.
+  to what a run is;
+- *(added 2026-10-12, each marked where it stands)* `ADR-004-steps-are-an-editable-list.md` §5,
+  `RUN_STORE_DESIGN.md` §10, §11 and §12's table of what survives a restart, and `ADR-006`'s card
+  list,
+  which put a workflow in a database table: it is a profile's file (§5); and
+  `ADR-003-steps-pushed-and-runs-resumed.md`, *The boundary: one computer, one person, one
+  instance*, as `VISION.md`'s section of that name above.
 
 It **keeps**:
 

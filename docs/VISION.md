@@ -310,6 +310,14 @@ claiming something four products already ship, and it would spend its whole life
 chasing their release notes — which is exactly the treadmill that stopped
 `vibe-kanban`.
 
+*(Noted 2026-10-12.)* This still holds as a claim about what sets the tool apart, and it does
+not stop the tool reviewing. The review loop was built under ADR-008, and automating the
+owner's own review is milestone 2 of `IMPLEMENTATION_ORDER.md`, because it takes a job off the
+owner, not because a review gate is new. ADR-012 adds a second thing no vendor has reason to
+copy, beside the local-models position below: "a workflow that crosses vendors, such as one
+vendor's agent writing and another's reviewing", run by a local tool with no service of ours to
+trust.
+
 What none of them offer is a tool that runs **local models** on **hardware its owner
 controls**, watched from **a picture rather than a transcript**. That is the position
 this is for. It is not a better version of what they do; it is the case they have no
@@ -323,6 +331,13 @@ follow into the model layer. A personal instrument that cannot work without some
 else's API key is only half a personal instrument. The claim is used here as **a filter
 on scope**, not as a reason to build for other people. "Other people would want this"
 is still not an argument.
+
+**Reversed 2026-10-09 by `ADR-012-connectors-not-a-host.md`; marked 2026-10-12.** "One
+person, one machine" and "not a reason to build for other people" above no longer hold: the
+tool is for a team and for other people who set it up themselves, and "other people would want
+this" is an argument again, within ADR-012 §1. What still holds is no accounts, no hosting and
+no server of the tool's own; each person runs their own copy, and what they share goes through
+the forge.
 
 **What it does not mean, and what it does not schedule.** The MVP is still Claude Code
 only. Nothing here un-parks that rule or licenses a second agent host, and a local model
@@ -414,6 +429,13 @@ each; the **branch on GitHub** says what was produced, one pushed commit per ste
 every attempt and every assumption the agent wrote down; and the **transcript** says why, and
 stays disposable. A person glancing at the fleet reads the first. A person or a second agent
 judging a result reads the first two. Nobody needs to have watched.
+
+**Narrowed 2026-10-07 by `ADR-011-a-runs-lasting-record-is-its-pull-request.md`; marked
+2026-10-12.** The lasting record is the pull request: its pull ref keeps every step's commit, and
+its description says what happened. The row is working memory, let go once the pull request
+merges (today when the tool's own merge button merges it; a merge made elsewhere, and a pull
+request closed on a finished run, wait for #90). The branch goes by the repository's own
+delete-on-merge setting.
 
 Two consequences are now rules. **Every step is pushed as it finishes**, not only the last, so
 the branch on GitHub is never more than one step behind. And **a run is retried in place**: a

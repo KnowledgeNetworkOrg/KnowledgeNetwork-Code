@@ -415,7 +415,10 @@ becomes data after all — but as **one table, `Workflows`**, not the three sket
 with every run keeping its own copy of the list in its row exactly as §3 predicted. That table
 is created by `PRAGMA user_version = 2`, the first upgrade, and the small upgrade runner §6
 deferred is written for it: read the version, apply each step in order, set the version. Its
-exact columns belong to the card that builds it. `Runs` is not touched.
+exact columns belong to the card that builds it. `Runs` is not touched. *(Narrowed 2026-10-09
+by ADR-012 §5; marked 2026-10-12: a workflow is a file in a profile,
+`.kncode/profiles/<name>/workflow.json`, not a table. Every run still copies its list into its
+row when it starts.)*
 
 **Entity Framework stays out**, confirmed 2026-09-14 with its trigger named in ADR-004: a third
 table, or a relationship between tables that must change across versions. A user editing a
@@ -446,7 +449,8 @@ Everything else stands.
 below created, in one transaction that ends by setting `user_version = 3`. No row is copied.
 §10's `Workflows` never took version 2: that went to the run's `Agent` column. #202's `StepCosts`
 took version 4, #89's `StartedFromStatus` took version 5, and #77's `Workflows` and #182's event
-table take the versions after it. *Since #305 (2026-10-06) none of these upgrades runs: only a new
+table take the versions after it. *(Marked 2026-10-12: #77 no longer adds a table; a workflow is a
+profile's file, ADR-012 §5.)* *Since #305 (2026-10-06) none of these upgrades runs: only a new
 file is started afresh, at version 7 since #194 and version 8 since #373 (§6, §17).*
 
 **`Runs` keeps every column it has.** The step entry gains four fields, read the same way as
@@ -548,7 +552,7 @@ never copies.
 | run facts: id, repository, card number, title, link, item id, agent, start, branch, folder, base branch and commit, pull-request number and link | database, the run's row | yes | read back; the board rebuilds |
 | steps: name, kind, performer, state, times, sentence, attempt, starting commit, commit, session id, and its origin and round once built (§13) | database, the list in the row | yes | the same |
 | moves: every state change, its event, its order, its time, and the commit where the branch stood | database, `StepMoves` (§11) | yes | the history, a pause's own answer, and every attempt's starting point survive |
-| workflows (#77) | database, its own table | yes | configuration outlives any run |
+| workflows (#77) | a profile's `workflow.json` in the repository (ADR-012 §5; planned as a table until 2026-10-09, never built) | yes | committed with the repository; a run copies its list at start |
 | diagnostics (#182) | database, its own tables | yes | measurements outlive any run |
 | run state, active stage, current step, durations, a step's previous state | neither — computed | — | recomputed from the steps and the moves on every read |
 | the coordinator's working run | the run's process | no | nothing rests on it; every change is written as it happens |
