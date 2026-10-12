@@ -25,6 +25,10 @@ That is the whole premise. Everything below is detail about the parts.
 
 ## Who this is for, and how big it gets
 
+**Reversed 2026-10-09 by `ADR-012-connectors-not-a-host.md`:** the tool is for a team and for
+other people who set it up themselves, each person on their own machine, with no accounts, server
+or shared store of its own. The section is kept as the record of the position that reversed.
+
 Added 2026-09-08. **This is a personal instrument, and it stays small.** One person —
 whoever owns the board — on one machine. Not a product, not a service, not something
 other people install.
@@ -182,9 +186,10 @@ front of us.
 - **Not a workflow engine.** See part two. *(Narrowed 2026-10-04: not one a person programs.
   The tool's own engine, which decides what follows an event inside a run, is allowed; see the
   addendum of that date.)*
-- **Not a product.** Added 2026-09-08. See "Who this is for" above: one person, one
+- ~~**Not a product.** Added 2026-09-08. See "Who this is for" above: one person, one
   machine. Anything justified by other people wanting it is out of scope by
-  definition.
+  definition.~~ **Reversed 2026-10-09 by ADR-012:** other people may run it, but it is
+  still not a hosted service.
 
 ## Addendum, 2026-09-10 — the reader is a programmer, and the human stands at the ends
 
@@ -334,6 +339,10 @@ comparing runs is how a person judges them, and that needs the difference visibl
 still holds — a local model is a destination rather than a plan, this is not a schedule, and
 the parked analysers stay parked.
 
+**Narrowed 2026-10-09 by `ADR-012-connectors-not-a-host.md` §7:** a local model is reached
+through a coding-agent harness running on the person's computer, never by the tool calling the
+model itself.
+
 **The test it gives.** For any proposed piece of work: does this make the local,
 self-hosted, looked-at case better? Work that only improves the hosted-and-remote case
 is somebody else's work.
@@ -423,6 +432,9 @@ deletable by design.
 **Narrowed 2026-10-07 by `ADR-011-a-runs-lasting-record-is-its-pull-request.md`:** the tool is
 now internal, and a finished run is read from GitHub on any computer. Each run still has one
 writer, the computer that ran it.
+
+**Narrowed again 2026-10-09 by `ADR-012-connectors-not-a-host.md`:** several people now run the
+tool, each on their own computer, and what they share goes through the forge.
 
 
 ## Addendum, 2026-09-24 — asked between two steps, never inside one

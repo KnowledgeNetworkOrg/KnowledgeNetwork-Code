@@ -11,8 +11,9 @@ a gate to verify with, and a picture of what a change reached (the parked analyz
 first is built. Two agents run today — Claude Code, the default, and opencode — and the agent and
 model belong to a step.
 
-It is a personal instrument for one person and one machine. It stays small; breadth is never a
-reason to build it.
+Each person runs it on their own machine. It owns no accounts, no server and no shared store:
+identity and shared state are the forge's, and each agent and each forge is reached through a
+thin connector (ADR-012). It stays small, and breadth is only built as a connector.
 
 ## Rules
 
