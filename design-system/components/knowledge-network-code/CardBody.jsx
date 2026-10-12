@@ -1,6 +1,7 @@
 import React from 'react'
 import { Caret } from '../nav/TreeRow.jsx'
-import { CardLink } from './IssueCard.jsx'
+import { CardLink, CardAssignees } from './IssueCard.jsx'
+import { OpenedAt } from './CardPopup.jsx'
 
 /**
  * THE CARD'S OWN TEXT, in sections that fold (owner 2026-10-04, option C of
@@ -271,13 +272,94 @@ export function CardBody({ markdown, label = 'the card, as written on GitHub', r
   return (
     <CardRepo.Provider value={repository || null}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontFamily: 'var(--font-ui)', color: 'var(--text-1)', minWidth: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+      {label || n > 1 ? <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
         <span style={{ ...sl, marginRight: 'auto' }}>{label}</span>
         {n > 1 ? <CardLink onClick={() => setOpen(all ? {} : Object.fromEntries(paths.map((p) => [p, true])))} style={{ fontSize: 12.5 }}>{all ? 'Close all' : 'Open all'}</CardLink> : null}
-      </div>
+      </div> : null}
       {body.intro.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: n ? 6 : 0 }}><Blocks blocks={body.intro} /></div> : null}
       {n ? <div style={{ display: 'flex', flexDirection: 'column' }}>{body.sections.map((s, i) => <SectionRow key={i} s={s} path={String(i)} first={!i} open={open} setOpen={setOpen} />)}</div> : null}
     </div>
+    </CardRepo.Provider>
+  )
+}
+
+/** the last 3 comments show, oldest of them first; "Show N earlier comments" opens the rest. 3,
+ *  CHOSEN (owner 2026-10-12, option A of `ideas/kn-code-comments-rig.html`): enough to follow the
+ *  latest exchange without burying the issue's own text. */
+export const CARD_COMMENTS_SHOWN = 3
+
+/** a comment's markdown, drawn by the card's reader but never folded: a heading in a comment is a
+ *  bold line (a comment is a few lines; folds there were controls with nothing to hide). A heading's
+ *  own ** are dropped first, so "## **Note**" cannot close the bold early */
+function commentBlocks(md) {
+  const b = ParseCardBody(md)
+  const flat = (secs) => secs.flatMap((s) => [{ t: 'p', text: '**' + s.heading.replace(/\*\*/g, '') + '**' }].concat(s.blocks, flat(s.subs || [])))
+  return b.intro.concat(flat(b.sections))
+}
+const COMMENT_HEAD = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '0 6px', fontSize: 12.5, lineHeight: 1.5 }
+const COMMENT_TAG = { fontSize: 11, color: 'var(--text-2)', border: '1px solid var(--border-hair)', borderRadius: 4, padding: '0 4px' }
+const COMMENTS_LABEL = { fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text-3)' }
+const COMMENTS_LINK = { fontSize: 12.5, fontWeight: 500, color: 'var(--text-accent)', textDecorationThickness: 1, textUnderlineOffset: 2, alignSelf: 'flex-start' }
+function GitHubLink({ href, children }) {
+  const [lit, setLit] = React.useState(false)
+  return <a href={href} target="_blank" rel="noopener noreferrer" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ ...COMMENTS_LINK, textDecoration: lit ? 'underline' : 'none' }}>{children}</a>
+}
+/** one comment. `by` missing (a deleted account) reads "ghost", as GitHub shows it, so the avatar
+ *  column never collapses. Memoised: the thread re-renders on "Show earlier", its comments do not */
+const CardComment = React.memo(function CardComment({ c }) {
+  const blocks = React.useMemo(() => commentBlocks(c.body || ''), [c.body])
+  const by = c.by || 'ghost'
+  const when = OpenedAt(c.at)
+  const iso = when ? new Date(c.at).toISOString() : undefined
+  return (
+    <article data-comment="" tabIndex={-1} aria-label={'comment by ' + by} style={{ display: 'flex', gap: 10, minWidth: 0, outline: 'none' }}>
+      <span aria-hidden="true" style={{ flex: 'none', paddingTop: 1 }}><CardAssignees names={[by]} /></span>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, flex: 1 }}>
+        <div style={COMMENT_HEAD}>
+          <b style={{ fontWeight: 600, color: 'var(--text-1)' }}>{by}</b>
+          {c.agent ? <span style={COMMENT_TAG}>agent</span> : null}
+          {c.note || when ? <span style={{ color: 'var(--text-3)' }}>{c.note}{c.note && when ? ', ' : ''}{when ? <time dateTime={iso}>{when}</time> : null}</span> : null}
+        </div>
+        {blocks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}><Blocks blocks={blocks} /></div> : null}
+      </div>
+    </article>
+  )
+})
+
+/** THE ISSUE'S COMMENTS, under its text in the card stop (owner 2026-10-12, option A of
+ *  `ideas/kn-code-comments-rig.html`): a hairline, "comments on GitHub" and the count, then the
+ *  thread oldest first as GitHub orders it. Only the last `CARD_COMMENTS_SHOWN` show until "Show N
+ *  earlier comments" is pressed; focus then moves to the first comment it revealed, so a keyboard
+ *  reader is not dropped when the link goes. `total` (GitHub's totalCount) is the count when the
+ *  host fetched fewer than exist: the header says it, and once all fetched are open a last link says
+ *  how many older ones are only on GitHub. Each comment: the author's avatar and login, an "agent"
+ *  tag when `agent`, the host's `note` ("answered review, from the app"), the moment worded by
+ *  `OpenedAt`, then its markdown through the card's own reader (code, links, #123), never folded.
+ *  Reading only: "Reply on GitHub ↗" opens the issue. Zero comments: one quiet line and the reply link. */
+export function CardComments({ comments, total, repository, issueUrl, shown = CARD_COMMENTS_SHOWN }) {
+  const list = comments || []
+  const count = Math.max(total || 0, list.length)
+  const older = count - list.length
+  const [all, setAll] = React.useState(false)
+  const box = React.useRef(null)
+  const hidden = all ? 0 : Math.max(0, list.length - shown)
+  const showAll = () => {
+    setAll(true)
+    setTimeout(() => { const el = box.current && box.current.querySelector('[data-comment]'); if (el) el.focus({ preventScroll: true }) }, 0)
+  }
+  return (
+    <CardRepo.Provider value={repository || null}>
+    <section ref={box} aria-label="comments on GitHub" style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 22, paddingTop: 20, borderTop: '1px solid var(--border-hair)', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+        <span style={COMMENTS_LABEL}>comments on GitHub</span>
+        {count ? <span style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{count}</span> : null}
+      </div>
+      {count ? null : <span style={{ fontSize: 13, color: 'var(--text-2)' }}>No comments yet.</span>}
+      {!hidden && older > 0 && issueUrl ? <GitHubLink href={issueUrl}>{older} older {older === 1 ? 'comment' : 'comments'} on GitHub ↗</GitHubLink> : null}
+      {hidden ? <CardLink onClick={showAll} style={{ fontSize: 12.5, alignSelf: 'flex-start' }}>Show {hidden} earlier {hidden === 1 ? 'comment' : 'comments'}</CardLink> : null}
+      {list.slice(hidden).map((c, i) => <CardComment key={c.id != null ? c.id : hidden + i} c={c} />)}
+      {issueUrl ? <GitHubLink href={issueUrl}>Reply on GitHub ↗</GitHubLink> : null}
+    </section>
     </CardRepo.Provider>
   )
 }

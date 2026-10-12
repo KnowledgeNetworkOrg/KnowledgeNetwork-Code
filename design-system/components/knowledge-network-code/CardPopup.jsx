@@ -177,7 +177,7 @@ export function OpenedAt(at, now = Date.now()) {
  *  issue here (owner 2026-10-06): the footer's "GitHub ↗" already opens it, and a second and third
  *  link to the same page were noise. Then what GitHub says about it, one line each: `status` (the
  *  board column), `labels` as chips with no label word (they explain themselves), each in its
- *  GitHub colour snapped to the ring (`LabelChip`, owner 2026-10-12), and `comments` ("3, latest cookc 2 hours ago"; "none" at zero). Each is
+ *  GitHub colour snapped to the ring (`LabelChip`, owner 2026-10-12), and `comments`: the count alone, "3" ("none" at zero; owner 2026-10-12: the thread itself is `CardComments`, under the issue's text, so who wrote last and when is read there). Each is
  *  drawn only when passed. `number` and `issueUrl` are accepted and not drawn. `opened`
  *  (owner 2026-10-06): who opened the issue and when, "cookc, 5 Oct, 14:20", worded by `OpenedAt`. */
 export function CardWhere({ repository, assignees = [], status, column, labels = [], comments, opened }) {
@@ -193,7 +193,7 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
       <CardAssignees names={assignees} />
       {st ? <WhereFact label="status">{st}</WhereFact> : null}
       {opened && (opened.by || when) ? <WhereFact label="opened">{opened.by ? <>{opened.by}{when ? <span style={{ color: 'var(--text-2)' }}>, {when}</span> : null}</> : when}</WhereFact> : null}
-      {comments ? <WhereFact label="comments">{nc ? <>{nc}{comments.latestBy ? <span style={{ color: 'var(--text-2)' }}>, latest {comments.latestBy}{comments.latestWhen ? <> {comments.latestWhen}</> : null}</span> : null}</> : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
+      {comments ? <WhereFact label="comments">{nc ? nc : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
       {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
     </div>
   )

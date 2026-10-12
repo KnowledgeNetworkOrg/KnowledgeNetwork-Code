@@ -73,5 +73,47 @@ export function CardChecklist(props: { items: Array<{ done: boolean; text: strin
 export function CardDoneWhen(markdown: string): Array<{ done: boolean; text: string }>
 /** @deprecated — 'done when', the heading `CardDoneWhen` looks for */
 export const DONE_WHEN_HEADING: string
+/**
+ * THE ISSUE'S COMMENTS, read in the popup (owner 2026-10-12, option A of
+ * `ideas/kn-code-comments-rig.html`). It sits under `CardBody` in the card stop: a hairline,
+ * "comments on GitHub" and the count, then the thread OLDEST FIRST, as GitHub orders it. Only the
+ * last `CARD_COMMENTS_SHOWN` (3) show; "Show N earlier comments" opens the rest. Each comment draws
+ * the author's avatar and login, an "agent" tag when `agent`, the host's `note`, the moment worded by
+ * `OpenedAt` ("5 Oct, 14:20"), then its markdown through the same reader as the card (code, links,
+ * #123), never folded: a heading in a comment is a bold line. A comment with no author (a deleted
+ * account) reads "ghost", as GitHub shows it. Reading only: "Reply on GitHub ↗". Zero comments says
+ * "No comments yet." Which earlier comments are open is NOT remembered. After "Show N earlier" focus
+ * moves to the first comment it revealed (the link it replaced is gone).
+ *
+ * WHAT THE HOST MUST DO
+ * - Render it directly after `CardBody` in the card stop's body, in the same scroller, and nowhere
+ *   else: NOT in the side column (owner 2026-10-12: the side column keeps the count only, in
+ *   `CardWhere`). It draws its own rule and space above; add no divider or margin.
+ * - Fetch the NEWEST comments, not the oldest: GraphQL `comments(last: 100) { totalCount nodes … }`,
+ *   and pass `totalCount` as `total`. When there are more than you fetched, the header counts them
+ *   all and the thread ends upward in "N older comments on GitHub ↗". With `first:` a long thread
+ *   would show its OLDEST comments as "the latest three", which is wrong silently.
+ * - Pass the issue's comments as GitHub returns them, oldest first, each `{ id, by, at, body }`:
+ *   `by` the author's login, `at` GitHub's raw `createdAt` (the component words it; never pass your
+ *   own wording), `body` the UNRENDERED markdown. Do not sort, trim or render them yourself.
+ * - Leave the component out while the comments are loading; an empty array means "none", and says so.
+ * - `agent: true` only for a comment an agent wrote (the app knows its own bot login or its signature);
+ *   `note` only when the app knows something a reader needs ("answered review, from the app" for an
+ *   answer sent from `StepDetail`'s box). Leave both out otherwise.
+ * - Pass `repository` (so #123 links, as `CardBody`) and `issueUrl` (the reply link). Mount it keyed
+ *   by the card's number, with `CardBody`, so a different card starts with the earlier ones closed.
+ * - After posting an answer from `StepDetail`, refetch the comments so the new one appears.
+ */
+export function CardComments(props: {
+  comments: Array<{ id?: string | number; by?: string; at?: number | string; body?: string; agent?: boolean; note?: string }>
+  /** GitHub's totalCount, when it may exceed `comments.length`; default `comments.length` */
+  total?: number
+  repository?: string
+  issueUrl?: string
+  /** how many show before "Show N earlier"; default `CARD_COMMENTS_SHOWN` */
+  shown?: number
+}): JSX.Element
+/** 3, CHOSEN (owner 2026-10-12): the latest exchange without burying the issue's own text */
+export const CARD_COMMENTS_SHOWN: number
 /** `marker` 20, CHOSEN: a list's marker column and one sub-point level's indent */
 export const CARD_BODY: { indent: number; rowPad: number; caretCol: number; marker: number }

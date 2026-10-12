@@ -104,7 +104,7 @@ export function CardPopup(props: CardPopupProps): JSX.Element
  *  name ("owner/name", always, even on a one-repository board; the owner on its own line) as a LINK
  *  TO THE REPOSITORY. NO link to the issue (owner 2026-10-06: the footer's "GitHub ↗" opens it; more
  *  links to the same page were noise). `assignees` adds a row of avatars, no text. Then what GitHub
- *  says about the issue, one line each, label then value: status, opened, comments, then the labels as chips.
+ *  says about the issue, one line each, label then value: status, opened, comments (the count only), then the labels as chips.
  *  Put it at the top of `aside` */
 export function CardWhere(props: {
   repository?: string; assignees?: string[]
@@ -120,9 +120,10 @@ export function CardWhere(props: {
   /** the issue's labels as GitHub has them, `{ name, color }`. Each draws in its GitHub colour snapped
    *  to the ring (`LabelChip`, owner 2026-10-12); a bare name takes a hue from the name. Empty draws no row */
   labels?: Array<string | { name: string; color?: string | null }>
-  /** the issue's comments: `count` (0 says "none"), and the LATEST one's author login and when, in
-   *  words ("2 days ago", the host's wording, as `RunPicker`'s `when`): one line, "3, latest cookc
-   *  2 days ago". Not a link. Leave the whole prop out only while the comments have not loaded */
+  /** the issue's comments: `count` alone, drawn as the number ("3"; 0 says "none"). Not a link.
+   *  Leave the whole prop out only while the comments have not loaded. `latestBy` and `latestWhen`
+   *  are accepted and NOT drawn since 2026-10-12 (owner): the thread itself is `CardComments`, under
+   *  the issue's text in the card stop, so who wrote last and when is read there. Stop passing them */
   comments?: { count: number; latestBy?: string; latestWhen?: ReactNode }
   /** who opened the issue and when (owner 2026-10-06): the author's login, and the moment as epoch ms
    *  or the ISO string GitHub gives. The component words it (`OpenedAt`): "cookc, 5 Oct, 14:20", in
