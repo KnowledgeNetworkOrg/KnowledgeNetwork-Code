@@ -37,7 +37,7 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
 - `CONTRIBUTING.md` — how code is written; follow it in every change.
 - `docs/VISION.md` — the premise and what is undecided.
 - `docs/ADR-*.md` — the decisions, one file each.
-- `docs/IMPLEMENTATION_ORDER.md` — the recommended order to run the open cards, and why.
+- `docs/IMPLEMENTATION_ORDER.md` — what each milestone is for, and why they come in this order.
 - `docs/RUN_STORE_DESIGN.md` — how runs are stored.
 - `docs/STEP_MOVES_SPEC.md` — a step's states and events, the moves allowed, and every way a step
   ends.

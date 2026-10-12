@@ -5,8 +5,8 @@ implement from anything in here.** Read it for archaeology: why a decision was m
 was tried, what went wrong. Then check it against the code, which is the only thing here
 that cannot be out of date.
 
-Most of it is the old direction. Three files are a finished phase of the current one, and one is
-the order of cards that the current direction replaced on 2026-10-08.
+Most of it is the old direction. Three files are a finished phase of the current one, and two are
+earlier versions of the order of cards.
 
 ## The old direction
 
@@ -47,6 +47,14 @@ rewritten on 2026-10-08: its dated revisions, its numbered items, and the owner'
 dated sections mean that file. **It is the one exception to the warning above:** the owner's
 decisions in it still stand, unless it marks them replaced, reversed or deferred. Its order of
 cards does not; the live order is `docs/IMPLEMENTATION_ORDER.md`.
+
+## The order of cards from 2026-10-08 to 2026-10-11
+
+`IMPLEMENTATION_ORDER_2026-10-11.md` is `docs/IMPLEMENTATION_ORDER.md` as it stood before it was
+rewritten around goals on 2026-10-12: four milestones, each with its cards in numbered steps, and
+its "where things stand" and "what waits on the owner" lists. Cards that cite a line or a numbered
+step of `IMPLEMENTATION_ORDER.md` written from 2026-10-08 until the rewrite merged mean that file. Its progress and its lists
+are a snapshot; the GitHub milestones and the board are live.
 
 ## The current direction
 
