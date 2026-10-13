@@ -208,13 +208,13 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerOverPlan)}{ReviewThread(thread, ThreadForFix)}This is what a fresh reviewer said about the change:
+        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix)}This is what a fresh reviewer said about the change:
 
         <review>
         {Trim(review, MaxBodyLength)}
         </review>
 
-        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "{StepReply.MustFixHeading}". You may leave findings under "{StepReply.OptionalHeading}" alone. If a {StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.
+        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "{StepReply.MustFixHeading}". You may leave findings under "{StepReply.OptionalHeading}" alone{(answer.Length > 0 ? ", unless the person's answer above asks for them" : "")}. If a {StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.
 
         Rules for this step:
         - Edit files. That is the only thing you do.
@@ -224,11 +224,32 @@ public static class AgentPrompts
         - Change only what the findings need. Anything else belongs on another card.
 
         Reply with:
-        1. One line per {StepReply.MustFixHeading} finding, by its number: "fixed", or "not fixed:" and why. Write "Nothing to fix." if there were none.
-        2. {FlagInstruction}
-        3. {ScopeNoticeInstruction}
-        4. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
+        {FixReply(answer)}
         """;
+
+    /// <summary>
+    /// A Fix's reply list: one line per finding, and one per thing the person asked for when they
+    /// said anything, so a gap in their answer is said rather than left to the next review.
+    /// </summary>
+    private static string FixReply(string answer)
+    {
+        var lines = new List<string>
+        {
+            $"1. One line per {StepReply.MustFixHeading} finding, by its number: \"fixed\", or \"not fixed:\" and why. Write \"Nothing to fix.\" if there were none.",
+        };
+
+        if (answer.Length > 0)
+        {
+            lines.Add("2. One line per thing the person asked for in their answer: \"fixed\", or \"not fixed:\" and why.");
+        }
+
+        var next = lines.Count + 1;
+        lines.Add($"{next}. {FlagInstruction}");
+        lines.Add($"{next + 1}. {ScopeNoticeInstruction}");
+        lines.Add($"{next + 2}. A line beginning \"{StepReply.AssumptionsHeading}:\" naming anything you had to decide for yourself.");
+
+        return string.Join(Environment.NewLine, lines);
+    }
 
     /// <summary>
     /// The prompt for an Edit step directly after a Check: it fixes what the build, the tests or the
@@ -477,7 +498,7 @@ public static class AgentPrompts
     /// comes back is answered against what was said about it.
     /// </summary>
     private static readonly string ThreadForFix =
-        $"The thread is background: fix only what the review below lists under \"{StepReply.MustFixHeading}\", and number your reply by that review's list. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
+        $"The thread is background: fix only what the review below lists under \"{StepReply.MustFixHeading}\", and number your reply by that review's list. Where the person's answer names more, the answer wins. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
 
     /// <summary>
     /// What a person said at the nearest gate before this step, as a block for any agent step's
@@ -487,7 +508,7 @@ public static class AgentPrompts
     /// Their words exactly and never cut, labelled as theirs: an answer trimmed or restated by the
     /// tool would be the tool's words presented as the person's. It sits directly after the plan
     /// wherever there is one, because the two are read against each other (#153). The sentence
-    /// after it is the step's own, because what an answer means differs by step: see the four
+    /// after it is the step's own, because what an answer means differs by step: see the five
     /// below.
     /// </remarks>
     private static string PersonAnswer(string answer, string rule) =>
@@ -509,9 +530,18 @@ public static class AgentPrompts
     private const string AnswerOverCard =
         "Where the person's answer and the card disagree, follow the person's answer: it is their latest word.";
 
-    /// <summary>For Edit and a Fix after a Review, whose work is reviewed afterwards.</summary>
+    /// <summary>For Edit, whose work is reviewed afterwards.</summary>
     private const string AnswerOverPlan =
         "Where the person's answer and the plan disagree, follow the person's answer: it is their latest word, and the plan is older.";
+
+    /// <summary>
+    /// For a Fix after a Review: the answer is part of the work, so anything it asks for is fixed
+    /// even where the review listed it under Optional, which the prompt otherwise lets a Fix skip.
+    /// </summary>
+    private static readonly string AnswerForFix =
+        AnswerOverPlan
+        + " Anything the person's answer asks for is fixed as if the review listed it under "
+        + $"\"{StepReply.MustFixHeading}\", including findings the review lists under \"{StepReply.OptionalHeading}\".";
 
     /// <summary>For Review, which follows nothing: it judges the change.</summary>
     private const string AnswerToJudgeBy =

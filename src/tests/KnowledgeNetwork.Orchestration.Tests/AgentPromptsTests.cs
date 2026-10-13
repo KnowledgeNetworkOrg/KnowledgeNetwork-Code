@@ -584,6 +584,58 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Fix_WithAnAnswer_BindsWhatItNamesIncludingOptional()
+    {
+        // The person's answer is part of what a Fix after a Review must do: whatever it names is
+        // fixed as if the review listed it under Must fix, Optional findings included, and each is
+        // reported so a gap is said rather than left for the next review to find.
+        var prompt = AgentPrompts.Fix(
+            Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Fix optional 4-6.");
+
+        Assert.Contains(
+            "Anything the person's answer asks for is fixed as if the review listed it under \"Must fix\","
+            + " including findings the review lists under \"Optional\".",
+            prompt);
+        Assert.Contains("follow the person's answer: it is their latest word, and the plan is older.", prompt);
+        Assert.Contains(
+            "You may leave findings under \"Optional\" alone, unless the person's answer above asks for them.",
+            prompt);
+        Assert.Contains("3. If this step is stuck", prompt);
+        Assert.Contains(
+            "One line per thing the person asked for in their answer: \"fixed\", or \"not fixed:\" and why.",
+            prompt);
+    }
+
+    [Fact]
+    public void Fix_WithAThread_SaysTheAnswerWinsOverTheReviewsList()
+    {
+        // The thread sentence tells a Fix to work from the review's Must fix list alone. Where the
+        // person's answer names more — an Optional finding — the answer wins, so the two agree.
+        var prompt = AgentPrompts.Fix(
+            Brief,
+            "1. Buffer the reads.",
+            "REVISE\n\nMust fix:\n1. Not buffered. (again)",
+            "Fix optional 4-6.",
+            [new("Fix, round 1", "1. not fixed: the files are tiny.")]);
+
+        Assert.Contains("Where the person's answer names more, the answer wins.", prompt);
+    }
+
+    [Fact]
+    public void Fix_WithoutAnAnswer_CarriesNeitherTheRuleNorTheReportLine()
+    {
+        // A run with no gate before this step is not handed instructions about what a person asked
+        // for, and its reply list is exactly what it was before the answer rule existed.
+        var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.");
+
+        Assert.DoesNotContain("as if the review listed it under", prompt);
+        Assert.DoesNotContain("One line per thing the person asked for", prompt);
+        Assert.Contains("You may leave findings under \"Optional\" alone. If a", prompt);
+        Assert.Contains("1. One line per Must fix finding, by its number", prompt);
+        Assert.Contains("2. If this step is stuck", prompt);
+    }
+
+    [Fact]
     public void Review_WithAnAnswer_CarriesItAfterThePlan()
     {
         // A reviewer judges the change against the spec, and what the person said at the gate is
