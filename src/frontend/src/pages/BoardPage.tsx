@@ -1568,6 +1568,7 @@ function ColumnCard({
         <IssueCard
           onOpen={hasIssue(card) ? () => actions.open(card.itemId) : undefined}
           number={card.number}
+          repository={card.repository !== null ? repoLabels[card.repository] : undefined}
           title={card.title}
           priority={card.priority ?? undefined}
           size={card.size ?? undefined}

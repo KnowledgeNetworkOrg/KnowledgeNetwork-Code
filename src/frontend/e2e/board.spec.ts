@@ -222,6 +222,52 @@ test('A double-click on minimize shrinks the card and opens nothing', async ({ p
   await expect(dialog(page)).toHaveCount(0)
 })
 
+test('A double-click on a grown card opens nothing when the card that moves up under it is #12 of another repository', async ({
+  page,
+  app,
+}) => {
+  // The first click shrinks the card and the one below moves up under the pointer. Both are #12, so
+  // only the repository tells the second click it landed on a different card than the first.
+  const other = 'Reply to the stale review comments'
+  app.board = board({
+    Ready: [
+      card({ number: 12, repository: 'acme/shop' }),
+      card({ itemId: 'card-b', number: 12, title: other, repository: 'acme/blog' }),
+    ],
+    'In progress': [],
+    Done: [],
+  })
+  await app.open()
+  const below = await page.getByRole('button', { name: other }).boundingBox()
+  if (below === null) throw new Error('the second card is not on the page')
+  const y = below.y + below.height / 2
+
+  await face(page).click()
+  const open = await grown(page).boundingBox()
+  if (open === null) throw new Error('the grown card is not on the page')
+  // Had the pointer been outside the grown card, this would pass whatever the key is.
+  expect(y).toBeLessThan(open.y + open.height)
+
+  // Where the card's foot has buttons the click would press one, not shrink the card: go left to right to the first bare spot.
+  const x = await page.evaluate(
+    ({ from, to, at }) => {
+      for (let x = from; x < to; x += 4) {
+        if (!document.elementFromPoint(x, at)?.closest('button, a, [role="button"]')) return x
+      }
+      return null
+    },
+    { from: open.x + 4, to: open.x + open.width - 4, at: y },
+  )
+  if (x === null) throw new Error('no bare spot at the second card’s height')
+
+  await page.mouse.dblclick(x, y)
+
+  await app.settle()
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(grown(page)).toHaveCount(0)
+  await expect(face(page)).toBeVisible()
+})
+
 test('Tab from a grown card reaches its open pill', async ({ page, app }) => {
   // openPopup focuses the pill directly, so this is where the keyboard's way to it is held.
   await app.open()

@@ -3,7 +3,7 @@ import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { MinimizeMark } from './VersionedGroup'
 import { Pipeline } from './Pipeline'
 import type { PipelineStep } from './Pipeline'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, CARD_ASKS, CardTint, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardPressNoWord } from './IssueCard'
+import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, CARD_ASKS, CardTint, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardKey, cardPressNoWord } from './IssueCard'
 import type { IssueCardRun } from './IssueCard'
 import { PillButton } from './PillButton'
 import { IconButton } from './IconButton'
@@ -136,8 +136,8 @@ function onControl(e: MouseEvent<HTMLDivElement>) {
  * and must leave the card GROWN (`cardClick` in IssueCard.tsx).
  *
  * Where it lives: `issueUrl` draws a link at the foot's left, beside the foot's pills, "GitHub ↗"
- * or the repository's name when `repository` is passed. On a blocked or done card, whose foot holds
- * no button, it is the foot alone. `assignees` draw as avatars in the top row, before minimize;
+ * or the repository's name when `repository` is passed. On a blocked or done card its only
+ * neighbour is the open pill at the right. `assignees` draw as avatars in the top row, before minimize;
  * nothing when nobody is. At most three, then "+N" with the rest in its tooltip (`ASSIGNEE_MAX`).
  *
  * No handler, no button: minimize, open, cancel run, resume, merge, ▶ run and Change… are drawn
@@ -177,7 +177,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
     if (onControl(e)) return
     const s = typeof window !== 'undefined' && window.getSelection && window.getSelection()
     if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return
-    cardClick(e, number != null ? number : title, onShrink, onOpen)
+    cardClick(e, cardKey(repository, number, title), onShrink, onOpen)
   } : undefined
   return (
     <CardTint.Provider value={asks}>

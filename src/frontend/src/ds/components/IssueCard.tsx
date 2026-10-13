@@ -35,6 +35,8 @@ export interface CardFilter {
 export interface IssueCardProps {
   /** the issue's number. A draft has none: pass nothing or null, never 0 or '', and the card says "draft" */
   number?: number | null
+  /** the card's repository, passed exactly when and as the grown card's is: `RepoLabels(everyRepoOnTheBoard)[thisRepo]` on a board of several repositories, left out on a board of one. Nothing is drawn from it here: it tells a double-click which card it began on, so two repositories' #12 never open each other. Two different values for one card make a double-click across its face and grown card open nothing */
+  repository?: string
   title: ReactNode
   /** "P0".."P3", as GitHub has it. Acorn chip */
   priority?: string
@@ -352,7 +354,13 @@ export function CardFilterHit(title: unknown, filter?: CardFilter) {
    second (a triple click) do nothing. No timer: the first click acts at once. EVERY first click
    anywhere clears the record first (a capture listener on window, which runs before React's), so
    only a first click that landed on a card can arm it: double-clicking minimize, stop run or the
-   board's background never opens the card that moved under the pointer. */
+   board's background never opens the card that moved under the pointer. THE RECORD IS THE
+   REPOSITORY AND THE NUMBER TOGETHER: one board can show several repositories, and two of them can
+   each have a #12. The same pair `CardRunOf` and `NeedsYouItems` key by. A draft (no number) is
+   keyed by its title, marked as a draft so a draft titled "#12" never matches card #12. */
+export function cardKey(repository: string | undefined, number: number | null | undefined, title: ReactNode) {
+  return number != null ? (repository || '') + '#' + number : typeof title === 'string' ? 'draft:' + title : title
+}
 let lastCardClick: unknown = null
 if (typeof window !== 'undefined') window.addEventListener('click', (e) => { if (e.detail === 1) lastCardClick = null }, true)
 export function cardClick(e: MouseEvent, key: unknown, single?: (e: MouseEvent) => void, open?: (e: MouseEvent) => void) {
@@ -381,7 +389,7 @@ export function cardPressNoWord(e: { detail: number; preventDefault: () => void 
  * The second press selects no word. A click that ends a text selection inside the card does not
  * open it, since the card's text can be selected and copied.
  */
-export function IssueCard({ number, title, priority, size, run: runProp, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, onOpen, style }: IssueCardProps) {
+export function IssueCard({ number, repository, title, priority, size, run: runProp, blocked = false, relation = 'none', filter, saving = false, done = false, reopened = [], tabIndex, onClick, onOpen, style }: IssueCardProps) {
   const run = done ? undefined : runProp
   const miss = !CardFilterHit(title, filter)
   const titleClip = useClipped<HTMLDivElement>(typeof title === 'string' ? title : null)
@@ -394,7 +402,7 @@ export function IssueCard({ number, title, priority, size, run: runProp, blocked
   const now = useNow(!!(run && run.state === 'running' && run.lastActivityAt))
   const quiet = runIsQuiet(run, now)
   // A click that ends a text selection inside the card does not open it: the card's text can be selected and copied. Keys still open it.
-  const click = onClick || onOpen ? (e: MouseEvent<HTMLDivElement>) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; cardClick(e, number != null ? number : title, onClick, onOpen) } : undefined
+  const click = onClick || onOpen ? (e: MouseEvent<HTMLDivElement>) => { const s = typeof window !== 'undefined' && window.getSelection && window.getSelection(); if (e.detail < 2 && s && !s.isCollapsed && e.currentTarget.contains(s.anchorNode)) return; cardClick(e, cardKey(repository, number, title), onClick, onOpen) } : undefined
   return (
     <CardTint.Provider value={asks}>
     <div role={onClick ? 'button' : undefined} tabIndex={onClick ? (tabIndex == null ? 0 : tabIndex) : undefined} onClick={click} onMouseDown={onOpen ? cardPressNoWord : undefined}
