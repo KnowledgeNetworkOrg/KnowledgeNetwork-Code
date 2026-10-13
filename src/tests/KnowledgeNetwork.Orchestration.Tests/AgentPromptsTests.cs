@@ -888,14 +888,39 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Review_Always_MentionsTheFlagTheScopeHeadingAndTheAgainMark()
     {
-        // A Review gets the same two, and the `(again)` mark a repeat review uses on a finding it
-        // has already raised, which is what makes the loop ask the person on no progress.
+        // A Review gets the same two, and the `(again)` mark a repeat review uses on a Must fix
+        // finding that was already under Must fix, which is what makes the loop ask the person on
+        // no progress.
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
         Assert.Contains("FLAG:", prompt);
         Assert.Contains("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", prompt);
         Assert.Contains("Noticed outside this card's scope", prompt);
         Assert.Contains("(again)", prompt);
+    }
+
+    [Fact]
+    public void Review_WithAThread_TellsTheReviewerToMarkOnlyARepeatOfAnEarlierMustFix()
+    {
+        // The prompt's rule, not a reviewer's behaviour: a finding promoted from Optional to Must
+        // fix is new as a Must fix, because the fixing step was never asked to fix it, so it earns
+        // a round rather than the stop a real repeat brings. The sentence is fixed text, so this
+        // pins it with a thread present, which is where it matters.
+        var thread = new[]
+        {
+            new AgentPrompts.ThreadEntry("Review, round 1", "REVISE\n\nMust fix:\n1. Not buffered."),
+        };
+
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change", thread);
+
+        Assert.Contains(
+            $"mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it"
+            + $" repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread",
+            prompt);
+        Assert.Contains(
+            $"Do not mark one that was only under {StepReply.OptionalHeading} before: it is new as a"
+            + $" {StepReply.MustFixHeading}, because the fixing step was never asked to fix it",
+            prompt);
     }
 
     [Fact]

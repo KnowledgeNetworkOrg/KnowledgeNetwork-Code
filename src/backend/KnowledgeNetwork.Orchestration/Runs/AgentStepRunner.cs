@@ -61,7 +61,8 @@ public sealed record AgentStepResult
 
     /// <summary>
     /// Whether a repeat review marked one of its Must fix findings with <c>(again)</c>, saying it
-    /// repeats a finding raised anywhere in the review thread it was handed (#212). Another round
+    /// repeats a finding that was under Must fix earlier in the review thread it was handed (#212,
+    /// #309): one that was only under Optional before is new, not a repeat. Another round
     /// will not change it, so the coordinator asks the person rather than sending the loop round.
     /// </summary>
     public bool HadNoProgress { get; init; }
@@ -1395,8 +1396,9 @@ public sealed class AgentStepRunner(
 
     /// <summary>
     /// Whether a review marked one of its Must fix findings with <c>(again)</c>, saying it repeats
-    /// a finding raised anywhere in the review thread it was handed (#212). Read off the marker's own text,
-    /// so the exact form is what counts rather than a guess at what the reviewer meant.
+    /// a finding that was under Must fix earlier in the review thread it was handed (#212, #309).
+    /// Read off the marker's own text, so the exact form is what counts rather than a guess at
+    /// what the reviewer meant.
     /// </summary>
     private static bool NoProgressIn(string message)
     {
