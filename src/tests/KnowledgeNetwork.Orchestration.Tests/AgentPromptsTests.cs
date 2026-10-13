@@ -955,7 +955,8 @@ public sealed class AgentPromptsTests
     public void Review_WithAThread_TellsTheReviewerToMarkOnlyARepeatOfAnEarlierMustFix()
     {
         // The prompt's rule, not a reviewer's behaviour: a finding promoted from Optional to Must
-        // fix is new as a Must fix, because the fixing step was never asked to fix it, so it earns
+        // fix is new as a Must fix, because the fixing step was never asked to fix it (unless a person's
+        // answer named it, which a Fix has been told to fix since the answer rule), so it earns
         // a round rather than the stop a real repeat brings. The sentence is fixed text, so this
         // pins it with a thread present, which is where it matters.
         var thread = new[]
@@ -971,7 +972,8 @@ public sealed class AgentPromptsTests
             prompt);
         Assert.Contains(
             $"Do not mark one that was only under {StepReply.OptionalHeading} before: it is new as a"
-            + $" {StepReply.MustFixHeading}, because the fixing step was never asked to fix it",
+            + $" {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's"
+            + " answer in the thread named it",
             prompt);
     }
 
