@@ -899,6 +899,20 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Review_Always_NamesEachHeadingConstant()
+    {
+        // The prompt and the parsers must agree on the heading words, so the prompt is built from
+        // the same constants the parsers match rather than writing them out a second time.
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
+
+        Assert.Contains($"{StepReply.MustFixHeading}:", prompt);
+        Assert.Contains($"{StepReply.OptionalHeading}:", prompt);
+        Assert.Contains($"{StepReply.AssumptionsHeading}:", prompt);
+        Assert.Contains(StepReply.FlagHeading, prompt);
+        Assert.Contains(StepReply.ScopeNoticeHeading, prompt);
+    }
+
+    [Fact]
     public void Edit_Always_AsksForTheNarrowestTestOnce()
     {
         // A writer that builds and tests the whole repository repeats what the Check step does, and

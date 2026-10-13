@@ -148,7 +148,7 @@ public sealed record RunBlock
         return new RunBlockReview
         {
             Verdict = verdict.ToString().ToUpperInvariant(),
-            MustFix = PullRequestWords.MustFixFindingsIn(reviewReply),
+            MustFix = StepReply.MustFixFindingsOf(reviewReply),
         };
     }
 

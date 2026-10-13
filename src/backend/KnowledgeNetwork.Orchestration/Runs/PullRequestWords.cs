@@ -42,12 +42,6 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         "An edit step ran after this review; its commit says which findings it fixed.";
 
     /// <summary>
-    /// The heading a Review or a Fix writes a non-blocking scope observation under, and the same
-    /// heading the pull request's description repeats it under (#165).
-    /// </summary>
-    private const string ScopeNoticeHeading = "Noticed outside this card's scope";
-
-    /// <summary>
     /// The heading the pull request lists a review's still-open Must fix findings under when a
     /// person answered a decision with Continue without resolution (#165).
     /// </summary>
@@ -112,8 +106,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         {
             var files = await FilesOfAsync(run, run.Directory!, cancellationToken);
 
-            assumptions = AssumptionsIn(files);
-            scopeNotices = ScopeNoticesIn(files);
+            assumptions = StepReply.AssumptionsIn(files);
+            scopeNotices = StepReply.ScopeNoticesIn(files);
 
             reply = await LastReviewReplyAsync(run, run.Directory!, cancellationToken);
 
@@ -208,7 +202,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         if (scopeNotices.Count > 0)
         {
             body.AppendLine();
-            body.AppendLine($"## {ScopeNoticeHeading}");
+            body.AppendLine($"## {StepReply.ScopeNoticeHeading}");
             body.AppendLine();
 
             foreach (var notice in scopeNotices)
@@ -414,48 +408,6 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         return files;
     }
 
-    /// <summary>The assumption lines found in the text of a run's step files.</summary>
-    private static IReadOnlyList<string> AssumptionsIn(IReadOnlyList<string> files)
-    {
-        const string label = "Assumptions:";
-
-        var found = new List<string>();
-
-        foreach (var line in files.SelectMany(file => file.Split('\n')))
-        {
-            var bare = Bare(line);
-
-            if (!bare.StartsWith(label, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var said = bare[label.Length..].Trim(' ', '\t', ':', '*', '-');
-
-            // "Assumptions: none" is the agent answering honestly, and is worth nothing to a
-            // reviewer. Only an actual guess is worth carrying to the pull request.
-            if (said.Length == 0
-                || IsNone(said)
-                || found.Contains(said, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            found.Add(said);
-        }
-
-        return found;
-    }
-
-    private static bool IsNone(string said)
-    {
-        var bare = said.Trim().TrimEnd('.', '!').Trim();
-
-        return bare.Equals("none", StringComparison.OrdinalIgnoreCase)
-            || bare.Equals("no assumptions", StringComparison.OrdinalIgnoreCase)
-            || bare.Equals("nothing", StringComparison.OrdinalIgnoreCase);
-    }
-
     /// <summary>
     /// The last review's words as the body's reviewer section shows them: its verdict in bold, its
     /// Must fix list as written, and its Optional list folded away — or one sentence saying why
@@ -527,93 +479,6 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// The scope observations a run's steps wrote under their own heading, gathered out of each
-    /// step's file just as assumptions are.
-    /// </summary>
-    /// <remarks>
-    /// A Review or a Fix writes what it noticed outside the card under <see cref="ScopeNoticeHeading"/>
-    /// rather than blocking on it, and the tool carries those words to the pull request and files
-    /// nothing. Each heading's lines are one notice, stripped of the heading and its decoration.
-    /// </remarks>
-    public static IReadOnlyList<string> ScopeNoticesIn(IReadOnlyList<string> files)
-    {
-        var notices = new List<string>();
-
-        foreach (var file in files)
-        {
-            var lines = file.Replace("\r\n", "\n").Split('\n');
-            var collecting = false;
-            var current = new StringBuilder();
-
-            foreach (var raw in lines)
-            {
-                var line = raw.Trim().TrimEnd('\r');
-
-                if (ScopeHeadingWords(line) is { } onTheHeading)
-                {
-                    Flush(current, notices);
-                    collecting = true;
-
-                    // The heading may carry the notice's first words on its own line.
-                    current.Append(onTheHeading);
-
-                    continue;
-                }
-
-                if (!collecting)
-                {
-                    continue;
-                }
-
-                // A new famous heading, or the FLAG line that closes a reply, ends the notice: a
-                // scope observation sits under its own heading and nowhere else.
-                if (IsSectionHeading(line)
-                    || Bare(line).StartsWith("FLAG:", StringComparison.OrdinalIgnoreCase))
-                {
-                    Flush(current, notices);
-                    collecting = false;
-
-                    continue;
-                }
-
-                if (line.Length > 0)
-                {
-                    if (current.Length > 0)
-                    {
-                        current.Append(' ');
-                    }
-
-                    current.Append(Bare(line));
-                }
-            }
-
-            Flush(current, notices);
-        }
-
-        return notices;
-    }
-
-    /// <summary>
-    /// Adds a collected notice to the list, unless it is empty, says there was none, or was already
-    /// written in another round.
-    /// </summary>
-    private static void Flush(StringBuilder current, List<string> notices)
-    {
-        var notice = current.ToString().Trim();
-
-        current.Clear();
-
-        if (notice.Length == 0
-            || IsNone(notice)
-            || notices.Contains(notice, StringComparer.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        notices.Add(notice);
-    }
-
-    /// <summary>
     /// The open Must fix findings a person left unresolved, as the pull request shows them, or null
     /// when the loop was not ended by continuing without resolution.
     /// </summary>
@@ -633,7 +498,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             return null;
         }
 
-        var mustFix = MustFixFindingsOf(reply);
+        var mustFix = StepReply.MustFixFindingsOf(reply);
 
         if (mustFix.Count == 0)
         {
@@ -772,97 +637,6 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             cancellationToken);
     }
 
-    /// <summary>The open Must fix findings of a review's reply, for the run block to carry.</summary>
-    internal static IReadOnlyList<string> MustFixFindingsIn(string reply) => MustFixFindingsOf(reply);
-
-    /// <summary>The open Must fix findings of a review's reply, as they were written.</summary>
-    /// <remarks>
-    /// Only the findings themselves, and only when there are any: the "Must fix:" heading is left
-    /// off, "none" is read as no findings, and the list stops at the Optional heading — or at the
-    /// flag or the scope note or the assumptions, when a reply closed with those and no Optional.
-    /// A clean reply ("PASS … Must fix: none") therefore yields nothing, and the pull request shows
-    /// no "Continued with open findings" heading over an empty list.
-    /// </remarks>
-    private static IReadOnlyList<string> MustFixFindingsOf(string reply)
-    {
-        var found = new List<string>();
-        var inMustFix = false;
-
-        foreach (var raw in reply.Replace("\r\n", "\n").Split('\n'))
-        {
-            var line = raw.TrimEnd();
-            var bare = Bare(line);
-
-            if (bare.StartsWith("Must fix:", StringComparison.OrdinalIgnoreCase))
-            {
-                inMustFix = true;
-
-                continue;
-            }
-
-            if (!inMustFix)
-            {
-                continue;
-            }
-
-            if (IsOptionalHeading(line)
-                || IsAssumptionsLine(line)
-                || bare.StartsWith("FLAG:", StringComparison.OrdinalIgnoreCase)
-                || IsScopeHeading(line))
-            {
-                break;
-            }
-
-            var finding = line.Trim();
-
-            if (finding.Length == 0 || IsNone(bare))
-            {
-                continue;
-            }
-
-            found.Add(finding);
-        }
-
-        return found;
-    }
-
-    private static bool IsScopeHeading(string line) => ScopeHeadingWords(line) is not null;
-
-    /// <summary>
-    /// The words after a scope heading on the heading's own line, empty when the heading stands
-    /// alone, or null when the line is not that heading at all.
-    /// </summary>
-    private static string? ScopeHeadingWords(string line)
-    {
-        var bare = Bare(line);
-
-        if (!bare.StartsWith(ScopeNoticeHeading, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var rest = bare[ScopeNoticeHeading.Length..];
-
-        // Only the heading itself, or the heading followed by its colon or full stop, is the
-        // heading: a sentence that merely begins with the same words is not.
-        if (rest.Length > 0 && rest[0] is not (':' or '.'))
-        {
-            return null;
-        }
-
-        return rest.TrimStart(':', '.', ' ').Trim();
-    }
-
-    private static bool IsSectionHeading(string line)
-    {
-        var bare = Bare(line).TrimEnd(':', '.');
-
-        return bare.StartsWith("Must fix", StringComparison.OrdinalIgnoreCase)
-            || bare.StartsWith("Optional", StringComparison.OrdinalIgnoreCase)
-            || bare.StartsWith("Assumptions", StringComparison.OrdinalIgnoreCase)
-            || bare.Equals(ScopeNoticeHeading, StringComparison.OrdinalIgnoreCase);
-    }
-
     /// <summary>
     /// The last step of kind Review that has started, or the last one when none has, with its
     /// position; null when the run has none.
@@ -936,7 +710,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         var preamble = Block(lines, 0, verdictAt);
         var after = lines.GetRange(verdictAt + 1, lines.Count - verdictAt - 1);
 
-        var optionalAt = after.FindIndex(IsOptionalHeading);
+        var optionalAt = after.FindIndex(line => StepReply.SectionOf(line) == StepReply.Section.Optional);
 
         // Everything before the Optional heading is the Must fix part, as written — including any
         // prose the reviewer put before the heading, because this section carries the reviewer's
@@ -1004,7 +778,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
         for (var index = from; index < to; index++)
         {
-            if (!IsAssumptionsLine(lines[index]))
+            if (StepReply.SectionOf(lines[index]) != StepReply.Section.Assumptions)
             {
                 kept.Add(lines[index]);
             }
@@ -1042,29 +816,11 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         return fences % 2 == 1 ? [.. lines, "```"] : lines;
     }
 
-    private static bool IsOptionalHeading(string line) =>
-        Bare(line).StartsWith("Optional:", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsAssumptionsLine(string line) =>
-        Bare(line).StartsWith("Assumptions:", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// A line without the decoration an agent puts around a label it was asked for: a bullet, a
-    /// markdown heading, bold markers, or a combination.
-    /// </summary>
-    /// <remarks>Internal so <see cref="ReviewReply"/> finds the findings headings by the same rule.</remarks>
-    internal static string Bare(string line) =>
-        line
-            .Replace("**", "")
-            .Replace("__", "")
-            .TrimStart('-', '*', '#', '>', ' ', '\t')
-            .Trim();
-
     /// <summary>The verdict as the body shows it, bold and without any decoration it arrived in.</summary>
     private static string Bold(string line)
     {
-        var bare = Bare(line);
-        var markless = ReviewReply.Markless(bare);
+        var bare = StepReply.WithoutListHeadingAndEmphasisMarks(line);
+        var markless = StepReply.WithoutSurroundingMarks(bare);
 
         // Only a verdict alone loses its italic or code marks; a longer line keeps its own.
         return Enum.GetNames<ReviewVerdict>().Contains(markless, StringComparer.OrdinalIgnoreCase)

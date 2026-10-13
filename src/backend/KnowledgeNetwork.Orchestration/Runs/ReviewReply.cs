@@ -62,7 +62,7 @@ public static class ReviewReply
             return null;
         }
 
-        var said = Markless(lines[at]);
+        var said = StepReply.WithoutSurroundingMarks(lines[at]);
 
         foreach (var verdict in Enum.GetValues<ReviewVerdict>())
         {
@@ -83,7 +83,7 @@ public static class ReviewReply
     /// <summary>Whether a line says a verdict and nothing else, its decoration aside.</summary>
     private static bool IsVerdictAlone(string line)
     {
-        var said = Markless(line);
+        var said = StepReply.WithoutSurroundingMarks(line);
 
         return Enum.GetValues<ReviewVerdict>()
             .Any(verdict => said.Equals(verdict.ToString(), StringComparison.OrdinalIgnoreCase));
@@ -92,14 +92,8 @@ public static class ReviewReply
     /// <summary>Whether a line opens the findings, where the search for a verdict stops.</summary>
     private static bool IsFindingsHeading(string line)
     {
-        var bare = PullRequestWords.Bare(line);
+        var section = StepReply.SectionOf(line);
 
-        return bare.StartsWith("Must fix:", StringComparison.OrdinalIgnoreCase)
-            || bare.StartsWith("Optional:", StringComparison.OrdinalIgnoreCase)
-            || bare.TrimEnd(':').Equals("Must fix", StringComparison.OrdinalIgnoreCase)
-            || bare.TrimEnd(':').Equals("Optional", StringComparison.OrdinalIgnoreCase);
+        return section is StepReply.Section.MustFix or StepReply.Section.Optional;
     }
-
-    /// <summary>A line without the bold, italic, heading or code marks around it.</summary>
-    internal static string Markless(string line) => line.Trim().Trim('*', '_', '#', '`').Trim();
 }

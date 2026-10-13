@@ -1404,32 +1404,8 @@ public sealed class AgentStepRunner(
         // at the end of one. Reading the whole reply would also match "(again)" in an Optional
         // finding, an assumption or a scope note, and a passing review would then stop the loop at
         // a decision as though it had made no progress.
-        var inMustFix = false;
-
-        foreach (var raw in message.Split('\n'))
-        {
-            var line = raw.Trim();
-            var bare = PullRequestWords.Bare(line);
-
-            if (bare.StartsWith("Must fix:", StringComparison.OrdinalIgnoreCase))
-            {
-                inMustFix = true;
-
-                continue;
-            }
-
-            if (inMustFix && bare.StartsWith("Optional:", StringComparison.OrdinalIgnoreCase))
-            {
-                break;
-            }
-
-            if (inMustFix && line.Contains("(again)", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return StepReply.MustFixFindingsOf(message)
+            .Any(finding => finding.Contains("(again)", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

@@ -219,6 +219,49 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_AgainInAssumptionsWithNoOptional_DoesNotStopForNoProgress()
+    {
+        // The `(again)` mark counts only on a Must fix finding. With no Optional line, an earlier
+        // reading ran on into the Assumptions and stopped the loop over a guess the reviewer wrote.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n\n"
+            + "Assumptions: the cache is shared (again).");
+        var result = await Runner(repository, agent).RunAsync(
+            RunWithALoop(
+                repository.Path,
+                null,
+                (RunStepOrigin.ReviewLoop, 0),
+                (RunStepOrigin.ReviewLoop, 1)),
+            5,
+            Brief);
+
+        Assert.False(result.HadNoProgress);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AgainUnderBoldMustFixWithoutColon_StopsForNoProgress()
+    {
+        // A bold Must fix heading without its colon still opens the findings, so a real `(again)`
+        // under it is read and the loop stops as it should.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying(
+            "REVISE\n\n**Must fix**\n1. src/Reader.cs:2 does not buffer. (again)");
+        var result = await Runner(repository, agent).RunAsync(
+            RunWithALoop(
+                repository.Path,
+                null,
+                (RunStepOrigin.ReviewLoop, 0),
+                (RunStepOrigin.ReviewLoop, 1)),
+            5,
+            Brief);
+
+        Assert.True(result.HadNoProgress, result.Detail);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_ReviewGivesNoVerdict_Fails()
     {
         // An agent that ignored the one instruction about its reply has not reviewed anything, and

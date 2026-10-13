@@ -148,8 +148,8 @@ public static class AgentPrompts
         4. A line beginning "Verify:" stating one end-to-end check that would show the change
            works — something a person could observe, not only "tests pass" — followed by the
            exact build and test commands on the next lines.
-        5. A line beginning "Assumptions:" naming anything the card left ambiguous and what you
-           decided to assume. Write "Assumptions: none" if there were none.
+        5. A line beginning "{StepReply.AssumptionsHeading}:" naming anything the card left ambiguous and
+           what you decided to assume. Write "{StepReply.AssumptionsHeading}: none" if there were none.
         """;
 
     public static string Edit(TaskBrief brief, string plan, string answer = "") =>
@@ -175,7 +175,7 @@ public static class AgentPrompts
 
         Reply with:
         1. A short summary of what you changed and why, in plain sentences.
-        2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        2. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>
@@ -214,7 +214,7 @@ public static class AgentPrompts
         {Trim(review, MaxBodyLength)}
         </review>
 
-        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "Must fix". You may leave findings under "Optional" alone. If a Must fix finding is wrong, do not change code for it; say why.
+        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "{StepReply.MustFixHeading}". You may leave findings under "{StepReply.OptionalHeading}" alone. If a {StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.
 
         Rules for this step:
         - Edit files. That is the only thing you do.
@@ -224,10 +224,10 @@ public static class AgentPrompts
         - Change only what the findings need. Anything else belongs on another card.
 
         Reply with:
-        1. One line per Must fix finding, by its number: "fixed", or "not fixed:" and why. Write "Nothing to fix." if there were none.
+        1. One line per {StepReply.MustFixHeading} finding, by its number: "fixed", or "not fixed:" and why. Write "Nothing to fix." if there were none.
         2. {FlagInstruction}
         3. {ScopeNoticeInstruction}
-        4. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        4. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>
@@ -261,7 +261,7 @@ public static class AgentPrompts
 
         Reply with:
         1. A short summary of what you changed to make the check pass, in plain sentences.
-        2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        2. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>
@@ -294,7 +294,7 @@ public static class AgentPrompts
 
         Reply with:
         1. One line per file saying how you resolved it.
-        2. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        2. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
     public static string Check(
@@ -402,11 +402,11 @@ public static class AgentPrompts
 
         Reply with:
         1. PASS, MINOR or REVISE on the first line, by itself. PASS: no Must fix findings. MINOR: only Optional findings worth reading. REVISE: at least one Must fix finding.
-        2. A heading "Must fix:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark every Must fix finding that repeats a finding raised anywhere in it with `(again)` at the end of that finding.
-        3. A heading "Optional:" and a numbered list of everything else. A finding that cannot meet the Must fix rule goes here.
+        2. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark every {StepReply.MustFixHeading} finding that repeats a finding raised anywhere in it with `(again)` at the end of that finding.
+        3. A heading "{StepReply.OptionalHeading}:" and a numbered list of everything else. A finding that cannot meet the {StepReply.MustFixHeading} rule goes here.
         4. {FlagInstruction}
         5. {ScopeNoticeInstruction}
-        6. A line beginning "Assumptions:" naming anything you had to decide for yourself.
+        6. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>
@@ -476,8 +476,8 @@ public static class AgentPrompts
     /// For a Fix: the review below is the work, the thread only its history, and a finding that
     /// comes back is answered against what was said about it.
     /// </summary>
-    private const string ThreadForFix =
-        "The thread is background: fix only what the review below lists under \"Must fix\", and number your reply by that review's list. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
+    private static readonly string ThreadForFix =
+        $"The thread is background: fix only what the review below lists under \"{StepReply.MustFixHeading}\", and number your reply by that review's list. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
 
     /// <summary>
     /// What a person said at the nearest gate before this step, as a block for any agent step's
@@ -532,7 +532,7 @@ public static class AgentPrompts
     private static readonly string FlagInstruction =
         "If this step is stuck in a way more rounds will not fix — the reviewer and the fixer cannot "
         + "agree, the card is ambiguous, a fix would change what a test promises, and so on — end your "
-        + "reply with one line on its own: `FLAG: <category>: <one question>`. The category is one of: "
+        + $"reply with one line on its own: `{StepReply.FlagHeading}: <category>: <one question>`. The category is one of: "
         + string.Join(", ", FlagCategories.Names)
         + ". When nothing is stuck, leave the line out; do not write it with \"none\".";
 
@@ -540,9 +540,9 @@ public static class AgentPrompts
     /// What a Review or a Fix does with a change outside the card rather than blocking on it: the
     /// observation is written under its own heading, and the tool carries it to the pull request.
     /// </summary>
-    private const string ScopeNoticeInstruction =
+    private static readonly string ScopeNoticeInstruction =
         "A change outside this card's scope, one that does not block your answer, goes under a heading "
-        + "\"Noticed outside this card's scope\" rather than beside the findings.";
+        + $"\"{StepReply.ScopeNoticeHeading}\" rather than beside the findings.";
 
     /// <summary>
     /// For Edit and a Fix after a Review: run the narrowest test or build the change needs, once. A
@@ -641,7 +641,7 @@ public static class AgentPrompts
             ? text
             : text[..limit]
               + $"\n\n(...truncated: {Count(limit)} of {Count(text.Length)} characters shown."
-              + " The rest is not available to you; say in Assumptions: what you could not see.)";
+              + $" The rest is not available to you; say in {StepReply.AssumptionsHeading}: what you could not see.)";
 
     private static string Count(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
