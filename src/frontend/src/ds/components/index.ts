@@ -54,7 +54,7 @@ export {
 } from './BoardFilters'
 export type { BoardFilter, FilterableCard, FilterCardInput, BoardFiltersApi } from './BoardFilters'
 export {
-  BoardFrame, BOARD_METRICS, BOARD_STUCK_SHADOW, RefreshButton, RefreshMark, ColumnCount, CardIntoView, CARD_INTO_VIEW_MARGIN,
-  KEEPS_ESCAPE, BOARD_INERT_SELECTOR, DRAG_SCROLL_SLOP, CARD_MOVE,
+  BoardFrame, BOARD_METRICS, BOARD_STUCK_SHADOW, COLUMN_GLASS, SIDEWAYS_BAR, RefreshButton, RefreshMark, ColumnCount,
+  CardIntoView, CARD_INTO_VIEW_MARGIN, KEEPS_ESCAPE, BOARD_INERT_SELECTOR, DRAG_SCROLL_SLOP, CARD_MOVE,
 } from './BoardFrame'
 export type { BoardFrameColumn, BoardFrameProps } from './BoardFrame'

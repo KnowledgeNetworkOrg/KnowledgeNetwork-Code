@@ -1,14 +1,128 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's metrics, selectors and helpers beside the components, as its module does. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import { Spinner } from './Spinner'
 import { DIGIT_DROP } from './NeedsYou'
 
-/** The board's numbers. `column` 270 is derived: a 250px card, the width `TITLE_LINE_MAX` was judged at, plus the well's 10px padding each side. `gap` 12, `pad` 18, `radius` 16 and `well` 10 are chosen. `titleTop` 16 and `titleBottom` 12 are chosen: the title row's air above and below. `bottom` 0 is chosen: a long column's cards are cut at the window's edge, which says it scrolls. The sideways scrollbar's strip under the columns is kept on purpose; never hide it. */
-export const BOARD_METRICS = { column: 270, gap: 12, pad: 18, radius: 16, well: 10, titleTop: 16, titleBottom: 12, bottom: 0 }
+/** The board's numbers. `column` 270 is derived: a 250px card, the width `TITLE_LINE_MAX` was judged at, plus the well's 10px padding each side. `gap` 12, `pad` 18, `radius` 16, `well` 10, `titleTop` 16 and `titleBottom` 12 are chosen. `bottom` 0 is chosen: a long column's cards are cut at the window's edge, which says it scrolls; the frame's sideways bar floats over their foot. `head` 40 is chosen: the column title's height, floating over the well's top. */
+export const BOARD_METRICS = { column: 270, gap: 12, pad: 18, radius: 16, well: 10, titleTop: 16, titleBottom: 12, bottom: 0, head: 40 }
 
-/** The shadow under each column's title once anything has scrolled beneath it. Chosen: a soft, one-sided fall (a negative spread keeps it off the sides), cast in the brown every lift uses. */
+/** @deprecated no longer drawn: the column title is frosted glass over the cards and needs no shadow. Kept so an import does not break; draw nothing with it. */
 export const BOARD_STUCK_SHADOW = '0 8px 10px -8px rgba(53, 49, 42, 0.22)'
+
+/** The column title's frosted glass: the column's own colour at 74%, blurred, so a card scrolling up is seen passing UNDER the title instead of being sliced on a line. Over the empty column it is the column's colour exactly. */
+export const COLUMN_GLASS = { fill: 'color-mix(in srgb, var(--surface-sunken) 74%, transparent)', blur: 'blur(10px) saturate(1.1)' }
+
+/** The board's sideways bar, drawn by the frame over the columns' foot: the system bar's look, arrows and clock, so a bar can overlap the cards where a browser's own cannot. `hit` 12 is each end arrow's square and the gutter a classic bar had; `rest` 4 and `near` 7 are its two widths; `inset` 2 is its air from the edges; `min` 32 is the shortest thumb a pointer can catch; `flash` 900 is the ms a scroll keeps it up; `step` 40 is the px an arrow press scrolls; `hold` 350 and `repeat` 40 are the ms before and between repeats while an arrow is held. Hidden at rest, shown while the pointer is over the row, and widened with its arrows near the bottom or while dragged. A press beside the thumb does nothing; only a drag or an arrow moves the board. */
+export const SIDEWAYS_BAR = { hit: 12, rest: 4, near: 7, inset: 2, min: 32, flash: 900, step: 40, hold: 350, repeat: 40 }
+
+/* the system's horizontal arrowheads: the same paths and stroke as the -webkit-scrollbar-button images in tokens/base.css (#c8bfaf, re-derived there); change both together */
+function BarArrow({ dir }: { dir: number }) {
+  return (
+    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#c8bfaf" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
+      <path d={dir < 0 ? 'M7.8 2.4L4.2 6l3.6 3.6' : 'M4.2 2.4L7.8 6l-3.6 3.6'} />
+    </svg>
+  )
+}
+
+/** The drawn sideways bar: a strip at the frame's bottom over the columns' foot, hidden at rest. Every paint is a style write from its own listeners, never a render, so a scroll or a pointer move never re-renders the board; pointer moves, scrolls and resizes only queue one paint a frame, and each paint reads the layout once. */
+function SidewaysBar({ row }: { row: RefObject<HTMLElement | null> }) {
+  const track = useRef<HTMLDivElement | null>(null), thumb = useRef<HTMLDivElement | null>(null), back = useRef<HTMLDivElement | null>(null), fwd = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const r = row.current, tr = track.current, th = thumb.current, ab = back.current, af = fwd.current, frame = tr && tr.parentElement
+    if (!r || !tr || !th || !ab || !af || !frame) return
+    const S = SIDEWAYS_BAR
+    let inside = false, near = false, drag: { x: number; left: number } | null = null, flash = false, timer: ReturnType<typeof setTimeout> | undefined, rep: ReturnType<typeof setTimeout> | undefined, len = 0, w = 0, over = 0, raf = 0
+    let lit: HTMLDivElement | null = null, held: HTMLDivElement | null = null, at: { x: number; y: number; t: EventTarget | null } | null = null
+    const queue = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync() }) }
+    const sync = () => {
+      if (at) {
+        const b = r.getBoundingClientRect()
+        inside = at.x >= b.left && at.x <= b.right && at.y >= b.top && at.y <= b.bottom
+        near = inside && at.y >= b.bottom - S.hit - 4
+        const t = at.t as Node | null
+        lit = t && ab.contains(t) ? ab : t && af.contains(t) ? af : null
+      }
+      over = r.scrollWidth - r.clientWidth
+      if (over <= 1) { tr.style.display = 'none'; return }
+      tr.style.display = 'block'
+      /* the arrows' squares are reserved always, painted only near, as the system bar's buttons */
+      len = tr.clientWidth - 2 * S.hit - 2 * S.inset
+      w = Math.max(S.min, len * r.clientWidth / r.scrollWidth)
+      const big = near || !!drag || !!held, shown = inside || big || flash
+      th.style.width = w + 'px'
+      th.style.height = (big ? S.near : S.rest) + 'px'
+      th.style.transform = 'translateX(' + (S.hit + S.inset + (len - w) * r.scrollLeft / over) + 'px)'
+      th.style.opacity = shown ? '1' : '0'
+      tr.style.background = big ? 'var(--surface-hover)' : 'transparent'
+      tr.style.pointerEvents = shown ? 'auto' : 'none'
+      for (const el of [ab, af]) {
+        el.style.opacity = big ? '1' : '0'
+        el.style.background = big && (lit === el || held === el) ? 'var(--surface-press)' : 'transparent'
+      }
+    }
+    const move = (e: PointerEvent) => { at = { x: e.clientX, y: e.clientY, t: e.target }; queue() }
+    const leave = () => { at = null; inside = false; near = false; lit = null; queue() }
+    const scrolled = () => { flash = true; clearTimeout(timer); timer = setTimeout(() => { flash = false; queue() }, S.flash); queue() }
+    /* a press on the bar is the bar's: it never selects, pans a column or counts as the background */
+    const mine = (e: Event) => e.stopPropagation()
+    const stopHold = () => { clearTimeout(rep); clearInterval(rep); rep = undefined; if (held) { held = null; queue() } }
+    const grab = (e: PointerEvent) => {
+      if (e.button !== 0) return
+      e.preventDefault(); e.stopPropagation()
+      const t = e.target as Node
+      const arrow = ab.contains(t) ? ab : af.contains(t) ? af : null
+      if (arrow) {
+        const d = arrow === ab ? -1 : 1
+        held = arrow; arrow.setPointerCapture(e.pointerId)
+        const nudge = () => { const was = r.scrollLeft; r.scrollLeft += d * S.step; if (r.scrollLeft === was) stopHold() }
+        nudge()
+        rep = setTimeout(() => { if (held) rep = setInterval(nudge, S.repeat) }, S.hold)
+        queue(); return
+      }
+      /* the thumb is 4 to 7px tall in a 12px strip: a press anywhere in the strip ABOVE OR BELOW it still takes it, or a near miss would do nothing. Beside it, nothing. */
+      const b = th.getBoundingClientRect()
+      if (e.clientX < b.left || e.clientX > b.right) return
+      drag = { x: e.clientX, left: r.scrollLeft }; tr.setPointerCapture(e.pointerId); queue()
+    }
+    const pull = (e: PointerEvent) => { if (drag && len > w) r.scrollLeft = drag.left + (e.clientX - drag.x) * over / (len - w) }
+    const drop = () => { if (!drag) return; drag = null; queue() }
+    /* a held arrow or a drag ends when the window loses focus, even with no pointerup */
+    const lost = () => { stopHold(); drop() }
+    frame.addEventListener('pointermove', move)
+    frame.addEventListener('pointerleave', leave)
+    r.addEventListener('scroll', scrolled, { passive: true })
+    tr.addEventListener('pointerdown', grab)
+    tr.addEventListener('mousedown', mine); tr.addEventListener('click', mine)
+    tr.addEventListener('pointermove', pull); tr.addEventListener('pointerup', drop); tr.addEventListener('pointercancel', drop); tr.addEventListener('lostpointercapture', drop)
+    for (const el of [ab, af]) { el.addEventListener('pointerup', stopHold); el.addEventListener('pointercancel', stopHold); el.addEventListener('lostpointercapture', stopHold) }
+    window.addEventListener('blur', lost)
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(queue)
+    if (ro) { ro.observe(r); ro.observe(tr) }
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(queue)
+    if (mo) mo.observe(r, { childList: true })
+    sync()
+    return () => {
+      clearTimeout(timer); clearTimeout(rep); clearInterval(rep); if (raf) cancelAnimationFrame(raf)
+      window.removeEventListener('blur', lost)
+      frame.removeEventListener('pointermove', move); frame.removeEventListener('pointerleave', leave)
+      r.removeEventListener('scroll', scrolled)
+      tr.removeEventListener('pointerdown', grab); tr.removeEventListener('mousedown', mine); tr.removeEventListener('click', mine)
+      tr.removeEventListener('pointermove', pull); tr.removeEventListener('pointerup', drop); tr.removeEventListener('pointercancel', drop); tr.removeEventListener('lostpointercapture', drop)
+      for (const el of [ab, af]) { el.removeEventListener('pointerup', stopHold); el.removeEventListener('pointercancel', stopHold); el.removeEventListener('lostpointercapture', stopHold) }
+      if (ro) ro.disconnect(); if (mo) mo.disconnect()
+    }
+  }, [row])
+  const S = SIDEWAYS_BAR
+  const end: CSSProperties = { position: 'absolute', bottom: 0, width: S.hit, height: S.hit, opacity: 0, touchAction: 'none' }
+  return (
+    <div ref={track} aria-hidden="true" data-board-bar="" style={{ display: 'none', position: 'absolute', left: 0, right: 0, bottom: 0, height: S.hit, zIndex: 3, pointerEvents: 'none', touchAction: 'none' }}>
+      <div ref={back} style={{ ...end, left: 0 }}><BarArrow dir={-1} /></div>
+      <div ref={thumb} style={{ position: 'absolute', left: 0, bottom: S.inset, height: S.rest, borderRadius: 999, background: 'var(--bark-300)', opacity: 0 }} />
+      <div ref={fwd} style={{ ...end, right: 0 }}><BarArrow dir={1} /></div>
+    </div>
+  )
+}
 
 /** The refresh mark, drawn: a three-quarter circle and its arrowhead. 14px, 1.5 stroke. */
 export function RefreshMark({ size = 14 }: { size?: number }) {
@@ -50,9 +164,11 @@ export function CardIntoView(cardEl: Element | null): boolean {
   const behavior: ScrollBehavior = still ? 'auto' : 'smooth'
   const m = CARD_INTO_VIEW_MARGIN
   const c = cardEl.getBoundingClientRect(), w = well.getBoundingClientRect(), r = row.getBoundingClientRect()
+  /* the column's title floats over the well's top `head` px: a card is in view only below it */
+  const top = w.top + BOARD_METRICS.head
   let dy = 0
-  if (c.top < w.top + m) dy = c.top - w.top - m
-  else if (c.bottom > w.bottom - m) dy = Math.min(c.top - w.top - m, c.bottom - w.bottom + m)
+  if (c.top < top + m) dy = c.top - top - m
+  else if (c.bottom > w.bottom - m) dy = Math.min(c.top - top - m, c.bottom - w.bottom + m)
   if (dy) well.scrollTo({ top: well.scrollTop + dy, behavior })
   let dx = 0
   if (c.left < r.left + m) dx = c.left - r.left - m
@@ -61,10 +177,9 @@ export function CardIntoView(cardEl: Element | null): boolean {
   return true
 }
 
-/** One column: its title, and under it its own scrolling well. No rule between them; the title's shadow shows once a card has scrolled beneath it, and that is the only line the column ever draws. A short column stays short; a long one fills the board's height and scrolls inside itself. One that fills the height squares its bottom corners (`data-column-full`): a rounded foot read as the column's end. */
+/** One column: its own scrolling well, and its title floating over the well's top as frosted glass, so a card scrolling up passes visibly under the title instead of being cut on a line. No rule and no shadow. A short column stays short; a long one fills the board's height and scrolls inside itself. One that fills the height squares its bottom corners (`data-column-full`): a rounded foot read as the column's end. The section is a scrollbar group, so the pointer over the floating title still counts as in the column and its bar does not narrow. */
 function Column({ c }: { c: BoardFrameColumn }) {
   const m = BOARD_METRICS
-  const [stuck, setStuck] = useState(false)
   const ref = useRef<HTMLElement>(null)
   const [full, setFull] = useState(false)
   useLayoutEffect(() => {
@@ -77,12 +192,12 @@ function Column({ c }: { c: BoardFrameColumn }) {
   }, [])
   const foot = full ? 0 : m.radius
   return (
-    <section ref={ref} data-column-full={full ? '' : undefined} aria-label={typeof c.name === 'string' ? c.name : undefined} style={{ width: m.column, flex: 'none', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: '100%', background: 'var(--surface-sunken)', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' }}>
-      <div data-head="" style={{ flex: 'none', position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px', borderRadius: m.radius + 'px ' + m.radius + 'px 0 0', background: 'var(--surface-sunken)', boxShadow: stuck ? BOARD_STUCK_SHADOW : 'none', transition: 'box-shadow var(--dur-fade) var(--ease-soft)' }}>
+    <section ref={ref} data-sb-group="" data-column-full={full ? '' : undefined} aria-label={typeof c.name === 'string' ? c.name : undefined} style={{ position: 'relative', width: m.column, flex: 'none', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: '100%', background: 'var(--surface-sunken)', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' }}>
+      <div data-head="" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, boxSizing: 'border-box', height: m.head, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 14px', borderRadius: m.radius + 'px ' + m.radius + 'px 0 0', background: COLUMN_GLASS.fill, backdropFilter: COLUMN_GLASS.blur, WebkitBackdropFilter: COLUMN_GLASS.blur }}>
         <h3 style={{ margin: 0, fontSize: 13, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</h3>
         <ColumnCount count={c.count} matches={c.matches} />
       </div>
-      <div data-column-scroll="" data-column={c.key ?? (typeof c.name === 'string' ? c.name : undefined)} onScroll={(e) => { const s = e.currentTarget.scrollTop > 0; if (s !== stuck) setStuck(s) }} style={{ flex: '0 1 auto', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable', userSelect: 'text', WebkitUserSelect: 'text', display: 'flex', flexDirection: 'column', gap: 8, padding: m.well, borderRadius: '0 0 ' + foot + 'px ' + foot + 'px' }}>
+      <div data-column-scroll="" data-sb-shown="" data-sb-leave="0" data-column={c.key ?? (typeof c.name === 'string' ? c.name : undefined)} style={{ '--sb-inset-top': m.head + 'px', flex: '0 1 auto', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable', scrollPaddingTop: m.head + m.well, userSelect: 'text', WebkitUserSelect: 'text', display: 'flex', flexDirection: 'column', gap: 8, padding: (m.head + m.well) + 'px ' + m.well + 'px ' + m.well + 'px ' + m.well + 'px', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' } as CSSProperties}>
         {c.children}
       </div>
     </section>
@@ -95,7 +210,7 @@ export const KEEPS_ESCAPE = 'select, textarea, [contenteditable], input:not([typ
 /** What a click may land on without clearing the selection: anything that acts, any card, any open menu or list. Everything else in the frame (the wells' air, the gaps, the title row's empty stretch) is background. */
 export const BOARD_INERT_SELECTOR = 'button, a, input, select, textarea, label, summary, [role="button"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="dialog"], [contenteditable], [data-grown], [data-board-card]'
 
-/** A drag on the board's air scrolls it: a press anywhere in a column that is not a card or a control, then a drag, scrolls that column up and down, like grabbing paper. Only up and down: sideways travel is ignored and the board never moves sideways from a drag. It never starts a text selection there. A drag that starts INSIDE a card still selects its text. Mouse only. The slop is how far the pointer must move before it counts as a drag rather than a click: under it, the click still reaches `onBackgroundClick`; past it, the click that ends the drag does not. 4px chosen. */
+/** A drag on the board's air scrolls it: a press where there is no card or control, then a drag, scrolls like grabbing paper. Up or down scrolls the column under the press; sideways scrolls the row of columns when it scrolls sideways, and a press in the gap between columns, or past the last one, drags the board sideways only. A drag picks ONE direction once it passes the slop and keeps it to the end, so a slightly crooked up-and-down drag never moves the board. It never starts a text selection there. A drag that starts INSIDE a card still selects its text. Mouse only. The slop is how far the pointer must move before it counts as a drag rather than a click: under it, the click still reaches `onBackgroundClick`; past it, the click that ends the drag does not. 4px chosen. */
 export const DRAG_SCROLL_SLOP = 4
 
 /** A card that changes column by itself travels there: a run starting, a pull request opening, a merge, or someone else's move read in on the next refresh. The card glides from where it was to where it is now, over `--dur-flight` on `--ease-settle`, and the cards it leaves and lands among slide up and down over the same time. A card the person DROPPED does not fly (`placedByHand`). Cards are found by the wrapper the host already draws round each one, `data-face` or `data-open`, holding the item id. */
@@ -226,6 +341,9 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
   const m = BOARD_METRICS
   const frameEl = useRef<HTMLDivElement>(null)
   useCardMoves(frameEl, placedByHand)
+  /* The row's element, for `SidewaysBar`; `scrollRef` still receives it. */
+  const rowEl = useRef<HTMLDivElement | null>(null)
+  const rowRef = useCallback((n: HTMLDivElement | null) => { rowEl.current = n; if (scrollRef) scrollRef.current = n }, [scrollRef])
   /* Esc clears it too, wherever focus is. Not when something else used the Esc first (the bell's
      list, a menu: they call preventDefault), and not while typing in a field. */
   const latest = useRef(onBackgroundClick)
@@ -264,7 +382,7 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     if (t && getComputedStyle(t).userSelect !== 'none' && !t.closest('button, a, [role="button"]')) return
     s.removeAllRanges()
   }
-  /* Drag the air to scroll: the column under the press scrolls up and down, never sideways. A press is prevented (so no selection starts), so the two things the browser would have done on it are done here: an old selection is cleared, and focus leaves whatever had it. */
+  /* Drag the air to scroll: up or down scrolls the column under the press; sideways scrolls the row, when it scrolls. The direction is locked once the slop is passed. A press on a column's scrollbar, or outside the row, is left alone; the sideways bar stops its own presses. A press in a gap does nothing unless the row scrolls sideways. A press is prevented (so no selection starts), so the two things the browser would have done on it are done here: an old selection is cleared, and focus leaves whatever had it. */
   const panEnd = useRef<(() => void) | null>(null)
   useEffect(() => () => { if (panEnd.current) panEnd.current() }, [])
   const onPan = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -272,9 +390,12 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     const raw = e.target as Element | null
     const t = raw ? (raw.nodeType === 1 ? raw : raw.parentElement) : null
     if (!t || !t.closest || t.closest(BOARD_INERT_SELECTOR)) return
+    const row = rowEl.current
+    if (!row || !row.contains(t)) return
     const col = t.closest('[data-board-scroll] > section')
     const well = col ? col.querySelector<HTMLElement>('[data-column-scroll]') : null
-    if (!well) return
+    const canX = row.scrollWidth > row.clientWidth
+    if (!well && !canX) return
     // A classic scrollbar sits past clientWidth (React's event has no offsetX, so measure).
     if (t === well) { const r = well.getBoundingClientRect(); if (e.clientX - r.left - well.clientLeft >= well.clientWidth) return }
     e.preventDefault()
@@ -283,16 +404,27 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
     const had = document.activeElement as HTMLElement | null
     if (had && had !== document.body && had.blur) had.blur()
     panned.current = false
-    if (well.scrollHeight <= well.clientHeight) return
-    const y0 = e.clientY, top0 = well.scrollTop
+    const canY = !!well && well.scrollHeight > well.clientHeight
+    if (!canX && !canY) return
+    const x0 = e.clientX, y0 = e.clientY, top0 = well ? well.scrollTop : 0, rowLeft0 = row.scrollLeft
     const frame = frameEl.current
+    let axis: 'x' | 'y' | null = null, dx = 0, dy = 0, raf = 0
+    // One scroll write per frame: a fast mouse sends moves faster than the screen draws.
+    const paint = () => { raf = 0; if (axis === 'x') row.scrollLeft = rowLeft0 - dx; else if (well) well.scrollTop = top0 - dy }
     const move = (ev: MouseEvent) => {
-      const dy = ev.clientY - y0
-      if (!panned.current && Math.abs(dy) < DRAG_SCROLL_SLOP) return
+      dx = ev.clientX - x0; dy = ev.clientY - y0
+      if (!axis) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_SCROLL_SLOP) return
+        axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+      }
+      // A drag along a direction that cannot scroll moves nothing and is still a click, as before.
+      if (axis === 'x' ? !canX : !canY) return
       if (!panned.current) { panned.current = true; if (frame) frame.style.cursor = 'grabbing' }
-      well.scrollTop = top0 - dy
+      if (!raf) raf = requestAnimationFrame(paint)
     }
     const end = () => {
+      // The last move is never dropped: a pending frame is painted now.
+      if (raf) { cancelAnimationFrame(raf); paint() }
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
       window.removeEventListener('blur', up)
@@ -317,9 +449,10 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
       </div>
       {filters ? <div data-board-filters="" style={{ flex: 'none', position: 'relative', zIndex: 4, padding: '0 ' + m.pad + 'px ' + m.titleBottom + 'px' }}>{filters}</div> : null}
       {notice ? <div style={{ flex: 'none', userSelect: 'text', WebkitUserSelect: 'text', padding: '0 ' + m.pad + 'px ' + m.titleBottom + 'px' }}>{notice}</div> : null}
-      <div ref={scrollRef} data-board-scroll="" style={{ flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', display: 'flex', alignItems: 'flex-start', gap: m.gap, padding: '0 ' + m.pad + 'px ' + m.bottom + 'px' }}>
+      <div ref={rowRef} data-board-scroll="" data-sb-none="" style={{ flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', display: 'flex', alignItems: 'flex-start', gap: m.gap, padding: '0 ' + m.pad + 'px ' + m.bottom + 'px' }}>
         {columns.map((c) => <Column key={c.key == null ? (typeof c.name === 'string' ? c.name : undefined) : c.key} c={c} />)}
       </div>
+      <SidewaysBar row={rowEl} />
     </div>
   )
 }

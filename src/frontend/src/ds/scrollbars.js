@@ -13,7 +13,9 @@
    recedes with the pane (PaneHeader's ✕) can share this clock.
    It marks <html data-sb-js> on load, so a page that never loads this file
    keeps the plain resting bar instead of an invisible one.
-   Opt a subtree out with data-sb-off. */
+   Opt a subtree out with data-sb-off.
+   A scroller may shorten its own grace with data-sb-leave="<ms>" (the board's columns, whose
+   bar never vanishes, only narrows: there the grace read as lag, owner 2026-10-12). */
 (() => {
   if (document.documentElement.hasAttribute('data-sb-js')) return
   document.documentElement.setAttribute('data-sb-js', '')
@@ -28,10 +30,15 @@
 
   const num = v => parseFloat(v) || 0
 
-  /* nearest ancestor that actually scrolls right now */
+  const scrolls = n => n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth
+
+  /* nearest ancestor that actually scrolls right now. A data-sb-group ancestor (a board column:
+     its title floats OUTSIDE its well) counts as its data-sb-shown scroller, so the title is
+     "in the column" too and the bar does not narrow under it (2026-10-12). */
   function scroller(node) {
     for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
       if (n.hasAttribute('data-sb-off')) return null
+      if (n.hasAttribute('data-sb-group')) { const s = n.querySelector('[data-sb-shown]'); return s && scrolls(s) ? s : null }
       const s = getComputedStyle(n)
       const y = s.overflowY, x = s.overflowX
       if ((y === 'auto' || y === 'scroll') && n.scrollHeight > n.clientHeight) return n
@@ -49,9 +56,10 @@
   const clear = el => {
     if (!el) return
     clearTimeout(el.__sbHide)
+    const own = el.getAttribute('data-sb-leave')
     el.__sbHide = setTimeout(() => {
       if (el !== current && el !== dragging) el.removeAttribute('data-sb')
-    }, LEAVE)
+    }, own == null ? LEAVE : num(own))
   }
 
   /* is the pointer over the scrollbar gutter of el? */
@@ -61,7 +69,9 @@
     const bb = num(s.borderBottomWidth), bl = num(s.borderLeftWidth)
     const gw = el.offsetWidth - el.clientWidth - bl - br
     const gh = el.offsetHeight - el.clientHeight - bt - bb
-    if (gw > 0 && x >= r.right - br - gw - PAD && x <= r.right - br) return true
+    /* a bar started lower by --sb-inset-top (tokens/base.css) has no gutter above it */
+    const top = r.top + bt + num(s.getPropertyValue('--sb-inset-top'))
+    if (gw > 0 && y >= top && x >= r.right - br - gw - PAD && x <= r.right - br) return true
     if (gh > 0 && y >= r.bottom - bb - gh - PAD && y <= r.bottom - bb) return true
     return false
   }
