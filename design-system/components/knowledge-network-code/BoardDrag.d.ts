@@ -88,6 +88,8 @@ export const BoardDrag: BoardDragApi
 /** which role each column plays, one per column, left to right (2026-10-04): "In progress" →
  *  'progress', "In review" → 'review', "Done" (or else the last column whose cards are mostly
  *  closed) → 'done', the rest 'backlog'. Ask THIS for the drag verdict, `EmptyColumn`'s role and
- *  anything else that needs a role; never compare column names elsewhere. Settings will override it */
+ *  anything else that needs a role; never compare column names elsewhere. Settings will override it.
+ *  NO COLUMN GETS 'done' (owner 2026-10-12): the board adds its own Done column at the end, holding
+ *  the closed issues (`NeedsOwnDone`, `OWN_DONE_COLUMN`, `DoneColumn.d.ts`) */
 export function ColumnRoles(columns: { name: string; cards?: { state?: string | null }[] }[]): string[]
 export function CardFocusMove(columns: string[][] | number[][], at: string | number, key: string): string | number

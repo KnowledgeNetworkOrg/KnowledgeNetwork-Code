@@ -141,7 +141,7 @@ export function TreeRow({ title, domain, depth = 0, container, expanded, current
       }}>{title}</span>
       {linkCount ? (
         <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 'var(--fs-micro)', color: 'var(--text-3)', fontVariantNumeric: 'var(--tnum)' }}>
-          {'⤳'} {linkCount}
+          {'\u2933'} {linkCount}
         </span>
       ) : null}
     </div>
