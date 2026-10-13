@@ -231,3 +231,19 @@ writes it down.
   `.claude/settings.json` permission list in runs, and by #172's comment of 2026-10-02 its hooks
   too. Once §6 is built and runs read only the repository's settings, that is the only way the
   repository's own permission list and hooks could apply to a run.
+
+## Addendum, 2026-10-13 — three buckets, and what the verdicts mean with them (ADR-013)
+
+§1 said the verdicts' meanings do not change. #328's decision 2 (owner, 2026-10-13) adds a third
+bucket for findings, so they are said again here. The rules are in
+`ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` §2.
+
+- **A finding is Must fix, Optional or Nit.** Nit is new: minor, such as wording, naming or layout.
+- **The verdict names the worst bucket with anything in it:** REVISE, at least one Must fix; MINOR,
+  no Must fix and at least one Optional; PASS, no Must fix and no Optional, with Nits allowed.
+- **The verdict no longer ends the loop on its own.** The run's strictness level says which buckets
+  must be empty (ADR-013 §3), and every level but Minimal ends with a second reviewer's sign-off.
+  "A REVISE goes round, anything else moves on" stays true until levels are built, and under
+  Minimal after.
+- **The finding button (§8, #213) carries the bucket**, so the tool knows a Nit without reading the
+  prose (§5).

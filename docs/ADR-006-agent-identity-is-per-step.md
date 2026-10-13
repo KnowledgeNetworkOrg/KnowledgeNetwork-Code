@@ -76,7 +76,8 @@ the agent definition the tool hands over, out of a repository's reach.
 In practice the agent changes between **stages** — a planner, an implementer, a reviewer — not
 between a step and a "self review" or the implementation work inside it. The field lives on the
 step anyway, for two reasons: kind, stage, performer and position already live there, so there
-is no second concept to invent; and a review round **is** a step, so the one thing the owner
+is no second concept to invent; and a review round **is** a step *(since 2026-10-13, a round is its
+reviewers' steps, one or two: ADR-013 §4)*, so the one thing the owner
 asked for — a different agent reviewing — is a step-level fact by construction. A run that
 wants one agent per stage simply sets the same agent on each step of that stage.
 

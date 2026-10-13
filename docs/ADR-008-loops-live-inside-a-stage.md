@@ -3,6 +3,12 @@
 Decided 2026-09-24 by the owner, in the conversation that also revised
 `IMPLEMENTATION_ORDER.md`. Status: **accepted; the cards are named at the bottom.**
 
+> **Its loop rules are replaced by `ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md`
+> (2026-10-13): §3, §4, §6's "Who reviews", §7 and the addendum of 2026-10-12.** Read ADR-013 for
+> which loops there are, what ends them, when they pause and who reviews. This record still holds
+> where a loop may live and how the tool adds its steps (§1, §2, §5). The replaced sections are
+> marked, not trimmed.
+
 This record **narrows** three earlier statements, deliberately and in writing:
 
 - `ADR-004-steps-are-an-editable-list.md` §1 and its addendum of 2026-09-16:
@@ -51,25 +57,30 @@ All four have the same shape: *do this again until it is right, but not forever*
     (ADR-004, addendum of 2026-09-27).*
 - **Tier 2: inside a stage, the tool decides.** Loops exist only here.
   - Every loop is defined in code and listed in §3.
-  - The list in §3 grows only by an ADR. It belongs to the fixed layer of ADR-004's addendum of 2026-09-22. *(Milestone 2 changes it only through the addendum of 2026-10-12, whose points on the loops are proposed.)*
+  - The list in §3 grows only by an ADR. It belongs to the fixed layer of ADR-004's addendum of 2026-09-22. *(Milestone 2's changes to it are ADR-013, 2026-10-13.)*
   - A person never authors a loop.
 
 ### 2. The tool may add steps inside the stage the run is in
 
 A loop shows as steps added while it runs. When a loop goes round again, the tool inserts its steps directly after the current step, in the current stage. The rules:
 
-- It inserts only the kinds that loop names in §3.
+- It inserts only the kinds that loop names in §3. *(Since 2026-10-13 the list is ADR-013 §1, and
+  the cost ceiling's decision is the one step no loop inserts, ADR-013 §7.)*
 - It never removes or reorders a step.
 - It never touches another stage or any position before the current one. Finished work is addressed by position (ADR-003, ADR-007). *(Narrowed 2026-10-12 by #374: a finished step's commit and file are named by its `Id`, which an insert never changes; the live list still goes by position.)*
 - Every inserted step is an ordinary step:
-  - it is committed and pushed as it finishes;
+  - it is committed and pushed as it finishes; *(a round's two reviewers once both have ended,
+    ADR-013 §5)*
   - a restart or a resume finds it by its position;
-  - it copies its agent and model from the step of its kind before it (ADR-006).
+  - it copies its agent and model from the step of its kind before it (ADR-006). *(A second
+    reviewer's step takes the run's second reviewer pick, ADR-013 §4.)*
 - Nothing is ever marked Skipped for a loop that ended early, so the board shows only steps that ran or will run.
 
 This narrows the 2026-09-16 sentence. The agent still never changes the list. The tool changes it only as this record lists. **It is not a condition in disguise.** A condition is a branch a person writes, which turns the list's shape into a program. Here the shape of each loop is fixed in code, bounded, and visible as ordinary steps once taken.
 
 ### 3. The loops: the whole list
+
+*Replaced 2026-10-13 by ADR-013 §1, §6 and §10. Kept as written.*
 
 | Where | Loop | Ends when | At most | Then |
 | --- | --- | --- | --- | --- |
@@ -90,6 +101,8 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
   - A clean trial merge is abandoned, so no merge commit is added when none is needed.
 
 ### 4. A pause is a person step the tool inserts
+
+*Replaced 2026-10-13 by ADR-013 §4, §6, §7 and §8. Kept as written.*
 
 - **Only the review loop, the check loop and the Land loop pause.** A pause is an Approve-kind step named **Decide**, inserted like any loop step. There is no new kind, just as a Fix is an Edit named Fix.
 - **The run waits exactly as at a gate (#145):** the step is waiting, the run is idle, and the project board is unmoved. The window on the run's page (#146) shows why the run paused.
@@ -118,8 +131,9 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 
 This narrows VISION's *never in the middle*. A person may now be asked in the middle of a run, but only:
 - at a Decide step;
-- for one of the reasons in §4;
-- about a finished piece of work, with one question.
+- for one of the reasons in §4; *(or the cost ceiling, ADR-013 §7)*
+- about a finished piece of work, with one question. *(One per reviewer when both reviewers of a
+  round flag, ADR-013 §5.)*
 
 **What stays:**
 - **No agent asks during its session.** The Assumptions list still carries every guess.
@@ -134,10 +148,13 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 ### 6. Every round is a fresh session
 
 - **Each step starts its own agent process and ends it.** No session is resumed across steps.
-- **The memory is the run's files and commits,** not a conversation. A fixer reads the review cold, and a reviewer reads the change cold. That is the independence a review exists for. *Since #212, a Fix or Review the loop inserted is also handed the loop's earlier final replies, still as a file and never a session (addendum of 2026-09-30).*
-- **Who reviews.** By default the reviewer is the other agent. When the other agent is not available, it is a fresh session of the same one (ADR-006, #163).
+- **The memory is the run's files and commits,** not a conversation. A fixer reads the review cold, and a reviewer reads the change cold. That is the independence a review exists for. *Since #212, a Fix or Review the loop inserted is also handed the loop's earlier final replies, still as a file and never a session (addendum of 2026-09-30). Since 2026-10-13 the second
+  reviewer is handed the findings with their answers instead (ADR-013 §4).*
+- **Who reviews.** *(Replaced 2026-10-13 by ADR-013 §4.)* By default the reviewer is the other agent. When the other agent is not available, it is a fresh session of the same one (ADR-006, #163).
 
 ### 7. Review rounds are neither a setting nor a count of steps
+
+*Replaced 2026-10-13 by ADR-013 §3 and §4. Kept as written.*
 
 - **The default workflow becomes Prepare, Plan, Edit, Review, Check, Land.** Its Review step carries the upper bound.
 - **The rounds number in Settings (#102) goes.** So does the default of three rounds.
@@ -157,8 +174,8 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 
 - **Editing the card at a pause.** That is a new run.
 - **A loop in Plan or PlanReview, and a Plan step handed a review of its plan.** Whether a card's plan is sound is checked on the card, before the run (#95), which moved to the next milestone.
-- **A pause anywhere other than the review loop, the check loop and Land.** *(The addendum of
-  2026-10-12 proposes one: a cost ceiling.)*
+- **A pause anywhere other than the review loop, the check loop and Land.** *(ADR-013 §7 adds
+  one, 2026-10-13: the cost ceiling.)*
 - **Resuming an agent's session across steps.**
 - **A limit on how long a paused run waits.** For now it waits until it is answered or discarded (#151).
 - **The tool filing a new card for something noticed outside a card's scope.**
@@ -180,7 +197,8 @@ The order they run in is in `IMPLEMENTATION_ORDER.md`.
 `ADR-009-step-moves-are-checked-and-recorded.md` adds to §2, §3 and §4. The rest stands.
 
 - **Every step the tool inserts carries the loop that inserted it, and its round.** The loops
-  read those, not the steps' kind, stage and name. A Decide step is an Approve step with a loop,
+  read those, not the steps' kind, stage and name. A Decide step is an Approve step with a loop
+  *(or, since 2026-10-13, the cost ceiling's, which has none: ADR-013 §7)*,
   so a person's own Approve step named Decide is not a pause. Built by #193, the loop-marks card
   that follows #190 (ADR-009 §6). *Noted 2026-09-30, to match ADR-009 §6's addendum of
   2026-09-28: every step carries an `Origin`, `Workflow` for a step copied from the workflow, and
@@ -204,6 +222,9 @@ The rename rides #190's fresh start (`ADR-009` §8): a step stores its stage as 
 the word would leave every stored run unreadable, and the fresh start drops them instead.
 
 ## Addendum, 2026-09-30 — a review loop reads as one thread (#212)
+
+*ADR-013 (2026-10-13) restates this addendum's rules and wins where they differ; this stays as the
+detail of how they were built.*
 
 §6 stands: every round is a fresh session, and the memory is the run's files. What a round is
 handed of those files grows.
@@ -243,6 +264,9 @@ findings still go back and forth with the thread in place.
 
 ## Addendum, 2026-10-02 — the check loop pauses at its bound (#195)
 
+*ADR-013 (2026-10-13) restates this addendum's rules and wins where they differ; this stays as the
+detail of how they were built.*
+
 §3's check-loop row ends in "the run fails". It now ends in "a pause (§4)".
 
 - **A Check that still fails after its last fix does not fail the run.** It pauses at a Decide
@@ -278,6 +302,9 @@ findings still go back and forth with the thread in place.
   pause from a failed one.
 
 ## Addendum, 2026-10-04 — the Land loop as built (#167)
+
+*ADR-013 (2026-10-13) restates this addendum's rules and wins where they differ; this stays as the
+detail of how they were built.*
 
 §3's Land-loop row described the shape only. This records what stands: the trial merge before
 Land, the merge open only inside a Resolve, and how a failing Check after a Resolve is taken.
@@ -356,6 +383,9 @@ two sentences above are narrowed and one exception is written down.
 
 ## Addendum, 2026-10-06 — a decision's three choices, and a paused run (#305)
 
+*ADR-013 (2026-10-13) restates this addendum's rules and wins where they differ; this stays as the
+detail of how they were built.*
+
 §4's words said something different from what the choices do, and one of them cancelled the run
 under a name that sounded like stopping the loop. The step a loop inserts is a **decision** in
 code, matching its page name "Decide", so a `Paused` run can be read; "Pause" now names the run
@@ -409,6 +439,8 @@ a run whose list was not the one the loop had chosen, so the startup visit could
   trial merge again.
 
 ## Addendum, 2026-10-12 — what review automation changes here (milestone 2, #328)
+
+*Replaced 2026-10-13 by ADR-013, which says what became of each point (the addendum below).*
 
 Status: **points 5 and 6 accepted** (owner, 2026-10-12); **points 1 to 4 proposed.** Written on
 the owner's word of 2026-10-12, after a review of the standing rules found that milestone 2,
@@ -500,3 +532,22 @@ the numbers and the options. This addendum says which rules give way, and leaves
    "Continued with open findings", "Continued without a passing check" and "Landed with a
    conflict". A check loop's Fix that went on to pass and a Resolve that succeeded are not named
    anywhere yet; #328's cards add both.
+
+## Addendum, 2026-10-13 — the loop rules move to ADR-013
+
+All six of #328's decisions were made by the owner on 2026-10-12 and 2026-10-13, and the loop
+rules were written again as one record, `ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md`,
+rather than as a further addendum here. The sections it replaces are marked above. What became of
+each point of the addendum of 2026-10-12:
+
+| Point | Outcome | In ADR-013 |
+| --- | --- | --- |
+| 1. Fixed limits give way to measured progress | accepted, and refined: the count is every open finding in the level's buckets, compared round by round; the check and Land loops pause at the first repeat; the numbers stay until each measure is built | §6 |
+| 2. A cost ceiling is a fourth reason to pause | accepted; Continue grants another ceiling's worth; the default amount is set later, from real runs | §7 |
+| 3. A strictness level is a row fixed in code | accepted, and changed: a level decides which buckets must be empty, not which verdicts end the loop; five levels, and a third bucket, Nit | §2, §3 |
+| 4. A panel is several Review steps | first half accepted (one step per reviewer); "one after another" reversed: a round's reviewers run side by side; how a round is judged is decided | §4, §5 |
+| 5. Reviews on the pull request are copies | stands as accepted on 2026-10-12; where each finding's line comes from is still a proposal, for the posting card (#421) to settle with #213 | §9 |
+| 6. Reviewed to agreement is the aim | stands, except under Exhaustive, which reviews a check-loop Fix or a Resolve once more | §10 |
+
+Agents in a run no longer write here (`CLAUDE.md`, Rules). What a card builds is recorded on the
+card and its pull request.

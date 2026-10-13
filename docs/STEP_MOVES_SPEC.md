@@ -66,13 +66,16 @@ Every event is a verb, and most lead to the state of the same meaning. The excep
 with no move made, its prepare step not begun. A run is **ended** when it is `Finished`, `Failed`,
 `Interrupted` or `Cancelled`; `Queued` and `Paused` are not ended. At most one step of a run is
 ever `Failed`, `Interrupted`, `Cancelled` or `Paused`, because the steps after it stay `Waiting`,
-and the run's state is that step's.
+and the run's state is that step's. *(ADR-013 §5, decided 2026-10-13 and not built yet: a review
+round's two reviewers run side by side and may hold such a state together. This rule changes with
+the card that builds it, #417.)*
 
 ## 2. The table
 
 A step starts only when every step before it is done (`Succeeded` or `FixRequested`). The table
 sees one step, so the store checks this itself: `Start`, `Retry` and the three answers are refused
-while any step before is not done (added 2026-09-27, #190).
+while any step before is not done (added 2026-09-27, #190). *(ADR-013 §5, not built yet: the second
+Review step of a round starts with the first, #417.)*
 
 | From | Event | To | When |
 | --- | --- | --- | --- |

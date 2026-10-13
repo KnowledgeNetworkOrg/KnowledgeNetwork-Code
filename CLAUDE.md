@@ -22,8 +22,9 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
   neither inherits the person's own setup nor leaves anything in it (ADR-010).
 - A run's steps are a linear list a person authors, from fixed kinds, and no step has a condition.
   Once a run starts, only the tool changes its list (ADR-004, addendum of 2026-09-27).
-  A loop lives only inside a stage, and the tool runs it (ADR-008). Each step is pushed as it
-  finishes and a run is retried in place.
+  A loop lives only inside a stage, and the tool runs it (ADR-008); which loops there are, what
+  ends them and who reviews are ADR-013. Each step is pushed as it
+  finishes (a review round's two reviewers once both have) and a run is retried in place.
 - The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` stay parked; do not delete them.
   Generated files are compilation inputs, never graph nodes.
 - Do not reinstate deleted work, and do not start an unbuilt part, without saying so.

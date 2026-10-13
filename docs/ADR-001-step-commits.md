@@ -96,6 +96,11 @@ separate working copies and a merge, which reintroduces precisely the reconcilia
 design avoids. Revisit only with evidence that runs are too slow, and treat it as a new
 decision rather than a tuning knob.
 
+*Narrowed 2026-10-13 by `ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` §5, as
+that new decision: the Review steps of one review round run side by side. A reviewer only reads,
+so no second working copy and no merge arise; the tool commits their words files one after the
+other. Every step that edits still runs alone.*
+
 ### 7. A step that fails still commits, marked failed
 
 A failure that leaves nothing behind cannot be examined, retried from, or shown to anyone.
@@ -421,6 +426,8 @@ thought about:
 - **Retry policy.** For now a failed step stops and asks a human, which the failed commit
   makes answerable. Automatic rules should come from watching real failures.
 - **Parallel sub-steps.** Ruled out for now under rule 6, revisitable with evidence.
+  *Narrowed 2026-10-13: a review round's reviewers run side by side (ADR-013 §5); steps that
+  edit still do not.*
 - **Size guardrails beyond the depth cap.** Measure first.
 - **The trailer field names**, and which of them are required rather than optional.
 - ~~**Whether a trailer should record what *caused* a step** — the card, a person resuming,

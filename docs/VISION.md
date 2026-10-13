@@ -524,3 +524,16 @@ This permits the engine; it does not design it. Which events it answers, how it 
 rules, and what a stop or a discard sets off are decided in its own record. The human still
 stands at the two ends of a run, and is asked between two steps only where a loop pauses (the
 addendum of 2026-09-24).
+
+## Addendum, 2026-10-13 — one pause outside a loop, and a level picked by name
+
+`ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` (#328, milestone 2) narrows two
+sentences above, and nothing else:
+
+- **"Asked between two steps only where a loop pauses"** gains one place: a run also pauses, between
+  two steps, when it reaches its cost ceiling (ADR-013 §7). It is the same decision, with the same
+  three choices, and it never fails the run.
+- **"What a person may set is still a quantity"** gains one kind: a strictness level, picked by
+  name from rows fixed in code (ADR-013 §3). A level chooses among shapes fixed in code, one reviewer
+  or two and a re-review or none; a person never writes a level, and never shapes a loop. The
+  example above, "how many rounds a review runs before it pauses", is now part of each level.

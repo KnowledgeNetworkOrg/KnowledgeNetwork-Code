@@ -32,14 +32,14 @@ them replaced, reversed or deferred.
 
 **Words used below.** A **run** takes one card through its steps in an isolated copy of the
 repository and opens a pull request. A **review** is an agent judging the change, and sorting what
-it finds into **Must fix** findings, which send the change back for a fix, and **Optional** ones,
-which do not. A **loop** is the tool repeating a fix until something passes: the review loop, the
-**check loop** (build and tests) and the loop at **Land**, the last step, which resolves merge
-conflicts. A **pause** stops a run between two steps and asks a person to choose: continue with
-feedback, continue without resolution, or pause the run. A **panel** is several reviewers on one
-change; a **strictness level** is a named setting for how hard the review loop is; a **cost
-ceiling** is a spending limit for one run. The **coordinator** is the backend part that walks a
-run's steps. An **ADR** is one of the project's decision records (`docs/ADR-*.md`).
+it finds into **Must fix** findings, which send the change back for a fix, **Optional** ones, worth
+fixing, and **Nits**, minor ones; the strictness level says which get fixed. A **loop** is the
+tool repeating a fix until something passes: the review loop, the **check loop** (build and tests)
+and the loop at **Land**, the last step, which resolves merge conflicts. A **pause** stops a run between two steps and asks a person to choose: continue with
+feedback, continue without resolution, or pause the run. The **second reviewer** joins the review
+to sign it off, on a different model whenever one can run; a **strictness level** is one of five
+named rows for how hard the review loop is; a **cost ceiling** is a spending limit for one run. The
+**coordinator** is the backend part that walks a run's steps. An **ADR** is one of the project's decision records (`docs/ADR-*.md`).
 
 ## The goal
 
@@ -77,34 +77,40 @@ chosen for the demo is in the milestone and says so in a comment.
 
 ## Milestone 2 — "Review automation": reviews run the owner's way
 
-**For:** the tool does the house review that the owner does by hand today. Two or more agents,
-at least one that did not write the change, review on the pull request's lines, each signed
+**For:** the tool does the house review that the owner does by hand today. Two agents, at least
+one that did not write the change (one, at the lowest level, Minimal), review on the pull request's lines, each signed
 `<model>-<effort>`. Rounds go on until no agent has an open objection, with every answer checked
-against the new code, not the reply. As #328 proposes, fixed round limits give way to measured
-progress and a strictness level, and a cost ceiling pauses a run, never fails it. A level with
-fewer reviewers is one of #328's open questions. The owner still merges.
+against the new code, not the reply. Fixed round limits give way to measured progress and a
+strictness level, and a cost ceiling pauses a run, never fails it. The rules are
+`ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` (owner, 2026-10-13, #328's six
+decisions). The owner still merges.
 
 **Reached when:** a run's pull request arrives reviewed to agreement as far as the tool can take
 it, and its description names anything that reached it unreviewed, so the owner's job on it is to
 read those parts and merge. Agreement is the aim, not a promise (owner, 2026-10-12): a fix made by
-the check loop, a merge conflict resolved at Land and a pause continued without resolution are not
-reviewed again (ADR-008).
+the check loop, a merge conflict resolved at Land and a pause continued without resolution reach
+the pull request after the last review, and are named there. Only under the Exhaustive level are
+the first two reviewed once more (ADR-013 §10).
 
 **The order inside it:**
 
-- **The design comes first.** #328 holds the design and its open decisions; it is split into
-  cards, written against `main` as it is then, once they are answered. Its rule changes land
-  through ADR-008's addendum of 2026-10-12: no card that rests on one of its points runs before
-  that point is accepted.
-- **A verdict comes from a button before a panel multiplies verdicts.** The tool reads every
-  reviewer's verdict, and a misread verdict has already failed a whole run (#217). ADR-010 makes a
-  button the only way an agent decides.
-- **Progress is measured before the round limits go.** Without a count of open Must fix findings
-  that holds across rounds, nothing stops a loop whose every review finds something new.
-- **A run's cost is kept before a ceiling is checked against it.** Today cost is stored only
-  where a diagnostics switch is on, so a running total that does not depend on it comes first
-  (ADR-008's addendum of 2026-10-12, point 2).
-- **Smaller cards that only change what agents are told** run beside the rest.
+- **The design is decided.** ADR-013 holds the rules, and #328 is the parent of the cards it split
+  into. Each card is read against `main` before it runs.
+- **A verdict comes from a button before a second reviewer doubles the verdicts.** The tool reads
+  every reviewer's verdict, and a misread verdict has already failed a whole run (#217). ADR-010
+  makes a button the only way an agent decides.
+- **Findings get IDs before anything counts them.** The progress count, the second reviewer's
+  list of findings with their answers, and the line a posted comment sits on all read the findings
+  ledger (#213).
+- **Progress is measured before the round limits go.** Without a count of open findings that holds
+  across rounds, nothing stops a loop whose every review finds something new.
+- **Two reviewers one after the other before two side by side.** Running them together changes the
+  coordinator's walk, so it comes once the second reviewer works, and runs alone.
+- **A run's cost is kept before a ceiling is checked against it.** Today cost is stored only where
+  a diagnostics switch is on, so a running total that does not depend on it comes first, and the
+  ceiling's default amount is set from real runs after it (ADR-013 §7).
+- **Smaller cards that only change what agents are told, or only what the pull request says,** run
+  beside the rest.
 
 ## Milestone 3 — "Engine redesign"
 
@@ -116,7 +122,7 @@ design is. The roadmap in #268's design record comment, and the placeholder card
 2026-10-07 (#320 to #326), are input to that design, not its plan.
 
 **The order inside it:** it starts after milestone 2, so its pull requests are reviewed by the
-panel. The runner half of splitting the repository into two solutions (#287) belongs here; the
+tool's own two reviewers. The runner half of splitting the repository into two solutions (#287) belongs here; the
 analysis half can move at any time once its shape is agreed.
 
 ## Milestone 4 — "Shared across machines": a finished run reads the same on any computer
