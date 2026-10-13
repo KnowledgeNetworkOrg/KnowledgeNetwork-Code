@@ -33,8 +33,8 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task DiscardAsync_AfterRestart_ReleasesStoredWorkingCopy()
     {
-        var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
-        var database = Path.Combine(folder, "runs.db");
+        var folder = new TempFolder("kn-coordinator-");
+        var database = Path.Combine(folder.Path, "runs.db");
 
         try
         {
@@ -43,7 +43,7 @@ public sealed partial class RunCoordinatorTests
                 .Failed(1, "The plan step failed.")
                 with
                 {
-                    Directory = Path.Combine(folder, "runs", "31-aaaaaaaa"),
+                    Directory = Path.Combine(folder.Path, "runs", "31-aaaaaaaa"),
                     Branch = "run/31-the-agent-steps-aaaaaaaa",
                     BaseBranch = "main",
                     BaseCommit = PretendCommits.Head,
@@ -76,13 +76,7 @@ public sealed partial class RunCoordinatorTests
         {
             SqliteConnection.ClearAllPools();
 
-            try
-            {
-                Directory.Delete(folder, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
+            folder.Dispose();
         }
     }
 
@@ -162,7 +156,7 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
 
-            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            await WaitForDecide(store, started.Id);
 
             Assert.Equal(RunState.Idle, store.Find(started.Id)!.State);
 
@@ -247,7 +241,7 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
 
-            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            await WaitForDecide(store, started.Id);
 
             var answering = coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback);
 
@@ -718,7 +712,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.DiscardAsync(holder.Id))!.Succeeded);
 
-            var finished = await WaitUntil(store, queued.Id, run => run.State.IsEnded());
+            var finished = await WaitForEnd(store, queued.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.False(coordinator.Queue().Held);

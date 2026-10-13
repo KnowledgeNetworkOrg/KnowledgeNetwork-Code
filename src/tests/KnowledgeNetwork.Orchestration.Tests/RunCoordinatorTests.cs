@@ -81,7 +81,7 @@ public sealed partial class RunCoordinatorTests
     private static async Task<Run> PausedAtADecide(RunCoordinator coordinator, SqliteRunStore store)
     {
         var started = await coordinator.StartAsync(Request());
-        await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+        await WaitForDecide(store, started.Id);
 
         Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
 
@@ -189,27 +189,21 @@ public sealed partial class RunCoordinatorTests
 
     private static async Task<T> WithFreshStore<T>(Func<SqliteRunStore, Task<T>> body)
     {
-        var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
+        var folder = new TempFolder("kn-coordinator-");
 
         try
         {
             var store = new SqliteRunStore(
-                Path.Combine(folder, "runs.db"), NullLogger<SqliteRunStore>.Instance);
+                Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance);
 
             return await body(store);
         }
         finally
         {
-            // The pool otherwise keeps the file open and the delete below fails.
+            // The pool otherwise keeps the file open and the delete fails.
             SqliteConnection.ClearAllPools();
 
-            try
-            {
-                Directory.Delete(folder, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
+            folder.Dispose();
         }
     }
 
@@ -464,6 +458,18 @@ public sealed partial class RunCoordinatorTests
         throw new TimeoutException("The run never settled.");
     }
 
+    /// <summary>Waits for a run to reach its Decide step.</summary>
+    private static Task<Run> WaitForDecide(SqliteRunStore store, string id) =>
+        WaitUntil(store, id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+
+    /// <summary>Waits for a run to reach its Approve step.</summary>
+    private static Task<Run> WaitForApprove(SqliteRunStore store, string id) =>
+        WaitUntil(store, id, run => Step(run, "Approve").StartedAt is not null);
+
+    /// <summary>Waits for a run to end.</summary>
+    private static Task<Run> WaitForEnd(SqliteRunStore store, string id) =>
+        WaitUntil(store, id, run => run.State.IsEnded());
+
     /// <summary>
     /// Waits for what a run does after it reads as ended: the description rebuilt after landing
     /// follows the move that finishes the run.
@@ -518,7 +524,7 @@ public sealed partial class RunCoordinatorTests
     {
         foreach (var id in ids)
         {
-            await WaitUntil(store, id, run => run.State.IsEnded());
+            await WaitForEnd(store, id);
             await Discarded(coordinator, id);
         }
     }

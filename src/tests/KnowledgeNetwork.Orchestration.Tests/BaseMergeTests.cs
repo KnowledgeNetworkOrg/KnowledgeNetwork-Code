@@ -158,7 +158,8 @@ public sealed class BaseMergeTests
     [Fact]
     public void MarkersIn_ResolvedFile_ReturnsNothing()
     {
-        var directory = Directory.CreateTempSubdirectory("kn-markers-").FullName;
+        var folder = new TempFolder("kn-markers-");
+        var directory = folder.Path;
 
         try
         {
@@ -170,14 +171,15 @@ public sealed class BaseMergeTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            folder.Dispose();
         }
     }
 
     [Fact]
     public void MarkersIn_FileWithAMarker_NamesIt()
     {
-        var directory = Directory.CreateTempSubdirectory("kn-markers-").FullName;
+        var folder = new TempFolder("kn-markers-");
+        var directory = folder.Path;
 
         try
         {
@@ -191,7 +193,7 @@ public sealed class BaseMergeTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            folder.Dispose();
         }
     }
 
@@ -199,7 +201,8 @@ public sealed class BaseMergeTests
     public void MarkersIn_MarkdownUnderline_IsNotAMarker()
     {
         // A line of equals signs alone underlines a Markdown heading, and is not a conflict marker.
-        var directory = Directory.CreateTempSubdirectory("kn-markers-").FullName;
+        var folder = new TempFolder("kn-markers-");
+        var directory = folder.Path;
 
         try
         {
@@ -211,7 +214,7 @@ public sealed class BaseMergeTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            folder.Dispose();
         }
     }
 

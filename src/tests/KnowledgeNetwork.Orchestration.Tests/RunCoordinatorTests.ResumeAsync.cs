@@ -69,7 +69,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource());
 
             var started = await coordinator.StartAsync(Request());
-            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            await WaitForDecide(store, started.Id);
 
             await AssertResumeRefusedAsync(coordinator, store, started.Id);
 

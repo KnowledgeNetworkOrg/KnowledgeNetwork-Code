@@ -264,11 +264,4 @@ public sealed class PullRequestClientTests
 
         await Assert.ThrowsAsync<GitHubCliException>(() => client.StateAsync("someone/some-repo", 50));
     }
-
-    /// <summary>A GitHub CLI that exits the way <see cref="GhCliRunner"/> reports a refusal.</summary>
-    private sealed class RefusingGh(string stderr) : IGhCliRunner
-    {
-        public Task<string> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken = default) =>
-            throw new GitHubCliException($"The GitHub CLI exited with code 1: {stderr}");
-    }
 }

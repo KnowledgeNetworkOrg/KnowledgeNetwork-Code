@@ -16,11 +16,16 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
     /// </summary>
     public HashSet<string> StayOnDisk { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly Dictionary<string, TempFolder> _making = new(StringComparer.OrdinalIgnoreCase);
+
     public Task<Workspace> CreateAsync(
         WorkspaceRequest request,
         CancellationToken cancellationToken = default)
     {
-        var directory = Directory.CreateTempSubdirectory("kn-pretend-").FullName;
+        var folder = new TempFolder("kn-pretend-");
+        var directory = folder.Path;
+
+        _making[directory] = folder;
 
         return Task.FromResult(new Workspace
         {
@@ -46,6 +51,13 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
 
         if (StayOnDisk.Contains(workspace.Directory))
         {
+            return Task.CompletedTask;
+        }
+
+        if (_making.Remove(workspace.Directory, out var folder))
+        {
+            folder.Dispose();
+
             return Task.CompletedTask;
         }
 

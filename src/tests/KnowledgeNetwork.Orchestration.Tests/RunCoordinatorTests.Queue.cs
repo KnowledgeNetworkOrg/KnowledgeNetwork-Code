@@ -34,7 +34,7 @@ public sealed partial class RunCoordinatorTests
 
             // With the one slot free, a second run starts at once and walks to its end.
             var second = await coordinator.StartAsync(Request());
-            var finished = await WaitUntil(store, second.Id, run => run.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, second.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.Equal(RunState.Paused, store.Find(first.Id)!.State);
@@ -57,8 +57,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True(coordinator.ReleaseQueue());
 
-            var finished = await WaitUntil(
-                store, queued.Id, run => run.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, queued.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
 

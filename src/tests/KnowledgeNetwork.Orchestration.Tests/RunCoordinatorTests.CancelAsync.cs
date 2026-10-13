@@ -29,7 +29,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, started.Id);
 
             Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
             Assert.Equal(RunState.Paused, store.Find(started.Id)!.State);
@@ -66,7 +66,7 @@ public sealed partial class RunCoordinatorTests
                 workspaces, new DefaultWorkflowSource(), events: events, pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            await WaitForDecide(store, started.Id);
 
             var result = await coordinator.CancelAsync(started.Id);
 
@@ -350,7 +350,7 @@ public sealed partial class RunCoordinatorTests
                 ApproveList(), pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            await WaitForApprove(store, started.Id);
 
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
@@ -379,7 +379,7 @@ public sealed partial class RunCoordinatorTests
                 ApproveList());
 
             var started = await coordinator.StartAsync(Request());
-            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            await WaitForApprove(store, started.Id);
 
             var answer = await coordinator.AnswerAsync(started.Id, "Go ahead.");
 
@@ -833,7 +833,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), ApproveList());
 
             var started = await coordinator.StartAsync(Request());
-            await WaitUntil(store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            await WaitForApprove(store, started.Id);
 
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
@@ -880,7 +880,7 @@ public sealed partial class RunCoordinatorTests
             Assert.DoesNotContain(second.Id, steps.RanFor);
 
             steps.Release();
-            await WaitUntil(store, first.Id, run => run.State.IsEnded());
+            await WaitForEnd(store, first.Id);
             await WaitUntilNoneWorking(coordinator);
 
             // Cancelled, not waiting: the first run ending has nobody to hand its slot to.

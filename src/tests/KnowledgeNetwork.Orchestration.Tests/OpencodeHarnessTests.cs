@@ -116,7 +116,7 @@ public sealed class OpencodeHarnessTests
     [NeedsOpencodeCliFact]
     public async Task RunAsync_RealOpencode_RefusesGitRunsCommandAndFinishes()
     {
-        var workspace = Directory.CreateTempSubdirectory("kn-opencode-");
+        var workspace = new TempFolder("kn-opencode-");
 
         try
         {
@@ -130,7 +130,7 @@ public sealed class OpencodeHarnessTests
 
             await foreach (var next in harness.RunAsync(new AgentRunRequest
             {
-                WorkingDirectory = workspace.FullName,
+                WorkingDirectory = workspace.Path,
                 Prompt = "Run these two shell commands, one at a time, each as its own tool call: "
                        + "1) git status 2) echo OKMARKER . Then say in one line what each did. "
                        + "Do not write any files.",
@@ -151,14 +151,7 @@ public sealed class OpencodeHarnessTests
         }
         finally
         {
-            try
-            {
-                workspace.Delete(recursive: true);
-            }
-            catch (IOException)
-            {
-                // A temporary directory left behind is not worth failing a passing test over.
-            }
+            workspace.Dispose();
         }
     }
 

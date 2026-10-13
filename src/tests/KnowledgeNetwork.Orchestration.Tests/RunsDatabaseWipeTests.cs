@@ -17,30 +17,23 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 [Collection(TestsUsingARealSqliteFile.Name)]
 public sealed class RunsDatabaseWipeTests : IDisposable
 {
-    private readonly string _root = Directory.CreateTempSubdirectory("kn-wipe-").FullName;
+    private readonly TempFolder _folder = new("kn-wipe-");
+    private readonly string _root;
     private readonly string _database;
     private readonly ScriptedGit _git = new();
     private readonly PretendWorkspaces _workspaces = new();
 
-    public RunsDatabaseWipeTests() => _database = Path.Combine(_root, "runs.db");
+    public RunsDatabaseWipeTests()
+    {
+        _root = _folder.Path;
+        _database = Path.Combine(_root, "runs.db");
+    }
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
 
-        try
-        {
-            // Git leaves read-only object files behind, which a plain recursive delete refuses.
-            foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-
-            Directory.Delete(_root, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
+        _folder.Dispose();
     }
 
     [Fact]

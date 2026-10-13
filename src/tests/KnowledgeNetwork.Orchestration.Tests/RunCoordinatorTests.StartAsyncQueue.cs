@@ -80,8 +80,7 @@ public sealed partial class RunCoordinatorTests
 
             steps.Release();
 
-            var finished = await WaitUntil(
-                store, second.Id, run => run.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, second.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
 
@@ -112,7 +111,7 @@ public sealed partial class RunCoordinatorTests
 
             steps.Release();
 
-            await WaitUntil(store, third.Id, run => run.State.IsEnded());
+            await WaitForEnd(store, third.Id);
 
             Assert.Equal([first.Id, second.Id, third.Id], steps.RanFor.Distinct().ToArray());
 
@@ -130,12 +129,12 @@ public sealed partial class RunCoordinatorTests
                 store, new PretendSteps(PretendSteps.Fine), Limit(1), workflows: ApproveList());
 
             var first = await coordinator.StartAsync(Request());
-            await WaitUntil(store, first.Id, run => Step(run, "Approve").StartedAt is not null);
+            await WaitForApprove(store, first.Id);
 
             var second = await coordinator.StartAsync(Request());
 
             // With the first run's slot still taken, the second would wait in the queue for ever.
-            var waiting = await WaitUntil(store, second.Id, run => Step(run, "Approve").StartedAt is not null);
+            var waiting = await WaitForApprove(store, second.Id);
 
             Assert.Equal(RunState.Idle, waiting.State);
             Assert.Equal(RunState.Idle, store.Find(first.Id)!.State);
@@ -196,8 +195,7 @@ public sealed partial class RunCoordinatorTests
 
             steps.Release();
 
-            var finished = await WaitUntil(
-                store, second.Id, run => run.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, second.Id);
 
             Assert.Equal(RunState.Failed, store.Find(first.Id)!.State);
             Assert.Equal(RunState.Finished, finished.State);
@@ -275,7 +273,7 @@ public sealed partial class RunCoordinatorTests
 
             foreach (var run in started)
             {
-                var ended = await WaitUntil(store, run.Id, current => current.State.IsEnded());
+                var ended = await WaitForEnd(store, run.Id);
 
                 Assert.Equal(RunState.Finished, ended.State);
             }
@@ -329,10 +327,10 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(
                 RunState.Finished,
-                (await WaitUntil(store, stranded.Id, run => run.State.IsEnded())).State);
+                (await WaitForEnd(store, stranded.Id)).State);
             Assert.Equal(
                 RunState.Finished,
-                (await WaitUntil(store, pressed.Id, run => run.State.IsEnded())).State);
+                (await WaitForEnd(store, pressed.Id)).State);
 
             await EndedAndDiscarded(coordinator, store, stranded.Id, pressed.Id);
         });

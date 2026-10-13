@@ -304,7 +304,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), NoReviewList());
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, started.Id);
 
             var last = waiting.Steps.Count - 3;
             var moves = store.Moves(started.Id);

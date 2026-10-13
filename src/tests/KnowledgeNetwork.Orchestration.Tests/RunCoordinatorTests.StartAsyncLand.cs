@@ -93,7 +93,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, started.Id);
 
             Assert.Equal(RunState.Idle, waiting.State);
             Assert.Equal(3, waiting.Steps.Count(step => step.Name == "Resolve"));
@@ -150,8 +150,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
 
             var started = await coordinator.StartAsync(Request());
-            var finished = await WaitUntil(
-                store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, started.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.True(landing.WasAsked);

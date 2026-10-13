@@ -284,17 +284,17 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     [NeedsClaudeCliFact]
     public async Task StreamAsync_RealClaudeCode_ArrivesLiveAndParses()
     {
-        var workspace = Directory.CreateTempSubdirectory("kn-agent-stream-");
+        var workspace = new TempFolder("kn-agent-stream-");
 
         try
         {
             await File.WriteAllTextAsync(
-                Path.Combine(workspace.FullName, "NOTES.md"),
+                Path.Combine(workspace.Path, "NOTES.md"),
                 "alpha\nbravo\ncharlie\ndelta\n");
 
             // Nothing inherited from whoever's machine this is: a run that accepts the local
             // settings is not a run anybody can reproduce.
-            var settings = Path.Combine(workspace.FullName, "isolated-settings.json");
+            var settings = Path.Combine(workspace.Path, "isolated-settings.json");
             await File.WriteAllTextAsync(settings, "{}");
 
             var events = new List<ProcessEvent>();
@@ -320,7 +320,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
                         "--strict-mcp-config",
                         "--settings", settings,
                     ],
-                    WorkingDirectory = workspace.FullName,
+                    WorkingDirectory = workspace.Path,
                     StandardInput = "Read NOTES.md in this directory and reply with only the "
                                   + "number of lines it contains. Do not write any files.",
                     Timeout = TimeSpan.FromMinutes(5),
@@ -356,14 +356,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         }
         finally
         {
-            try
-            {
-                workspace.Delete(recursive: true);
-            }
-            catch (IOException)
-            {
-                // A temporary directory left behind is not worth failing a passing test over.
-            }
+            workspace.Dispose();
         }
     }
 

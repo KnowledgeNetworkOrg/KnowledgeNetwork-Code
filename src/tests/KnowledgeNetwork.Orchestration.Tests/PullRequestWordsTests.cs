@@ -786,9 +786,10 @@ public sealed class PullRequestWordsTests
     /// Reads the review's reply for its commit, a Check's for its own, and nothing for every other,
     /// so the body's headings are exercised without touching a working copy.
     /// </summary>
-    private sealed class BodyCommits(string reviewReply, string checkReply = "") : IStepCommits
+    private sealed class BodyCommits(string reviewReply, string checkReply = "")
+        : DelegatingStepCommits(new PretendCommits())
     {
-        public Task<string> FileAsync(
+        public override Task<string> FileAsync(
             string directory,
             string commit,
             string path,
@@ -800,32 +801,12 @@ public sealed class PullRequestWordsTests
                 _ => "",
             });
 
-        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+        public override Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
             Task.FromResult("basecafe0");
 
-        public Task<bool> AnythingChangedAsync(
-            string directory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
-
-        public Task<DiffSize> MeasureAsync(
-            string directory, string from, string to, CancellationToken cancellationToken = default) =>
-            Task.FromResult(DiffSize.Nothing);
-
-        public Task<string> DiffAsync(
-            string directory, string from, CancellationToken cancellationToken = default) =>
-            Task.FromResult("");
-
-        public Task<string> WriteAsync(
+        public override Task<string> WriteAsync(
             StepCommitRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult("basecafe0");
-
-        public Task RestoreAsync(
-            string directory, string commit, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task<bool> PushAsync(
-            string directory, string branch, CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
     }
 
     /// <summary>

@@ -900,34 +900,10 @@ public sealed class LandingStepTests
     /// The only way to reach the landing step's assumptions guard: a real repository cannot get
     /// there, because the failure that would stop the read stops the measure and the push first.
     /// </remarks>
-    private sealed class CommitsThatCannotShow(IStepCommits real) : IStepCommits
+    private sealed class CommitsThatCannotShow(IStepCommits real) : DelegatingStepCommits(real)
     {
-        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
-            real.HeadAsync(directory, cancellationToken);
-
-        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
-            real.AnythingChangedAsync(directory, cancellationToken);
-
-        public Task<DiffSize> MeasureAsync(
-            string directory, string from, string to, CancellationToken cancellationToken = default) =>
-            real.MeasureAsync(directory, from, to, cancellationToken);
-
-        public Task<string> DiffAsync(
-            string directory, string from, CancellationToken cancellationToken = default) =>
-            real.DiffAsync(directory, from, cancellationToken);
-
-        public Task<string> FileAsync(
+        public override Task<string> FileAsync(
             string directory, string commit, string path, CancellationToken cancellationToken = default) =>
             throw new GitCommandException("git could not be started", GitFailure.CouldNotRunGit);
-
-        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
-            real.WriteAsync(request, cancellationToken);
-
-        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
-            real.RestoreAsync(directory, commit, cancellationToken);
-
-        public Task<bool> PushAsync(
-            string directory, string branch, CancellationToken cancellationToken = default) =>
-            real.PushAsync(directory, branch, cancellationToken);
     }
 }

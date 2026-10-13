@@ -61,7 +61,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), NoReviewList());
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, started.Id);
 
             var checkAt = waiting.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
@@ -101,7 +101,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendLanding(), new PretendWorkspaces(), NoReviewList());
 
             var started = await coordinator.StartAsync(Request());
-            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, started.Id);
 
             var checks = finished.Steps.Where(step => step.Kind == RunStepKind.Check).ToList();
 
@@ -170,7 +170,7 @@ public sealed partial class RunCoordinatorTests
                 events: events, pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, started.Id);
 
             Assert.Equal(
                 ["Plan", "Edit", "Review", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"],
@@ -252,8 +252,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), NoReviewList(), pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(
-                store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, started.Id);
 
             Assert.NotNull(pullRequests.Asked);
             Assert.True(pullRequests.Asked.Draft);

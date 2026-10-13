@@ -22,15 +22,15 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// </remarks>
 internal sealed class TempOriginRepository : IDisposable
 {
-    private TempOriginRepository(string root, string origin, string directory, IGitRunner git)
+    private readonly TempFolder _folder;
+
+    private TempOriginRepository(string origin, string directory, IGitRunner git, TempFolder folder)
     {
-        Root = root;
         Origin = origin;
         Directory = directory;
         Git = git;
+        _folder = folder;
     }
-
-    private string Root { get; }
 
     /// <summary>The bare repository the working copy pushes to.</summary>
     public string Origin { get; }
@@ -49,7 +49,8 @@ internal sealed class TempOriginRepository : IDisposable
 
     public static async Task<TempOriginRepository> NewAsync(string branch)
     {
-        var root = System.IO.Directory.CreateTempSubdirectory("kn-landing-").FullName;
+        var folder = new TempFolder("kn-landing-");
+        var root = folder.Path;
         var origin = Path.Combine(root, "origin.git");
         var seed = Path.Combine(root, "seed");
         var cache = Path.Combine(root, "cache");
@@ -80,7 +81,7 @@ internal sealed class TempOriginRepository : IDisposable
 
         await git.RunAsync(cache, ["worktree", "add", "-b", branch, directory, baseCommit]);
 
-        return new TempOriginRepository(root, origin, directory, git)
+        return new TempOriginRepository(origin, directory, git, folder)
         {
             BaseCommit = baseCommit,
             Branch = branch,
@@ -164,59 +165,21 @@ internal sealed class TempOriginRepository : IDisposable
     /// </summary>
     public async Task AdvanceBaseAsync(string file, string contents)
     {
-        var clone = System.IO.Directory.CreateTempSubdirectory("kn-base-").FullName;
+        using var clone = new TempFolder("kn-base-");
 
-        try
-        {
-            await Git.RunAsync(clone, ["clone", Origin, "."]);
-            await Git.RunAsync(clone, ["config", "user.name", "Base Branch"]);
-            await Git.RunAsync(clone, ["config", "user.email", "tests@example.invalid"]);
+        await Git.RunAsync(clone.Path, ["clone", Origin, "."]);
+        await Git.RunAsync(clone.Path, ["config", "user.name", "Base Branch"]);
+        await Git.RunAsync(clone.Path, ["config", "user.email", "tests@example.invalid"]);
 
-            var full = Path.Combine(clone, file);
+        var full = Path.Combine(clone.Path, file);
 
-            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            await File.WriteAllTextAsync(full, contents);
+        System.IO.Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await File.WriteAllTextAsync(full, contents);
 
-            await Git.RunAsync(clone, ["add", "--all"]);
-            await Git.RunAsync(clone, ["commit", "--message", "The base branch moved"]);
-            await Git.RunAsync(clone, ["push", "origin", "HEAD:main"]);
-        }
-        finally
-        {
-            try
-            {
-                // Git marks objects and refs read-only, and Windows refuses to delete those until
-                // the flag is cleared: the same reason Dispose clears them.
-                foreach (var path in System.IO.Directory.EnumerateFiles(
-                    clone, "*", SearchOption.AllDirectories))
-                {
-                    File.SetAttributes(path, FileAttributes.Normal);
-                }
-
-                System.IO.Directory.Delete(clone, recursive: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                or DirectoryNotFoundException)
-            {
-            }
-        }
+        await Git.RunAsync(clone.Path, ["add", "--all"]);
+        await Git.RunAsync(clone.Path, ["commit", "--message", "The base branch moved"]);
+        await Git.RunAsync(clone.Path, ["push", "origin", "HEAD:main"]);
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            // Git marks objects read-only and Windows refuses to delete those until the flag is
-            // cleared. A leftover temporary folder is not worth failing a passing test over.
-            foreach (var file in System.IO.Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-
-            System.IO.Directory.Delete(Root, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
-        {
-        }
-    }
+    public void Dispose() => _folder.Dispose();
 }

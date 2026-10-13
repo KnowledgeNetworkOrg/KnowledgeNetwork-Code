@@ -359,7 +359,7 @@ public sealed partial class RunCoordinatorTests
     /// The write has landed, so everything else sees the run as it now stands while the work that
     /// wrote it is kept from going any further.
     /// </remarks>
-    private sealed class PausingStore(IRunStore inner, Func<Run, bool> pauseAfter) : IRunStore
+    private sealed class PausingStore(IRunStore inner, Func<Run, bool> pauseAfter) : DelegatingRunStore(inner)
     {
         private readonly TaskCompletionSource _paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -372,17 +372,9 @@ public sealed partial class RunCoordinatorTests
 
         public void Carry() => _carryOn.Set();
 
-        public Run Add(Run run, bool start = true) => inner.Add(run, start);
-
-        public Run? Find(string id) => inner.Find(id);
-
-        public IReadOnlyList<Run> All() => inner.All();
-
-        public IReadOnlyList<string> Directories() => inner.Directories();
-
-        public Run? Update(string id, Func<Run, Run> change)
+        public override Run? Update(string id, Func<Run, Run> change)
         {
-            var updated = inner.Update(id, change);
+            var updated = Inner.Update(id, change);
 
             if (updated is not null && pauseAfter(updated) && Interlocked.Increment(ref _pauses) == 1)
             {
@@ -392,103 +384,45 @@ public sealed partial class RunCoordinatorTests
 
             return updated;
         }
-
-        public MoveResult Move(
-            string id,
-            int at,
-            StepEvent @event,
-            string? detail = null,
-            string? startCommit = null,
-            Func<Run, Run>? otherChanges = null) =>
-            inner.Move(id, at, @event, detail, startCommit, otherChanges);
-
-        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
-
-        public bool Remove(string id) => inner.Remove(id);
     }
 
     /// <summary>The store, counting how often each run's moves are read.</summary>
-    private sealed class CountingStore(IRunStore inner) : IRunStore
+    private sealed class CountingStore(IRunStore inner) : DelegatingRunStore(inner)
     {
         private readonly ConcurrentDictionary<string, int> _movesRead = new(StringComparer.OrdinalIgnoreCase);
 
         public int MovesReadFor(string id) => _movesRead.GetValueOrDefault(id);
 
-        public Run Add(Run run, bool start = true) => inner.Add(run, start);
-
-        public Run? Find(string id) => inner.Find(id);
-
-        public IReadOnlyList<Run> All() => inner.All();
-
-        public IReadOnlyList<string> Directories() => inner.Directories();
-
-        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
-
-        public MoveResult Move(
-            string id,
-            int at,
-            StepEvent @event,
-            string? detail = null,
-            string? startCommit = null,
-            Func<Run, Run>? otherChanges = null) =>
-            inner.Move(id, at, @event, detail, startCommit, otherChanges);
-
-        public IReadOnlyList<StepMove> Moves(string id)
+        public override IReadOnlyList<StepMove> Moves(string id)
         {
             _movesRead.AddOrUpdate(id, 1, (_, count) => count + 1);
 
-            return inner.Moves(id);
+            return Inner.Moves(id);
         }
-
-        public bool Remove(string id) => inner.Remove(id);
     }
 
     /// <summary>The store, except that it refuses one move as if the table did.</summary>
-    private sealed class RefusingStore(IRunStore inner, int position, StepEvent refused) : IRunStore
+    private sealed class RefusingStore(IRunStore inner, int position, StepEvent refused) : DelegatingRunStore(inner)
     {
-        public Run Add(Run run, bool start = true) => inner.Add(run, start);
-
-        public Run? Find(string id) => inner.Find(id);
-
-        public IReadOnlyList<Run> All() => inner.All();
-
-        public IReadOnlyList<string> Directories() => inner.Directories();
-
-        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
-
-        public MoveResult Move(
+        public override MoveResult Move(
             string id,
             int at,
             StepEvent @event,
             string? detail = null,
             string? startCommit = null,
             Func<Run, Run>? otherChanges = null) =>
-            at == position && @event == refused && inner.Find(id) is { } run
+            at == position && @event == refused && Inner.Find(id) is { } run
                 ? new MoveResult.Refused(run, run.Steps[at].State, "Refused by the test.")
-                : inner.Move(id, at, @event, detail, startCommit, otherChanges);
-
-        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
-
-        public bool Remove(string id) => inner.Remove(id);
+                : Inner.Move(id, at, @event, detail, startCommit, otherChanges);
     }
 
     /// <summary>
     /// The store, except that a move with other changes throws where they are applied, as
     /// <see cref="RunEdits.Applying"/> does on a list that has changed since it was decided.
     /// </summary>
-    private sealed class ThrowingChangesStore(IRunStore inner, StepEvent at) : IRunStore
+    private sealed class ThrowingChangesStore(IRunStore inner, StepEvent at) : DelegatingRunStore(inner)
     {
-        public Run Add(Run run, bool start = true) => inner.Add(run, start);
-
-        public Run? Find(string id) => inner.Find(id);
-
-        public IReadOnlyList<Run> All() => inner.All();
-
-        public IReadOnlyList<string> Directories() => inner.Directories();
-
-        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, change);
-
-        public MoveResult Move(
+        public override MoveResult Move(
             string id,
             int position,
             StepEvent @event,
@@ -501,26 +435,14 @@ public sealed partial class RunCoordinatorTests
                 throw new InvalidOperationException("The loop's change did not fit the list.");
             }
 
-            return inner.Move(id, position, @event, detail, startCommit, otherChanges);
+            return Inner.Move(id, position, @event, detail, startCommit, otherChanges);
         }
-
-        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
-
-        public bool Remove(string id) => inner.Remove(id);
     }
 
     /// <summary>The store, refusing every update that adds or drops steps, as a list changed under it would.</summary>
-    private sealed class ListRefusingStore(IRunStore inner) : IRunStore
+    private sealed class ListRefusingStore(IRunStore inner) : DelegatingRunStore(inner)
     {
-        public Run Add(Run run, bool start = true) => inner.Add(run, start);
-
-        public Run? Find(string id) => inner.Find(id);
-
-        public IReadOnlyList<Run> All() => inner.All();
-
-        public IReadOnlyList<string> Directories() => inner.Directories();
-
-        public Run? Update(string id, Func<Run, Run> change) => inner.Update(id, current =>
+        public override Run? Update(string id, Func<Run, Run> change) => Inner.Update(id, current =>
         {
             var next = change(current);
 
@@ -528,23 +450,10 @@ public sealed partial class RunCoordinatorTests
                 ? next
                 : throw new InvalidOperationException("The list changed under this write.");
         });
-
-        public MoveResult Move(
-            string id,
-            int position,
-            StepEvent @event,
-            string? detail = null,
-            string? startCommit = null,
-            Func<Run, Run>? otherChanges = null) =>
-            inner.Move(id, position, @event, detail, startCommit, otherChanges);
-
-        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
-
-        public bool Remove(string id) => inner.Remove(id);
     }
 
     /// <summary>The store, counting which write added, dropped or replaced a run's steps.</summary>
-    private sealed class ListChangeStore(IRunStore inner) : IRunStore
+    private sealed class ListChangeStore(IRunStore inner) : DelegatingRunStore(inner)
     {
         /// <summary>The events whose move added, dropped or replaced steps, in order.</summary>
         public ConcurrentQueue<StepEvent> MovesThatChangedTheList { get; } = new();
@@ -552,18 +461,10 @@ public sealed partial class RunCoordinatorTests
         /// <summary>How many updates added, dropped or replaced steps.</summary>
         public int UpdatesThatChangedTheList { get; private set; }
 
-        public Run Add(Run run, bool start = true) => inner.Add(run, start);
-
-        public Run? Find(string id) => inner.Find(id);
-
-        public IReadOnlyList<Run> All() => inner.All();
-
-        public IReadOnlyList<string> Directories() => inner.Directories();
-
-        public Run? Update(string id, Func<Run, Run> change)
+        public override Run? Update(string id, Func<Run, Run> change)
         {
-            var before = inner.Find(id);
-            var after = inner.Update(id, change);
+            var before = Inner.Find(id);
+            var after = Inner.Update(id, change);
 
             if (before is not null && after is not null && !SameList(before, after))
             {
@@ -573,7 +474,7 @@ public sealed partial class RunCoordinatorTests
             return after;
         }
 
-        public MoveResult Move(
+        public override MoveResult Move(
             string id,
             int position,
             StepEvent @event,
@@ -581,8 +482,8 @@ public sealed partial class RunCoordinatorTests
             string? startCommit = null,
             Func<Run, Run>? otherChanges = null)
         {
-            var before = inner.Find(id);
-            var result = inner.Move(id, position, @event, detail, startCommit, otherChanges);
+            var before = Inner.Find(id);
+            var result = Inner.Move(id, position, @event, detail, startCommit, otherChanges);
 
             if (result is MoveResult.Moved moved && before is not null && !SameList(before, moved.Run))
             {
@@ -601,10 +502,6 @@ public sealed partial class RunCoordinatorTests
 
         private static (RunStepKind, string, RunStepOrigin, int?, RunPerformer) Shape(RunStep step) =>
             (step.Kind, step.Name, step.Origin, step.Round, step.Performer);
-
-        public IReadOnlyList<StepMove> Moves(string id) => inner.Moves(id);
-
-        public bool Remove(string id) => inner.Remove(id);
     }
 
     /// <summary>A working copy whose making stops the tool, and then honours its token.</summary>
@@ -730,46 +627,28 @@ public sealed partial class RunCoordinatorTests
     /// Commit answers that go fine, whose working copy moves on each time it is asked where it
     /// stands, so each recorded starting point can be told apart.
     /// </summary>
-    private sealed class CountingCommits : IStepCommits
+    private sealed class CountingCommits : DelegatingStepCommits
     {
         private int _heads;
 
-        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+        public CountingCommits()
+            : base(new PretendCommits())
+        {
+        }
+
+        public override Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
             Task.FromResult($"head-{Interlocked.Increment(ref _heads)}");
-
-        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
-
-        public Task<DiffSize> MeasureAsync(
-            string directory, string from, string to, CancellationToken cancellationToken = default) =>
-            Task.FromResult(DiffSize.Nothing);
-
-        public Task<string> DiffAsync(string directory, string from, CancellationToken cancellationToken = default) =>
-            Task.FromResult("");
-
-        public Task<string> FileAsync(
-            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
-            Task.FromResult("");
-
-        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(PretendCommits.Head);
-
-        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
     }
 
     /// <summary>
     /// Commit answers that go fine until the given read of where the working copy stands, which
     /// stops the tool and then honours its token, as git does when it is killed.
     /// </summary>
-    private sealed class HeadsThatStop(int at, Action stop) : IStepCommits
+    private sealed class HeadsThatStop(int at, Action stop) : DelegatingStepCommits(new PretendCommits())
     {
         private int _heads;
 
-        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default)
+        public override Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default)
         {
             if (Interlocked.Increment(ref _heads) == at)
             {
@@ -780,67 +659,25 @@ public sealed partial class RunCoordinatorTests
 
             return Task.FromResult(PretendCommits.Head);
         }
-
-        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
-
-        public Task<DiffSize> MeasureAsync(
-            string directory, string from, string to, CancellationToken cancellationToken = default) =>
-            Task.FromResult(DiffSize.Nothing);
-
-        public Task<string> DiffAsync(string directory, string from, CancellationToken cancellationToken = default) =>
-            Task.FromResult("");
-
-        public Task<string> FileAsync(
-            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
-            Task.FromResult("");
-
-        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(PretendCommits.Head);
-
-        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
     }
 
     /// <summary>Real or pretend commit answers, failing where the test says, as git does when it refuses.</summary>
-    private sealed class FailingCommits(IStepCommits inner) : IStepCommits
+    private sealed class FailingCommits(IStepCommits inner) : DelegatingStepCommits(inner)
     {
         public Func<StepCommitRequest, bool>? FailWrite { get; set; }
 
         public bool FailHead { get; init; }
 
-        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
+        public override Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
             FailHead
                 ? throw new InvalidOperationException("git could not read HEAD.")
-                : inner.HeadAsync(directory, cancellationToken);
+                : Inner.HeadAsync(directory, cancellationToken);
 
-        public Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default) =>
-            inner.AnythingChangedAsync(directory, cancellationToken);
-
-        public Task<DiffSize> MeasureAsync(
-            string directory, string from, string to, CancellationToken cancellationToken = default) =>
-            inner.MeasureAsync(directory, from, to, cancellationToken);
-
-        public Task<string> DiffAsync(string directory, string from, CancellationToken cancellationToken = default) =>
-            inner.DiffAsync(directory, from, cancellationToken);
-
-        public Task<string> FileAsync(
-            string directory, string commit, string path, CancellationToken cancellationToken = default) =>
-            inner.FileAsync(directory, commit, path, cancellationToken);
-
-        public Task<string> WriteAsync(StepCommitRequest request, CancellationToken cancellationToken = default) =>
+        public override Task<string> WriteAsync(
+            StepCommitRequest request, CancellationToken cancellationToken = default) =>
             FailWrite?.Invoke(request) == true
                 ? throw new InvalidOperationException("git could not commit.")
-                : inner.WriteAsync(request, cancellationToken);
-
-        public Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default) =>
-            inner.RestoreAsync(directory, commit, cancellationToken);
-
-        public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
-            inner.PushAsync(directory, branch, cancellationToken);
+                : Inner.WriteAsync(request, cancellationToken);
     }
 
     /// <summary>Builds the brief after doing what the test asked, which may be to throw.</summary>
@@ -1102,11 +939,11 @@ public sealed partial class RunCoordinatorTests
     /// Answers a file read with the words the test scripted, and remembers every commit and path
     /// it was asked for, so a test can tell which steps were read and which were left alone.
     /// </summary>
-    private sealed class WordsCommits(Func<string, string, string> words) : IStepCommits
+    private sealed class WordsCommits(Func<string, string, string> words) : DelegatingStepCommits(new PretendCommits())
     {
         public List<(string Commit, string Path)> Asked { get; } = [];
 
-        public Task<string> FileAsync(
+        public override Task<string> FileAsync(
             string directory,
             string commit,
             string path,
@@ -1116,32 +953,5 @@ public sealed partial class RunCoordinatorTests
 
             return Task.FromResult(words(commit, path));
         }
-
-        public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(PretendCommits.Head);
-
-        public Task<bool> AnythingChangedAsync(
-            string directory, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
-
-        public Task<DiffSize> MeasureAsync(
-            string directory, string from, string to, CancellationToken cancellationToken = default) =>
-            Task.FromResult(DiffSize.Nothing);
-
-        public Task<string> DiffAsync(
-            string directory, string from, CancellationToken cancellationToken = default) =>
-            Task.FromResult("");
-
-        public Task<string> WriteAsync(
-            StepCommitRequest request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(PretendCommits.Head);
-
-        public Task RestoreAsync(
-            string directory, string commit, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task<bool> PushAsync(
-            string directory, string branch, CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
     }
 }

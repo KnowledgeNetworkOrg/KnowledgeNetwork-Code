@@ -36,8 +36,7 @@ public sealed partial class RunCoordinatorTests
                 pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(
-                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            var waiting = await WaitForApprove(store, started.Id);
 
             // Opened as a draft once the plan was pushed, which is before the gate the person is
             // at — and stored on the run, so the board shows it while the run is under way.
@@ -72,8 +71,7 @@ public sealed partial class RunCoordinatorTests
                 pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(
-                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            var waiting = await WaitForApprove(store, started.Id);
 
             Assert.Null(pullRequests.Asked);
             Assert.DoesNotContain("open", pullRequests.Calls);
@@ -112,8 +110,7 @@ public sealed partial class RunCoordinatorTests
                 pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(
-                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            var waiting = await WaitForApprove(store, started.Id);
 
             Assert.Equal(["find", "update"], pullRequests.Calls.Take(2));
             Assert.Empty(pullRequests.Updated);
@@ -143,8 +140,7 @@ public sealed partial class RunCoordinatorTests
                 pullRequests: pullRequests);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(
-                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            var waiting = await WaitForApprove(store, started.Id);
 
             Assert.Null(pullRequests.Asked);
             Assert.DoesNotContain("open", pullRequests.Calls);

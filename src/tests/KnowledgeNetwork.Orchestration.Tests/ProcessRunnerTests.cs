@@ -16,7 +16,8 @@ public sealed class ProcessRunnerTests
         // checkout never gets its browser-side dependencies. Asking npm for its version is the
         // cheapest proof it was started properly: no project, no network, and it fails loudly when
         // it was not.
-        var directory = Directory.CreateTempSubdirectory("kn-npm-").FullName;
+        var folder = new TempFolder("kn-npm-");
+        var directory = folder.Path;
 
         try
         {
@@ -35,7 +36,7 @@ public sealed class ProcessRunnerTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            folder.Dispose();
         }
     }
 }

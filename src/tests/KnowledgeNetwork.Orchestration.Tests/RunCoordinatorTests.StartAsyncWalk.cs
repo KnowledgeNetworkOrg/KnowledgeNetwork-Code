@@ -114,7 +114,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(started.Id))!.Succeeded);
 
-            var finished = await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, started.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.Equal(["Plan", "Edit", "Review", "Fix", "Review", "Check"], steps.Ran.ToArray());
@@ -342,8 +342,7 @@ public sealed partial class RunCoordinatorTests
                 store, steps, person, landing, workspaces, ApproveList());
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(
-                store, started.Id, run => Step(run, "Approve").StartedAt is not null);
+            var waiting = await WaitForApprove(store, started.Id);
 
             Assert.Equal(RunState.Idle, waiting.State);
             Assert.Equal(RunStepState.Waiting, State(waiting, "Approve"));

@@ -68,7 +68,7 @@ public sealed class GitHubIssueReaderTests
     {
         // Signed out or offline: the person needs gh's own sentence to know which, so the failure
         // is not swallowed into a null the way a run's read is.
-        var reader = Reader(new FailingGh("gh: To get started with GitHub CLI, please run: gh auth login"));
+        var reader = Reader(new RefusingGh("gh: To get started with GitHub CLI, please run: gh auth login"));
 
         var thrown = await Assert.ThrowsAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
 
@@ -90,10 +90,4 @@ public sealed class GitHubIssueReaderTests
 
     private static GitHubIssueReader Reader(IGhCliRunner gh) =>
         new(gh, NullLogger<GitHubIssueReader>.Instance);
-
-    private sealed class FailingGh(string message) : IGhCliRunner
-    {
-        public Task<string> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken = default) =>
-            throw new GitHubCliException(message);
-    }
 }

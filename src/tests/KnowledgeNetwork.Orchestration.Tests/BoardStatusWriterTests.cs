@@ -671,15 +671,6 @@ public sealed class BoardStatusWriterTests
         }
     }
 
-    /// <summary>A GitHub CLI that always fails, with the sentence GitHub would have given.</summary>
-    private sealed class RefusingGh(string message) : IGhCliRunner
-    {
-        public Task<string> RunAsync(
-            IReadOnlyList<string> args,
-            CancellationToken cancellationToken = default) =>
-            throw new GitHubCliException(message);
-    }
-
     private static IBoardStatusWriter Writer(IGhCliRunner gh, out PretendBoards boards)
     {
         boards = new PretendBoards(Board([

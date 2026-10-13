@@ -18,10 +18,13 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// </remarks>
 internal sealed class TempRepository : IDisposable
 {
-    private TempRepository(string path, IGitRunner git)
+    private readonly TempFolder _folder;
+
+    private TempRepository(string path, IGitRunner git, TempFolder folder)
     {
         Path = path;
         Git = git;
+        _folder = folder;
     }
 
     public string Path { get; }
@@ -32,7 +35,8 @@ internal sealed class TempRepository : IDisposable
 
     public static async Task<TempRepository> NewAsync()
     {
-        var directory = Directory.CreateTempSubdirectory("kn-repo-").FullName;
+        var folder = new TempFolder("kn-repo-");
+        var directory = folder.Path;
         var git = new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
 
         await git.RunAsync(directory, ["init", "--initial-branch=main"]);
@@ -44,7 +48,7 @@ internal sealed class TempRepository : IDisposable
         await git.RunAsync(directory, ["add", "--all"]);
         await git.RunAsync(directory, ["commit", "--message", "First commit"]);
 
-        return new TempRepository(directory, git);
+        return new TempRepository(directory, git, folder);
     }
 
     public async Task WriteAsync(string relativePath, string contents)
@@ -84,21 +88,5 @@ internal sealed class TempRepository : IDisposable
         return int.Parse(result.StandardOutput.Trim());
     }
 
-    public void Dispose()
-    {
-        try
-        {
-            // Git marks objects read-only, and Windows refuses to delete those until the flag is
-            // cleared. A leftover temporary folder is not worth failing a passing test over.
-            foreach (var file in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-
-            Directory.Delete(Path, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
-        {
-        }
-    }
+    public void Dispose() => _folder.Dispose();
 }

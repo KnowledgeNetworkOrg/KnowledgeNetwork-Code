@@ -153,8 +153,8 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task EndInterruptedRunsAsync_PrepareFailed_KeepsItsSentence()
     {
-        var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
-        var database = Path.Combine(folder, "runs.db");
+        var folder = new TempFolder("kn-coordinator-");
+        var database = Path.Combine(folder.Path, "runs.db");
 
         try
         {
@@ -162,7 +162,7 @@ public sealed partial class RunCoordinatorTests
             // so the sentence under test is one the tool actually writes.
             var provider = new WorkspaceProvider(
                 new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
-                Options.Create(new WorkspaceOptions { Root = Path.Combine(folder, "workspaces") }),
+                Options.Create(new WorkspaceOptions { Root = Path.Combine(folder.Path, "workspaces") }),
                 NullLogger<WorkspaceProvider>.Instance);
 
             var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
@@ -210,13 +210,7 @@ public sealed partial class RunCoordinatorTests
         {
             SqliteConnection.ClearAllPools();
 
-            try
-            {
-                Directory.Delete(folder, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
+            folder.Dispose();
         }
     }
 
@@ -487,7 +481,7 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
             var baseMerge = new PretendBaseMerge(["README.md"], []);
-            var folder = Directory.CreateTempSubdirectory("kn-coordinator-").FullName;
+            using var folder = new TempFolder("kn-coordinator-");
 
             var run = NewStoredRun()
                 .Succeeded(0, "Copied the repository and cut a branch.")
@@ -496,7 +490,7 @@ public sealed partial class RunCoordinatorTests
                 .Succeeded(3, "Reviewed the change: PASS.")
                 .Succeeded(4, "The checks passed.") with
             {
-                Directory = folder,
+                Directory = folder.Path,
                 Branch = "run/31-the-agent-steps-aaaaaaaa",
                 BaseBranch = "main",
                 BaseCommit = PretendCommits.Head,
@@ -526,21 +520,13 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await after.RetryAsync(run.Id))!.Succeeded);
 
-            var finished = await WaitUntil(store, run.Id, current => current.State.IsEnded());
+            var finished = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.True(baseMerge.Trials >= 2);
             Assert.True(landing.WasAsked);
 
             await Cleared(after, run.Id);
-
-            try
-            {
-                Directory.Delete(folder, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
         });
     }
 
@@ -670,7 +656,7 @@ public sealed partial class RunCoordinatorTests
                 store.Moves(stored.Id),
                 move => move.PositionWhenWritten == 4 && move.Event == StepEvent.ContinueWithoutResolution);
 
-            await WaitUntil(store, stored.Id, current => current.State.IsEnded());
+            await WaitForEnd(store, stored.Id);
             await Cleared(coordinator, stored.Id);
         });
     }

@@ -259,7 +259,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await after.RetryAsync(started.Id))!.Succeeded);
 
-            var finished = await WaitUntil(store, started.Id, run => run.State.IsEnded());
+            var finished = await WaitForEnd(store, started.Id);
 
             Assert.Equal(RunState.Finished, finished.State);
             Assert.Equal(1, baseMerge.Trials);
@@ -475,7 +475,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendWorkspaces(), new DefaultWorkflowSource(), events: events);
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, started.Id);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
             Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);

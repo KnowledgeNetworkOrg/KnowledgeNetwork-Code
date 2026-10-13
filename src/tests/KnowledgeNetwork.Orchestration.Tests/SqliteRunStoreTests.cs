@@ -25,25 +25,19 @@ public sealed class SqliteRunStoreTests : IDisposable
     private static readonly string OldFileRunsTable =
         $"CREATE TABLE Runs ({string.Join(", ", RunsDatabaseLayout.RunsTableColumns.Select(column => $"{column} TEXT"))});";
 
-    private readonly string _folder = Directory.CreateTempSubdirectory("kn-runs-").FullName;
+    private readonly TempFolder _folder = new("kn-runs-");
     private readonly string _path;
 
     public SqliteRunStoreTests()
     {
-        _path = Path.Combine(_folder, "runs.db");
+        _path = Path.Combine(_folder.Path, "runs.db");
     }
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
 
-        try
-        {
-            Directory.Delete(_folder, recursive: true);
-        }
-        catch (IOException)
-        {
-        }
+        _folder.Dispose();
     }
 
     [Fact]

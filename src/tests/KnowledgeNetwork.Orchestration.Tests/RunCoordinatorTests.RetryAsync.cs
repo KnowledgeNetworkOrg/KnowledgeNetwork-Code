@@ -109,7 +109,7 @@ public sealed partial class RunCoordinatorTests
             Assert.NotNull(result);
             Assert.True(result.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -175,7 +175,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -233,7 +233,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -301,7 +301,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -376,7 +376,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var waiting = await WaitUntil(store, run.Id, current => current.Steps.Any(step => step.Name == "Decide" && step.StartedAt is not null));
+            var waiting = await WaitForDecide(store, run.Id);
 
             Assert.Equal(RunState.Idle, waiting.State);
 
@@ -424,7 +424,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -462,7 +462,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -554,7 +554,7 @@ public sealed partial class RunCoordinatorTests
             // Continue with feedback is taken, and the loop carries on from the decision.
             Assert.True((await coordinator.AnswerAsync(run.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -592,7 +592,9 @@ public sealed partial class RunCoordinatorTests
 
             Assert.Equal(("someone/some-repo", 50), pullRequests.Reopened);
 
-            await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, run.Id);
+
+            Assert.Equal(RunState.Finished, finished.State);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -635,7 +637,9 @@ public sealed partial class RunCoordinatorTests
             Assert.Null(pullRequests.Reopened);
             Assert.Null(pullRequests.Asked);
 
-            await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, run.Id);
+
+            Assert.Equal(RunState.Finished, finished.State);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -697,7 +701,9 @@ public sealed partial class RunCoordinatorTests
             Assert.Contains(RunMoment.Started, reporter.Told);
             Assert.Contains(run.Id, events.Reopened);
 
-            await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var finished = await WaitForEnd(store, run.Id);
+
+            Assert.Equal(RunState.Finished, finished.State);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -922,7 +928,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
             Assert.Equal(failed, await RevAsync(repository, "HEAD^"));
@@ -984,7 +990,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -996,35 +1002,28 @@ public sealed partial class RunCoordinatorTests
     public async Task RetryAsync_WorkingCopyCannotBeRebuilt_Refuses()
     {
         // A run that recorded no branch cannot have its working copy rebuilt after a restart.
-        var directory = Directory.CreateTempSubdirectory("kn-retry-").FullName;
+        using var directory = new TempFolder("kn-retry-");
 
-        try
+        await WithFreshStore(async store =>
         {
-            await WithFreshStore(async store =>
-            {
-                using var coordinator = NewCoordinator(store);
+            using var coordinator = NewCoordinator(store);
 
-                var run = (NewStoredRun() with { Directory = directory, Branch = null })
-                    .Succeeded(0, "Copied the repository and cut a branch.")
-                    .Succeeded(1, "Wrote a plan.")
-                    .Failed(2, "The change step failed.")
-                    .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = "c0ffee1" });
+            var run = (NewStoredRun() with { Directory = directory.Path, Branch = null })
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Failed(2, "The change step failed.")
+                .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = "c0ffee1" });
 
-                StoredRuns.AddWithMoves(store, run);
+            StoredRuns.AddWithMoves(store, run);
 
-                var before = store.Moves(run.Id).Count;
-                var result = await coordinator.RetryAsync(run.Id);
+            var before = store.Moves(run.Id).Count;
+            var result = await coordinator.RetryAsync(run.Id);
 
-                Assert.NotNull(result);
-                Assert.False(result.Succeeded);
-                Assert.Contains("cannot be rebuilt", result.Detail);
-                Assert.Equal(before, store.Moves(run.Id).Count);
-            });
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
+            Assert.NotNull(result);
+            Assert.False(result.Succeeded);
+            Assert.Contains("cannot be rebuilt", result.Detail);
+            Assert.Equal(before, store.Moves(run.Id).Count);
+        });
     }
 
     /// <summary>A run whose Edit failed, with a real working copy at the repository it was given.</summary>
@@ -1125,10 +1124,7 @@ public sealed partial class RunCoordinatorTests
             Assert.True(result!.Succeeded, result.Detail);
 
             // Until the run ends, not until the Resolve appears: Land runs after it, and is checked below.
-            var retried = await WaitUntil(
-                store,
-                id,
-                current => current.State.IsEnded());
+            var retried = await WaitForEnd(store, id);
 
             var move = store.Moves(id).Single(one => one.Event == StepEvent.Retry);
 
@@ -1197,10 +1193,7 @@ public sealed partial class RunCoordinatorTests
             Assert.True((await third.RetryAsync(id))!.Succeeded);
 
             // Until the run ends, not until the Resolve appears: Land runs after it, and is checked below.
-            var retried = await WaitUntil(
-                store,
-                id,
-                current => current.State.IsEnded());
+            var retried = await WaitForEnd(store, id);
 
             var moves = store.Moves(id).Where(one => one.Event == StepEvent.Retry).ToList();
 
@@ -1244,7 +1237,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -1287,7 +1280,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State is RunState.Finished or RunState.Failed);
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
 
@@ -1344,7 +1337,7 @@ public sealed partial class RunCoordinatorTests
 
             Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
 
-            var ended = await WaitUntil(store, run.Id, current => current.State.IsEnded());
+            var ended = await WaitForEnd(store, run.Id);
 
             Assert.Equal(RunState.Finished, ended.State);
             Assert.Equal(50, landing.Handed!.PullRequestNumber);

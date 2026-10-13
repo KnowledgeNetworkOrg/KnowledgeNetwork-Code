@@ -275,11 +275,14 @@ public sealed class WorkspaceProviderTests
     /// </summary>
     private sealed class TempWorkspace : IDisposable
     {
-        private TempWorkspace(string root, string clone, IGitRunner git)
+        private readonly TempFolder _folder;
+
+        private TempWorkspace(string root, string clone, IGitRunner git, TempFolder folder)
         {
             Root = root;
             Clone = clone;
             Git = git;
+            _folder = folder;
         }
 
         public string Root { get; }
@@ -292,7 +295,8 @@ public sealed class WorkspaceProviderTests
 
         public static async Task<TempWorkspace> NewAsync(params string[] folders)
         {
-            var root = Directory.CreateTempSubdirectory("kn-sweep-").FullName;
+            var temp = new TempFolder("kn-sweep-");
+            var root = temp.Path;
             var clone = Path.Combine(root, "repos", "someone", "some-repo");
 
             Directory.CreateDirectory(clone);
@@ -315,26 +319,15 @@ public sealed class WorkspaceProviderTests
                     ["worktree", "add", "-b", $"run/{folder}", Path.Combine(root, "runs", folder)]);
             }
 
-            return new TempWorkspace(root, clone, git);
+            return new TempWorkspace(root, clone, git, temp);
         }
 
         public void Dispose()
         {
-            // The pool otherwise keeps a runs database open and the delete below fails.
+            // The pool otherwise keeps a runs database open and the delete fails.
             SqliteConnection.ClearAllPools();
 
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
-                {
-                    File.SetAttributes(file, FileAttributes.Normal);
-                }
-
-                Directory.Delete(Root, recursive: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DirectoryNotFoundException)
-            {
-            }
+            _folder.Dispose();
         }
     }
 
