@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, Save } from 'lucide-react'
 import clsx from 'clsx'
 import { LoadingLine, Notice, Select, Spinner } from '../ds/components'
+import { messageOf } from '../api/http'
 import {
   MOMENTS,
   MOMENT_TEXT,
@@ -40,7 +41,7 @@ export function SettingsPage() {
       setError(null)
     } catch (caught) {
       if (signal?.aborted) return
-      setError(caught instanceof Error ? caught.message : String(caught))
+      setError(messageOf(caught))
     }
   }, [])
 
@@ -62,7 +63,7 @@ export function SettingsPage() {
       setDraft(next.settings)
       setSavedAt(new Date())
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
+      setError(messageOf(caught))
     } finally {
       setIsSaving(false)
     }

@@ -18,7 +18,7 @@ import {
   StepDetail,
 } from '../ds/components'
 import { moveCard, reopenIssue, type BoardCard } from '../api/board'
-import { reasonOf } from '../api/http'
+import { messageOf, reasonOf } from '../api/http'
 import {
   answerRun,
   canCancel,
@@ -55,7 +55,6 @@ import {
   chipOf,
   currentStop,
   hasItsRecord,
-  messageOf,
   numbered,
   paintable,
   plannedStopsOf,

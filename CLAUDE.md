@@ -59,6 +59,8 @@ KN_RUN_AGENT_TESTS=1 dotnet test src/tests/KnowledgeNetwork.Orchestration.Tests 
 
 cd src/frontend; npm ci; npm run dev        # Vite; also build (tsc -b && vite build) and lint
 
+cd src/frontend; npm test                   # unit tests (Vitest), src/**/*.test.ts
+
 cd src/frontend; npm run test:browser       # browser tests, Chromium + Firefox; no backend needed
 ```
 

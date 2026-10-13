@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchRunWords, type StepWords } from '../api/runs'
+import { messageOf } from '../api/http'
 
 /**
  * One run's words — the plan and the reviews — for the page to show beside a waiting step, or
@@ -46,7 +47,7 @@ export function useRunWords(
           setFailure({
             runId,
             version,
-            message: caught instanceof Error ? caught.message : String(caught),
+            message: messageOf(caught),
           })
         }
       })

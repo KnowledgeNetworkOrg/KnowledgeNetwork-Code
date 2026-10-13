@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchRunQueue, fetchRuns, type Run, type RunQueue } from '../api/runs'
+import { messageOf } from '../api/http'
 
 /**
  * Keeps the list of runs current, and the queue of runs waiting to start beside it.
@@ -42,7 +43,7 @@ export function useRuns(intervalMs: number, active = true) {
     } catch (caught) {
       if (!mayDraw()) return
       // Keep whatever is on screen: a failed poll should not blank the board.
-      setError(caught instanceof Error ? caught.message : String(caught))
+      setError(messageOf(caught))
       setHasLoaded(true)
     }
   }, [])

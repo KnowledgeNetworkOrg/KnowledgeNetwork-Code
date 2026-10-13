@@ -20,6 +20,9 @@ export class ApiError extends Error {
   }
 }
 
+export const messageOf = (caught: unknown): string =>
+  caught instanceof Error ? caught.message : String(caught)
+
 /**
  * A failure as a notice's reason: the server's own sentence for a refusal it wrote for people, else
  * the plain cause. A status code, a stack trace or GitHub's command output is never a reason.

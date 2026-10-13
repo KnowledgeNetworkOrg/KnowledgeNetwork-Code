@@ -288,6 +288,3 @@ export const numbered = (runs: Run[]) =>
   [...runs]
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
     .map((run, index) => ({ run, n: index + 1 }))
-
-export const messageOf = (caught: unknown) =>
-  caught instanceof Error ? caught.message : String(caught)

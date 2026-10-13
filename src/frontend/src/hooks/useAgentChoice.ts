@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchAgents, type AgentEntry } from '../api/agents'
+import { messageOf } from '../api/http'
 import { WRITER, type AgentChoice, type RunChoice } from './useHeldStart'
 
 /**
@@ -31,7 +32,7 @@ export function useAgentChoice(enabled = true) {
       })
       .catch((caught: unknown) => {
         if (controller.signal.aborted) return
-        setError(caught instanceof Error ? caught.message : String(caught))
+        setError(messageOf(caught))
       })
 
     return () => controller.abort()

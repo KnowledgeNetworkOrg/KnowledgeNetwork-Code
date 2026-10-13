@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchIssueCard, type IssueCardDetail } from '../api/board'
+import { messageOf } from '../api/http'
 
 /**
  * The text of one card's issue, and the facts beside it, read when its card is opened.
@@ -24,7 +25,7 @@ export function useIssueCard(repository: string | null, number: number | null) {
       .then((card) => setRead({ key, card }))
       .catch((caught) => {
         if (!controller.signal.aborted) {
-          setFailure({ key, message: caught instanceof Error ? caught.message : String(caught) })
+          setFailure({ key, message: messageOf(caught) })
         }
       })
 

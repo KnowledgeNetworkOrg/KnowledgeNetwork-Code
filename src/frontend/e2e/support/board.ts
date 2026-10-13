@@ -7,7 +7,7 @@ import { CARD_TITLE } from './data'
 // The app's own intervals, repeated: importing the app's files would load React into Playwright.
 /** `UNDO_MS`, in `UndoNotice`. */
 export const UNDO_MS = 5_000
-/** `REFRESH_MS`, in `BoardPage`. */
+/** `REFRESH_MS`, in `useBoardRead`. */
 export const REFRESH_MS = 30_000
 /** The runs poll while the board shows, in `App`. */
 export const POLL_MS = 5_000

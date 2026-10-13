@@ -1,0 +1,142 @@
+import {
+  CardFilterProp,
+  CardRunOf,
+  FilterCard,
+  GrownCard,
+  IssueCard,
+  type BoardFilter,
+} from '../../ds/components'
+import type { BoardCard } from '../../api/board'
+import { canCancel, cancelWaitsOffline, canResume, type Run } from '../../api/runs'
+import { ArchiveButton } from '../ArchiveButton'
+import { RunPanelCard } from './RunPanelCard'
+import { cardRun, cardRuns, doneOf, hasIssue, isClosed, type CardActions } from './cardParts'
+
+/** A card on the board: its face, or grown in the same place, or the Run panel in place of that. */
+export function ColumnCard({
+  card,
+  column,
+  index,
+  runs,
+  filter,
+  isGrown,
+  isChoosing,
+  isWaiting,
+  isSaving,
+  offline,
+  repoLabels,
+  tabIndex,
+  actions,
+}: {
+  card: BoardCard
+  column: number
+  index: number
+  runs: Run[]
+  filter: BoardFilter
+  isGrown: boolean
+  isChoosing: boolean
+  isWaiting: boolean
+  isSaving: boolean
+  offline: boolean
+  /** Each repository's label for the GitHub link, or none on a board of one repository. */
+  repoLabels: Record<string, string>
+  tabIndex: number
+  actions: CardActions
+}) {
+  const closed = isClosed(card)
+  const run = CardRunOf(card, runs)
+  const drawn = run === null ? undefined : cardRun(run)
+
+  // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
+  // is worse. A paused run, or one at a gate, has no agent going, and cancelling it closes its
+  // draft on GitHub, so offline it waits; GrownCard's cancel pill has no disabled state, so it is
+  // left out.
+  const canCancelRun = run !== null && canCancel(run) && !(offline && cancelWaitsOffline(run))
+
+  if (!isGrown) {
+    return (
+      <div
+        data-face={card.itemId}
+        data-card={card.itemId}
+        data-slot={card.itemId}
+        onPointerDown={(event) => actions.pick(card, column, index, event)}
+      >
+        <IssueCard
+          onOpen={hasIssue(card) ? () => actions.open(card.itemId) : undefined}
+          number={card.number}
+          repository={card.repository !== null ? repoLabels[card.repository] : undefined}
+          title={card.title}
+          priority={card.priority ?? undefined}
+          size={card.size ?? undefined}
+          done={closed}
+          run={drawn}
+          filter={CardFilterProp(FilterCard(card, run), filter)}
+          saving={isSaving}
+          tabIndex={tabIndex}
+          onClick={hasIssue(card) ? () => actions.grow(card.itemId) : undefined}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div
+      data-open={card.itemId}
+      data-grown=""
+      data-slot={card.itemId}
+      tabIndex={tabIndex}
+      className="flex flex-col gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ink-accent"
+    >
+      {isChoosing ? (
+        <RunPanelCard
+          card={card}
+          runs={cardRuns(card, runs)}
+          isWaiting={isWaiting}
+          offline={offline}
+          onCancel={actions.cancelChoosing}
+          onStart={(choice) => actions.hold(card, choice)}
+        />
+      ) : (
+        <>
+          <GrownCard
+            number={card.number}
+            title={card.title}
+            priority={card.priority ?? undefined}
+            size={card.size ?? undefined}
+            labels={card.labels}
+            assignees={card.assignees}
+            run={drawn && { ...drawn, now: drawn.line ? { title: drawn.line } : undefined }}
+            done={closed ? doneOf(card) : undefined}
+            issueUrl={card.url ?? undefined}
+            repository={card.repository !== null ? repoLabels[card.repository] : undefined}
+            onOpen={() => actions.open(card.itemId)}
+            onShrink={() => actions.shrink(card.itemId)}
+            // GrownCard's ▶ run has no disabled state, so offline it is left out.
+            onRun={offline ? undefined : actions.choose}
+            onCancel={canCancelRun && run ? () => void actions.cancel(run) : undefined}
+            onResume={run && canResume(run) ? () => void actions.resume(run) : undefined}
+            // A merge pill has no offline-disabled state, so offline it is left out like ▶ run.
+            onMerge={
+              !offline && run && run.state === 'Finished' && run.pullRequestNumber !== null
+                ? () => actions.merge(card, run)
+                : undefined
+            }
+          />
+
+          {closed && (
+            <div className="flex justify-end gap-2">
+              <ArchiveButton
+                card={card}
+                offline={offline}
+                saving={isSaving}
+                onArchiving={actions.archiving}
+                onArchived={actions.archived}
+                onFailed={(caught) => actions.fail('Could not archive the card', caught)}
+              />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

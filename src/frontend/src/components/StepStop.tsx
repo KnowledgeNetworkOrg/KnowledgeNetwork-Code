@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { CARD_DROP_REASONS, StepDetail } from '../ds/components'
 import type { RunEvent } from '../api/runEvents'
+import { messageOf } from '../api/http'
 import { answerRun, type Run, type StepWords } from '../api/runs'
 import {
   chipOf,
   eventsOf,
   factsOf,
-  messageOf,
   repeatOf,
   stopState,
   troubleOf,

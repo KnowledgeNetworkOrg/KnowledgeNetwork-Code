@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { MinimizeMark } from './VersionedGroup'
 import { Pipeline } from './Pipeline'
@@ -7,6 +7,7 @@ import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLi
 import type { IssueCardRun } from './IssueCard'
 import { PillButton } from './PillButton'
 import { IconButton } from './IconButton'
+import { useNow } from './useNow'
 
 export interface GrownCardLink {
   number: number
@@ -150,13 +151,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
   const blocked = !done && open.length > 0
   const asks = !!(run && run.state === 'asks')
   const inReview = open.filter((w) => w.state === 'review').length
-  const [now, setNow] = useState(() => Date.now())
-  const activityAt = run?.lastActivityAt
-  useEffect(() => {
-    if (!activityAt) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [activityAt])
+  const now = useNow(!!run?.lastActivityAt)
   const quiet = runIsQuiet(run, now)
   // A merge in flight: a second press must not ask the same question twice.
   const [merging, setMerging] = useState(false)

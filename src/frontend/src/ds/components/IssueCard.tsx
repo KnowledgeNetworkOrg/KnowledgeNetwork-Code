@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's states, metrics and helpers beside the components, as its module does. */
-import { createContext, isValidElement, useContext, useEffect, useState } from 'react'
+import { createContext, isValidElement, useContext, useState } from 'react'
 import type { CSSProperties, FocusEvent, MouseEvent, ReactNode } from 'react'
 import { StepStrip } from './StepStrip'
 import type { StepState } from './StepStrip'
@@ -7,6 +7,7 @@ import { PillButton } from './PillButton'
 import { useClipped } from './IconButton'
 import { MatchTitle, matchParts } from './TextInput'
 import { SavingLine } from './BoardStates'
+import { useNow } from './useNow'
 
 export interface IssueCardRun {
   /** decides the chip: running pond, asks ("needs answer") acorn, paused acorn, failed berry, ready moss, interrupted and cancelled neutral (neither says anything is wrong with the work) */
@@ -142,15 +143,6 @@ export function StatusDot({ state = 'none', title }: { state?: string; title?: s
  *  tool calls, short enough that a hung run is noticed while it still matters. */
 export const QUIET_AFTER_MS = 180000
 
-function useNow(on: boolean) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [on])
-  return now
-}
 function clock(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60
   const two = (n: number) => String(n).padStart(2, '0')

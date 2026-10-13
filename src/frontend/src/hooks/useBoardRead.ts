@@ -1,0 +1,91 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchBoard, type ProjectBoard } from '../api/board'
+import { messageOf } from '../api/http'
+
+/** Refresh interval. Polling is the phase-one sync; webhooks later change the trigger, not the page. */
+const REFRESH_MS = 30_000
+
+/**
+ * The board read, and the refresh loop that keeps it current.
+ *
+ * GitHub can't be reached: two failed reads in a row while a board is on screen bring `offline` up.
+ * `onRead` is the page's seam, for the bookkeeping a good read does that is not the board itself.
+ */
+export function useBoardRead({
+  active = true,
+  onRead,
+  onOffline,
+}: {
+  active?: boolean
+  onRead?: (board: ProjectBoard) => void
+  onOffline?: (offline: boolean) => void
+} = {}) {
+  const [read, setRead] = useState<ProjectBoard | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [lastReached, setLastReached] = useState<string | null>(null)
+  const misses = useRef(0)
+  const hadBoard = useRef(false)
+  // Only the newest read may draw: an older timed refresh landing after the reload that follows an
+  // archive would put the archived card back.
+  const latestLoad = useRef(0)
+
+  // The seam is read at call time, so a caller that redraws each render does not restart the loop.
+  const readSeam = useRef(onRead)
+  useEffect(() => {
+    readSeam.current = onRead
+  })
+
+  useEffect(() => {
+    hadBoard.current = read !== null
+  }, [read])
+
+  // The Runs page and the shell's notices go by the board's word. Gone, to Settings, it has none.
+  useEffect(() => {
+    onOffline?.(offline)
+  }, [offline, onOffline])
+  useEffect(() => () => onOffline?.(false), [onOffline])
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const thisLoad = ++latestLoad.current
+    const isStale = () => signal?.aborted || thisLoad !== latestLoad.current
+    setIsRefreshing(true)
+
+    try {
+      const next = await fetchBoard(signal)
+      if (isStale()) return
+      // A good read ends an offline stretch at once; the last one is what "Last reached" says.
+      misses.current = 0
+      setOffline(false)
+      setLastReached(next.fetchedAt)
+      setRead(next)
+      readSeam.current?.(next)
+      setError(null)
+    } catch (caught) {
+      if (isStale()) return
+      // Keep the last good board on screen: a failed refresh should not blank the page.
+      setError(messageOf(caught))
+      misses.current += 1
+      if (hadBoard.current && misses.current >= 2) setOffline(true)
+    } finally {
+      if (!isStale()) setIsRefreshing(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void load(controller.signal)
+
+    // Out of sight it keeps reading: its reads are the only word on whether GitHub is there, and
+    // the Runs page's writes go by that word.
+    const timer = setInterval(() => void load(controller.signal), REFRESH_MS)
+
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+    }
+  }, [load, active])
+
+  return { read, error, isRefreshing, offline, lastReached, load }
+}

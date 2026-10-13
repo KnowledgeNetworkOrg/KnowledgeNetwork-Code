@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink, Play } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import {
   BoardFrame,
   BoardFilterHit,
   BoardLoading,
   CardDropLine,
   CardDropVerdict,
-  CardFilterProp,
   CardIntoView,
   CardPickRefusal,
-  CARD_DROP_REASONS,
   CardFocusMove,
   CardNumber,
   CardRunOf,
   CardRunState,
   CardSlot,
-  CardStepState,
   ColumnRoles,
   DRAG_SCROLL_SLOP,
   EMPTY_FILTER,
@@ -27,25 +24,19 @@ import {
   FilterRow,
   FilterWords,
   GitHubUnreachable,
-  GrownCard,
   HeldCard,
   IssueCard,
-  LoadingLine,
   NoMatchNote,
   Notice,
   PillButton,
   RefreshButton,
   RepoLabels,
   SaveFailedNotice,
-  STEP_VERB,
   type BoardFilter,
   type BoardFrameColumn,
-  type IssueCardRun,
-  type PipelineStep,
 } from '../ds/components'
 import {
   closeIssue,
-  fetchBoard,
   moveCard,
   reopenIssue,
   type BoardCard,
@@ -54,87 +45,34 @@ import {
 import {
   cancelQuestion,
   cancelRun,
-  canCancel,
-  cancelWaitsOffline,
-  canResume,
   resumeRun,
-  STAGE_LABEL,
   type Run,
-  type RunStep,
-  type RunStepKind,
 } from '../api/runs'
-import { canStartWith, useAgentChoice } from '../hooks/useAgentChoice'
-import { reasonOf } from '../api/http'
+import { messageOf, reasonOf } from '../api/http'
+import { useBoardRead } from '../hooks/useBoardRead'
 import { useNotice } from '../hooks/useNotice'
 import type { RunChoice } from '../hooks/useHeldStart'
-import { ArchiveButton } from '../components/ArchiveButton'
 import { mergePullRequest, MERGE_FAILED_TITLE } from '../components/mergePullRequest'
 import { OpenedCard } from '../components/OpenedCard'
-import { ConfirmationText, RunChoices } from '../components/RunChoices'
-
-/** What a click on a card can do, so the page owns every change and the cards only ask. */
-interface CardActions {
-  grow: (itemId: string) => void
-  shrink: (itemId: string) => void
-  open: (itemId: string) => void
-  choose: () => void
-  cancelChoosing: () => void
-  hold: (card: BoardCard, choice: RunChoice | null) => void
-  cancel: (run: Run) => Promise<void>
-  resume: (run: Run) => Promise<void>
-  /** Merge the run's pull request; undefined when the person declines the confirm. */
-  merge: (card: BoardCard, run: Run) => Promise<void> | undefined
-  archiving: () => void
-  archived: (itemId: string) => Promise<void>
-  fail: (title: string, caught: unknown) => void
-  /** Pick a card up with the pointer; the board owns the gesture from there. */
-  pick: (card: BoardCard, column: number, index: number, event: React.PointerEvent<HTMLDivElement>) => void
-}
-
-/** Where a held card would land: which column, the gap in it, and what it would sit after. */
-interface DropGap {
-  column: number
-  index: number
-  top: number
-  left: number
-  width: number
-  after: string | null
-}
-
-/** A card in hand, by pointer or keyboard, until it is dropped or cancelled. */
-interface Drag {
-  card: BoardCard
-  /** What it sat after when picked up, so a drop back in the same gap writes nothing. */
-  fromAfter: string | null
-  height: number
-  width: number
-  x: number
-  y: number
-  keyboard: boolean
-  over: DropGap | null
-}
-
-/** A move the page is making on GitHub. */
-interface MoveIntent {
-  card: BoardCard
-  fromStatus: string
-  /** The role of the column it left, for asking the drop rule again on a retry. */
-  fromRole: string
-  toStatus: string
-  after: string | null
-  closes: boolean
-  reopens: boolean
-}
-
-/**
- * A move drawn before GitHub's read shows it: while it saves, and once saved until a read agrees,
- * because GitHub's project reads can lag its own writes.
- */
-interface PendingMove {
-  intent: MoveIntent
-  saved: boolean
-  reads: number
-}
+import { ColumnCard } from '../components/board/ColumnCard'
+import {
+  cardRun,
+  cardRuns,
+  doneOf,
+  hasIssue,
+  isClosed,
+  type CardActions,
+} from '../components/board/cardParts'
+import {
+  heldAt,
+  settled,
+  withMerged,
+  withPending,
+  type Drag,
+  type DropGap,
+  type MoveIntent,
+  type PendingMove,
+} from './boardMoves'
 
 /** A write GitHub did not take, for the save-failed notice. */
 interface SaveFailure {
@@ -145,12 +83,6 @@ interface SaveFailure {
   what: 'move' | 'close' | 'reopen'
   sentence: string
 }
-
-/** How many reads after a save may still show the old place; the one after them is believed. */
-const SETTLE_READS = 2
-
-/** Refresh interval. Polling is the phase-one sync; webhooks later change the trigger, not the page. */
-const REFRESH_MS = 30_000
 
 const FOCUS_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']
 
@@ -190,10 +122,7 @@ export function BoardPage({
   /** Called once that request has been taken. */
   onOpenItem?: () => void
 }) {
-  const [read, setRead] = useState<ProjectBoard | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<{ title: string; message: string } | null>(null)
-  const [isRefreshing, setIsRefreshing] = useState(false)
   // A filter is never stored: a reload starts with none, because a forgotten filter hides cards.
   const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER)
   const [placedByHand, setPlacedByHand] = useState<{ id: string; column?: string } | null>(null)
@@ -215,15 +144,7 @@ export function BoardPage({
   // The board's own focusable box, which holds the keys while a card is in hand by keyboard.
   const keysRef = useRef<HTMLDivElement>(null)
   const focusNext = useRef<string | null>(null)
-  // Only the newest read may draw: an older timed refresh landing after the reload that follows an
-  // archive would put the archived card back.
-  const latestLoad = useRef(0)
 
-  // GitHub can't be reached: two failed reads in a row while a board is on screen bring the band up.
-  const [offline, setOffline] = useState(false)
-  const [lastReached, setLastReached] = useState<string | null>(null)
-  const misses = useRef(0)
-  const hadBoard = useRef(false)
   // Each card's move by item, so a second drop while the first saves leaves the first alone.
   const [pending, setPending] = useState<PendingMove[]>([])
   const saving = pending.filter((move) => !move.saved).map((move) => move.intent.card.itemId)
@@ -239,62 +160,22 @@ export function BoardPage({
   // column, as a click on the board's air.
   const justDragged = useRef(false)
 
-  useEffect(() => {
-    hadBoard.current = read !== null
-  }, [read])
+  // What a good read does beyond the board itself: drop moves GitHub now shows, and take the popup
+  // of a card that has left, so it does not spring open again if the card comes back.
+  const onBoardRead = useCallback((next: ProjectBoard) => {
+    setPending((moves) => settled(moves, next))
+    setOpened((current) => (current !== null && cardOf(next, current) === undefined ? null : current))
+  }, [])
 
-  // The Runs page and the shell's notices go by the board's word. Gone, to Settings, it has none.
-  useEffect(() => {
-    onOffline?.(offline)
-  }, [offline, onOffline])
-  useEffect(() => () => onOffline?.(false), [onOffline])
+  const { read, error, isRefreshing, offline, lastReached, load } = useBoardRead({
+    active,
+    onRead: onBoardRead,
+    onOffline,
+  })
 
   // Closed as GitHub says, or as a merge here did; the board then draws the moves still saving.
   const known = read === null ? null : withMerged(read, merged)
   const board = known === null ? null : withPending(known, pending.map((move) => move.intent))
-
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const thisLoad = ++latestLoad.current
-    const isStale = () => signal?.aborted || thisLoad !== latestLoad.current
-    setIsRefreshing(true)
-
-    try {
-      const next = await fetchBoard(signal)
-      if (isStale()) return
-      // A good read ends an offline stretch at once; the last one is what "Last reached" says.
-      misses.current = 0
-      setOffline(false)
-      setLastReached(next.fetchedAt)
-      setRead(next)
-      setPending((moves) => settled(moves, next))
-      // A card that has left the board, archived or removed on GitHub, takes its popup with it, so
-      // it does not spring open again if the card comes back.
-      setOpened((current) => (current !== null && cardOf(next, current) === undefined ? null : current))
-      setError(null)
-    } catch (caught) {
-      if (isStale()) return
-      // Keep the last good board on screen: a failed refresh should not blank the page.
-      setError(caught instanceof Error ? caught.message : String(caught))
-      misses.current += 1
-      if (hadBoard.current && misses.current >= 2) setOffline(true)
-    } finally {
-      if (!isStale()) setIsRefreshing(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void load(controller.signal)
-
-    // Out of sight it keeps reading: its reads are the only word on whether GitHub is there, and
-    // the Runs page's writes go by that word.
-    const timer = setInterval(() => void load(controller.signal), REFRESH_MS)
-
-    return () => {
-      controller.abort()
-      clearInterval(timer)
-    }
-  }, [load, active])
 
   // Focus waits for the render that puts its target on the page. A popup that closed has already
   // given focus back to what had it when it opened, inside the card: the open pill, or the grown
@@ -381,7 +262,7 @@ export function BoardPage({
   }
 
   const fail = (title: string, caught: unknown) =>
-    setActionError({ title, message: caught instanceof Error ? caught.message : String(caught) })
+    setActionError({ title, message: messageOf(caught) })
 
   const hold = (card: BoardCard, choice: RunChoice | null) => {
     onHold(card, choice)
@@ -1327,473 +1208,17 @@ const pickedCard = (board: ProjectBoard, runs: Run[], key: string) => {
     : board.columns.flatMap((column) => column.cards).find((card) => CardRunOf(card, [run]) !== null)
 }
 
-/** Every run that belongs to a card, by the rule that picks the one it draws. */
-const cardRuns = (card: BoardCard, runs: Run[]) => runs.filter((run) => CardRunOf(card, [run]) !== null)
-
-const hasIssue = (card: BoardCard) => card.number !== null
-
 const cardOf = (board: ProjectBoard, itemId: string) =>
   board.columns.flatMap((column) => column.cards).find((card) => card.itemId === itemId)
 
-/** The board as GitHub is about to say it: a card merged here is drawn closed already. */
-const withMerged = (board: ProjectBoard, merged: string[]): ProjectBoard =>
-  merged.length === 0
-    ? board
-    : {
-        ...board,
-        columns: board.columns.map((column) => ({
-          ...column,
-          cards: column.cards.map((card) =>
-            merged.includes(card.itemId) && !isClosed(card) ? { ...card, state: 'CLOSED' } : card,
-          ),
-        })),
-      }
-
-const holds = (board: ProjectBoard, itemId: string) =>
-  board.columns.some((column) => column.cards.some((card) => card.itemId === itemId))
-
-/**
- * The board with moves already made, so a card sits where it was dropped while GitHub confirms.
- * A card dropped into Done reads closed, and one pulled out reads open, the way GitHub will say it.
- */
-const withPending = (board: ProjectBoard, moves: MoveIntent[]): ProjectBoard =>
-  moves.reduce((drawn, move) => {
-    // A column renamed or removed meanwhile has nowhere to draw the card, so GitHub's place stands;
-    // a card gone from the read, archived or deleted, is not brought back.
-    if (!drawn.columns.some((column) => column.name === move.toStatus)) return drawn
-    if (!holds(drawn, move.card.itemId)) return drawn
-
-    const moved: BoardCard = {
-      ...move.card,
-      status: move.toStatus,
-      ...(move.closes ? { state: 'CLOSED' } : {}),
-      ...(move.reopens ? { state: 'OPEN' } : {}),
-    }
-
-    return {
-      ...drawn,
-      columns: drawn.columns.map((column) => {
-        const cards = column.cards.filter((card) => card.itemId !== move.card.itemId)
-
-        if (column.name !== move.toStatus) return { ...column, cards }
-
-        const at = placeIn(column.cards, cards, move)
-
-        return { ...column, cards: [...cards.slice(0, at), moved, ...cards.slice(at)] }
-      }),
-    }
-  }, board)
-
-/**
- * Where a moving card goes among a column's other cards: after the one it was dropped after. If
- * that one has left the column since, GitHub's own place for it is the best word left, or the top.
- */
-const placeIn = (read: BoardCard[], others: BoardCard[], move: MoveIntent) => {
-  if (move.after === null) return 0
-
-  const after = others.findIndex((card) => card.itemId === move.after)
-  if (after >= 0) return after + 1
-
-  return Math.max(0, read.findIndex((card) => card.itemId === move.card.itemId))
-}
-
-const shows = (board: ProjectBoard, move: MoveIntent) => {
-  const cards = board.columns.find((column) => column.name === move.toStatus)?.cards ?? []
-  const at = cards.findIndex((card) => card.itemId === move.card.itemId)
-  if (at < 0) return false
-
-  const before = at === 0 ? null : cards[at - 1].itemId
-
-  return before === move.after || (move.after !== null && !cards.some((card) => card.itemId === move.after))
-}
-
-/** The moves still to draw after a good read: saving ones, and saved ones the read does not show yet. */
-const settled = (moves: PendingMove[], board: ProjectBoard) =>
-  moves.flatMap((move) => {
-    if (!move.saved) return [move]
-    // A card the read has in neither column was moved again since, by a run or on GitHub, and
-    // that later move stands.
-    const { fromStatus, toStatus, card } = move.intent
-    const moved = !board.columns.some(
-      (column) =>
-        (column.name === fromStatus || column.name === toStatus) &&
-        column.cards.some((one) => one.itemId === card.itemId),
-    )
-    const gone =
-      !board.columns.some((column) => column.name === toStatus) || !holds(board, card.itemId) || moved
-    if (gone || shows(board, move.intent) || move.reads >= SETTLE_READS) return []
-
-    return [{ ...move, reads: move.reads + 1 }]
-  })
-
-/**
- * Where the card in hand is drawn: under the pointer, or for the keyboard just below its gap, and
- * just above it where the window ends first, as it does below the last card of a long column.
- */
-const heldAt = (drag: Drag) => {
-  if (!drag.keyboard || drag.over === null) return { left: drag.x - drag.width / 2, top: drag.y - drag.height / 2 }
-
-  const below = drag.over.top + 8
-  const fits = below + drag.height <= window.innerHeight
-
-  return {
-    left: drag.over.left + (drag.over.width - drag.width) / 2,
-    top: fits ? below : drag.over.top - 8 - drag.height,
-  }
-}
-
 const nameOf = (card: BoardCard) => (card.number !== null ? <CardNumber number={card.number} /> : `“${card.title}”`)
-
-// Whether the work is over is GitHub's answer, not the column's. The last column is called
-// "Done" here and something else on somebody else's board, and a card can be closed while still
-// sitting in Backlog, so reading the column name would be reading the wrong thing.
-const isClosed = (card: BoardCard) => card.state === 'CLOSED' || card.state === 'MERGED'
 
 const isIssue = (card: BoardCard) =>
   !card.isPullRequest && card.number !== null && card.repository !== null
 
-// The board carries no closing date, reason or linked pull request for an issue, so only a card
-// that is itself a merged pull request can be told apart from a plain closed one.
-const doneOf = (card: BoardCard) =>
-  card.state === 'MERGED' && card.number !== null
-    ? {
-        line: (
-          <>
-            Merged as PR <CardNumber number={card.number} />.
-          </>
-        ),
-        prUrl: card.url ?? undefined,
-      }
-    : {}
-
 const focusCard = (root: HTMLElement | null, itemId: string) => {
   const id = CSS.escape(itemId)
   root?.querySelector<HTMLElement>(`[data-face="${id}"] > *, [data-open="${id}"]`)?.focus()
-}
-
-// The board reads no run events, so a run has no last-activity time here and is never called quiet.
-const cardRun = (run: Run): (IssueCardRun & { steps: PipelineStep[] }) | undefined => {
-  const state = CardRunState(run)
-  if (state === null) return undefined
-
-  return {
-    state,
-    ...(run.state === 'Finished' && run.pullRequestNumber !== null && { label: `PR #${run.pullRequestNumber}` }),
-    steps: run.steps.map((step) => ({ name: step.name, state: CardStepState(run.state, step) })),
-    line: runLine(run),
-    ...(run.state !== 'Queued' && { startedAt: new Date(run.startedAt).getTime() }),
-  }
-}
-
-const runLine = (run: Run) => {
-  if (run.state === 'Queued') return 'waiting to start'
-
-  const step = run.steps[run.currentPosition ?? run.steps.length - 1]
-  if (step === undefined) return undefined
-  if (step.detail) return step.detail
-
-  return run.state === 'Working' ? doing(run, step) : undefined
-}
-
-// STEP_VERB is keyed by the design system's own step names; these are the app's step kinds under
-// them. A review is not here: it is worded by the stage it judges.
-const VERB_KEY: Partial<Record<RunStepKind, string>> = {
-  Plan: 'plan',
-  Edit: 'implementation',
-  Check: 'check',
-  Land: 'delivery',
-}
-
-const doing = (run: Run, step: RunStep) => {
-  // A review before any edit files under the plan-review stage, and the design system words the
-  // plan's review apart from the code's; the stage names are its keys.
-  const key =
-    step.kind === 'Review'
-      ? STAGE_LABEL[step.stage]
-      : (VERB_KEY[step.kind] ?? step.name.toLowerCase())
-  const verb = STEP_VERB[key] ?? key
-
-  return step.performer === 'Agent' ? `${step.agent ?? run.agent}: ${verb}` : verb
-}
-
-/** A card on the board: its face, or grown in the same place, or the Run panel in place of that. */
-function ColumnCard({
-  card,
-  column,
-  index,
-  runs,
-  filter,
-  isGrown,
-  isChoosing,
-  isWaiting,
-  isSaving,
-  offline,
-  repoLabels,
-  tabIndex,
-  actions,
-}: {
-  card: BoardCard
-  column: number
-  index: number
-  runs: Run[]
-  filter: BoardFilter
-  isGrown: boolean
-  isChoosing: boolean
-  isWaiting: boolean
-  isSaving: boolean
-  offline: boolean
-  /** Each repository's label for the GitHub link, or none on a board of one repository. */
-  repoLabels: Record<string, string>
-  tabIndex: number
-  actions: CardActions
-}) {
-  const closed = isClosed(card)
-  const run = CardRunOf(card, runs)
-  const drawn = run === null ? undefined : cardRun(run)
-
-  // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
-  // is worse. A paused run, or one at a gate, has no agent going, and cancelling it closes its
-  // draft on GitHub, so offline it waits; GrownCard's cancel pill has no disabled state, so it is
-  // left out.
-  const canCancelRun = run !== null && canCancel(run) && !(offline && cancelWaitsOffline(run))
-
-  if (!isGrown) {
-    return (
-      <div
-        data-face={card.itemId}
-        data-card={card.itemId}
-        data-slot={card.itemId}
-        onPointerDown={(event) => actions.pick(card, column, index, event)}
-      >
-        <IssueCard
-          onOpen={hasIssue(card) ? () => actions.open(card.itemId) : undefined}
-          number={card.number}
-          repository={card.repository !== null ? repoLabels[card.repository] : undefined}
-          title={card.title}
-          priority={card.priority ?? undefined}
-          size={card.size ?? undefined}
-          done={closed}
-          run={drawn}
-          filter={CardFilterProp(FilterCard(card, run), filter)}
-          saving={isSaving}
-          tabIndex={tabIndex}
-          onClick={hasIssue(card) ? () => actions.grow(card.itemId) : undefined}
-        />
-      </div>
-    )
-  }
-
-  return (
-    <div
-      data-open={card.itemId}
-      data-grown=""
-      data-slot={card.itemId}
-      tabIndex={tabIndex}
-      className="flex flex-col gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ink-accent"
-    >
-      {isChoosing ? (
-        <RunPanelCard
-          card={card}
-          runs={cardRuns(card, runs)}
-          isWaiting={isWaiting}
-          offline={offline}
-          onCancel={actions.cancelChoosing}
-          onStart={(choice) => actions.hold(card, choice)}
-        />
-      ) : (
-        <>
-          <GrownCard
-            number={card.number}
-            title={card.title}
-            priority={card.priority ?? undefined}
-            size={card.size ?? undefined}
-            labels={card.labels}
-            assignees={card.assignees}
-            run={drawn && { ...drawn, now: drawn.line ? { title: drawn.line } : undefined }}
-            done={closed ? doneOf(card) : undefined}
-            issueUrl={card.url ?? undefined}
-            repository={card.repository !== null ? repoLabels[card.repository] : undefined}
-            onOpen={() => actions.open(card.itemId)}
-            onShrink={() => actions.shrink(card.itemId)}
-            // GrownCard's ▶ run has no disabled state, so offline it is left out.
-            onRun={offline ? undefined : actions.choose}
-            onCancel={canCancelRun && run ? () => void actions.cancel(run) : undefined}
-            onResume={run && canResume(run) ? () => void actions.resume(run) : undefined}
-            // A merge pill has no offline-disabled state, so offline it is left out like ▶ run.
-            onMerge={
-              !offline && run && run.state === 'Finished' && run.pullRequestNumber !== null
-                ? () => actions.merge(card, run)
-                : undefined
-            }
-          />
-
-          {closed && (
-            <div className="flex justify-end gap-2">
-              <ArchiveButton
-                card={card}
-                offline={offline}
-                saving={isSaving}
-                onArchiving={actions.archiving}
-                onArchived={actions.archived}
-                onFailed={(caught) => actions.fail('Could not archive the card', caught)}
-              />
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
-/** Between pressing ▶ run and the run starting, drawn where the grown card was. */
-function RunPanelCard({
-  card,
-  runs,
-  isWaiting,
-  offline,
-  onCancel,
-  onStart,
-}: {
-  card: BoardCard
-  runs: Run[]
-  isWaiting: boolean
-  offline: boolean
-  onCancel: () => void
-  onStart: (choice: RunChoice | null) => void
-}) {
-  // A start the undo notice still holds, or one sent that has not reached the runs list, has no
-  // run yet, but it becomes the second one if this panel starts again.
-  const isAgain = runs.length > 0 || isWaiting
-
-  return (
-    <div
-      className="rounded-xl border border-frame bg-raised p-3"
-      style={{ boxShadow: '0 0 0 1px var(--border-frame), var(--lift-2)' }}
-    >
-      <p className="mb-2 text-xs text-ink-3">
-        <span className="font-mono">
-          <CardNumber number={card.number} />
-        </span>{' '}
-        {card.title}
-      </p>
-
-      {/*
-        A card that already has a run says so above the choices, since a second run is what
-        opened a competing pull request before. ▶ run is drawn here only on a card with no run,
-        since every run, a cancelled one too, stays on its card, so only a start still held shows
-        a warning; the opened card's sheet draws the same text for a run again, where the others
-        come back: already working, an earlier pull request, failed at, and finished without one.
-      */}
-      {isAgain && (
-        <p className="mb-1.5 text-xs leading-relaxed text-ink-2">
-          <ConfirmationText runs={runs} isWaiting={isWaiting} />
-        </p>
-      )}
-
-      <RunPanel isAgain={isAgain} offline={offline} onCancel={onCancel} onStart={onStart} />
-    </div>
-  )
-}
-
-const RUN_BUTTON_CLASS =
-  'flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3 disabled:hover:bg-transparent'
-
-/**
- * Between pressing Run and the run starting: which agent and model write and fix, and which
- * review.
- *
- * The agents are asked each time the panel opens, because which ones can run, and which models
- * opencode offers, depend on what is set up at that moment (#162).
- */
-function RunPanel({
-  isAgain,
-  offline,
-  onCancel,
-  onStart,
-}: {
-  isAgain: boolean
-  offline: boolean
-  onCancel: () => void
-  onStart: (choice: RunChoice | null) => void
-}) {
-  const { agents, error, choice, setChoice, reviewerPicked, setReviewerPicked } = useAgentChoice()
-
-  if (agents !== null && choice !== null) {
-    return (
-      <>
-        <RunChoices
-          agents={agents}
-          choice={choice}
-          reviewerPicked={reviewerPicked}
-          onChange={setChoice}
-          onReviewerPicked={() => setReviewerPicked(true)}
-        />
-        <PanelButtons
-          canStart={canStartWith(agents, choice)}
-          isAgain={isAgain}
-          offline={offline}
-          onCancel={onCancel}
-          onStart={() => onStart(choice)}
-        />
-      </>
-    )
-  }
-
-  return (
-    <>
-      {error === null ? (
-        <LoadingLine size="sm">Asking the agents which models they offer…</LoadingLine>
-      ) : (
-        <p className="text-xs leading-relaxed text-ink-2">
-          <span className="block break-words text-danger">{error}</span>
-          Could not ask the agents, so Start uses the defaults.
-        </p>
-      )}
-      <PanelButtons
-        canStart={error !== null}
-        isAgain={isAgain}
-        offline={offline}
-        onCancel={onCancel}
-        onStart={() => onStart(null)}
-      />
-    </>
-  )
-}
-
-/**
- * Cancel and Start. On a card that already has a run, Start says Run again, so the click that
- * starts a competing run never reads the same as the one that starts a first run.
- */
-function PanelButtons({
-  canStart,
-  isAgain,
-  offline,
-  onCancel,
-  onStart,
-}: {
-  canStart: boolean
-  isAgain: boolean
-  offline: boolean
-  onCancel: () => void
-  onStart: () => void
-}) {
-  return (
-    <div className="mt-2 flex items-center justify-end gap-2">
-      <button type="button" onClick={onCancel} className={RUN_BUTTON_CLASS}>
-        Cancel
-      </button>
-      <button
-        type="button"
-        onClick={onStart}
-        disabled={!canStart || offline}
-        title={offline ? CARD_DROP_REASONS.offline : undefined}
-        className={RUN_BUTTON_CLASS}
-      >
-        <Play size={12} />
-        {isAgain ? 'Run again' : 'Start'}
-      </button>
-    </div>
-  )
 }
 
 const countCards = (board: ProjectBoard) =>
