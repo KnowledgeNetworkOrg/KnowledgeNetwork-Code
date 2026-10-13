@@ -1,10 +1,14 @@
 # ADR-013 — Reviews run to agreement, and loops end on progress, not on a count
 
-Decided 2026-10-13 by the owner, as the six decisions of #328 ("Review automation", milestone 2).
-Written by hand the same day, as decision 1's cleanup asked: one fresh record of the loop and
-review rules, in place of ADR-008's loop sections and their addenda. Status: **accepted. Built by
-the cards #328 splits into; what is built today and what waits is in "Built today, and what
-waits".**
+Decided 2026-10-13 by the owner, as the six decisions of #328 ("Review automation", milestone 2);
+part of decision 4 was given on 2026-10-12. Written by hand the same day, as decision 1's cleanup
+asked: one fresh record of the loop and review rules, in place of ADR-008's loop sections and their
+addenda. **Revised the same day, before any of it was built,** with the owner's answers to an audit
+of the first version and to the questions it raised; every change is listed in "Changed after the
+audit". What the owner decided
+and what the writer settled are kept apart: the writer's choices are listed under "Settled while
+writing this record". Status: **accepted. Built by the cards #328 splits into; what is built today
+and what waits is in "Built today, and what waits".**
 
 ## In short
 
@@ -15,35 +19,49 @@ number of tries. This record decides how that changes:
   owner reviews by hand today. Only the lowest level, Minimal, ends with one.
 - **A person picks how hard the review is,** from five named levels. A level says which findings
   get fixed and how patient the loop is.
+- **Review and test are one sealed block,** which a person places but never takes apart. Inside,
+  the tests run first and are fixed until they pass, then the reviewers review it all, and the tests
+  run again on what they signed off. A failing test is a Must fix finding, and every fix the block
+  makes is both tested and reviewed, unless a person or the cost ceiling lets it through, and then
+  the pull request names it.
+- **A merge conflict has its own loop,** at the end of the run in Delivery, apart from the review.
+  What it changes is named in the pull request, and reviewed once under Exhaustive.
 - **A loop stops when it stops getting anywhere,** not after a fixed number of tries.
 - **A run pauses when it has spent its cost ceiling,** and is never failed for it.
+- **A conflict judge watches each run on the side,** records what goes wrong, and may ask the
+  person (ADR-014).
 - **Each review is posted on the pull request's lines,** as a copy the owner can read there.
 
 ## Words used here
 
 - A **run** takes one card through its steps and opens a pull request. Each **step** is one agent
   session, or one thing the tool does itself.
-- A **finding** is one problem a reviewer reports. A **verdict** is the reviewer's one-word summary.
+- A **finding** is one problem a reviewer reports, or one failure a Check reports. A **verdict** is
+  the reviewer's one-word summary.
 - A **press** is an agent's answer given by pressing a button the tool offers, not by writing a word
   the tool has to find in its reply (ADR-010).
-- The **findings ledger** is the tool's own list of findings, each with an ID, the reviewer that
-  raised it, its bucket and its status across rounds (#213).
+- The **findings ledger** is the tool's own list of findings, each with an ID, the step that raised
+  it, its bucket and its status across rounds (#213).
 - A **words file** is the step's own reply, saved in the run's record and committed (ADR-007).
 - The **journey reviewer** is the reviewer that reviews every round; the **second reviewer** joins
   to sign off (§4).
+- The **review block** is the sealed part of a workflow that holds its tests and its reviews; its
+  loop is the review loop (§1).
 - The **thread** is the loop's earlier replies, oldest first, handed to a step as a file (ADR-008,
   addendum of 2026-09-30).
 - A **decision** is a step the tool adds to ask the person a question and wait (ADR-008 §4, now §8
-  here).
-- **Sign-off** is the last review round, the one that ends the loop.
+  here). A **pause outside a loop** is a decision no loop adds (§8).
+- **Sign-off** is the review round that ends the reviews: both reviewers clean, or Minimal's one.
+- The **conflict judge** is an agent that is not one of the run's steps; it reads the run's record
+  at fixed moments, records what goes wrong, and may ask the person (ADR-014).
 - The **forge** is the site the repository lives on, GitHub today (ADR-012).
 
 ## What this replaces, narrows and keeps
 
 **Read this record for the loops.** ADR-008 still holds where a loop may live and how the tool adds
-its steps (§1, §2, §5 and the addenda on step marks, the Delivery rename, one form per loop and one
-write per decision), as narrowed below. Which loops there are, what ends them, when they pause,
-what a person answers and who reviews are here.
+its steps (§1, §2, §5, the rest of §6, and the addenda on step marks, the Delivery rename, one form
+per loop and one write per decision), as narrowed below. Which loops there are, what ends them,
+when they pause, what a person answers and who reviews are here.
 
 It **replaces**:
 
@@ -52,33 +70,48 @@ It **replaces**:
   2026-10-13.
 - ADR-008's addenda of 2026-09-30 (the thread), 2026-10-02 (the check loop's pause), 2026-10-04 (the
   Land loop as built) and 2026-10-06 (#305, a decision's three choices) **stay as the detail** of how
-  those rules were built. This record restates their rules and wins where they differ. Each is
-  marked so.
+  those rules were built. This record restates their rules and wins where they differ: there is no
+  check loop any more (§1), so the 2026-10-04 addendum's option 1, "a failing Check after a Resolve
+  is the check loop's", now reads as the Land loop's. Each is marked so.
+- ADR-001's notes that a failed Check is fixed and checked again "at most three times": a failing
+  Check is answered by the review block's loop, or in Delivery by the Land loop (§1).
 
 It **narrows**, and each passage is marked where it stands:
 
-- **ADR-008 §2:** "it inserts only the kinds that loop names in §3" now names §1 here, and the cost
-  ceiling's decision is the one step no loop inserts (§7); "committed and pushed as it finishes"
-  waits, for a round's two reviewers, until both have ended (§5); "copies its agent and model from
-  the step of its kind before it" copies, for a second reviewer's step, from the run's second
-  reviewer pick (§4).
-- **ADR-008 §5:** "for one of the reasons in §4" also allows the cost ceiling (§7), and "with one
-  question" becomes one question per reviewer when both reviewers of a round flag (§5).
+- **ADR-008 §2:** "it inserts only the kinds that loop names in §3" now names §1 here, and the pauses
+  outside a loop are the steps no loop inserts (§8); "committed and pushed as it finishes" waits,
+  for a round's two reviewers, until both have ended (§5); "copies its agent and model from the step
+  of its kind before it" does not hold for a Review step, which copies from the run's pick for its
+  role, journey or second (§4).
+- **ADR-008 §5:** "for one of the reasons in §4" also allows the pauses outside a loop (§8), and
+  "with one question" becomes one question per reason: per reviewer when both reviewers of a round
+  flag (§5), and per reason when several fall between the same two steps (§8).
 - **ADR-008 §6:** the thread is handed to the journey reviewer and to each Fix, not to the second
   reviewer (§4).
 - **ADR-008's addendum of 2026-09-25:** "a Decide step is an Approve step with a loop" also covers
-  the cost ceiling's decision, which has no loop (§7).
+  the pauses outside a loop, which have none (§8).
+- **ADR-009 §6 and its addendum of 2026-09-28:** a step's origin is `Workflow`, `ReviewLoop` or
+  `LandLoop`, and a mark for each pause outside a loop; a step added for a failing Check is its
+  loop's, and `CheckLoop` is no longer written (§1, §8).
+- **ADR-004's addendum of 2026-09-22**, the layer the system fixes, gains the review block: a Check
+  and a Review come only together, as one block, at most one per workflow, in the Review stage, in
+  the order §1 sets. A person places the block or leaves it out (§1).
 - **ADR-010 §1**, "their meanings do not change": a finding now has three buckets, and §2 says what
-  the verdicts mean with them.
-- **ADR-001 §6**, steps run one at a time: the reviewers of one round run side by side (§5).
-- **ADR-006 §7**, "a review round is a step": a round is its reviewers' steps.
+  the verdicts mean with them. **ADR-010 §8**, the Check's planned button: a Check presses each
+  failure as a finding (§1).
+- **ADR-001 §6**, sub-steps run one at a time: the reviewers of one round run side by side (§5).
+- **ADR-006 §7**, "a review round is a step": a round's reviews are its reviewers' steps, one or two.
 - **`STEP_MOVES_SPEC.md`** §1 ("at most one step of a run is ever `Failed`, `Interrupted`,
   `Cancelled` or `Paused`") and §2's start rule: a round's two reviewers start together and may
-  end in such a state together (§5). The spec describes the code, so its text changes with the card
-  that builds this.
+  end in such a state together (§5). §2's "`Pause` and `Resume` are refused on any step that is not
+  a loop's own Decide step" also allows the pauses outside a loop (§8). §3's "the starting point is
+  where a retry goes back to" does not hold for a reviewer of a two-reviewer round, which goes back
+  to the round's last commit (§5). The spec describes the code, so its text changes with the card
+  that builds each.
 - **`VISION.md`, addenda of 2026-09-24 and 2026-10-04:** a run is asked between two steps where a
-  loop pauses, *or where the cost ceiling is reached* (§7); and what a person sets may be a pick
-  among levels fixed in code, not only a quantity (§3).
+  loop pauses, *or at a pause outside a loop* (§8); and what a person sets may be a pick among
+  levels fixed in code, not only a quantity (§3). **Its addendum of 2026-09-14:** "the person edits
+  which steps a run has and in what order" holds with the review block as one piece (§1).
 
 It **keeps**:
 
@@ -110,35 +143,96 @@ It **keeps**:
 
 | Loop | Where | Adds | Ends when | Pauses when |
 | --- | --- | --- | --- | --- |
-| **Review** | Review stage | a Fix, then the round's Review steps | the level's sign-off is reached (§4) | a flag; no progress for the level's number of rounds (§6) |
-| **Check** | wherever the Check sits, Review in the default workflow | a Fix, then a Check; under Exhaustive, one re-review round (§10) | a Check passes | the Check says `BLOCKED` (at once); the same failure again (§6) |
-| **Land** | Delivery, before Land | a Resolve, then a Check; under Exhaustive, one re-review round (§10) | the trial merge is clean and the Check passes | the same files conflict again (§6) |
+| **Review**, the review block's loop | Review stage | while its Check fails, a Fix and the Check again; once it passes, review rounds to the sign-off, each after the first with a Fix before it; after a sign-off with a Fix since the Check last passed, the Check again | the level's sign-off is reached (§4) and the Check passes on the code signed off, with nothing changed since | a flag; no progress for the level's number of rounds (§6); its Check says `BLOCKED` |
+| **Land**, the merge-conflict loop | Delivery, before Land | a Resolve for a conflict, a Fix for a failing Check, then the Check again; under Exhaustive, one review of what it changed (§10) | the trial merge is clean and the Check after the last change passes | a flag; the same files conflict again, or its Check's failures without progress (§6); the Check says `BLOCKED` |
 
-- **The cost ceiling pauses any of them,** and the steps between them too (§7).
-- **A review loop starts at every Review step the workflow places in the Review stage,** as the
-  default workflow's one Review does today (ADR-008 §7).
-- **A review loop always ends on a review,** so no Fix of it goes unreviewed.
-- **The Check stays after the review loop,** so the build and tests judge the final code. A failing
-  Check after a Resolve is the check loop's, not the Land loop's.
+- **There is no check loop.** A Check only reports: it runs the build and the tests and presses each
+  failure as a Must fix finding. It never edits. A failure is named by the failing test, or for a
+  build error by its file and error code; a FAIL with no failure pressed counts as one unnamed
+  failure. The press is the source (ADR-010); #101, the tool running the checks itself, may replace
+  it later.
+- **Review and test are one sealed block** (the owner, 2026-10-13: "encapsulate, and not let users
+  change this, since it's quite involved as a mechanism"). A person places the block in a workflow or
+  leaves it out, but never places a Check or a Review on its own, never splits the block and never
+  reorders it. A workflow holds at most one, in the Review stage. Stored, it is a Check followed by a
+  Review, the two steps the workflow places; its loop adds the rest. The default workflow is Prepare,
+  Plan, Edit, the block, Land. How the workflow page shows the block is its card's to design. A
+  Review in the plan-review stage, before any Edit, reviews the plan rather than the change: it is
+  not part of the block, and stays as it is today, with no loop and the run's Reviewing pick, the
+  journey reviewer's.
+- **Inside the block, in this order** (the owner's, 2026-10-13):
+  1. **Tests first.** The Check runs. While it fails, the loop adds a Fix answering its failures,
+     then the Check again, with no review between them.
+  2. **Then reviews.** Once the Check passes, the reviewers review, round by round, to the level's
+     sign-off (§4). Their first review covers the whole change, every test Fix included: one review,
+     not one for each Fix.
+  3. **Tests again, if the reviews changed the code.** When a Fix came after the Check last passed,
+     the Check runs again on the code signed off. If it fails, the block goes back to 1, and then 2
+     reviews the new test Fixes.
+  4. **Done** when the Check passes on code the reviewers signed off, with nothing changed between.
+     The writer reads this so that a sign-off with no Fix since the Check last passed needs no
+     second Check.
+- **Why a test Fix is tested before it is reviewed** (the writer's reasoning for the owner's order):
+  a Fix done badly in a way the tests catch is caught by the cheaper step, before reviewers are paid
+  to read it; a Fix done badly in a way the tests miss, such as one that deletes the failing test, is
+  caught by the review that always comes after it. Either way no Fix of the block reaches the pull
+  request untested or unreviewed. A review Fix is tested once, at the sign-off, rather than after
+  every round, because a test run can take minutes.
+- **Continue without resolution ends the part it was asked in, tests or reviews, and the block
+  never goes back to that part.** It may be asked at the loop's own decision (no progress, a flag,
+  `BLOCKED`) or at the cost ceiling's pause before a step the loop added (§7).
+  - **Asked during the tests:** their failures stay open and are named under "Continued without a
+    passing check" (§10), and so are the review Fixes after them, which no Check tests. The block
+    goes on to its reviews, unless they ended without resolution, and ends at their sign-off
+    without running the Check again. So the change is still reviewed. Those failures are no longer
+    fixed or counted (§4, §6).
+  - **Asked during the reviews:** their open findings are named under "Continued with open
+    findings". The block goes on to its Check, unless the tests ended without resolution, if a Fix
+    came after the Check last passed, fixes until it passes, and ends; those test Fixes reach the pull request
+    unreviewed and are named under "Changed after the last review".
+  - **Once both parts have ended without resolution,** the block ends.
+- **A workflow saved before the block** is read as holding it: every Check, and every Review outside
+  the plan-review stage, wherever they sit, become one block in the Review stage. One that held only
+  a Review or only a Check gains the other, so a person who left out tests or reviews gets both;
+  extra Reviews or Checks are dropped. The workflow page shows the result before the next run. **A
+  run already started** keeps its stored list (ADR-004, addendum of 2026-09-27): its steps' order
+  and its check-loop steps finish under the rules it started with, so that code stays until no
+  stored run needs it. The level (§3) and the count (§6) apply to it as those sections say.
+- **The Land loop is its own loop, apart from the review** (the owner's answer, 2026-10-13). The
+  review journey runs wholly in the Review stage (decision 4); a merge conflict can only arise at
+  Delivery, so it is handled there, by its own rules. Its Resolve opens the merge and edits the
+  conflicted files and nothing else. The loop adds a Check after each Resolve and each Fix, as it
+  does today, and answers a failing one with its own Fix, which edits what the failures need. Each
+  is marked as what it is, so a Fix never runs as a Resolve. The Land loop has no review below Exhaustive, so what its Resolves and Fixes change is
+  named in the pull request (§10).
+- **A failure the base branch already has** is a Must fix like any other: the Check calls FAIL
+  whatever the change touched. A Fix may answer one that lies outside the card "not fixed", with
+  why; it stays open, so the loop pauses and the person decides. **`BLOCKED`**, the Check's third
+  answer, is for something outside the code that stops the build or the tests from running at all,
+  and pauses at once, with no Fix (ADR-008, addendum of 2026-10-02).
+- **The cost ceiling and the conflict judge pause any of them,** and the steps between them too
+  (§7, §8, ADR-014).
+- **The review loop starts at the block's Check,** the first step the workflow places in it, and
+  replaces the loop that starts at a Review step today (ADR-008 §7).
+- **The review loop ends on a signed-off review and a passing Check,** so no Fix of it reaches the
+  pull request untested or unreviewed, unless a person or the cost ceiling ends it there (§7, §10).
 - **The Land merge is git's.** The trial merge runs on the machine and is always aborted; the merge
-  is open only inside a Resolve, which edits the conflicted files and nothing else (ADR-008,
-  addendum of 2026-10-04).
-- **`BLOCKED`** is one of a Check's three answers, with PASS and FAIL. It names a failure outside
-  the change, and pauses at once, with no Fix (ADR-008, addendum of 2026-10-02).
-- **Every step a loop adds carries that loop and its round** (ADR-008, addendum of 2026-09-25),
-  Exhaustive's re-review steps included.
+  is open only inside a Resolve (ADR-008, addendum of 2026-10-04).
+- **Every step a loop adds carries that loop and its round** (ADR-008, addendum of 2026-09-25), the
+  Land loop's review steps included.
 
 ### 2. A finding has three buckets, and the verdict says which is the worst
 
 A reviewer sorts every finding into one of three buckets:
 
 - **Must fix:** wrong, or missing something the card requires. A change that breaks something that
-  worked is always Must fix.
+  worked is always Must fix, and so is every failure a Check reports.
 - **Optional:** worth fixing. The change is right without it, and better with it.
 - **Nit:** minor, such as wording, naming or layout.
 
-**Every objection cites code**: the file and line, and the card line it breaks or the behaviour that
-goes wrong. So does a Fix's "not fixed, because".
+**Every finding cites code**, whatever its bucket: the file and line, and the card line it breaks
+or the behaviour that goes wrong; a Check's failure cites the test or command that failed. So does
+a Fix's "not fixed, because".
 
 The verdict keeps its three words, and now says which bucket is the worst one with anything in it:
 
@@ -146,8 +240,9 @@ The verdict keeps its three words, and now says which bucket is the worst one wi
 - **MINOR:** no Must fix, at least one Optional.
 - **PASS:** no Must fix and no Optional. Nits may remain.
 
-**The verdict no longer ends the loop on its own.** What ends it is the level's: the buckets the
-level fixes are empty (§3), for every reviewer the round has. The verdict is still pressed
+**The verdict no longer ends the loop on its own.** What ends the reviews is the level's: the
+buckets the level fixes are empty of each reviewer's own findings (§3), for every reviewer the round
+has; then the block's Check must pass on the code signed off (§1). The verdict is still pressed
 (ADR-010) and still shown, on the board and in the pull request.
 
 ### 3. A strictness level is a row fixed in code
@@ -158,58 +253,85 @@ level fixes are empty (§3), for every reviewer the round has. The verdict is st
 | **Reviewers before the sign-off** | 1 for the first 2 reviews, then 2 | 1 for the first 3 reviews, then 2 | 1 | 1 | 1 |
 | **Sign-off** | 2 reviewers agree | 2 reviewers agree | 2 reviewers agree | 2 reviewers agree | the one reviewer finds no Must fix |
 | **Rounds without progress before a pause** | 3 | 2 | 1 | 1 | 1 |
-| **A check-loop Fix or a Resolve, which no review loop sees** | reviewed once more (§10) | named in the pull request (§10) | named | named | named |
+| **What the Land loop changes, which no review sees** | reviewed once (§10) | named in the pull request (§10) | named | named | named |
 
 - **A level is a form, like a loop's:** plain data in code. A person picks one by name and never
   writes one, so a new level is a new row added by a card and a record. A level chooses among
-  shapes fixed in code (one reviewer or two, a re-review or none); it never lets a person shape a
-  loop.
+  shapes fixed in code (one reviewer or two, a review at Land or none); it never lets a person shape
+  a loop.
 - **The pick is made in the Run choices,** beside the agent, the model and the effort, and the
-  default for new runs is in Settings. The picked name is stored on the run, so a restart or a Retry
-  keeps it. A run stored before levels existed reads as Minimal, the closest to today's behaviour:
-  one reviewer, Must fix only. New runs default to Balanced.
+  default for new runs is in Settings. The picked name is stored on the run. **The level and the
+  three picks (writer, journey reviewer, second reviewer) are fixed for the run's life:** set at the
+  start, they never change at a decision, a restart or a Retry. A run stored before levels existed
+  reads as Minimal, the closest to today's behaviour: one reviewer, Must fix only. New runs default
+  to Balanced.
 - **The cost ceiling is not a column.** It is one setting for every level (§7).
 
 ### 4. The review journey: rounds, the second reviewer, and the sign-off
 
-- **A round is a set of reviews and the Fix that answers them.** Rounds are counted by reviews: the
-  first review is the Review the workflow placed, and each later round is a Fix, then that round's
-  reviews. (In the stored steps the workflow's Review has no round and the loop's first inserted
-  round is 1, so "the first 3 reviews" are the workflow's Review and rounds 1 and 2.)
+- **A round is a Fix and the step or steps after it:** in a test round, the Check again; in a
+  review round, the reviews. The block's first round is the Check the workflow placed. Each time the
+  Check passes and reviews begin, the first review round has no Fix before it: the Review the
+  workflow placed the first time, a Review the loop adds after a return to the tests. The Check that runs
+  after a sign-off belongs to the sign-off round. A level's "first 3 reviews" are counted by reviews,
+  the workflow's Review first, and test rounds do not count; the stored round numbers, which test
+  rounds also use, are not that count.
 - **The journey reviewer reviews every round,** a fresh session each time. It is the run's existing
   Reviewing choice: by default the other agent from the writer (#163).
 - **The second reviewer is a different model from the journey reviewer.** It is a third pick in the
-  Run choices, preselected, with its own agent, model and effort, stored on the run and stamped on
-  its steps as the other two picks are. When no other model can run, it is a fresh session of the
-  same one, which the owner's own review rules allow ("a separate session counts as another
-  agent"). Two reviewers are never two copies of one reviewer while
-  another model can run. Each Review step records which of the two it is.
-- **The second reviewer sees** the card, the change, and the ledger's findings so far, each with its
-  answer: fixed, or not fixed and why. It does not get the thread of earlier replies. Its job is the
-  owner's own rule for a reviewer: check every answer against the new code, never against the reply.
-  A fully cold reviewer re-raises settled points, and one handed the whole thread tends to agree with
-  it (`REVIEW_EXPANSION_RESEARCH.md`, false agreement).
+  Run choices, preselected, with its own agent, model and effort, stored on the run. When no other
+  model can run, it is a fresh session of the same one, which the owner's house review rules allow
+  ("a separate session counts as another agent"; KnowledgeNetworkThesisDemo's `AGENTS.md`). Two
+  reviewers are never two copies of one reviewer while another model can run.
+- **Each Review step records which of the two it is, and takes its agent, model and effort from the
+  run's pick for that role,** never from the step before it, so the journey reviewer never inherits
+  the second reviewer's model.
+- **The second reviewer gets a summary of the history, not the history:** the card, the change,
+  and the ledger's findings so far, each with its answer: fixed, or not fixed and why. It does not
+  get the thread of earlier replies. Its job is the owner's own rule for a reviewer: check every
+  answer against the new code, never against the reply. A fully cold reviewer re-raises settled
+  points, and one handed the whole thread tends to agree with it (`REVIEW_EXPANSION_RESEARCH.md`,
+  false consensus). The owner kept the summary on 2026-10-13: "the 2nd viewer can just get
+  summarized history, unless it adds tangible benefit for full context, which means extra cost".
+- **Every reviewer is handed the open findings with their IDs,** the journey reviewer beside its
+  thread. So that the count (§6) is one list:
+  - a reviewer answers each open finding it raised, by press: still open, fixed, or dropped with
+    the reason it accepted;
+  - a problem raised again names its existing ID; a new ID is for a new problem only;
+  - when two reviewers raise the same problem, the Fix answers one as a duplicate of the other, by
+    press, and the tool merges them; until then both count;
+  - a Check's failures are answered by the Fix; one it answered "fixed" leaves the count until a
+    Check reports it again. The next Check closes the failures it no longer reports, and reopens one
+    it reports again by the same name.
 - **A round with two reviewers:**
   1. both review, each its own Review step, side by side (§5);
-  2. one Fix answers both lists together, duplicates merged through the ledger;
+  2. one Fix answers both lists together;
   3. both review again.
 - **An objection stands until it is fixed, or until the reviewer that raised it accepts the Fix's
   code-cited reason**, by marking it dropped in the ledger. There is no vote, and neither reviewer
   overrules the other.
-- **The sign-off.** Every level but Minimal ends with both reviewers clean in the same round, clean
-  meaning no open finding in the level's buckets. When the journey reviewer alone comes back clean,
-  the next round is a sign-off round with no Fix before it: the second reviewer reviews the same
-  code, and the journey reviewer's clean review counts for that round rather than being run again.
-  If the second reviewer is clean too, the loop ends. If not, one Fix answers it, and from then on
-  every round has both, until both are clean. Minimal ends when its one reviewer finds no Must fix.
+- **The sign-off.** Every level but Minimal ends its reviews with both reviewers clean in the same
+  round, clean meaning none of the reviewer's own findings open in the level's buckets. When the
+  journey reviewer alone comes back clean, the next round is a sign-off round with no Fix before it:
+  the second reviewer reviews the same code, and the journey reviewer's clean review counts for that
+  round rather than being run again. If the second reviewer is clean too, the reviews are done. If
+  not, one Fix answers it, and from then on every round has both, until both are clean. Minimal's
+  reviews are done when its one reviewer finds no Must fix. Then the Check runs again, if a Fix came
+  after it last passed (§1).
+- **Test Fixes made after a sign-off are reviewed by both reviewers,** at every level but Minimal:
+  once the Check passes again, the next review round has both, and is signed off when both are
+  clean. The Check runs again only if a Fix came after it last passed (§1).
 - **Strict and Exhaustive bring the second reviewer in earlier,** from the 4th and the 3rd review,
   whether or not anything is clean yet; from then on every round has both.
-- **A Fix fixes what the level fixes** in the lists it answers, and may leave the rest. Whatever the
-  person named at a decision is fixed too, whatever its bucket (#356). It answers every finding it
-  leaves in a fixed bucket with "not fixed" and the code-cited reason.
+- **A Fix fixes what the level fixes** in the lists it answers, and may leave the rest: under
+  Exhaustive that is every bucket, Nits included. A Check's failures are always among what it fixes
+  (§1 says when one may be left), except those of a tests part that ended without resolution, which
+  are named instead (§1). Whatever the person named at a decision is fixed too, whatever its
+  bucket (#356). It answers every finding it leaves in a fixed bucket with "not fixed" and the
+  code-cited reason.
 - **The thread** (ADR-008, addendum of 2026-09-30) stays for the journey reviewer and for each Fix:
-  every earlier Review, Fix and decision of the loop, oldest first, final replies only, with its
-  ceiling. It is history, not orders: a Fix fixes the lists it answers.
+  every earlier Review, Fix, Check and decision of the loop, oldest first, final replies only, with
+  its ceiling. It is history, not orders: a Fix fixes the lists it answers.
 - **A review pauses for a flag from any reviewer or Fix,** from the fixed list of categories
   (`conflict`, `scope`, `ambiguous`, `test-contract`, `adr`, `risky`, `unverifiable`), or for no
   progress (§6). A scope observation that does not block goes into the pull request's description
@@ -222,25 +344,41 @@ decision rather than a setting, as ADR-001 §6 requires.
 
 - **Only steps that read.** ADR-001 §6's reason against steps side by side, separate working copies
   and a merge, does not arise: a reviewer is told never to edit, and the tool writes nothing of its
-  own while either runs. Every step that edits (Edit, Fix, Check, Resolve) still runs alone. Only the
-  Review steps of one round run together.
+  own while either runs: no record, no cost row, no ledger row, no post and no change to the pull
+  request's description. Every step that edits (Edit, Fix, Resolve) still runs alone, and so does
+  the Check. Only the Review steps of one round run together.
 - **Starting.** The second Review step of a round starts with the first, as an exception to "a step
   starts once every step before it has ended" (`STEP_MOVES_SPEC.md` §2).
-- **Ending: both are recorded together.** A reviewer that has ended keeps what it said in memory, and
-  is still `Running` in the record, until its partner ends too. Then the tool writes and commits the
-  two words files one after the other, in list order, and after that records both endings
-  (succeeded, failed or interrupted) and the round's decision in one write (ADR-008, addendum of
-  2026-10-08: one decision, one write). So neither reviewer sees the other's file, two commits never
-  race, and no step is ever recorded `Succeeded` without its words committed. A failed reviewer commits as any
-  failed step does (ADR-001 §7).
+- **Ending: both are recorded together.** A reviewer that has ended keeps what it said, what it
+  pressed (its verdict and its findings) and what it cost in memory, and is still `Running` in the
+  record, until its partner ends too. Then the tool writes and commits the two words files one after
+  the other, in list order, and after that records both endings (succeeded, failed or interrupted),
+  their findings, their costs and the round's decision in one write (ADR-008, addendum of
+  2026-10-08: one decision, one write). So two commits never race, and no step is ever recorded
+  `Succeeded` without its words committed. A failed reviewer commits as any failed step does
+  (ADR-001 §7).
+- **Neither sees the other's words.** While a reviewer runs, nothing of its partner's from the same
+  round reaches it:
+  - it is handed the words of the Fixes since the reviews last ran, test Fixes included; when there
+    are none, as in a sign-off round, the last Fix, or the Edit if there was none. Never its
+    partner's, though its partner is the agent step just before it in
+    the list;
+  - its partner's words file is not in the working copy: on a Retry, and in the one-after-the-other
+    stopgap below, the tool moves it aside before the reviewer starts and puts it back once the
+    reviewer has ended;
+  - the run's record file in the working copy leaves out its partner's ending, verdict included,
+    until both are recorded.
 - **The run's state.** While either reviewer runs, the run is `Working`. Once both are recorded, the
   run's state is that of its first step, in list order, that it cannot move past; the two may both
   hold such a state.
 - **The round is judged only when both have succeeded.**
-  - **When one fails,** the other runs to its end; both are recorded, and the run is `Failed`. A
-    flag the other raised waits in its words file. Retry runs again only the reviewers that did not
-    succeed, from the round's last commit: neither reviewer edits code, so that is the code both
-    reviewed. Once both have succeeded, the round is judged, flags included.
+  - **When one does not succeed,** whether it failed, went silent or ran out of the account's
+    allowance, the other runs to its end; both are recorded, and the run is `Failed`. A flag the
+    other raised waits in its words file. Retry runs again only the reviewers that did not succeed,
+    from the round's last commit, with the partner's words moved aside as above: neither reviewer
+    edits code, so that is the code both reviewed. This narrows `STEP_MOVES_SPEC.md` §3, where a
+    retry goes back to the step's own starting point. Once both have succeeded, the round is judged,
+    flags included.
   - **A person's Cancel** cancels both.
   - **When the tool stops** while either runs, both are `Interrupted`, including one that had ended
     but was not yet recorded, and both run again on Retry. What the finished one said is lost; that
@@ -249,68 +387,96 @@ decision rather than a setting, as ADR-001 §6 requires.
   round**, carrying each reviewer's question, one each, side by side; the person answers once, and
   the answer applies to the round as a single reviewer's flag decision does today. This narrows
   ADR-008 §5's "with one question" to one question per reviewer.
+- **A step that only reads, but changed files anyway:** when a Review, a Check or a conflict judge
+  session has ended (for two reviewers, once both have), the tool looks at the working copy. Any file
+  other than the words files that changed is committed apart, as left by that step, or by that round
+  when two reviewers ran, and named in the pull request until a later review has seen it (§10). The
+  conflict judge records it (ADR-014, `reader-edited`).
 - **Until this is built**, the two reviewers of a round run one after the other under the same rules
-  for judging the round.
+  for judging the round, one flag decision included. The one that runs second is handed the ledger
+  as it stood when the round began, and never has its partner's words in the working copy; when the
+  first does not succeed, the second still runs.
 
 ### 6. What stops a loop: progress, not a count
 
-- **The review loop counts open findings:** every open finding, old and new, in the buckets the
-  level fixes, from the ledger. Under Balanced and Strict that is Must fix and Optional; under
-  Lenient and Minimal, Must fix; under Exhaustive, all three. With two reviewers it is both lists,
-  merged.
-- **What a round is compared with.** A round's count is compared with the count after the round
-  before it, **when both had the same reviewers**. So:
-  - the first review is never compared: it starts the count;
-  - the round where the second reviewer first reviews is never compared either: what it finds is new
-    eyes, not a step back. It starts a new count, and from then on rounds with both are compared.
-- **A compared round that does not lower the count is a round without progress,** and so is one
-  that raises it. A Fix that closes three findings and a review that finds three new ones make no
-  progress. The level says how many rounds without progress in a row come before a pause. A round
-  that makes progress starts that number again, and so does a Continue with feedback.
-- **The check loop pauses at the first repeat:** a Check after a Fix fails on any test or build
-  error that the Check before that Fix also failed on. A Check that fails only on new things gets
-  another Fix. The tool learns which failed from a Check button that names each failure, or from
-  running the checks itself (#101), never from reading the Check's prose. ADR-010 §8's planned
-  Check button gains that list (#420 decides which source).
-- **The Land loop pauses at the first repeat:** a trial merge after a Resolve names any file the
-  trial before that Resolve also named. Git names them.
-- **Every level gets the same check and Land rule.** The level's patience is for the review loop.
-- **The numbers stay until each measure is built.** Today the review loop pauses after five Fixes
-  (`Workflow.DefaultMaxFixes`, on the default workflow's Review step), and the check and Land loops
-  after three (`LoopRules`). Each goes when the measure that replaces it is built, and not before:
-  a loop whose every review finds something new trips nothing else. Once they go, a loop whose
-  failures keep changing is stopped only by the cost ceiling or the person.
+- **A loop counts its open findings:** every open finding, old and new, in the buckets the level
+  fixes, from the ledger. Under Balanced and Strict that is Must fix and Optional; under Lenient and
+  Minimal, Must fix; under Exhaustive, all three. A Check's failures are Must fix, so they count at
+  every level, except one a Fix has answered "fixed" and no Check has reported since (§4), and those of a tests part that ended without resolution
+  (§1). With two
+  reviewers it is both lists, merged.
+- **A round's count is taken once it has ended:** after its Check in a test round, and after its
+  reviews in a review round.
+- **A round makes progress only when its count is a new low:** lower than every count since the
+  count last started. This is the owner's "a new low since the loop last paused". Any other round is
+  a round without progress, so a count that goes 5, 6, 5, 6 makes no progress after it first
+  reaches 5, and a Fix that closes three findings while the review after it finds three new ones
+  makes none either.
+- **The count starts again,** forgetting its low:
+  - after every pause between the loop's steps that the person answers with Continue with feedback:
+    the loop's own, the cost ceiling's or the conflict judge's (§8). The owner said "since the loop
+    last paused"; the writer reads a pause outside a loop that falls between the loop's steps as the
+    loop pausing;
+  - at the loop's start, its first Check; each time the block moves from its tests to its reviews
+    or back; at the first round in which the second reviewer reviews; and in the Land loop at
+    every Resolve: what they find is new eyes, tests on newly reviewed code, or a new merge, not a
+    step back. So the tests and the reviews each measure their own progress, and a block whose
+    tests and reviews keep undoing each other is caught by the cost ceiling, the conflict judge
+    (ADR-014, `back-and-forth`) or the person, as a loop that keeps finding new lows is.
+
+  The round that starts it sets the new low, and is not a round without progress; nor is a round
+  that ends the loop.
+- **The level says how many rounds without progress in a row come before a pause.** A new low sets
+  that number back to none, and so does every start of the count.
+- **The Land loop counts its Check's failures the same way,** with a patience of 1 at every level.
+  It also pauses at the first repeated conflict: a trial merge after a Resolve that names any file
+  the trial before that Resolve also named. Git names them. A Resolve that leaves conflict markers
+  fails its own step, so a repeat means the base branch moved again and touched the same files: the
+  pause says that the base keeps changing under the run, not that the Resolve is stuck.
+- **The numbers stay until each measure and the cost ceiling are built.** Today the review loop
+  pauses after five Fixes (`Workflow.DefaultMaxFixes`, on the default workflow's Review step), and
+  the check and Land loops after three (`LoopRules`). Inside the block, until then, test Fixes keep
+  the check loop's three in a row and review Fixes the five, counted across the whole block. Each goes when the measure that replaces it is
+  built **and** the cost ceiling (§7) is built, and not before: once they go, a loop that keeps
+  finding new lows one finding at a time is stopped only by the ceiling, the conflict judge or the
+  person.
 - **`(again)`.** Today a review marks a Must fix that repeats one raised anywhere in the thread
   with `(again)`, and the loop pauses at once. It keeps doing so until the count is built. From
   then, a repeated finding is an open finding in the count, and the level's patience decides.
+- **Runs already stored when these are built.** A run stored before the count is built starts its
+  count afresh at its first review after the upgrade. A run that already holds check-loop steps when
+  the check loop goes finishes them under the old rules.
 
-### 7. The cost ceiling is the one pause outside a loop
+### 7. The cost ceiling pauses between steps, outside any loop
 
 - **One amount, set in Settings, for every level.** The default is not picked yet: it is set from
   a couple of weeks of real runs once the always-kept total exists. Only two runs with costs were
   on record on 2026-10-13, $2.74 and $3.79.
 - **It is checked between two steps only,** before an agent's step starts. A step may end past the
-  ceiling; no step is ever cut off for cost.
-- **It pauses the run, and never fails it.** The pause is an ordinary decision with the three
-  choices (§8), marked as the cost ceiling's rather than a loop's, so it carries no loop and no
-  round. It sits directly before the agent step it held back.
+  ceiling; no step is ever cut off for cost. **A Retry is the person's own go-ahead:** a retried step
+  starts without a ceiling check. The conflict judge's sessions are not steps and are never held
+  back, but their cost counts (ADR-014).
+- **It pauses the run, and never fails it.** The pause is a pause outside a loop (§8), marked as the
+  cost ceiling's, so it carries no loop and no round. It sits directly before the agent step it
+  held back.
 - **Both Continues grant another ceiling's worth:** the run may then spend up to what it had spent at
   the pause plus the ceiling, so a step that went past the ceiling is not charged twice.
-  - **Continue with feedback** carries the words to every later agent step and goes on.
+  - **Continue with feedback** carries the words to every later agent step and goes on. It starts
+    again the count of the loop whose round it follows or whose step it holds back, if there is
+    one (§6).
   - **Continue without resolution** ends a loop only when the step it held back is one that loop
-    added, as that loop's own decision would, and the run goes on toward Land. **The pull request
-    names what was left, whichever step was held back:** a review of a Fix leaves that Fix
-    unreviewed (§10); a Check after a Fix lands the change without a passing check; a Resolve lands
-    the run with its conflict, each under its existing heading. Any other held-back step, a Fix
-    that never ran or a Check after a Resolve, is named under "Changed after the last review" with
-    what was not done.
+    added, as that loop's own decision would: in the review block, the part that step belongs to
+    ends and the block goes on to its other part (§1); outside the block, the loop ends and the run
+    goes on toward Land. The pull request
+    names what was left, whichever step was held back, under the headings in §10.
   - **A step the workflow placed is never skipped by it.** Before the workflow's own Review or Check,
     or any step outside a loop, Continue without resolution is the same as Continue with feedback
     with no words, so every change is still reviewed and checked at least once.
 - **The figures are what the agents report:** Claude Code's `total_cost_usd`, and opencode's
   per-step `cost`, summed. On a subscription they are what the API would charge, a measure of use
-  rather than a bill. A step that reported no figure counts as nothing, and the decision says how
-  many there were.
+  rather than a bill. A step that reported no figure counts as nothing. **The run's page shows how
+  many steps reported no figure,** and so does a cost decision, so a ceiling that cannot hold is
+  seen before it is needed.
 - **The total is kept always.** Today a step's cost is stored only while
   `Diagnostics:RecordRunActivity` is on: on under Development, which `start.cmd` uses, and off in
   the shipped settings. A total that does not depend on that switch is built before the ceiling.
@@ -321,12 +487,21 @@ decision rather than a setting, as ADR-001 §6 requires.
 
 - **A pause is a decision step the tool adds** (a step of the Approve kind named Decide). The run
   waits as at a gate: nothing is alive, the board is not moved, and the run's page shows why.
+- **Two pauses belong to no loop,** and carry no loop and no round, each with a mark of its own:
+  the cost ceiling's (§7) and the conflict judge's question (ADR-014). Every other pause is a loop's
+  own. A Check is always in a loop, since a person never places one outside the review block (§1).
+- **One decision between two steps.** When more than one reason to ask falls between the same two
+  steps (a loop's own decision, a pause outside a loop), the tool adds one decision carrying each
+  reason; the person answers once, and the answer does for each reason what that reason's own
+  decision would. The decision carries the loop and round of the loop's own reason when it has one,
+  and the mark of each pause outside a loop among its reasons; the answer is handed to each in turn,
+  the loop's first.
 - **Its three choices:**
   - **Continue with feedback:** another round, or another ceiling's worth, with the person's words.
     The words reach every later agent step (#153).
   - **Continue without resolution:** the loop ends with the problem open, and the pull request's
-    description says what was left: "Continued with open findings", "Continued without a passing
-    check", or "Landed with a conflict".
+    description says what was left, under the headings in §10. In the review block it ends the part
+    it was asked in, tests or reviews (§1).
   - **Pause run:** the run rests, still live and not ended. Nothing is cancelled; the draft pull
     request stays open. Resume brings the three choices back; Cancel ends the run.
 - **The machine never answers a decision,** and the card is never edited at one. To change what the
@@ -334,14 +509,16 @@ decision rather than a setting, as ADR-001 §6 requires.
 
 ### 9. Reviews are posted on the pull request, as copies
 
-- **The review journey runs in the Review stage,** with the draft pull request open (#144). There is
-  no new stage and nothing after Land. Exhaustive's re-review of a Resolve is the one review in
-  Delivery (§10).
-- **The tool posts each review on the draft pull request as line comments** once its step has ended,
-  while the run goes on, signed `<model>-<effort>`. The words are the step's words file.
+- **The review journey runs wholly in the Review stage,** with the draft pull request open (#144).
+  There is no new stage and nothing after Land. The Land loop's review under Exhaustive (§10)
+  belongs to the Land loop, not to the journey, and is the one review in Delivery.
+- **The tool posts each review on the draft pull request as line comments** once its step is
+  recorded (for two reviewers side by side, after the round's one write, §5), while the run goes
+  on, signed `<model>-<effort>`. The words are the step's words file.
 - **Where each finding sits** is the posting card's to settle with #213. The proposal, not yet
   accepted, is the line the finding's own press names, never a file and line read out of the prose.
-  A finding with no line goes in the review's body.
+  A finding with no line, or with a line outside the pull request's changes, goes in the review's
+  body, since GitHub places line comments only on changed lines.
 - **A post that fails does not fail the run.** It is logged and the run goes on; the pull request's
   description still carries the review (#100). A Review run again by Retry posts again.
 - **It posts under the person's own forge sign-in,** because the tool has no identity of its own
@@ -351,115 +528,197 @@ decision rather than a setting, as ADR-001 §6 requires.
   from GitHub (#147 stays parked).
 - **The owner still merges.**
 
-### 10. What reaches the pull request unreviewed
+### 10. What reaches the pull request unreviewed, and how it is named
 
-"Reviewed to agreement" is the aim, not a promise (owner, 2026-10-12). These changes reach the pull
-request after the review loop has ended, or without its last review:
+"Reviewed to agreement" is the aim, not a promise (owner, 2026-10-12). Every change the review block
+makes is tested and reviewed, a test Fix included (§1). These reach the pull request without a
+review after them:
 
-1. a check-loop Fix that went on to pass;
-2. a Resolve that fixed a merge conflict at Land;
-3. a review-loop Fix whose review a cost pause's Continue without resolution held back (§7);
-4. whatever a person let through with Continue without resolution, at a loop's own decision or at a
-   cost pause (§7).
+1. a Resolve or a Land-loop Fix, in Delivery, unless the Land loop's review under Exhaustive covered
+   it;
+2. a Fix of the review block whose review a cost pause's Continue without resolution held back, or
+   a test Fix made after the reviews ended without resolution (§1, §7);
+3. whatever a person let through with Continue without resolution, at a loop's own decision or a
+   pause outside a loop;
+4. a file that a Review, a Check or a conflict judge session changed, which the tool commits apart
+   (§5), unless a later review saw it.
 
 **The pull request's description names every one of them, at every level,** so the owner knows what
-to read before merging. Today it names only the fourth kind, under "Continued with open findings",
-"Continued without a passing check" and "Landed with a conflict".
+to read before merging. Today it names only the third kind. The headings:
 
-**Under Exhaustive, the first two are also reviewed once more**, and only what that re-review's own
-Fix changed is then named:
+| What was left | Heading |
+| --- | --- |
+| A Resolve or a Land-loop Fix that no review saw after it, or a held-back Land-loop review | Changed after the last review |
+| A Fix of the review block whose review was held back, or a test Fix made after the reviews ended without resolution | Changed after the last review |
+| A file a Review, a Check or a judge session changed | Changed after the last review |
+| A review loop ended with its reviewers' findings open: at its own decision, or a held-back Fix or sign-off review, or a held-back Fix of the Land loop's review | Continued with open findings |
+| A Check that did not pass: `BLOCKED`, no progress, a held-back Check, or a held-back Fix that was to answer a failing Check (in either loop); and the review Fixes after it, which no Check tested | Continued without a passing check |
+| A conflict still open: at the Land loop's decision, or a held-back Resolve | Landed with a conflict |
+| A question the conflict judge asked, and the answer | Raised by the conflict judge (ADR-014) |
 
-- **When:** once each time the check loop or the Land loop ends with a pass after at least one Fix
-  or Resolve. One re-review covers every Fix and Resolve that loop made since the last review.
+**Under Exhaustive, the Land loop reviews what it changed, once:**
+
+- **When:** once, when the Land loop ends with a clean trial merge and a passing Check after at
+  least one Resolve or Fix. The one review covers every Resolve and Fix the loop made.
 - **Who and what:** both sign-off reviewers, side by side (§5), handed the card, the change those
   steps made, and what those steps said.
-- **Whose steps:** the loop that made the Fixes or Resolves. The re-review's Review steps, its Fix
-  and its Check carry that loop and its next round, and that loop's form owns them, so its flags
-  are read (today a Review in the Review stage is the review loop's whatever its origin, and one in
-  Delivery is no loop's; the card changes which steps each form owns). A check loop's re-review sits
-  after its passing Check, in that Check's stage (Review, in the default workflow); a Land loop's
-  sits before Land, in Delivery.
-- **A check loop running inside the Land loop** gets no re-review of its own: the Land loop's covers
-  its Fixes too, so a run gets at most one re-review per loop ending.
-- **Then:** a re-review that finds nothing in Exhaustive's buckets moves on. One that finds
-  something gets one Fix answering both lists, then a Check. A failing Check there is the check
-  loop's as usual, and a Land loop's re-review is followed by the trial merge, as every arrival at
-  Land is. **Nothing after that is re-reviewed again,** so it ends; whatever changes after it is
-  named in the pull request.
-- **Flags and the cost ceiling** pause a re-review as they pause any review.
+- **Whose steps:** the Land loop's. Its Review steps, its Fix and its Check carry the Land loop and
+  its next round, and the Land loop's form owns them, so its flags are read (today a Review in
+  Delivery is no loop's; the card changes which steps the form owns). Its Fix is marked as a Fix, so
+  it runs without opening a merge.
+- **Then:** a review that finds nothing in Exhaustive's buckets moves on. One that finds something
+  gets one Fix answering both lists, then a Check, then the trial merge, as every arrival at Land
+  has. **Nothing after that is reviewed again;** whatever changes after it is named.
+- **Flags:** a flag in this review pauses it. Continue with feedback means a Fix, then a Check, with
+  no second review; Continue without resolution is named under "Continued with open findings".
+- **What is named:** the Resolves and Fixes the review covered are no longer named; only what came
+  after it is.
+- **The cost ceiling and the conflict judge** pause this review as they pause any step.
 
 ## Built today, and what waits
 
-| Rule | Today, on `main` at `e08a628` | Waits on |
+| Rule | Today, on `main` at `3e834d2` | Waits on |
 | --- | --- | --- |
-| The three loops and their decisions (§1, §8) | built, ending on fixed numbers | — |
+| The loops and their decisions (§1, §8) | review, check and Land loops, ending on fixed numbers | — |
 | The verdict is pressed (§2) | read from the reply: its first line, or a line of its own before the findings | #251 |
 | Three buckets (§2) | two: Must fix and Optional | #414 |
-| Findings with IDs, buckets and answers | the thread, as text | #213 |
+| Findings with IDs, buckets and answers (§4) | the thread, as text | #213 |
+| The review block, tests first; a Check only reports and its failures are findings; the Land loop's Fix told from a Resolve (§1, §6) | Review and Check placed apart, in any order; a check loop; the Check may fix the change itself ("You may fix a mistake in the change"), then a Fix and a Check, three times | #420, to be rewritten and perhaps split, after #213, #251 and #414 |
 | Levels and the pick (§3) | none; one reviewer, ends on PASS or MINOR | #415, after #251, #414 and #201 |
-| Exhaustive, which fixes Nits | — | #418, after #213: a Nit cannot be told from a verdict, only from the ledger |
+| Exhaustive, which fixes Nits (§3) | — | #418, as below |
 | The second reviewer and the sign-off (§4) | one reviewer per round | #416, after #213 and #415 |
 | Reviewers side by side (§5) | one step at a time | #417, after #416 |
-| Progress, not five Fixes (§6) | five Fixes, and `(again)` | #418, after #213 and #415 |
-| Check repeats, not three (§6) | three | #420, after a decision |
-| Land repeats, not three (§6) | three | #419 |
+| Progress, not five Fixes (§6) | five Fixes, and `(again)` | #418, after #213, #415 and #416; the five Fixes go only once #412 is built |
+| The Land loop's repeat and its count (§6) | three Resolves | #419, to be rewritten, after #420; the three go only once #412 is built |
 | An always-kept cost total (§7) | only while a diagnostics switch is on | #411 |
-| The cost ceiling (§7) | none | #412, after #411 and the default amount |
+| The cost ceiling (§7) | none | #412, after #411, #413 and the default amount |
 | Reviews posted as line comments (§9) | in the description only (#100) | #421, after #213 and #201 |
-| Unreviewed changes named (§10) | only the fourth kind | #413 |
-| Exhaustive's re-review (§10) | — | #422, after #418, #417 and #413 |
+| Unreviewed changes named, and a reader's edits committed apart (§5, §10) | only the third kind; a reader's edit is swept into the next step's commit | #413 |
+| The Land loop's review under Exhaustive (§10) | — | #422, to be rewritten, after #418, #417, #419, #420 and #413 |
+| The conflict judge (ADR-014) | none | ADR-014's cards |
 
 Until a level exists, every run behaves as today.
 
 ## Settled while writing this record
 
-The decisions on #328 left these details open. They are settled here so the cards can be written,
-and the owner may change any of them by an addendum:
+The decisions on #328 and the owner's answers to the audit left these details open. The writer
+settled them here so the cards can be written, and the owner may change any of them by an addendum.
+The edge cases that are judgement calls rather than rules are the conflict judge's first list
+instead (ADR-014), so how often each happens is counted rather than argued.
 
 - **The verdict's meaning with Nits** (§2): PASS allows Nits.
 - **Exhaustive needs the ledger,** since a Nit cannot be told from a verdict and the tool does not
   read the prose (ADR-010 §5).
-- **The level is stored on the run,** and a run from before reads as Minimal, the closest to
-  today's behaviour (§3).
-- **A post that fails does not fail the run,** and a Retry posts again (§9).
-- **A step that reported no cost figure counts as nothing** toward the ceiling, and the decision
-  says how many there were (§7).
-- **The tool writes nothing while a reviewer runs** (§5).
+- **The level is stored on the run,** fixed for its life with the three picks, and a run from before
+  reads as Minimal, the closest to today's behaviour (§3).
 - **How rounds are counted** (§4): by reviews, the workflow's own Review first.
-- **The sign-off round has no Fix before it,** and the journey reviewer's clean review counts for it
-  (§4).
-- **What a round's count is compared with** (§6): the round before it with the same reviewers; the
-  first review and a reviewer's first round start a count. **Rounds without progress count in a
-  row**, and a round with progress or a Continue with feedback starts again.
+- **The sign-off round has no Fix before it,** and the journey reviewer's clean review counts for it;
+  "clean" means the reviewer's own findings (§4).
+- **Who keeps a finding's ID** (§4): the reviewer that raised it answers it each round; a Fix marks a
+  duplicate; a Check's failures are answered by the Fix and closed by the next Check.
+- **The review block's details** (§1): at most one per workflow, in the Review stage, stored as a
+  Check then a Review; a workflow saved before it reads any Review or Check as the block; a review
+  Fix is tested once, at the sign-off, not after every round; a sign-off with no Fix since the Check
+  last passed needs no second Check; a plan-review Review stays outside it; Continue without
+  resolution ends the part it was asked in and the block goes on to the other; an old workflow
+  gains the step it lacked and drops extras; a started run finishes its order and check-loop steps
+  under the old rules; a tests part ended without resolution is no longer fixed or counted; test
+  Fixes keep the check loop's three and review Fixes the five, across the block, until the count is
+  built. The owner gave the
+  block and its order; the writer set these.
+- **The Land loop answers a failing Check with its own Fix,** reviewed only under Exhaustive and
+  otherwise named, with a patience of 1 at every level (§1, §6). The owner made the Land loop a
+  process of its own; the writer kept a failing Check there inside it rather than sending it back to
+  the review.
+- **A failure the base branch already has** is a Must fix that a Fix may answer "not fixed" (§1).
+- **A failure is named** by its test, or by its file and error code; the source is the Check's press,
+  which #101 may later replace (§1). The first version left the source to #420.
+- **Test Fixes made after a sign-off are reviewed by both reviewers** (§4).
+- **What starts the count again beyond the owner's "since the loop last paused"** (§6): a pause
+  outside a loop between the loop's steps, read as the loop pausing; each move between the block's
+  tests and its reviews; the second reviewer's first round; and each Resolve. A round that ends the
+  loop is never a round without progress.
 - **`(again)` stops pausing on its own once the count is built** (§6).
-- **"The same" failure or conflict means any overlap** with the one before the last Fix or Resolve
-  (§6).
 - **Side by side** (§5): the second reviewer starts with the first; once both end, both words files
   are committed and then both endings recorded in one write, and a tool stop loses a finished
-  partner's words; a failure
-  waits for its partner; Retry re-runs only what did not succeed; one decision per round carries
-  each reviewer's question.
-- **The cost pause** (§7): it sits before the step it held back, carries no loop, never skips a
-  step the workflow placed, both Continues grant another ceiling's worth from what was spent at the
-  pause, and Continue without resolution ends a loop only at a step that loop added, naming what
-  was left in the pull request.
-- **Exhaustive's re-review** (§10): once per loop ending, by both sign-off reviewers, owned by the
-  loop whose change it reviews, and a Land loop's sits in Delivery. **This one departs from decision
-  4's "the whole review journey runs in the Review stage":** a Resolve happens in Delivery, so its
-  re-review can only sit there.
+  partner's words; a failure waits for its partner; Retry re-runs only what did not succeed, from
+  the round's last commit, with its partner's words moved aside; one decision per round carries each
+  reviewer's question.
+- **A reader's edits are committed apart and named** (§5, §10), a judge session's included, and
+  pinned on the round when two reviewers ran.
+- **Neither reviewer is handed its partner's words,** by prompt, file or record (§5).
+- **The ceiling never holds back a conflict judge session** (§7).
+- **A combined decision's mark,** and the order its answer is handed on (§8).
+- **A run that already holds check-loop steps finishes them under the old rules** (§6), so the old
+  check-loop code stays until no stored run has one.
+- **The cost pause** (§7): it sits before the step it held back, never skips a step the workflow
+  placed, both Continues grant another ceiling's worth from what was spent at the pause, Continue
+  without resolution ends a loop only at a step that loop added, and a Retry is not checked against
+  it.
+- **One decision between two steps** carries every reason that falls there (§8).
+- **A post that fails does not fail the run,** and a Retry posts again (§9).
+- **The Land loop's review under Exhaustive** (§10): once, by both sign-off reviewers, owned by the
+  Land loop; a flag there is answered with a Fix and a Check, never a second review.
+
+## Changed after the audit
+
+An audit of the first version (four read-only agents, 2026-10-13) found gaps. The owner answered
+the ones that needed a choice the same day; the writer fixed the rest, listed under "Settled while
+writing" where they are choices. Nothing had been built.
+
+**The owner's answers:**
+
+- **Progress is "a new low since the loop last paused"** (§6), not a lower count than the round
+  before. The first rule let a count that bounced, such as 5, 6, 5, 6, go round for ever under
+  Strict and Exhaustive.
+- **"Test failures should count as a must-fix item, therefore we will add another round to the
+  loop"** (§1). The Check only reports, and the check loop is gone.
+- **"The merge-conflict loop as its own loop … a different process"; "this merge conflict belongs to
+  delivery stage"** (§1). Its review under Exhaustive is its own, not the review journey's, so
+  decision 4, the whole journey in the Review stage, holds without exception.
+- **The fixed numbers stay until the cost ceiling is built too,** and the run's page shows the steps
+  that reported no cost (§6, §7).
+- **A repeated conflict at Land is described as the base moving,** which is what it measures (§6).
+- **A conflict judge watches each run** (ADR-014), and the edge cases that are judgement calls are
+  its list.
+- **Review and test are one sealed block, tests first** (§1): "encapsulate, and not let users
+  change this, since it's quite involved as a mechanism", with the order "check failed -> adds fix->
+  check again (passed)-> review". It replaces the first revision's rule that a Check belonged to the
+  nearest Review before it, and its pause for a Check outside any loop.
+- **The second reviewer keeps a summary of the history** (§4), not the whole thread: "the 2nd
+  viewer can just get summarized history, unless it adds tangible benefit for full context, which
+  means extra cost".
+
+**Fixed without a choice:** a round had two definitions (§4); a Review step copied its model from the
+step before, which with two reviewers is the wrong one (§4); a retried reviewer's starting point
+disagreed with `STEP_MOVES_SPEC.md` §3 (§5); the picks were not fixed for the run's life (§3); one
+reviewer could see the other's findings or words (§5); a reviewer stopped by silence or allowance
+had no rule (§5); a Retry and the ceiling had no rule (§7); an Exhaustive Fix was not told to fix
+Nits (§4); a Land-loop Fix would have run as a Resolve, and a reviewed Resolve would still have been
+named (§10); the headings for what was left did not cover every held-back step (§10); a line outside
+the pull request's changes cannot carry a comment (§9); an old run had no rule for the count (§6).
 
 ## What it costs, honestly
 
 - **Every run but Minimal reviews twice at the end,** and Strict and Exhaustive more. That is more
   sessions than today, which the cost ceiling bounds.
+- **A failing Check after a sign-off costs a review round** by both reviewers, and a sign-off after a
+  Fix costs a test run: the price of no untested or unreviewed fix in the Review stage. Tests and
+  reviews that keep undoing each other are bounded only by the cost ceiling, the conflict judge and
+  the person. In Delivery,
+  the Land loop's Fix is named instead, below Exhaustive.
+- **A person can no longer place a Check or a Review alone, or in another order.** A workflow that
+  wants tests without reviews has no way to say so for now ("Not now"), and a saved workflow that
+  left either out gains it.
 - **Two steps running at once** is a new shape for the coordinator, built just before the engine
   redesign (milestone 3) replaces its walk. The owner chose to build it now.
-- **A reviewer not editing is an instruction, not a lock.** Agents run with their permissions
-  bypassed, so side by side relies on the prompt as every review already does; the tool's own
-  writes wait until both have ended.
+- **A reviewer or a Check not editing is an instruction, not a lock.** Agents run with their
+  permissions bypassed, so it relies on the prompt as every review already does; the tool commits a
+  stray edit apart and names it (§5), and the conflict judge records it.
 - **A loop's length is still unknown at the start.** It was already; with no fixed count it has no
-  upper bound but the cost ceiling and the person.
-- **Pauses still depend on agents pressing,** for flags and findings, until each is a button.
+  upper bound but the cost ceiling, the conflict judge and the person.
+- **Pauses still depend on agents,** writing a flag and pressing their findings, until each is a
+  button.
 
 ## Not now
 
@@ -467,6 +726,10 @@ and the owner may change any of them by an addendum:
   extra.
 - **A level a person writes,** or a level that changes a loop beyond the shapes above.
 - **A spending limit per level.**
+- **Tests without reviews, or reviews without tests:** the block is both or neither.
+- **Running the tests after every review round,** rather than once at the sign-off.
+- **The whole thread for the second reviewer,** unless "it adds tangible benefit for full context,
+  which means extra cost" (the owner, 2026-10-13); #427 is to find out.
 - **Steps that edit, side by side.**
 - **Replies on a posted comment's thread when a Fix answers it.**
 - **Reading other people's pull request comments back into a run** (#147, parked).

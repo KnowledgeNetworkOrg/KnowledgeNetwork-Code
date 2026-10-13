@@ -200,7 +200,8 @@ anything.
   the card where its owner put it — until a person answers.
 - **A step shows its kind's word, and the default list's names are the kind words.** §2 keeps
   the name as a person's free-text label; this decides what a person sees before anyone renames
-  anything. The default list is therefore Prepare, Plan, Edit, Check, Land, and the run board's
+  anything. The default list is therefore Prepare, Plan, Edit, Check, Land *(since 2026-10-13
+  Prepare, Plan, Edit, the review block, Land: ADR-013 §1)*, and the run board's
   headings read "plan" and "edit" where they read "understand" and "change" today. That visible
   rename is accepted deliberately: the word on screen and the word the engine dispatches on
   being the same thing is worth more than the familiarity of the old two. Runs already stored
@@ -222,6 +223,8 @@ how a list is *shown*; nothing about how it runs changes.
   and Plan default to plan, Approve to plan-review, Review to plan-review before any Edit and to
   review after one, Edit and Check to implementation, Land to land — and a default is never
   earlier than the stage of the step before it, so a fix-up edit after a review stays in review.
+  *(Since 2026-10-13 a Check, and a Review after an Edit, sit only in the review block, in the
+  review stage; a Review before any Edit still reviews the plan: ADR-013 §1.)*
   Storing it, rather than only deriving it, is what lets a person place a step differently later.
 - **Stages never go backwards along a list**, checked at start like "prepare first, land last".
   A run only ever moves left to right on the board.
@@ -262,6 +265,9 @@ one.
     unread, so an Approve may not be the step before Land and two may not be adjacent.
   - Stages never go backwards, and the list ends in the land stage (addendum of 2026-09-16).
   - Only a kind the engine can run may be chosen (§4).
+  - *(Since 2026-10-13, ADR-013 §1: a Check and a Review come only together, as one sealed review
+    block, at most one per workflow, in the Review stage, the Check first; a Review of the plan,
+    before any Edit, stays outside it.)*
 
   This layer grows only by an ADR.
 - **Authored by a person:** everything else. That is which middle steps there are, their order,
@@ -293,7 +299,8 @@ one.
   step, in the current stage.
 - **The 2026-09-22 bullets on review rounds, and §7, are replaced.** Rounds are neither a number in
   Settings nor Review entries in a row. The default workflow is Prepare, Plan, Edit, Review,
-  Check, Land, and its Review step carries an upper bound of five.
+  Check, Land, and its Review step carries an upper bound of five. *(Since 2026-10-13: Prepare,
+  Plan, Edit, the review block, which tests first, Land; ADR-013 §1.)*
 
 ## Addendum, 2026-09-27 — A started run's list belongs to the tool
 

@@ -310,7 +310,9 @@ Both were answered provisionally on 2026-09-08 — see the addendum below.
 
 - ~~**Whether `check` can send work back to `change`.**~~ ~~It does not; a failed check ends the
   run.~~ **Superseded 2026-09-24 by ADR-008 §3:** a Check that says FAIL is fixed and checked
-  again, at most three times, before the run fails.
+  again, at most three times, before the run fails. *(Since 2026-10-02 it pauses rather than
+  failing, and since 2026-10-13 there is no check loop: a failing Check is answered by the review block's loop, or in Delivery by the Land loop,
+  ADR-013 §1.)*
 - ~~**What `check` runs** in a repository that does not say.~~ The task brief asks the agent to
   work it out from the repository itself.
 
@@ -340,7 +342,9 @@ is how a broken change reaches review.
 
 ~~**It does not. A failed check ends the run**, leaving a commit marked failed that someone can look
 at.~~ **Superseded 2026-09-24 by ADR-008 §3:** a Check that says FAIL goes round a Fix and another
-Check, at most three times, and only then fails the run. This matches the retry policy already recorded above — a failed step stops and asks a human —
+Check, at most three times, and only then fails the run. *(Since 2026-10-02 it pauses rather
+than failing, and since 2026-10-13 there is no check loop: a failing Check is answered by the review block's loop, or in Delivery by the Land loop,
+ADR-013 §1.)* This matches the retry policy already recorded above — a failed step stops and asks a human —
 and the reason is the same: automatic rules should come from watching real failures, not from
 guessing which ones are worth retrying.
 

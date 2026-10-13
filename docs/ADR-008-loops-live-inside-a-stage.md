@@ -65,15 +65,15 @@ All four have the same shape: *do this again until it is right, but not forever*
 A loop shows as steps added while it runs. When a loop goes round again, the tool inserts its steps directly after the current step, in the current stage. The rules:
 
 - It inserts only the kinds that loop names in §3. *(Since 2026-10-13 the list is ADR-013 §1, and
-  the cost ceiling's decision is the one step no loop inserts, ADR-013 §7.)*
+  the pauses outside a loop are the steps no loop inserts, ADR-013 §8.)*
 - It never removes or reorders a step.
 - It never touches another stage or any position before the current one. Finished work is addressed by position (ADR-003, ADR-007). *(Narrowed 2026-10-12 by #374: a finished step's commit and file are named by its `Id`, which an insert never changes; the live list still goes by position.)*
 - Every inserted step is an ordinary step:
   - it is committed and pushed as it finishes; *(a round's two reviewers once both have ended,
     ADR-013 §5)*
   - a restart or a resume finds it by its position;
-  - it copies its agent and model from the step of its kind before it (ADR-006). *(A second
-    reviewer's step takes the run's second reviewer pick, ADR-013 §4.)*
+  - it copies its agent and model from the step of its kind before it (ADR-006). *(A Review
+    step takes the run's pick for its role, journey or second, ADR-013 §4.)*
 - Nothing is ever marked Skipped for a loop that ended early, so the board shows only steps that ran or will run.
 
 This narrows the 2026-09-16 sentence. The agent still never changes the list. The tool changes it only as this record lists. **It is not a condition in disguise.** A condition is a branch a person writes, which turns the list's shape into a program. Here the shape of each loop is fixed in code, bounded, and visible as ordinary steps once taken.
@@ -131,9 +131,9 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 
 This narrows VISION's *never in the middle*. A person may now be asked in the middle of a run, but only:
 - at a Decide step;
-- for one of the reasons in §4; *(or the cost ceiling, ADR-013 §7)*
-- about a finished piece of work, with one question. *(One per reviewer when both reviewers of a
-  round flag, ADR-013 §5.)*
+- for one of the reasons in §4; *(or a pause outside a loop, ADR-013 §8)*
+- about a finished piece of work, with one question. *(One per reason: per reviewer when both
+  reviewers of a round flag, and per reason when several fall between two steps, ADR-013 §5 and §8.)*
 
 **What stays:**
 - **No agent asks during its session.** The Assumptions list still carries every guess.
@@ -154,7 +154,7 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 
 ### 7. Review rounds are neither a setting nor a count of steps
 
-*Replaced 2026-10-13 by ADR-013 §3 and §4. Kept as written.*
+*Replaced 2026-10-13 by ADR-013 §1, §3, §4 and §6. Kept as written.*
 
 - **The default workflow becomes Prepare, Plan, Edit, Review, Check, Land.** Its Review step carries the upper bound.
 - **The rounds number in Settings (#102) goes.** So does the default of three rounds.
@@ -167,15 +167,15 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
   - Every step is still drawn before it runs, and an old run still shows exactly the steps it had.
   - What weakens is guessing a run's length from its first picture.
 - **Every run is reviewed.** With the rounds setting gone, review is always on, and a run costs at least one more agent session than it does today by default.
-- **Pauses depend on words a model writes.** A model that forgets to write `FLAG:` or `(again)` does not pause, and only the upper bound catches it. That is acceptable for now, and noted for when the rounds are read.
+- **Pauses depend on words a model writes.** A model that forgets to write `FLAG:` or `(again)` does not pause, and only the upper bound catches it. That is acceptable for now, and noted for when the rounds are read. *(The upper bound goes once ADR-013 §6's count and §7's cost ceiling are built; the conflict judge, ADR-014, watches for what they miss.)*
 - **Land now touches the base branch** before it publishes.
 
 ## Not now
 
 - **Editing the card at a pause.** That is a new run.
 - **A loop in Plan or PlanReview, and a Plan step handed a review of its plan.** Whether a card's plan is sound is checked on the card, before the run (#95), which moved to the next milestone.
-- **A pause anywhere other than the review loop, the check loop and Land.** *(ADR-013 §7 adds
-  one, 2026-10-13: the cost ceiling.)*
+- **A pause anywhere other than the review loop, the check loop and Land.** *(Since 2026-10-13
+  there is no check loop, and ADR-013 §8 lists the pauses outside a loop.)*
 - **Resuming an agent's session across steps.**
 - **A limit on how long a paused run waits.** For now it waits until it is answered or discarded (#151).
 - **The tool filing a new card for something noticed outside a card's scope.**
@@ -198,7 +198,7 @@ The order they run in is in `IMPLEMENTATION_ORDER.md`.
 
 - **Every step the tool inserts carries the loop that inserted it, and its round.** The loops
   read those, not the steps' kind, stage and name. A Decide step is an Approve step with a loop
-  *(or, since 2026-10-13, the cost ceiling's, which has none: ADR-013 §7)*,
+  *(or, since 2026-10-13, a pause outside a loop, which has none: ADR-013 §8)*,
   so a person's own Approve step named Decide is not a pause. Built by #193, the loop-marks card
   that follows #190 (ADR-009 §6). *Noted 2026-09-30, to match ADR-009 §6's addendum of
   2026-09-28: every step carries an `Origin`, `Workflow` for a step copied from the workflow, and
@@ -338,7 +338,8 @@ Land, the merge open only inside a Resolve, and how a failing Check after a Reso
 - **A failing Check after a Resolve is the check loop's** (owner, 2026-10-04, option 1): a Fix and
   a Check, up to three, then the check pause. It does not count toward the Land loop's three, and
   `CheckLoop` is not changed. The 2026-09-24 wording that "the Check still fails" counts toward
-  the three is withdrawn.
+  the three is withdrawn. *(Since 2026-10-13 there is no check loop: a failing Check after a Resolve
+  is answered by the Land loop's own Fix, ADR-013 §1.)*
 - **Three Resolves, then a pause.** A conflict after three Resolves pauses at a Decide directly
   before Land, naming the conflicted files. **Continue** inserts one Resolve of the next round and
   the count starts again; **Accept** lands without the base merged in, and the conflict is resolved
@@ -542,12 +543,12 @@ each point of the addendum of 2026-10-12:
 
 | Point | Outcome | In ADR-013 |
 | --- | --- | --- |
-| 1. Fixed limits give way to measured progress | accepted, and refined: the count is every open finding in the level's buckets, compared round by round; the check and Land loops pause at the first repeat; the numbers stay until each measure is built | §6 |
-| 2. A cost ceiling is a fourth reason to pause | accepted; Continue grants another ceiling's worth; the default amount is set later, from real runs | §7 |
+| 1. Fixed limits give way to measured progress | accepted, and refined: the count is every open finding in the level's buckets, and a round makes progress only at a new low since the loop last paused; there is no check loop, and a failing Check is answered by the review block's loop or the Land loop, review and test now being one sealed block; the Land loop pauses at the first repeated conflict; the numbers stay until each measure and the cost ceiling are built | §6 |
+| 2. A cost ceiling is a fourth reason to pause | accepted; both Continues grant another ceiling's worth; the default amount is set later, from real runs | §7 |
 | 3. A strictness level is a row fixed in code | accepted, and changed: a level decides which buckets must be empty, not which verdicts end the loop; five levels, and a third bucket, Nit | §2, §3 |
-| 4. A panel is several Review steps | first half accepted (one step per reviewer); "one after another" reversed: a round's reviewers run side by side; how a round is judged is decided | §4, §5 |
+| 4. A panel is several Review steps | first half accepted (one step per reviewer); "one after another" reversed: a round's reviewers run side by side; how a round is judged is decided; the verifier that could only remove a finding is dropped for now | §4, §5 |
 | 5. Reviews on the pull request are copies | stands as accepted on 2026-10-12; where each finding's line comes from is still a proposal, for the posting card (#421) to settle with #213 | §9 |
-| 6. Reviewed to agreement is the aim | stands, except under Exhaustive, which reviews a check-loop Fix or a Resolve once more | §10 |
+| 6. Reviewed to agreement is the aim | stands, except under Exhaustive, where the Land loop reviews its Resolves and Fixes once | §10 |
 
 Agents in a run no longer write here (`CLAUDE.md`, Rules). What a card builds is recorded on the
 card and its pull request.

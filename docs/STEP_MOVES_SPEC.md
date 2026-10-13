@@ -111,6 +111,7 @@ Everything else is refused.
   the trial again, so a base that moved on is caught before it publishes.
 - **Pause and Resume move only a decision.** `Pause` and `Resume` are refused on any step that is
   not a loop's own Decide step, so a workflow's approve step cannot rest a run *(2026-10-06, #305)*.
+  *(ADR-013 §8, not built yet: also the Decide steps of the pauses outside a loop.)*
 - **Only a person's step is answered, and only a Check asks for a fix.** `Answer`,
   `ContinueWithFeedback`, `ContinueWithoutResolution` and `Pause` move only a person's step, `Start`
   and `Interrupt` never do, and `RequestFix` moves only a Check. The "When" column says so; the
@@ -142,7 +143,8 @@ Everything else is refused.
   moves say where the branch stood at every start and every ending. Land makes no commit of its
   own: its `Finish` records the commit the working copy stood at once it had published, usually the
   last step's.
-- **The starting point is where a retry goes back to.** #74's first text found it by taking the
+- **The starting point is where a retry goes back to.** *(ADR-013 §5, not built yet: a reviewer of a
+  two-reviewer round goes back to the round's last commit, which holds its partner's words.)* #74's first text found it by taking the
   commit of the step before, and refused a retry when that step had recorded none — a commit that
   could not be written, for instance. The recorded point is exact, including after a person's
   answer and after a step a loop inserted.

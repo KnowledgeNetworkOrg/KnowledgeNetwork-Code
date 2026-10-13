@@ -162,7 +162,9 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 - **`Loop` is renamed `Origin`**, of type `RunStepOrigin`: `Workflow`, `ReviewLoop`, `CheckLoop`
   or `LandLoop`. It says where the step came from, which "loop" did not: it read as the loop a
   step belongs to. It is never empty. A step copied from the workflow is `Workflow`, the default,
-  so a stored step without the field reads as one.
+  so a stored step without the field reads as one. *(Since 2026-10-13 a pause may also be one
+  outside a loop, which has no loop, and `CheckLoop` is no longer written: a step added for a
+  failing Check is its loop's. ADR-013 §1 and §8, ADR-014.)*
 - **The words follow:** a *workflow step* and an *added step*, not a person's step and a loop
   step. "A person's step" clashed with a step a person performs (`RunPerformer.Person`). A pause
   is an Approve step whose origin is not `Workflow`.

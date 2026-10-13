@@ -19,7 +19,7 @@ It **keeps**:
 - everything a person reads stays prose: the review's findings, the pull request's reviewer
   section, the step's words file;
 - no step has a condition (ADR-004, ADR-008). A press decides only what a loop already decides by
-  today: a REVISE goes round, anything else moves on.
+  today: a REVISE goes round, anything else moves on. *(Until levels are built: ADR-013 §2.)*
 
 ## The problem
 
@@ -45,11 +45,11 @@ list of allowed values. A press with a value outside the list is refused while t
 running, and the refusal says what is allowed, so the agent can press again.
 
 The first button is the Review's verdict, `submit_verdict`, with the values `PASS`, `MINOR` and
-`REVISE`. Their meanings do not change.
+`REVISE`. Their meanings do not change. *(Three buckets since 2026-10-13: the addendum below.)*
 
 ### 2. The tool's own web server serves the buttons
 
-- At a private address for each step: the engine's own address, then `/buttons/<token>/mcp`, where
+- At a private address for each step *(and, since ADR-014, each conflict judge session)*: the engine's own address, then `/buttons/<token>/mcp`, where
   the token is random and made when the step starts.
 - The address stops answering when the step ends, so a press can only land on the step it belongs
   to, and a late press is refused.
@@ -127,7 +127,8 @@ Decided by the owner (decision C of #251).
 
 - #251 builds the Review verdict alone.
 - The Check's PASS or FAIL and the stuck question (`FLAG:`) become buttons in later cards, under
-  this record. #101 (the tool runs the build itself) may make a Check button unnecessary. #213's
+  this record. #101 (the tool runs the build itself) may make a Check button unnecessary. *(Since 2026-10-13 a
+  Check presses each failure as a finding, ADR-013 §1.)* #213's
   findings ledger is the natural next button, "report a finding".
 
 ## The trial it rests on

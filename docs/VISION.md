@@ -414,6 +414,8 @@ and that line holds. The human still stands at the two ends and never in the mid
 the tool changes that — ADR-004's addendum of that date.)*
 *(Narrowed 2026-10-04: the line holds for the list a person edits. What follows an event inside a
 run is decided by the tool's own engine, by rules in its code; see the addendum of that date.)*
+*(Narrowed 2026-10-13: a Check and a Review of the change come only as one sealed review block; the
+addendum of that date.)*
 
 Why the reversal is safe for the picture: a run copies its list into its own record the moment
 it starts, so every step is still drawn before it runs, and an old run still shows the steps
@@ -463,7 +465,9 @@ tool, each on their own computer, and what they share goes through the forge.
 
 The 2026-09-10 rule, *the human stands at the two ends of a run, never in the middle*, is
 narrowed by `ADR-008-loops-live-inside-a-stage.md`. A run's review loop, and its merge at Land,
-may pause at a step the tool inserts and ask the person one question about finished work. The
+may pause at a step the tool inserts and ask the person one question about finished work. *(Also
+at a pause outside a loop, and one question per reason: the addendum of 2026-10-13, and ADR-013 §5
+and §8.)* The
 person continues with an answer, accepts the work as it is, or stops the run. What the rule
 protected still holds: no agent asks during its session, no machine answers a question, and no
 two agents talk while they work. A paused run waits the way a gate does, with nothing alive, and
@@ -488,7 +492,8 @@ engine that is told what happened and answers what follows.
 
 - **Its rules belong to the tool and are written in its code.** A person does not write them, and
   no card, repository or setting adds one. A new rule arrives the way ADR-008's loops did: by a
-  decision record and a change to the code. What a person may set is still a quantity, such as
+  decision record and a change to the code. What a person may set is still a quantity *(or a level
+  picked by name: the addendum of 2026-10-13)*, such as
   how many rounds a review runs before it pauses (the addendum of 2026-09-11).
 - **The person's workflow stays a list.** No step in it has a condition (the addendum of
   2026-09-14). The engine reacts to what happened in a run; it never reads the person's list as a
@@ -523,17 +528,24 @@ direction, so that each part is built in a shape that allows it.
 This permits the engine; it does not design it. Which events it answers, how it gathers its
 rules, and what a stop or a discard sets off are decided in its own record. The human still
 stands at the two ends of a run, and is asked between two steps only where a loop pauses (the
-addendum of 2026-09-24).
+addendum of 2026-09-24). *(Or at a pause outside a loop: the addendum of
+2026-10-13.)*
 
-## Addendum, 2026-10-13 — one pause outside a loop, and a level picked by name
+## Addendum, 2026-10-13 — pauses outside a loop, a level picked by name, and a sealed review block
 
-`ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` (#328, milestone 2) narrows two
-sentences above, and nothing else:
+`ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` (#328, milestone 2) and
+`ADR-014-a-conflict-judge-watches-each-run.md` narrow three sentences above, and nothing else:
 
-- **"Asked between two steps only where a loop pauses"** gains one place: a run also pauses, between
-  two steps, when it reaches its cost ceiling (ADR-013 §7). It is the same decision, with the same
-  three choices, and it never fails the run.
+- **"Asked between two steps only where a loop pauses"** gains the pauses outside a loop (ADR-013
+  §8): a run also pauses, between two steps, when it reaches its cost ceiling (ADR-013 §7) and when
+  the conflict judge, an agent that watches each run on the side, asks the person (ADR-014). Each is the same decision, with the same three
+  choices, and none fails the run; no machine answers.
 - **"What a person may set is still a quantity"** gains one kind: a strictness level, picked by
   name from rows fixed in code (ADR-013 §3). A level chooses among shapes fixed in code, one reviewer
-  or two and a re-review or none; a person never writes a level, and never shapes a loop. The
+  or two and a review at Land or none; a person never writes a level, and never shapes a loop. The
   example above, "how many rounds a review runs before it pauses", is now part of each level.
+- **"The person edits which steps a run has and in what order"** (the addendum of 2026-09-14): a
+  Check and a Review of the change come only together, as one sealed review block, tests first and
+  reviews after,
+  which a person places or leaves out but never takes apart or reorders (ADR-013 §1). The loop
+  inside it is the tool's, like every loop.
