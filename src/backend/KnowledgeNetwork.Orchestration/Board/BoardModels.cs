@@ -42,10 +42,16 @@ public sealed record BoardCard
 
     public string? Size { get; init; }
 
-    public IReadOnlyList<string> Labels { get; init; } = [];
+    public IReadOnlyList<BoardLabel> Labels { get; init; } = [];
 
     public IReadOnlyList<string> Assignees { get; init; } = [];
 }
+
+/// <summary>
+/// A card's label, with its colour as GitHub has it. Labels differ per repository, so the board
+/// can only colour them from what GitHub says.
+/// </summary>
+public sealed record BoardLabel(string Name, string? Color);
 
 /// <summary>
 /// One option of the project's Status field: the name a person reads, and the id GitHub needs.

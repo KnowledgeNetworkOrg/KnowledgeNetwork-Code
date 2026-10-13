@@ -7,6 +7,12 @@
  */
 import { postJson, request } from './http'
 
+export interface BoardLabel {
+  name: string
+  /** GitHub's six-digit hex, no '#'. */
+  color: string | null
+}
+
 export interface BoardCard {
   /** The project item's node id — the handle needed to move a card between columns or archive it. */
   itemId: string
@@ -24,7 +30,7 @@ export interface BoardCard {
   status: string | null
   priority: string | null
   size: string | null
-  labels: string[]
+  labels: BoardLabel[]
   assignees: string[]
 }
 

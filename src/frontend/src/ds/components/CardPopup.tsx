@@ -3,7 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { IconButton } from './IconButton'
 import { Caret, CARET_INK } from './TreeRow'
-import { StatusDot, CardNumber, CardAssignees, CardChip } from './IssueCard'
+import { StatusDot, CardNumber, CardAssignees, LabelChip } from './IssueCard'
+import { LabelName } from './labelPaint'
+import type { IssueLabel } from './labelPaint'
 import { PaneScroller, SCROLLER_INSET } from './Pane'
 
 export interface CardPopupProps {
@@ -192,7 +194,8 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
   status?: string
   /** @deprecated pass `status` (same value) */
   column?: string
-  labels?: string[]
+  /** pass GitHub's `{ name, color }`: a bare name takes its hue from the name */
+  labels?: IssueLabel[]
   comments?: { count: number; latestBy?: string; latestWhen?: ReactNode }
   opened?: { by?: string; at?: number | string }
 }) {
@@ -209,7 +212,7 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
       {st ? <WhereFact label="status">{st}</WhereFact> : null}
       {opened && (opened.by || when) ? <WhereFact label="opened">{opened.by ? <>{opened.by}{when ? <span style={{ color: 'var(--text-2)' }}>, {when}</span> : null}</> : when}</WhereFact> : null}
       {comments ? <WhereFact label="comments">{nc ? <>{nc}{comments.latestBy ? <span style={{ color: 'var(--text-2)' }}>, latest {comments.latestBy}{comments.latestWhen ? <> {comments.latestWhen}</> : null}</span> : null}</> : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
-      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <CardChip key={l} tone="plain">{l}</CardChip>)}</span> : null}
+      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
     </div>
   )
 }

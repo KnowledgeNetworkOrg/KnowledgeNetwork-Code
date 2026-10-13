@@ -8,6 +8,8 @@ import { useClipped } from './IconButton'
 import { MatchTitle, matchParts } from './TextInput'
 import { SavingLine } from './BoardStates'
 import { useNow } from './useNow'
+import { LabelName, LabelPaint } from './labelPaint'
+import type { IssueLabel } from './labelPaint'
 
 export interface IssueCardRun {
   /** decides the chip: running pond, asks ("needs answer") acorn, paused acorn, failed berry, ready moss, interrupted and cancelled neutral (neither says anything is wrong with the work) */
@@ -320,6 +322,14 @@ export function CardChip({ tone = 'plain', quiet = false, children }: { tone?: '
   if (quiet) { t[0] = 'var(--surface-sunken)'; t[1] = 'var(--text-2)' }
   if (onTint && t[0] === 'var(--accent-walk-wash)') t[0] = CARD_ASKS.chip
   return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: t[0], color: t[1] }}>{shown}</span>
+}
+
+/** A light wash with ink in the hue: a label is a tag, and must not out-shout the run chip or ▶ run. */
+export function LabelChip({ label, quiet = false }: { label: IssueLabel; /** a closed card: neutral, like its other chips */ quiet?: boolean }) {
+  const name = LabelName(label)
+  if (!name) return null
+  const p = quiet ? { hue: null, wash: 'var(--surface-sunken)', ink: 'var(--text-2)' } : LabelPaint(label)
+  return <span data-label-hue={p.hue || undefined} style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{name}</span>
 }
 
 /** The blocked status is outlined, not filled: a filled chip read too loud for a state that asks

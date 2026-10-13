@@ -76,7 +76,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
                     ... on Issue {
                       number title state url
                       repository { nameWithOwner }
-                      labels(first: 10) { nodes { name } }
+                      labels(first: 10) { nodes { name color } }
                       assignees(first: 10) { nodes { login } }
                     }
                     ... on PullRequest {
@@ -390,7 +390,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
             Status = singleSelects.GetValueOrDefault(StatusFieldName),
             Priority = singleSelects.GetValueOrDefault(PriorityFieldName),
             Size = singleSelects.GetValueOrDefault(SizeFieldName),
-            Labels = ReadConnectionNames(content, "labels", "name"),
+            Labels = ReadLabels(content),
             Assignees = ReadConnectionNames(content, "assignees", "login"),
         };
     }
@@ -440,6 +440,25 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
         return connection.GetProperty("nodes").EnumerateArray()
             .Select(node => node.TryGetProperty(propertyName, out var value) ? value.GetString() : null)
             .OfType<string>()
+            .ToList();
+    }
+
+    private static IReadOnlyList<BoardLabel> ReadLabels(JsonElement content)
+    {
+        if (!content.TryGetProperty("labels", out var connection)
+            || connection.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        return connection.GetProperty("nodes").EnumerateArray()
+            .Select(node => (
+                Name: node.TryGetProperty("name", out var name) ? name.GetString() : null,
+                Color: node.TryGetProperty("color", out var color) && color.ValueKind == JsonValueKind.String
+                    ? color.GetString()
+                    : null))
+            .Where(label => label.Name is not null)
+            .Select(label => new BoardLabel(label.Name!, label.Color))
             .ToList();
     }
 

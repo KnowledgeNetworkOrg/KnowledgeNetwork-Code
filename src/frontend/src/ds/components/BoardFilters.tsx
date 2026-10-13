@@ -7,11 +7,13 @@ import { Check } from './VersionedGroup'
 import { NEEDS_YOU_STATES, NeedsYouEntry } from './NeedsYou'
 import type { NeedsYouCard, NeedsYouRun } from './NeedsYou'
 import { CardRunState } from './IssueCard'
+import { LabelName } from './labelPaint'
+import type { IssueLabel } from './labelPaint'
 
 /** The card as the filter reads it, from the app's own card and its run. */
 export interface FilterableCard {
   title?: string
-  labels?: string[]
+  labels?: IssueLabel[]
   assignees?: string[]
   priority?: string | null
   /** `CardRunState(run)`, null for no run */
@@ -22,7 +24,7 @@ export interface FilterableCard {
 /** The fields `FilterCard` reads from the app's card, on top of what `NeedsYouEntry` reads. */
 export interface FilterCardInput {
   title?: string
-  labels?: string[]
+  labels?: IssueLabel[]
   assignees?: string[]
   priority?: string | null
   number?: number | null
@@ -42,7 +44,7 @@ export interface BoardFilter {
 /** The app's card and its run → the fields a match reads. `needsMe` is the bell's own answer, so "needs me" and the bell list the same cards. */
 export function FilterCard(card: FilterCardInput | null | undefined, run?: NeedsYouRun | null): FilterableCard {
   if (!card) return {}
-  return { title: card.title, labels: card.labels || [], assignees: card.assignees || [], priority: card.priority == null ? null : card.priority, runState: CardRunState(run || null), needsMe: !!NeedsYouEntry(card as NeedsYouCard, run || null) }
+  return { title: card.title, labels: (card.labels || []).map(LabelName),assignees: card.assignees || [], priority: card.priority == null ? null : card.priority, runState: CardRunState(run || null), needsMe: !!NeedsYouEntry(card as NeedsYouCard, run || null) }
 }
 
 /** No filter on. */
@@ -58,8 +60,9 @@ export function FilterIsOn(f?: BoardFilter): boolean {
 export function BoardFilterHit(card: FilterableCard, f?: BoardFilter): boolean {
   if (!FilterIsOn(f) || !f) return true
   const q = (f.query || '').trim()
-  const labels = card.labels || []
-  if (q && !matchParts(card.title || '', q) && !labels.some((l) => matchParts(l, q))) return false
+  // A host that skips `FilterCard` may hand GitHub's `{ name, color }`.
+  const labels = (card.labels || []).map(LabelName)
+  if (q &&!matchParts(card.title || '', q) && !labels.some((l) => matchParts(l, q))) return false
   if (f.hasRun && !card.runState) return false
   if (f.needsMe && !(card.needsMe != null ? card.needsMe : NEEDS_YOU_STATES.indexOf(card.runState ?? '') >= 0)) return false
   if (f.labels && f.labels.length && !labels.some((l) => f.labels.indexOf(l) >= 0)) return false
@@ -88,7 +91,7 @@ const natural = (a: string, b: string) => String(a).localeCompare(String(b), und
 export function FilterOptions(cards: FilterableCard[] = []): { labels: string[]; assignees: string[]; priorities: string[] } {
   const l = new Set<string>(), a = new Set<string>(), p = new Set<string>()
   for (const c of cards) {
-    for (const x of c.labels || []) l.add(x)
+    for (const x of c.labels || []) { const n = LabelName(x); if (n) l.add(n) }
     for (const x of c.assignees || []) a.add(x)
     if (c.priority) p.add(c.priority)
   }

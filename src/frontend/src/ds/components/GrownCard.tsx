@@ -3,8 +3,10 @@ import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { MinimizeMark } from './VersionedGroup'
 import { Pipeline } from './Pipeline'
 import type { PipelineStep } from './Pipeline'
-import { RunChip, CardChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, CARD_ASKS, CardTint, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardKey, cardPressNoWord } from './IssueCard'
+import { RunChip, CardChip, LabelChip, BlockedMark, RunClock, runIsQuiet, StatusDot, CardLink, CARD_SELECTED, CARD_ASKS, CardTint, ReopenedLine, CardNumber, CardAssignees, ASSIGNEE_MAX, cardClick, cardKey, cardPressNoWord } from './IssueCard'
 import type { IssueCardRun } from './IssueCard'
+import { LabelName } from './labelPaint'
+import type { IssueLabel } from './labelPaint'
 import { PillButton } from './PillButton'
 import { IconButton } from './IconButton'
 import { useNow } from './useNow'
@@ -23,7 +25,8 @@ export interface GrownCardProps {
   title: ReactNode
   priority?: string
   size?: string
-  labels?: string[]
+  /** pass GitHub's `{ name, color }`: a bare name still draws, but its hue then comes from the name and the repo owner's colour is lost */
+  labels?: IssueLabel[]
   /** the issue's assignees, GitHub logins: a row of avatars in the top row, before minimize, no text, capped at `ASSIGNEE_MAX` with a "+N" pill; empty draws nothing. Pass the whole list, never a trimmed one */
   assignees?: string[]
   /** one or two sentences: what the card is about */
@@ -191,7 +194,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <CardChip key={l} quiet={!!done}>{l}</CardChip>)}
+        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <LabelChip key={LabelName(l)} label={l} quiet={!!done} />)}
       </div>
       {summary && !blocked ? <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-2)' }}>{summary}</div> : null}
       {!blocked && blocks.length ? <LinkList name="blocks" items={blocks} /> : null}

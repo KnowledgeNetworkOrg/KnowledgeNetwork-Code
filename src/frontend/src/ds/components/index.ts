@@ -26,10 +26,12 @@ export { EmptyColumn, EMPTY_COLUMN_WORDS, EMPTY_COLUMN_MIN, CardPlaceholder, Boa
 export type { BoardStatesApi } from './BoardStates'
 export {
   IssueCard, TITLE_LINE_MAX, DONE_TITLE_LINES, RUN_LINE_MAX, CardRunState, CardStepState, ReopenedLine, NoMatchNote, CardFilterHit,
-  CardLink, StatusDot, CARD_SELECTED, CARD_ASKS, CardTint, STATUS_GROUP, STATUS_DOT, BlockedMark, RunChip, CardChip, STEP_VERB, SIZE_WORD, RUN_CHIP,
+  CardLink, StatusDot, CARD_SELECTED, CARD_ASKS, CardTint, STATUS_GROUP, STATUS_DOT, BlockedMark, RunChip, CardChip, LabelChip, STEP_VERB, SIZE_WORD, RUN_CHIP,
   CARD_RELATION, QUIET_AFTER_MS, RunClock, runIsQuiet, useLit, CardNumber, CardRunOf, CardAssignees, AssigneeAvatarUrl, ASSIGNEE_AVATAR, ASSIGNEE_MAX, PersonMark,
 } from './IssueCard'
 export type { IssueCardRun, IssueCardProps, CardFilter, CardRunRef } from './IssueCard'
+export { LabelName, LabelPaint, LABEL_GREY_CHROMA } from './labelPaint'
+export type { IssueLabel, LabelPaintValue } from './labelPaint'
 export { Pipeline, PIPELINE_METRICS, PIPELINE_WASH, CARD_STOP } from './Pipeline'
 export type { PipelineStep, PipelineProps } from './Pipeline'
 export { StepDetail, STEP_DETAIL_SHOWN, STEP_ANSWER_ROWS, STEP_EVENT_DETAIL_MAX } from './StepDetail'

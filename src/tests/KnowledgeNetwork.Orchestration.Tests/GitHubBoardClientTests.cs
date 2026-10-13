@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -116,6 +117,30 @@ public sealed class GitHubBoardClientTests
     }
 
     [Fact]
+    public async Task GetBoardAsync_Always_AsksForLabelColours()
+    {
+        // Without it every label would fall back to a hue picked from its name.
+        var gh = new PretendGh(BoardResponse());
+
+        await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Contains(gh.Args, argument => argument.StartsWith("query=")
+            && argument.Contains("labels(first: 10) { nodes { name color } }"));
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_LabelHasColour_CarriesItOnTheCard()
+    {
+        var gh = new PretendGh(BoardResponse());
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        Assert.Equal([new BoardLabel("bug", "d73a4a")], board.Columns[0].Cards[0].Labels);
+    }
+
+    [Fact]
     public async Task GetBoardAsync_OptionNamedNoStatus_DrawsEachCardOnce()
     {
         // A real option of that name once shared its column with the unset cards, so its own cards
@@ -179,7 +204,7 @@ public sealed class GitHubBoardClientTests
                         "state": "OPEN",
                         "url": "https://github.com/owner/repo/issues/1",
                         "repository": { "nameWithOwner": "owner/repo" },
-                        "labels": { "nodes": [{ "name": "bug" }] },
+                        "labels": { "nodes": [{ "name": "bug", "color": "d73a4a" }] },
                         "assignees": { "nodes": [{ "login": "someone" }] }
                       }
                     },

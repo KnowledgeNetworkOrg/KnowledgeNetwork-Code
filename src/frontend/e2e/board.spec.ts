@@ -80,7 +80,7 @@ test('Esc on a grown card shrinks it, and focus returns to its face', async ({ p
 
 test('Esc on an open filter menu closes only the menu, and the grown card stays grown', async ({ page, app }) => {
   // The menu's Esc is the menu's own; without its preventDefault the board's Esc would shrink the card too.
-  app.board = board({ Ready: [card({ labels: ['bug'] })], 'In progress': [], Done: [] })
+  app.board = board({ Ready: [card({ labels: [{ name: 'bug', color: 'd73a4a' }] })], 'In progress': [], Done: [] })
   await app.open()
 
   await face(page).click()
