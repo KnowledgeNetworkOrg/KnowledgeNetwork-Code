@@ -104,14 +104,16 @@ public sealed partial class AgentStepRunnerTests
     public async Task RunAsync_CheckSaysBlockedAtLength_CutsTheReason()
     {
         // A pasted error log on the BLOCKED line is cut as a FAIL's line is, so the board's
-        // sentence stays a sentence.
+        // sentence stays a sentence. It also ends in the cut's single ellipsis, not "…." — the
+        // sentence rule must not add a full stop after an ellipsis.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("BLOCKED: " + new string('x', 400));
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.Contains(new string('x', 200) + "...", result.Detail);
+        Assert.Contains(new string('x', 200) + "…", result.Detail);
         Assert.DoesNotContain(new string('x', 201), result.Detail);
+        Assert.DoesNotContain("….", result.Detail);
     }
 
     [NeedsGitFact]

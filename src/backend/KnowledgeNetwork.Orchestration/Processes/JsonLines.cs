@@ -91,7 +91,7 @@ public static class JsonLines
             "A line of output was not valid JSON and is being passed on unparsed: {Reason} " +
             "The line began: {Beginning}",
             reason,
-            text.Length <= 200 ? text : text[..200] + "…");
+            text.Shortened());
 
         return new MalformedOutputLine(text, reason);
     }

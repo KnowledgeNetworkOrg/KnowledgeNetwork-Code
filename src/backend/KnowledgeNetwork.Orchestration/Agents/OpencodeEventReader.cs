@@ -22,8 +22,6 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// </remarks>
 public sealed class OpencodeEventReader(string model)
 {
-    private const int MaxSummaryLength = 200;
-
     private static readonly string[] InterestingInputs =
         ["command", "filePath", "path", "pattern", "query", "url", "prompt", "skill"];
 
@@ -284,10 +282,5 @@ public sealed class OpencodeEventReader(string model)
     private static string? NotBlank(string? text) =>
         string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
-    private static string Shorten(string text)
-    {
-        var oneLine = text.ReplaceLineEndings(" ").Trim();
-
-        return oneLine.Length <= MaxSummaryLength ? oneLine : oneLine[..MaxSummaryLength] + "...";
-    }
+    private static string Shorten(string text) => text.ReplaceLineEndings(" ").Trim().Shortened();
 }

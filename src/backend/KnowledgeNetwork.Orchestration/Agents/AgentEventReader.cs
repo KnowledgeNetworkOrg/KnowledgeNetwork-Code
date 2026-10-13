@@ -18,9 +18,6 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// </remarks>
 public static class AgentEventReader
 {
-    /// <summary>Long enough to identify a command or a path, short enough to sit on one line.</summary>
-    private const int MaxSummaryLength = 200;
-
     /// <summary>
     /// Fields of a tool call worth showing, best first. A shell command says more than the path it
     /// was run against, and a path says more than the rest of the arguments.
@@ -259,10 +256,5 @@ public static class AgentEventReader
     private static string? NotBlank(string? text) =>
         string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
-    private static string Shorten(string text)
-    {
-        var oneLine = text.ReplaceLineEndings(" ").Trim();
-
-        return oneLine.Length <= MaxSummaryLength ? oneLine : oneLine[..MaxSummaryLength] + "...";
-    }
+    private static string Shorten(string text) => text.ReplaceLineEndings(" ").Trim().Shortened();
 }

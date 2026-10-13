@@ -1235,9 +1235,7 @@ public sealed class AgentStepRunner(
 
         var why = line is null ? "" : line["BLOCKED".Length..].TrimStart(':', ' ').Trim();
 
-        return why.Length == 0 ? "it gave no reason"
-            : why.Length <= 200 ? why
-            : why[..200] + "...";
+        return why.Length == 0 ? "it gave no reason" : why.Shortened();
     }
 
     /// <summary>
@@ -1264,7 +1262,7 @@ public sealed class AgentStepRunner(
 
         if (NamesTheFailure(lines[verdict], out var onVerdictLine))
         {
-            return onVerdictLine.Length <= 200 ? onVerdictLine : onVerdictLine[..200] + "...";
+            return onVerdictLine.Shortened();
         }
 
         if (verdict + 1 < lines.Count && !NamesALaterItem(lines[verdict + 1]))
@@ -1272,7 +1270,7 @@ public sealed class AgentStepRunner(
             var why = Unmarked(lines[verdict + 1]);
             if (why.Any(char.IsLetterOrDigit))
             {
-                return why.Length <= 200 ? why : why[..200] + "...";
+                return why.Shortened();
             }
         }
 
@@ -1767,7 +1765,7 @@ public sealed class AgentStepRunner(
         }
 
         var line = "Verify: " + said;
-        return " " + AsSentence(line.Length <= 200 ? line : line[..200] + "...");
+        return " " + AsSentence(line.Shortened());
     }
 
     /// <summary>
@@ -1795,16 +1793,19 @@ public sealed class AgentStepRunner(
             .Select(l => l.Trim())
             .FirstOrDefault(l => l.Length > 0) ?? "the agent gave no reason";
 
-        return line.Length <= 200 ? line : line[..200] + "...";
+        return line.Shortened();
     }
 
-    /// <summary>The line as a sentence, with a period only when it does not already end in one.</summary>
+    /// <summary>
+    /// The line as a sentence, with a period only when it does not already end in a period or an
+    /// ellipsis.
+    /// </summary>
     /// <remarks>
-    /// The agent's own line usually ends in a period, and a truncated <see cref="FirstLine"/> ends
-    /// in three, so adding one unconditionally would print ".." or "....".
+    /// The agent's own line usually ends in a period, and a cut <see cref="FirstLine"/> ends in an
+    /// ellipsis, so adding one unconditionally would print ".." or "….".
     /// </remarks>
     private static string AsSentence(string line) =>
-        line.EndsWith('.') ? line : line + ".";
+        line.EndsWith('.') || line.EndsWith('…') ? line : line + ".";
 
     /// <summary>
     /// Whether the fixer's own reply said there was nothing to fix.
