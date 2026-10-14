@@ -31,6 +31,8 @@ number of tries. This record decides how that changes:
 - **A conflict judge watches each run on the side,** records what goes wrong, and may ask the
   person (ADR-014).
 - **Each review is posted on the pull request's lines,** as a copy the owner can read there.
+  *(Changed 2026-10-14 by the addendum of that date on posting reviews: a run's reviews are
+  posted once, as one comment built from the findings ledger, once the run has published.)*
 
 ## Words used here
 
@@ -531,13 +533,19 @@ the addendum of that date on the cost ceiling.)*
   belongs to the Land loop, not to the journey, and is the one review in Delivery.
 - **The tool posts each review on the draft pull request as line comments** once its step is
   recorded (for two reviewers side by side, after the round's one write, §5), while the run goes
-  on, signed `<model>-<effort>`. The words are the step's words file.
+  on, signed `<model>-<effort>`. The words are the step's words file. *(Changed 2026-10-14 by
+  the addendum of that date on posting reviews: one comment for the whole run, posted once Land
+  has published, with no line comments; each review's words are linked from it.)*
 - **Where each finding sits** is the posting card's to settle with #213. The proposal, not yet
   accepted, is the line the finding's own press names, never a file and line read out of the prose.
   A finding with no line, or with a line outside the pull request's changes, goes in the review's
-  body, since GitHub places line comments only on changed lines.
+  body, since GitHub places line comments only on changed lines. *(Changed 2026-10-14 by the
+  addendum of that date on posting reviews: each finding is a row of the comment's table, linked
+  to the file and line its own press names, so no line has to be a changed one.)*
 - **A post that fails does not fail the run.** It is logged and the run goes on; the pull request's
   description still carries the review (#100). A Review run again by Retry posts again.
+  *(Changed 2026-10-14 by the addendum of that date on posting reviews: a failed post holds up
+  nothing and is not tried again, and a Retry posts nothing of its own.)*
 - **It posts under the person's own forge sign-in,** because the tool has no identity of its own
   (ADR-012 §1). GitHub does not let a pull request's author approve it or request changes on it, so
   the tool never does either, and GitHub's review state is never used.
@@ -618,6 +626,10 @@ to read before merging. Today it names only the third kind. The headings:
 | The Land loop's review under Exhaustive (§10) | — | #422, to be rewritten, after #418, #417, #419, #420 and #413 |
 | The conflict judge (ADR-014) | none | ADR-014's cards |
 
+*(Changed 2026-10-14 by the addendum of that date on posting reviews: the posting row is one
+comment once the run has published, built by #421 after #213, #416 and #201; the conflict judge's
+paragraph is built by whichever of #421 and #432 merges second.)*
+
 Until a level exists, every run behaves as today.
 
 ## Settled while writing this record
@@ -677,7 +689,8 @@ instead (ADR-014), so how often each happens is counted rather than argued.
   without resolution ends a loop only at a step that loop added, and a Retry is not checked against
   it.
 - **One decision between two steps** carries every reason that falls there (§8).
-- **A post that fails does not fail the run,** and a Retry posts again (§9).
+- **A post that fails does not fail the run,** and a Retry posts again (§9). *(Changed
+  2026-10-14 by the addendum of that date on posting reviews: a Retry posts nothing of its own.)*
 - **The Land loop's review under Exhaustive** (§10): once, by both sign-off reviewers, owned by the
   Land loop; a flag there is answered with a Fix and a Check, never a second review.
 
@@ -718,6 +731,8 @@ had no rule (§5); a Retry and the ceiling had no rule (§7); an Exhaustive Fix 
 Nits (§4); a Land-loop Fix would have run as a Resolve, and a reviewed Resolve would still have been
 named (§10); the headings for what was left did not cover every held-back step (§10); a line outside
 the pull request's changes cannot carry a comment (§9); an old run had no rule for the count (§6).
+*(Changed 2026-10-14 by the addendum of that date on posting reviews: no finding is a line comment
+any more, so a line outside the changes no longer matters.)*
 
 ## What it costs, honestly
 
@@ -752,7 +767,9 @@ the pull request's changes cannot carry a comment (§9); an old run had no rule 
 - **The whole thread for the second reviewer,** unless "it adds tangible benefit for full context,
   which means extra cost" (the owner, 2026-10-13); #427 is to find out.
 - **Steps that edit, side by side.**
-- **Replies on a posted comment's thread when a Fix answers it.**
+- **Replies on a posted comment's thread when a Fix answers it.** *(Changed 2026-10-14 by the
+  addendum of that date on posting reviews: no finding is a comment of its own, so this no longer
+  arises.)*
 - **Reading other people's pull request comments back into a run** (#147, parked).
 - **A limit on how long a paused run waits.**
 
@@ -791,3 +808,189 @@ another dimension on top of them, not their replacement.
   without progress" row counts something else, rounds that made no progress, and stays fixed in
   code. When the check loop goes (§1), the review block's test Fixes take the Check setting and its
   review Fixes the review setting, as §6 has them take today's numbers.
+
+## Addendum, 2026-10-14 — a run's reviews reach the pull request as one comment
+
+Decided by the owner on 2026-10-14. The review of PR #442 had left 21 comments on it, about 13,000
+words, and the owner asked that reviews not be posted "into the PR comment threads every turn".
+The aim, in the owner's words: "reduce the amount of text without losing much information, and
+keep it within the github limit", "much like compression to data management". Offered a way to do
+it, that the tool builds one comment from its findings ledger, a table with links to the full
+words, and that the conflict judge writes a short paragraph on top, the owner said "I think these
+are good directions, let's take them". The same rule for the agents a person runs by hand is rule
+2 of `AGENTS.md`. The rest is the writer's, listed at the end. It narrows §9 and "Not now" here,
+and ADR-014 §1, §2 and §4. A mark stands beside each passage it changes: here in "In short", §9,
+"Built today", "Settled while writing", "Fixed without a choice" and "Not now"; in ADR-014's "In
+short", §1, §2, §4, "Built today" and "Settled while writing"; in ADR-008's audit table, point 5;
+and in `IMPLEMENTATION_ORDER.md` and `CLAUDE.md`.
+
+**Why this way:**
+
+- **The full words are already kept, whole.** Each step's words file is committed on the run's
+  branch (ADR-007). Land's last commit clears them from the branch's tip once it publishes (ADR-007
+  §7), so the comment links to each file at the commit that recorded it. Those commits stay in the
+  pull request's history, which GitHub has kept so far for every pull request, merged or closed,
+  though it promises no time (ADR-011, "What GitHub keeps"). A force-push that rewrites the branch
+  can lose them.
+- **The short form is already kept too.** The findings ledger (#213) holds each point once, with
+  its ID, its bucket, its file and line, who raised it and how it ended, however many rounds
+  reworded it. A table drawn from it grows with the points found, not with the rounds.
+- **What a person acts on comes from the record, not from an agent.** An agent's summary could call
+  an open point fixed, or leave out the one that mattered, and nobody would notice, since the
+  comment is there so that people stop reading everything. The judge's paragraph only tells what
+  happened, and says it is an agent's.
+
+### When it is posted
+
+- **Once per run, straight after Land publishes:** once the pull request is ready for review,
+  whether Land took the draft out of draft, opened it ready, or finished one it adopted (what
+  publishing is: ADR-014's addendum of 2026-10-14). Nothing is posted round by round. The one
+  comment covers every review of the run: the Review stage's and, under Exhaustive, the Land
+  loop's (§10). A plan review, which no loop owns and which presses no findings (#213), is a
+  verdict line in item 2 and a link in item 5, not rows of the table.
+- **The run records the post:** that it is about to post, before it does, and then the comment's
+  address, or that posting failed. A Land run again by Retry, or a restart, posts it only when no
+  attempt is recorded; it never posts it twice, and never tries a failed post again. So a stop
+  between the two loses the comment, and the description still carries the reviews.
+- **What posts nothing:**
+  - a run that never publishes: one that failed, was cancelled or was discarded, or that had
+    nothing to publish, so Land closed its draft;
+  - a run with no review block;
+  - a run started before the findings ledger was built, whose reviews were never pressed as
+    findings.
+- **A held locked file holds the comment too.** Land does not publish while one is unanswered
+  (ADR-014's addendum of 2026-10-14), so the comment waits with it.
+- **It is a plain comment on the pull request, not a GitHub review:** no line comments, no approval
+  and no request for changes. It is posted under the person's own forge sign-in, as before (§9).
+
+### What it holds
+
+In this order, as the closing comment of `AGENTS.md` rule 2 is laid out:
+
+1. **What it is:** the tool's record of the reviews of this card's run, naming the card and the
+   run. Then the run's level; a run stored before levels reads as Minimal (§3). Then how the
+   reviews ended:
+   - signed off, by both reviewers or, at Minimal, by the one;
+   - or under the description's headings (§10): "Continued with open findings", or "Continued
+     without a passing check".
+
+   It points to the description for what was changed after the last review.
+2. **Who reviewed:** each reviewer's `<model>-<effort>` and role, the journey reviewer or the second
+   reviewer (§4), then one line per round with each reviewer's verdict. A plan review, when there
+   is one, comes first, as one line with its reviewer and verdict. The Land loop's review comes
+   last.
+3. **The conflict judge's paragraph,** when there is one (below).
+4. **A table of every finding in the ledger,** a Check's failures included, one row each:
+   - its ID and its bucket;
+   - who raised it, and in which round, the Land loop's marked as such;
+   - where it is: a link to the file and line its own press names, at the commit its reviewer
+     reviewed. A Check's failure names its test or its build error instead, and a path that is not
+     in that commit is shown as text;
+   - what it says: the first sentence of its words as pressed, cut at 200 characters;
+   - how it ended:
+     - fixed, with a link to the commit of the Fix that fixed it;
+     - dropped, with the reason its reviewer accepted;
+     - a duplicate of another ID;
+     - left by the person;
+     - still open, with the first sentence of the Fix's "not fixed" reason when it gave one;
+     - or said fixed by a Fix with no review after it.
+
+   A run whose reviews found nothing says so in place of the table.
+5. **Links to the whole words:** each Review's, Fix's and Check's words file, at the commit that
+   recorded it, one line per round.
+
+- **Text copied from an agent is made safe.** The tool escapes `|` and line breaks, so a row stays
+  one row. It cuts at a word, and closes a code span the cut left open. It keeps `@` and `#` from
+  mentioning people or linking issues.
+- **Past GitHub's limit of 65,536 characters,** the table is split at whole rows into further
+  comments, posted straight after. Each says "part n of N". The first holds items 1 to 3, and the
+  last holds item 5.
+- **The comment is a copy.** The ledger stays the tool's record of which findings are open, and
+  nothing is read back from GitHub (#147 stays parked).
+
+### The conflict judge's paragraph
+
+- **Which sessions write it:** each judge session at the arrival at Land that publishes (ADR-014
+  §2), the one that reads the person's answer there included, already reads the whole run. When the
+  run will post a comment, each is also asked for one short paragraph on how the reviews went: what
+  the reviewers disagreed on and for how many rounds, what each side gave up, and what is still open
+  and why. It hands it with a fifth press, `summarize_reviews`, before `done`. When a session
+  presses it twice, the last counts.
+- **Which one is posted:** the latest paragraph from a session that pressed `done`. A later session
+  that fails, or writes none, leaves it standing.
+- **When there is none,** the comment says so in one line: the run has no judge pick, it started
+  before the judge existed, no session wrote one, or each that wrote one failed before `done`.
+- **It is kept on the run,** with its session's record beside the steps (ADR-014 §1), so a Retry
+  that does not run that session again still has it. It is not a situation: it is not written to
+  the session file, and nothing counts it (ADR-014 §4).
+- **It tells; it does not judge.** It is told that the table is the record, to give no finding a
+  status other than the table's, and not to review the code (ADR-014, "Not now"). The tool cuts it
+  at 1,500 characters and posts it as a quote, made safe as above.
+- **It is signed and labelled:** the conflict judge's `<model>-<effort>`, and a line saying that an
+  agent wrote it and that the table below is the tool's record.
+
+### When a post fails
+
+- **A post that fails does not fail the run.** Land has already published. The failure is logged
+  and recorded on the run, and the post is not tried again. A part that fails stops the parts after
+  it, and the parts already posted stay.
+- **When the first part fails, only the description reaches the pull request,** as it does for a
+  run that never publishes. The description quotes the last review (#100), and lists the findings
+  left open when a person continued without resolution (#165). The earlier rounds stay in the run's
+  commits.
+- **A Retry posts nothing of its own.** A Review it runs again is rows of the one comment, posted
+  once the run has published.
+
+### What this changes
+
+- **§9:** reviews are no longer posted as line comments as each step is recorded, while the run
+  goes on. One comment is posted once the run publishes. Where each finding sits is settled: a
+  linked row at the file and line its own press names, so no line has to be among the pull
+  request's changed lines, and GitHub never refuses a whole review over one. "A Review run again
+  by Retry posts again" goes.
+- **"Not now":** replies on a posted comment's thread no longer arise, as no finding is a comment of
+  its own.
+- **ADR-014 §1, §2 and §4:** a fifth press, `summarize_reviews`; the sessions at the arrival at
+  Land that publishes write the paragraph; and that press is the one not written to the session
+  file.
+- **Kept:**
+  - the person's own sign-in;
+  - the tool never approves or requests changes;
+  - the comment is a copy, and the ledger is the record;
+  - the description's quote of the last review (#100), which this does not shorten;
+  - the owner still merges.
+
+### Built today, and what waits
+
+Nothing of this is built. The description quotes the last review (#100), and nothing is posted.
+#421 builds it, after the ledger (#213), each reviewer's role (#416) and a step's own effort (#201).
+The judge's paragraph, its press included, is built by whichever of #421 and the judge's first card
+(#432) merges second; until then the comment says that no paragraph was written.
+
+### Settled while writing this addendum
+
+- **When:** straight after Land publishes. Not when the Review stage ends, so that one comment also
+  covers the Land loop's review under Exhaustive and is there when the owner comes to merge. Not
+  just before publishing, as first written: the pull request may not exist yet, and a publish that
+  then failed would leave a comment on a run that never published.
+- **The post is recorded on the run,** before and after it is made, so it is posted once and a
+  failed post is not tried again.
+- **An old run's level** is shown as it reads, Minimal (§3).
+- **What posts nothing:** a run that never publishes, one with no review block, and one started
+  before the ledger.
+- **A plain comment, not a GitHub review,** with each finding a linked row, not a line comment.
+- **What it holds and in what order,** laid out as `AGENTS.md` rule 2's closing comment, including:
+  - its endings, in the description's words;
+  - a Check's failures as rows, and a plan review as a verdict line and a link;
+  - the Fix's commit, and its "not fixed" reason;
+  - the Fix's words among the links;
+  - the 200-character and 1,500-character cuts;
+  - the made-safe text;
+  - the split at whole rows.
+- **Links at commits,** since Land clears the words from the branch's tip.
+- **The paragraph:**
+  - which sessions write it and which one is posted;
+  - that it is kept on the run;
+  - that it is posted as a quote.
+- **The description's quote of the last review stays as it is;** shortening it is a later change.
+- **A Retry posts nothing of its own.**

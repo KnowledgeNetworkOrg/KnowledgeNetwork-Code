@@ -14,7 +14,9 @@ The rest was settled by the writer the same day, so the cards can be written; it
   fields, so how often each situation happens can be counted, by level, model and repository,
   rather than argued.
 - **It may ask the person,** by pausing the run between two steps with an ordinary decision. Every
-  question it asked, and the answer, is written into the run's pull request.
+  question it asked, and the answer, is written into the run's pull request. *(Narrowed
+  2026-10-14 by ADR-013's addendum of that date on posting reviews: so is a short paragraph on how
+  the run's reviews went.)*
 - **It never edits, never answers a decision, and never decides for the person.**
 
 ## The owner's decision
@@ -78,7 +80,9 @@ In the owner's words, 2026-10-13:
   - `done`, once, at the end, whether or not it named anything.
 
   Nothing is read from its prose. *(Narrowed 2026-10-14 by the addendum of that date: a fourth
-  press, `still_open`, when it reads a person's answer.)*
+  press, `still_open`, when it reads a person's answer.)* *(Narrowed 2026-10-14 by ADR-013's
+  addendum of that date on posting reviews: a fifth, `summarize_reviews`, in each session at the
+  arrival at Land that publishes.)*
 - **Its cost counts** toward the run's total and its cost ceiling (ADR-013 §7), and is shown apart
   from the steps' cost. The ceiling never holds back a judge session. *(The cost ceiling is parked,
   2026-10-13: ADR-013's addendum of that date on the cost ceiling.)*
@@ -88,7 +92,10 @@ In the owner's words, 2026-10-13:
 - **After every loop round,** once the tool has worked out what follows the round, and before
   anything follows it, a decision the round added included. That is where a stuck loop shows.
 - **Once before Land publishes,** at the arrival at Land that publishes (its trial merge clean, or
-  the person continued without resolution), over the whole run.
+  the person continued without resolution), over the whole run. *(Narrowed 2026-10-14 by
+  ADR-013's addendum of that date on posting reviews: each session at this arrival, the one that
+  reads the person's answer included, also writes the short paragraph posted with the run's
+  reviews.)*
 - **When a run succeeds, and each time it fails,** to record only: nothing is left to pause. Not
   after a Cancel or a Discard, which ask for nothing more to be spent. *(Narrowed 2026-10-14 by the
   addendum of that date: a failed run's held locked files stay unpublished, and its Retry carries
@@ -151,6 +158,8 @@ which two reviewers hold opposite answers on one finding, not only after two.)*
     with the evidence quoted, since the run's record may not outlive the run; and whether it asked.
 
   A field whose rule is not built yet (a level, the count) stays empty until its card is built.
+  *(Narrowed 2026-10-14 by ADR-013's addendum of that date on posting reviews: the paragraph a
+  session hands with `summarize_reviews` is kept on the run, not written to the session file.)*
 - **Files are only added,** never edited or removed by the tool.
 - **The folder stays on the machine** (ADR-012): it is not in any repository and not shared.
   Reports quote the record, which may quote code.
@@ -213,7 +222,9 @@ Nothing is built. The cards, filed after this merges:
 1. **The judge records:** its moments, its folder and session files, `report_situation` and `done`,
    and the rows the record already holds today, so it collects data from today's runs before the
    fixed limits go. It waits for the button server (#251) and the always-kept cost total (#411).
-   Rows that need the findings ledger wait for #213.
+   Rows that need the findings ledger wait for #213. *(Narrowed 2026-10-14 by ADR-013's addendum
+   of that date on posting reviews: the paragraph's press, `summarize_reviews`, is built by
+   whichever of this card and #421 merges second.)*
 2. **The judge asks:** `ask_person`, its decision, and the pull request's section.
 3. **The ledger's rows,** after #213.
 
@@ -231,7 +242,8 @@ criteria, its right to escalate, and the escalation in the pull request. The wri
   (§1).
 - **It is not a step** (§1).
 - **Its three presses,** `done` included, and its isolation (§1). *(Narrowed 2026-10-14 by the
-  addendum of that date: a fourth, `still_open`.)*
+  addendum of that date: a fourth, `still_open`.)* *(Narrowed 2026-10-14 by ADR-013's addendum of
+  that date on posting reviews: a fifth, `summarize_reviews`.)*
 - **Its moments:** after every loop round, once at the arrival at Land that publishes, and when a run
   succeeds or fails, not after a Cancel or a Discard (§2).
 - **The first list of criteria** and its wording (§3).
@@ -374,7 +386,9 @@ commit is pushed as it finishes.
   unanswered, naming its ID and what is missing; a question it does not press is answered. In that
   session it asks nothing new: a new question waits for its next moment. The tool checks the rest
   itself: a held file is answered only by its own Allow or Drop, and a loop's own reason by the
-  choice. In a run with no judge, the answer answers every question.
+  choice. In a run with no judge, the answer answers every question. *(Narrowed 2026-10-14 by
+  ADR-013's addendum of that date on posting reviews: at the arrival at Land that publishes, this
+  session also writes the paragraph posted with the run's reviews.)*
 - **When anything is still open, the run pauses again** at once, between the same two steps: the
   tool adds a new decision directly after the answered one, carrying only what is open and what the
   judge said is missing. A held file the answer gave neither Allow nor Drop is still open. Each
@@ -431,6 +445,8 @@ commit is pushed as it finishes.
   flag" locked files; the deterministic hold is kept from ADR-010's addendum.
 - **The next moment for a held step in no round,** with the arrival at Land as the latest.
 - **The `still_open` press,** and that the session reading an answer asks nothing new.
+  *(Narrowed 2026-10-14 by ADR-013's addendum of that date on posting reviews: at Land it also
+  writes the paragraph.)*
 - **A pause asked again is a new decision,** each answer one event.
 - **`stand-off` from the first round,** not after two.
 - **A file held by several steps is one concern,** a file Allowed and changed again is held again,

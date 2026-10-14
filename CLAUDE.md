@@ -49,6 +49,10 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
 - A pause carries every concern that falls there, the held files included, and the person answers
   once; the run asks again about whatever the answer left open, until each is answered or the
   person continues without resolution (ADR-014, addendum of 2026-10-14). Decided, not built.
+- A run's reviews reach its pull request as one comment, posted once Land has published: a table
+  of the findings ledger with links to each review's words, and a short paragraph from the conflict
+  judge (ADR-013, addendum of 2026-10-14 on posting reviews). Decided, not built: until #421, only
+  the description carries them.
 - An ADR is never rewritten. A change to one is a dated mark beside the passage (Narrowed,
   Superseded, Amended, Reversed or Changed, with the date and the card or ADR) or a dated addendum
   at the end, and the old text stays; a rename is recorded the same way. A document too marked to

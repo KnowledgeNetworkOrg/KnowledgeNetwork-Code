@@ -112,7 +112,8 @@ once (ADR-013 §10).
   makes a button the only way an agent decides.
 - **Findings get IDs before anything counts them.** The progress count, the second reviewer's
   list of findings with their answers, and the line a posted comment sits on all read the findings
-  ledger (#213).
+  ledger (#213). *(Changed 2026-10-14: the posted comment is one table of the ledger's findings,
+  each linked to its line; ADR-013's addendum of that date on posting reviews.)*
 - **The conflict judge records before the rules it tests are built.** Its first card, after the button
   server (#251) and the always-kept cost total (#411), collects what goes wrong in today's runs, so
   the counts exist before the fixed limits go (ADR-014).
