@@ -56,6 +56,13 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
   retired to `docs/archive/` (`docs/README.md`). A card that disagrees with an ADR is corrected,
   or the ADR is changed first this way, by a person.
 
+## Review rules
+
+An agent a person runs by hand follows the pull request review rules in `AGENTS.md`. Claude Code
+does not read that file by itself, so it is loaded here:
+
+@AGENTS.md
+
 ## Where to look
 
 - `CONTRIBUTING.md` — how code is written; follow it in every change.

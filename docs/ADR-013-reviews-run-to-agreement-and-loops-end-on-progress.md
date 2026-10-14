@@ -282,7 +282,8 @@ has; then the block's Check must pass on the code signed off (§1). The verdict 
 - **The second reviewer is a different model from the journey reviewer.** It is a third pick in the
   Run choices, preselected, with its own agent, model and effort, stored on the run. When no other
   model can run, it is a fresh session of the same one, which the owner's house review rules allow
-  ("a separate session counts as another agent"; KnowledgeNetworkThesisDemo's `AGENTS.md`). Two
+  ("a separate session counts as another agent"; KnowledgeNetworkThesisDemo's `AGENTS.md`).
+  *(Changed 2026-10-14 by PR #445: this repository's own `AGENTS.md` now holds those rules.)* Two
   reviewers are never two copies of one reviewer while another model can run.
 - **Each Review step records which of the two it is, and takes its agent, model and effort from the
   run's pick for that role,** never from the step before it, so the journey reviewer never inherits
