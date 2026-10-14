@@ -13,13 +13,13 @@ import type { ReactNode, RefObject } from 'react'
  *   a long column grows the page instead of scrolling inside itself. No padding around it: the
  *   frame has its own (`BOARD_METRICS.pad`), and NONE at the bottom: a long column runs to the
  *   frame's bottom edge (owner 2026-10-09). Put nothing under the frame that would read as a gap.
- * - LOAD THE SYSTEM'S SCROLLBARS: `tokens/base.css` draws them and `assets/scrollbars.js` hides
- *   them at rest and shows them while the pointer is in a column (one `<script>` or import, once,
- *   for the whole app). Without the script a column's bar never fades. Never style a column's
- *   scrollbar yourself. A column's bar is ALWAYS SHOWN (owner 2026-10-12): 4px at rest, 7px while
- *   the pointer is in the column, narrowing the moment it leaves. That needs BOTH files at this
- *   build: `base.css`'s `data-sb-shown` rules and `scrollbars.js`'s `data-sb-leave`. With an older
- *   copy of either, the bar silently hides at rest or lags on the way out.
+ * - LOAD `tokens/base.css` AT THIS BUILD: its `data-sb-none` rule hides the browser's bar on every
+ *   column and on the row, in every engine. The frame DRAWS both bars itself (`COLUMN_BAR`,
+ *   `SIDEWAYS_BAR`; owner 2026-10-14: Firefox could never widen a browser bar or show its arrows).
+ *   With an older `base.css` a column shows two bars, the browser's and ours. Never style a
+ *   column's scrollbar yourself, and never give a column or the row a bar back. A column's bar is
+ *   ALWAYS SHOWN: 4px while the pointer is elsewhere; 7px, a wash and both arrows while it is
+ *   anywhere in the column. `assets/scrollbars.js` still draws every other pane's bar.
  * - DRAW NOTHING OVER A COLUMN'S TOP. Its title floats there as frosted glass over the cards
  *   (`COLUMN_GLASS`, owner 2026-10-12); a card scrolls visibly under it. Do not add a shadow, a
  *   rule or a solid background under the title.
@@ -181,17 +181,15 @@ export function ColumnCount(props: { count: number; matches?: number }): JSX.Ele
  *  the board scrolls sideways, the columns STILL reach the edge and the frame's own sideways bar
  *  (`SIDEWAYS_BAR`) floats over their foot (owner 2026-10-12, reversing 2026-10-09's kept strip). The
  *  row hides the browser's bar (`data-sb-none`, `tokens/base.css`) and still scrolls natively. Never
- *  give the row a scrollbar back, and never pad under the frame for it). Every well reserves a THIN scrollbar's
- *  gutter whether it scrolls or not, so all cards share one width: 250 with overlay scrollbars,
- *  about 242 with classic (Windows) ones. Do not drop the gutter to win the 8px back: a column
- *  that starts scrolling would then narrow its cards and re-wrap their titles. THE CARDS ARE CENTRED
- *  in the column all the same (owner 2026-10-12): the frame measures the gutter and moves half of it
- *  into the left padding (16 left, 4 + 12 gutter right with classic bars; 10/10 with overlay), so the
- *  card width does not change. The column title follows: its name starts on the cards' left edge and
- *  its count ends on their right. Built in: never pad a column's cards or title yourself. `head` 40 CHOSEN: the
- *  column title's height; the title floats over the well's top `head` px, so the well's top padding
- *  is `head + well`. The bar starts BELOW the title, up arrow included (`--sb-inset-top` on the
- *  well, read by `tokens/base.css`): never under the glass, and never up into the rounded corner */
+ *  give the row a scrollbar back, and never pad under the frame for it). Every well keeps the drawn
+ *  bar's 12px strip (`COLUMN_BAR.hit`) on its right whether it scrolls or not, so all cards share
+ *  one width in every engine: 238 (270 less 16 each side). Do not drop the strip to win the width back: a
+ *  column that starts scrolling would then narrow its cards and re-wrap their titles. THE CARDS ARE
+ *  CENTRED (owner 2026-10-12): 16 either side, the strip inside the right 16. The column title
+ *  follows: its name starts on the cards' left edge and its count ends on their right. Built in:
+ *  never pad a column's cards or title yourself. `head` 40 CHOSEN: the column title's height; the
+ *  title floats over the well's top `head` px, so the well's top padding is `head + well`. The bar
+ *  starts BELOW the title, up arrow included: never under the glass */
 export const BOARD_METRICS: { column: number; gap: number; pad: number; radius: number; well: number; titleTop: number; titleBottom: number; bottom: number; head: number }
 /** @deprecated no longer drawn (owner 2026-10-12): the title is frosted glass now and needs no
  *  shadow. Kept so an import does not break; draw nothing with it */
@@ -207,3 +205,12 @@ export const COLUMN_GLASS: { fill: string; blur: string }
  *  arrows, as the vertical bars do. A press on the track beside the thumb does NOTHING (owner
  *  2026-10-12). Only the picture is drawn: scrolling stays the browser's. Built in: pass nothing */
 export const SIDEWAYS_BAR: { hit: number; rest: number; near: number; inset: number; min: number; flash: number; step: number; hold: number; repeat: number }
+/** a column's bar, drawn by the frame on each column's right edge (owner 2026-10-14,
+ *  `ideas/kn-code-column-bar.html` option C): the same in every engine, Firefox included. Always
+ *  shown: `rest` 4px while the pointer is elsewhere; while it is ANYWHERE in the column, `near` 7px
+ *  with a wash and both end arrows (with the browser's bar the arrows waited for its strip and
+ *  flashed as the pointer crossed it). `hit` 12 (the strip and each arrow's square), `inset` 2,
+ *  `min` 32, `step` 40, `hold` 350, `repeat` 40: CHOSEN, the sideways bar's. `foot` 12 DERIVED:
+ *  `SIDEWAYS_BAR.hit`, so the down arrow never lies under the sideways bar. A wheel on the strip
+ *  scrolls the column. Only the picture is drawn: scrolling stays the browser's. Built in: pass nothing */
+export const COLUMN_BAR: { hit: number; rest: number; near: number; inset: number; min: number; step: number; hold: number; repeat: number; foot: number }
