@@ -387,7 +387,8 @@ decision rather than a setting, as ADR-001 §6 requires.
 - **Flags.** A flag pauses only once both have ended, never while the other runs. **One decision per
   round**, carrying each reviewer's question, one each, side by side; the person answers once, and
   the answer applies to the round as a single reviewer's flag decision does today. This narrows
-  ADR-008 §5's "with one question" to one question per reviewer.
+  ADR-008 §5's "with one question" to one question per reviewer. *(Narrowed 2026-10-14 by
+  ADR-014's addendum of that date: a question the answer leaves unanswered is asked again.)*
 - **A step that only reads, but changed files anyway:** when a Review, a Check or a conflict judge
   session has ended (for two reviewers, once both have), the tool looks at the working copy. Any file
   other than the words files that changed is committed apart, as left by that step, or by that round
@@ -417,7 +418,8 @@ decision rather than a setting, as ADR-001 §6 requires.
   - after every pause between the loop's steps that the person answers with Continue with feedback:
     the loop's own, the cost ceiling's or the conflict judge's (§8). The owner said "since the loop
     last paused"; the writer reads a pause outside a loop that falls between the loop's steps as the
-    loop pausing;
+    loop pausing; *(Narrowed 2026-10-14 by ADR-014's addendum of that date: not after a pause
+    asked again, nor after one that carried only held locked files.)*
   - at the loop's start, its first Check; each time the block moves from its tests to its reviews
     or back; at the first round in which the second reviewer reviews; and in the Land loop at
     every Resolve: what they find is new eyes, tests on newly reviewed code, or a new merge, not a
@@ -501,6 +503,9 @@ the addendum of that date on the cost ceiling.)*
   *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a third decision belongs to no loop,
   after a step whose commit held locked files. Its choices are Allow, Drop and Pause run, and it is
   never one of the reasons below: it comes first and alone, directly after the step.)*
+  *(Changed 2026-10-14 by ADR-014's addendum of that date: there is no separate locked-files
+  decision. Each held file is one more reason in the one decision below, at the conflict judge's
+  next moment, and a decision that leaves a question unanswered is asked again.)*
 - **One decision between two steps.** When more than one reason to ask falls between the same two
   steps (a loop's own decision, a pause outside a loop), the tool adds one decision carrying each
   reason; the person answers once, and the answer does for each reason what that reason's own
@@ -553,6 +558,10 @@ review after them:
    pause outside a loop;
 4. a file that a Review, a Check or a conflict judge session changed, which the tool commits apart
    (§5), unless a later review saw it.
+
+*(Narrowed 2026-10-14 by ADR-014's addendum of that date: a fifth, a held locked file the person
+Dropped after the last review, under "Changed after the last review"; and a reviewer's question
+left open when the person ends a pause's asking goes under "Continued with open findings".)*
 
 **The pull request's description names every one of them, at every level,** so the owner knows what
 to read before merging. Today it names only the third kind. The headings:

@@ -77,7 +77,8 @@ In the owner's words, 2026-10-13:
   - `ask_person`, naming a criterion and one question;
   - `done`, once, at the end, whether or not it named anything.
 
-  Nothing is read from its prose.
+  Nothing is read from its prose. *(Narrowed 2026-10-14 by the addendum of that date: a fourth
+  press, `still_open`, when it reads a person's answer.)*
 - **Its cost counts** toward the run's total and its cost ceiling (ADR-013 §7), and is shown apart
   from the steps' cost. The ceiling never holds back a judge session. *(The cost ceiling is parked,
   2026-10-13: ADR-013's addendum of that date on the cost ceiling.)*
@@ -89,10 +90,15 @@ In the owner's words, 2026-10-13:
 - **Once before Land publishes,** at the arrival at Land that publishes (its trial merge clean, or
   the person continued without resolution), over the whole run.
 - **When a run succeeds, and each time it fails,** to record only: nothing is left to pause. Not
-  after a Cancel or a Discard, which ask for nothing more to be spent.
+  after a Cancel or a Discard, which ask for nothing more to be spent. *(Narrowed 2026-10-14 by the
+  addendum of that date: a failed run's held locked files stay unpublished, and its Retry carries
+  them to the next moment.)*
 - **It runs between two steps, while nothing else runs.** So a person is still asked between two
   steps, never inside one (ADR-008 §5), the tool's one write per decision holds, and no two agents
   run at once except a round's two reviewers (ADR-013 §5).
+  *(Narrowed 2026-10-14 by the addendum of that date: also after each answer to a pause that
+  carried a reviewer's or the judge's question; and the tool pauses at these moments for held
+  locked files even when no judge runs.)*
 
 ### 3. What it judges: criteria, fixed in code
 
@@ -126,6 +132,9 @@ In the owner's words, 2026-10-13:
 | `other` | anything else, with a proposed name for a new row |
 | `judge-did-not-run` | written by the tool, not the judge: a session that failed, went silent or never pressed `done` |
 
+*(Narrowed 2026-10-14 by the addendum of that date: `stand-off` holds from the first round in
+which two reviewers hold opposite answers on one finding, not only after two.)*
+
 ### 4. Where reports go
 
 - **One folder for the machine:** `conflict-reports`, beside the tool's own record, in
@@ -153,15 +162,19 @@ In the owner's words, 2026-10-13:
 - **It may ask about any situation it names,** which is the owner's "right to escalate to a human".
   It is told to ask when it judges that the run would otherwise spend effort that cannot lead
   anywhere, or has done something the rules forbid, and is handed its earlier questions in this run
-  and their answers, so it does not ask the same again without something new.
+  and their answers, so it does not ask the same again without something new. *(Narrowed
+  2026-10-14 by the addendum of that date: a question the person's answer left unanswered is asked
+  again, with no limit, until it is answered or the person continues without resolution.)*
 - **The question is a pause outside a loop** (ADR-013 §8): an ordinary decision with the three
   choices, sitting before the next step and carrying no loop. When the round already added a decision
   of its own, or the cost ceiling would hold back the next step, the question rides in that one
   decision, and the person answers once (ADR-013 §8). *(Narrowed 2026-10-13 by ADR-010's addendum
   on locked files: the question never rides in a locked-files decision, which comes first and
-  alone.)*
+  alone.)* *(Reversed 2026-10-14 by the addendum of that date: each held locked file is one more
+  concern in the same pause, and a question the answer leaves unanswered is asked again.)*
   - **Continue with feedback** goes on; the words reach later agent steps, and the count of the loop
-    it sits in starts again (ADR-013 §6).
+    it sits in starts again (ADR-013 §6). *(Narrowed 2026-10-14 by the addendum of that date: not
+    when the pause is asked again, nor when it carried only held locked files.)*
   - **Continue without resolution** ends a loop only at a step that loop added, and never skips a
     step the workflow placed (as ADR-013 §7).
   - **Pause run** rests the run.
@@ -174,9 +187,12 @@ In the owner's words, 2026-10-13:
 
 - **A judge that fails, goes silent, or never presses `done`** is logged, and its session file holds
   `judge-did-not-run`. The run goes on. The judge never fails, stops or holds up a run beyond its own
-  session.
+  session. *(Narrowed 2026-10-14 by the addendum of that date: a judge that fails while reading an
+  answer counts every question as answered.)*
 - **A Retry of the run does not repeat judge sessions that already ran.** When the tool stops while
-  the judge runs, that session is dropped, not run again; the next moment runs the judge as usual.
+  the judge runs, that session is dropped, not run again; the next moment runs the judge as usual. *(Narrowed
+  2026-10-14 by the addendum of that date: a dropped session that was reading an answer counts
+  every question as answered, and the pull request says the answer was not read.)*
 
 ## Where it fits
 
@@ -214,7 +230,8 @@ criteria, its right to escalate, and the escalation in the pull request. The wri
 - **The tool checks the working copy after a judge session,** and treats a change as a reader's
   (§1).
 - **It is not a step** (§1).
-- **Its three presses,** `done` included, and its isolation (§1).
+- **Its three presses,** `done` included, and its isolation (§1). *(Narrowed 2026-10-14 by the
+  addendum of that date: a fourth, `still_open`.)*
 - **Its moments:** after every loop round, once at the arrival at Land that publishes, and when a run
   succeeds or fails, not after a Cancel or a Discard (§2).
 - **The first list of criteria** and its wording (§3).
@@ -259,3 +276,180 @@ criteria, its right to escalate, and the escalation in the pull request. The wri
 
 - **The judge's default model.** A small, cheap model is the aim; which one is picked when the first
   card is written.
+
+## Addendum, 2026-10-14 — one pause holds every concern, and is asked again until each is answered
+
+Decided by the owner on 2026-10-13 and 2026-10-14, in answer to how a run asks when more than one
+thing wants the person: "I think we should let reviewers aggregate, therefore if they disagree the
+judge agent can flag it, same with the locked files, the judge agent should flag it"; "let's add a
+judge loop, where if there is still concerns unanswered, it pauses again"; "we should go without
+re-ask limit for now, but explicit answer ends it should be allowed"; for the locked-files
+decision, "let's join it with judge agent", answering whether a held file keeps its own stop
+directly after the step or joins the round's one pause; and, offered three ways to hold a change
+the run goes on past (keep the branch off GitHub until the answer, set the file aside on the
+machine so later steps never see it, or push it and gate publishing), "having a merge gate taking
+over the responsibility makes more sense here". So the owner decided: the reviewers' questions and
+the held locked files go into one pause with the judge's, so a held file no longer stops the run
+directly after its step; a held change is pushed like any other, and only publishing waits for the
+person's answer; a disagreement between reviewers and a held file are the judge's to flag; the run
+pauses again while a concern is unanswered, with no limit; and an explicit answer ends it. Asking
+one agent's question at a time was considered and not taken: a person would stop several times in
+a row at the same place. Keeping the branch off GitHub and setting the file aside were the two
+ways not taken. Keeping it off GitHub for a CI workflow alone was proposed afterwards and dropped,
+"Let's drop it" (the owner, 2026-10-14), as this repository has no workflows; what that leaves open
+is below. The rest is the writer's, listed at the end. It narrows §1, §2, §3, §5 and §6 here;
+ADR-013 §5, §6, §8 and §10; ADR-008 §5; ADR-009 §6; VISION's addendum of 2026-10-13; and ADR-010's
+addendum of 2026-10-13 on locked files. It reverses that addendum's narrowing of ADR-003 §1: a held
+commit is pushed as it finishes.
+
+- **One pause, every concern.** A pause between two steps carries every concern that falls there,
+  each listed apart with an ID of its own: the loop's own reason, each reviewer's question (one
+  decision per round, as ADR-013 §5 already has it), the judge's questions, and each held locked
+  file. The person answers once. A disagreement between the two reviewers is the judge's to name
+  (`stand-off`, §3), from the first round it shows in, not a pause of its own.
+- **Locked files join it, and the gate is publishing.** The tool still finds held files in
+  deterministic code at each agent step's commit and names them in its `Held` trailer (ADR-010's
+  addendum on locked files). What changes:
+  - **which list:** every check reads the list as the run's base has it (its starting commit, or
+    the base it last merged in), with the changes to the list the person Allowed, and never with a
+    held change to it: a held edit to the list unlocks nothing for the steps after it. A file listed
+    as named by the card is held only when the card does not name it;
+  - **a locked file's allowed version** is the file as the base had it when the run last merged
+    the base in (its starting commit until a Resolve merges a newer base), with the changes the
+    person Allowed applied to it. Every check below compares a file's content with it: Land's
+    check and Drop, which restores it. A base merge's own change is in
+    that version, so it is never held, and the base moving on without the run holds nothing.
+    When the Allowed changes do not apply to a newer base, the allowed version is the base's version
+    alone, and the earlier Allow no longer counts: the run's file differs from it, so it is held
+    like any other, and the pause says the earlier Allow no longer applies. Allow
+    then makes the run's file the allowed version; Drop restores the base's version; Pause run lets
+    the person resolve it by hand, and the resolved file is checked like any other. An Allow covers
+    the file's content at the answer, not its name: a later change to it differs from the allowed
+    version and is held again, as a new concern;
+  - that commit is pushed as it finishes, like any other, to the run's branch and, when the run has
+    one, its draft pull request (ADR-013 §9). Neither is the person's code, so a change there is not
+    kept. The draft's description names each held file still unanswered;
+  - Land does not publish while any held file is unanswered, one held again counting afresh whatever
+    its earlier Allow: it neither takes a draft out of draft nor opens a pull request ready for
+    review, nor finishes one it adopts. So a held change reaches the person's code only through
+    their Allow and their own merge, and the lock rests on the tool's refusal to publish, not on
+    keeping the change off GitHub;
+  - **Land checks the whole change once more,** on its arrival and before its pause: each locked
+    file whose content at the branch's tip in the run's working copy differs from its allowed
+    version is held, and asked in Land's pause, whichever commit changed it: an agent step's, a
+    reader's edit committed apart, the tool's own, or a person's own commit in the run's working
+    copy, which the person then answers, and whose change a Drop takes back. After a Drop in that
+    pause the check runs again, with Land's Check and trial merge;
+  - **a file GitHub acts on when pushed,** such as a CI workflow, is pushed like any other, held
+    or not, so GitHub may run the agent's version, with the repository's secrets, before a person
+    has read it. This repository, the tool's own, has no workflows, but `.github/` is not on its
+    locked list, so a workflow a run writes would be pushed unheld and run. That was so before this
+    addendum, and it stays open, as does the wider case: on any repository the tool runs on, a
+    push of a run may also start that repository's existing workflows, those its triggers match,
+    on the agent's code. A later addendum is to settle both. GitHub refuses a push that adds or
+    changes a workflow file from a sign-in without its `workflow` permission; that does not stop
+    existing workflows from running;
+  - the run no longer stops directly after the step. Each held file becomes a concern in the next
+    pause the tool adds at one of the judge's moments (§2): the end of the round it falls in, or
+    for a step in no round the next moment, and at the latest the arrival at Land that publishes;
+  - until then, later steps build on the held change, and the agents in them read it: a held rule
+    document or `.claude/` setting is in force for the rest of the run until the person answers;
+  - a file that several steps changed before the pause is one concern;
+  - the answer gives each held file **Allow** or **Drop**. Allow keeps the file as the run has it
+    now. Drop restores its allowed version, in the answer's own commit, pushed like any other, a
+    file a Resolve left in conflict included: Drop writes the allowed version whole, so the base's
+    change is kept there too, not lost with the agent's as ADR-010's addendum had it. The later
+    steps that built on the change lose that part of their footing. A Check before Land always
+    tests the code without it; when no review follows the Drop, the pull
+    request names the dropped files under "Changed after the last review" (ADR-013 §10), as it
+    names a reader's edit. For a dropped rule document or setting, it also names the steps that ran
+    while the agent's version was in place.
+- **The tool, not the judge, holds the files and puts the concerns in the pause.** The judge is
+  handed the held files with the record, so it may flag them in its own questions, and adds those
+  questions to the tool's concerns. A run without a judge, or one whose judge failed (§6), still
+  pauses at those moments for every other concern, held files included. The stop on a locked file
+  never rests on an agent.
+- **After each answer, the judge reads it** (a moment added to §2), when the pause carried a
+  reviewer's or the judge's question. It presses `still_open` for each question the answer left
+  unanswered, naming its ID and what is missing; a question it does not press is answered. In that
+  session it asks nothing new: a new question waits for its next moment. The tool checks the rest
+  itself: a held file is answered only by its own Allow or Drop, and a loop's own reason by the
+  choice. In a run with no judge, the answer answers every question.
+- **When anything is still open, the run pauses again** at once, between the same two steps: the
+  tool adds a new decision directly after the answered one, carrying only what is open and what the
+  judge said is missing. A held file the answer gave neither Allow nor Drop is still open. Each
+  answer is one event on its own decision, recorded in one write, as at any decision (ADR-009).
+  Answered concerns are not asked again. This repeats with no limit (the
+  owner, 2026-10-14). Asking until answered is not "asking the same again without something new"
+  (§5).
+- **What the three choices do here:**
+  - **Continue with feedback,** the first time a pause is asked, does for each reason what ADR-013
+    §8 says. Asked again, the loop's own reason is already answered, so it only hands the words on:
+    it adds no round and does not start a loop's count again.
+  - **Continue without resolution** ends the asking: each question still open is listed in the pull
+    request as left open, under "Raised by the conflict judge" for the judge's, under "Continued
+    with open findings" for a reviewer's, and under ADR-013 §10's headings for a loop's own reason.
+    The first time a pause is asked it also ends the loop as ADR-013 §8 says; asked again, it ends
+    no loop. It is refused while a held file has neither Allow nor Drop, with a message naming the
+    file, since a held file is never published unanswered. Continue with feedback is not refused:
+    the file is asked again.
+  - **Pause run** rests the run, as at any decision, and takes nothing else from the answer: Resume
+    brings the same pause back as it stood.
+  - **A pause that carries only held files** goes on with either Continue, under the same rules: a
+    file left unanswered is asked again, and Continue without resolution is refused until each has
+    its answer. Neither ends a loop or starts a loop's count again: every loop's count passes over
+    held files, as ADR-010's addendum has it.
+- **A Drop in the last pause, at the arrival at Land that publishes,** has nothing after it. Land's
+  Check and trial merge run again first, as at any arrival at Land, and the pull request names the
+  dropped files under "Changed after the last review" (ADR-013 §10).
+- **A judge that fails while reading an answer,** or whose session a tool stop cuts off (§6 does not
+  run it again), counts every question as answered, as §6 never lets a judge hold up a run, and the
+  pull request says the answer was not read. Held files are still the tool's to check.
+- **A run that fails or is cancelled with a file held** pauses for nothing (§2). Its held change
+  stays on the run's branch, unpublished, and its draft is closed as for any such run (ADR-011). A
+  retry puts back only the failed step's own files (ADR-010's addendum); a file an earlier step
+  held stays held, and the Retry carries it, unanswered, to the next moment. A run that never
+  publishes never publishes it.
+- **The pull request lists every pause:** each concern, each answer, and each time a concern was
+  asked again.
+- **What this settles in ADR-010's addendum on locked files:** whether the judge runs before or
+  after a locked-files decision. There is no separate decision any more.
+- **What it costs:** one more judge session after each answer that carried a question (cost is
+  parked, so it is only recorded); later steps, and the agents in them, working on a change the
+  person may drop, rule documents and settings included; and a change not yet allowed visible on
+  the run's branch and draft pull request until the answer.
+- **Built today, and what waits:** none of this is built. Today the tool stops directly after a
+  step whose commit held locked files, at a decision of its own, and keeps that commit off GitHub
+  until the answer (#428). It keeps the stop until the card that builds the judge's question
+  (#433) changes it, and keeps the commit off GitHub until the card that pushes a held change and
+  gates publishing (#443) changes that. A held file waits for no judge moment before then.
+
+### Settled while writing this addendum
+
+- **The tool holds the files and puts every concern in the pause,** and the judge flags held files
+  only in its own questions, so the lock never rests on an agent. The owner said the judge "should
+  flag" locked files; the deterministic hold is kept from ADR-010's addendum.
+- **The next moment for a held step in no round,** with the arrival at Land as the latest.
+- **The `still_open` press,** and that the session reading an answer asks nothing new.
+- **A pause asked again is a new decision,** each answer one event.
+- **`stand-off` from the first round,** not after two.
+- **A file held by several steps is one concern,** a file Allowed and changed again is held again,
+  and what Allow and Drop keep or put back, a base merge's change included.
+- **The list the checks read:** the run's base's list with the Allowed changes, never a held one;
+  and **a locked file's allowed version,** the one thing every check compares with and Drop
+  restores, with an Allow covering the file's content at the answer.
+- **Land's check of the whole change,** on its arrival and before its pause, whoever made the
+  change; and the draft's description naming unanswered files.
+- **A dropped rule document names the steps that ran under it.**
+- **A reviewer's question left open goes under "Continued with open findings".**
+- **The three choices on a pause asked again, and on one that holds only files;** Pause run takes
+  nothing else from the answer.
+- **Continue without resolution is refused** while a held file is unanswered.
+- **A dropped file no review saw after it is named,** and a Drop at the last pause runs Land's
+  Check and trial merge again.
+- **A failed or cut-off reading** counts as answered, and is said so in the pull request.
+- **What publishing means for the gate:** Land does not take a draft out of draft, open a pull
+  request ready for review, or finish one it adopts while a held file is unanswered. The owner chose
+  a gate at merging; publishing is where this tool has one, as the owner merges.
+- **A held change through a failure, a cancel and a Retry.**
+- **The pull request lists every asking.**

@@ -180,7 +180,9 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   failing Check is its loop's. ADR-013 §1 and §8, ADR-014.)*
   *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: an origin of its own, `LockedFiles`,
   for the decision the tool inserts after a step that changed locked files. It is not a loop, and it
-  is answered by two more events, `Allow` and `Drop`.)*
+  is answered by two more events, `Allow` and `Drop`.)* *(Changed 2026-10-14 by ADR-014's
+  addendum of that date: no decision is inserted directly after the step. `Allow` and `Drop` answer
+  each held file inside the one decision at the conflict judge's next moment.)*
 - **The words follow:** a *workflow step* and an *added step*, not a person's step and a loop
   step. "A person's step" clashed with a step a person performs (`RunPerformer.Person`). A pause
   is an Approve step whose origin is not `Workflow`.

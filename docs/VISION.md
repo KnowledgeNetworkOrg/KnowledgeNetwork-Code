@@ -547,7 +547,9 @@ addendum of 2026-09-24). *(Or at a pause outside a loop: the addendum of
   the conflict judge, an agent that watches each run on the side, asks the person (ADR-014). Each is the same decision, with the same three
   choices, and none fails the run; no machine answers. *(Narrowed 2026-10-13 by ADR-010's addendum
   on locked files: a run also pauses after a step whose commit held locked files, with its own
-  choices, Allow, Drop and Pause run.)*
+  choices, Allow, Drop and Pause run.)* *(Changed 2026-10-14 by ADR-014's addendum of that date:
+  not after the step but in the one pause at the conflict judge's next moment, which carries every
+  concern and is asked again until each is answered or the person ends it.)*
   *(The cost ceiling is parked, 2026-10-13: ADR-013's addendum of that date on the cost
   ceiling.)*
 - **"What a person may set is still a quantity"** gains one kind: a strictness level, picked by

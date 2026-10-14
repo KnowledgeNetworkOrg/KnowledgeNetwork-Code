@@ -94,7 +94,9 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 This narrows VISION's *never in the middle*. A person may now be asked in the middle of a run, but only:
 - at a Decide step;
 - for one of the reasons in §4; *(or a pause outside a loop, ADR-013 §8)* *(or a step whose
-  commit held locked files: ADR-010's addendum on locked files, 2026-10-13)*
+  commit held locked files: ADR-010's addendum on locked files, 2026-10-13)* *(Changed 2026-10-14:
+  held files are asked in the one pause at the conflict judge's next moment, ADR-014's addendum of
+  that date)*
 - about a finished piece of work, with one question. *(One per reason: per reviewer when both
   reviewers of a round flag, and per reason when several fall between two steps, ADR-013 §5 and §8.)*
 

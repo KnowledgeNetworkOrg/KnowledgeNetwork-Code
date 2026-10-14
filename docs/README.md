@@ -18,8 +18,8 @@ An ADR is never rewritten. A change is a dated mark beside the passage it change
 *Superseded*, *Amended*, *Reversed* or *Changed*, with the date and the card or ADR that did it), or
 a dated addendum at the end of the file. The old text stays, so the reason for the old rule is
 still there to read. The ADRs, `VISION.md`, `IMPLEMENTATION_ORDER.md` and `archive/` are locked
-(`.kncode/locked-files`): a run that changes one stops until a person allows it (ADR-010, addendum
-of 2026-10-13 on locked files).
+(`.kncode/locked-files`): a run that changes one does not publish until a person allows it (ADR-010,
+addendum of 2026-10-13 on locked files; ADR-014, addendum of 2026-10-14).
 
 - **A rename is a change like any other** (owner, 2026-10-13): the old word stays where it was
   written, and a dated mark or addendum says what it is called now.

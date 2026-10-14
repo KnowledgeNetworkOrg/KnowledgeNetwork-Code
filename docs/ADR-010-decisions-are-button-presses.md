@@ -270,14 +270,22 @@ change such a file is a decision, so by §1 it arrives as a button press.
   made by a person's pull request.
 - **The tool checks at each agent step's commit**, in deterministic code and whatever the agent:
   the files the step is about to commit, against the list as the step's starting commit has it.
+  *(Narrowed 2026-10-14 by ADR-014's addendum of that date: against the list as the run's base
+  has it with the changes to it the person Allowed, never a held change to it; an Allow covers the
+  file's content at the answer; and Land checks the branch's whole change once more, on its
+  arrival.)*
   Files a base merge brings in cleanly are not the agent's change, so a Resolve is judged only on
   what it changed beyond them: a file left in conflict is the agent's, since the agent wrote it.
   Dropping one puts back the run's side, so the base's change to that file is lost with the
   agent's; Allow, or a pause to resolve it by hand, is the answer there. The run's own record
-  under `.kncode/runs/` is never a change.
+  under `.kncode/runs/` is never a change. *(Changed 2026-10-14 by ADR-014's addendum of that
+  date: Drop restores the file's allowed version, the base as last merged in with the changes the
+  person Allowed, so the base's change is kept.)*
 - **A held file stays on the machine.** The step's commit names each held file in a `Held` trailer
   (narrowing ADR-001's commit shape), and that commit is not pushed until the person answers
-  (narrowing ADR-003's "pushed as it finishes"). The answer's push carries it.
+  (narrowing ADR-003's "pushed as it finishes"). The answer's push carries it. *(Reversed
+  2026-10-14 by ADR-014's addendum of that date: the held commit is pushed as it finishes, and Land
+  does not publish while a held file is unanswered.)*
 - **The person decides at a decision the tool inserts directly after the step**, before anything
   the step's loop adds, so nothing builds on a change the person has not allowed:
   - **Allow** keeps the change.
@@ -285,16 +293,28 @@ change such a file is a decision, so by §1 it arrives as a button press.
   - **Pause run** rests the run, as at any decision.
 
   A step that ends the run gets no decision, because a retry puts its files back anyway.
+  *(Changed 2026-10-14 by ADR-014's addendum of that date: the decision is no longer inserted
+  directly after the step. Later steps build on the held change, and each held file is answered
+  Allow or Drop inside the one pause at the conflict judge's next moment, at the latest at the
+  arrival at Land that publishes. Drop restores the file's allowed version: the base as the run
+  last merged it in, with the changes the person Allowed. A retry puts back only the failed step's
+  own files; a file an earlier step held stays held.)*
 - **What it narrows in ADR-009.** §6's origins gain one of their own, `LockedFiles`. It is not a
   loop: it adds no rounds, every loop's count passes over it, and its answer drops no steps. §2 and
   §5 gain two events, `Allow` and `Drop`, which answer only this decision; a loop's Continue answers
   are refused at it. The decision sits in the held step's stage, so §1's stage rule holds.
+  *(Changed 2026-10-14 by ADR-014's addendum of that date: there is no separate decision. Allow and
+  Drop answer each held file inside the one decision, which sits where the judge's moment falls.
+  Continue without resolution is refused there while a held file is unanswered; Continue with
+  feedback is not, and the file is asked again.)*
 - **What it narrows in ADR-013, ADR-014, ADR-008 and VISION.** It is a third decision outside a
   loop, beside ADR-013 §8's cost ceiling and conflict judge, with its own three choices (Allow,
   Drop, Pause run) in place of §8's. It is never combined with another reason to ask: it comes first
   and alone, directly after the step, and any loop's, cost ceiling's or judge's reason after the
   same step is ADR-013 §8's one decision, after it. The same marks go beside ADR-013 §8, ADR-014 §5,
-  ADR-008 §5 and VISION's addendum of 2026-10-13.
+  ADR-008 §5 and VISION's addendum of 2026-10-13. *(Reversed 2026-10-14 by ADR-014's addendum of
+  that date: it is combined. Each held file is one more concern in ADR-013 §8's one decision, beside
+  the loop's, the reviewers' and the judge's.)*
 - **An ADR changes only by a mark or an addendum.** When a locked document needs to change, its old
   text is never rewritten or deleted: the change is a dated mark beside the passage (Narrowed,
   Superseded, Amended, Reversed or Changed, with the date and the card or ADR that did it) or a
@@ -310,4 +330,9 @@ change such a file is a decision, so by §1 it arrives as a button press.
   deny on the agents' file tools, which would not stop a file written through the shell. The
   commit check holds either way. Also open, as neither is built: a reader's edit the tool commits
   apart (ADR-013 §5, ADR-014 §1), which is not an agent step's commit, and whether the conflict
-  judge (ADR-014 §2) runs before or after a locked-files decision.
+  judge (ADR-014 §2) runs before or after a locked-files decision. *(Changed 2026-10-14 by
+  ADR-014's addendum of that date: the last is settled, as there is no separate decision. The
+  others are no longer published unanswered once they are in the run's working copy: before it
+  publishes, Land compares each locked file there with its allowed version, whoever changed it. A
+  person's push to the run's branch from elsewhere is not seen by that check. They are still
+  pushed to the run's branch unchecked, and the forge check and the deny stay open.)*

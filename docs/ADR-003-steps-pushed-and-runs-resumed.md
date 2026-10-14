@@ -38,7 +38,9 @@ step commit, successful or failed, the tool pushes the branch. Failure is not a 
 a failed step already commits a marked failure, and that commit is pushed by the same rule as
 a successful one. There is no separate "push on failure" path to build or to get wrong.
 *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a step commit that holds locked files
-is not pushed until the person allows or drops them; the answer's push carries it.)*
+is not pushed until the person allows or drops them; the answer's push carries it.)* *(Reversed
+2026-10-14 by ADR-014's addendum of that date: that commit is pushed as it finishes, and the gate
+is publishing instead, as Land does not publish while a held file is unanswered.)*
 
 **A push that fails does not fail the step.** The work is committed locally and the step did
 its job. The failure is logged, and the next push sends everything not yet on GitHub, because

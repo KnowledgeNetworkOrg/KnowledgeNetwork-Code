@@ -29,7 +29,7 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
   A loop lives only inside a stage, and the tool runs it (ADR-008); which loops there are, what
   ends them and who reviews are ADR-013, and the conflict judge that
   watches each run is ADR-014. Each step is pushed as it finishes (once built, a review round's two
-  reviewers once both have; a step holding locked files once the person answers) and a run is
+  reviewers once both have; a step holding a locked file only once #443 is built) and a run is
   retried in place.
 - The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` stay parked; do not delete them.
   Generated files are compilation inputs, never graph nodes.
@@ -40,9 +40,15 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
 - The files in `.kncode/locked-files` are locked: an agent in a run does not change them, even
   when its card asks. It names the change it would make instead: a Review or a Fix raises
   `FLAG: adr`, a Check says so in its reply, and any other step writes it under its Assumptions.
-  A step that changes one anyway stops at a decision, and only the person's Allow keeps it
-  (ADR-010, addendum of 2026-10-13 on locked files). Files listed as named by the card may change
-  only when the card names them.
+  A step that changes one anyway is held: the run does not publish until the person answers, and
+  only their Allow keeps it (ADR-010, addendum of 2026-10-13 on locked files). Files listed as
+  named by the card may change only when the card names them. Decided, not built: the person
+  answers in the run's next pause and the held step is pushed like any other (ADR-014, addendum
+  of 2026-10-14); until #433 the run stops directly after the step, and until #443 it keeps
+  the step off GitHub.
+- A pause carries every concern that falls there, the held files included, and the person answers
+  once; the run asks again about whatever the answer left open, until each is answered or the
+  person continues without resolution (ADR-014, addendum of 2026-10-14). Decided, not built.
 - An ADR is never rewritten. A change to one is a dated mark beside the passage (Narrowed,
   Superseded, Amended, Reversed or Changed, with the date and the card or ADR) or a dated addendum
   at the end, and the old text stays; a rename is recorded the same way. A document too marked to
