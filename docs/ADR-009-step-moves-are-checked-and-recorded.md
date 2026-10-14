@@ -101,7 +101,7 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 
 - **`RequestFix` and `FixRequested`**, for a Check that said FAIL while rounds were left. It was
   `Retried`, which says the step ran again; it does not. A Fix and a new Check follow it.
-  *(Narrowed 2026-10-02 by ADR-008's addendum of that date, #195: a Check that said FAIL is
+  *(Narrowed 2026-10-02 by #195: a Check that said FAIL is
   `FixRequested` whenever the run moves past it, to a Fix and another Check or, with no rounds left,
   to a decision; so is one that said BLOCKED (#173, built by #258). Marked 2026-10-13.)*
 - **`Interrupt` and `Interrupted`**, for the tool stopping — a normal shutdown, a crash, or the

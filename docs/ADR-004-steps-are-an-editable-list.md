@@ -317,8 +317,8 @@ run's list. The rest stands.
   #78).
 - **Only the tool changes a started run's list, and only as ADR-008 §2 and ADR-009 §1 allow:** a
   loop inserts its steps after the current step, in the current stage, and Accept at a pause
-  drops the steps the loop had queued after it. *(Superseded 2026-10-06 by #305 (ADR-008, addendum
-  of that date): Accept is now Continue without resolution. Marked 2026-10-13.)*
+  drops the steps the loop had queued after it. *(Superseded 2026-10-06 by #305: Accept
+  is now Continue without resolution. Marked 2026-10-13.)*
 - **Why:** a person's edits to a live run meet every loop, pause, resume and restart path, in
   combinations nobody can foresee or test. With this rule, every change to a started run's list
   is one the tool made.

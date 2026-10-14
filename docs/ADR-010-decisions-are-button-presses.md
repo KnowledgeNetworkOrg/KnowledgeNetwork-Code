@@ -302,8 +302,9 @@ change such a file is a decision, so by §1 it arrives as a button press.
   current rule, and the old one is marked superseded and retired (`docs/README.md`). An agent in a
   run proposes such a change in its reply and does not make it; the person makes it, or allows it
   at the decision. *(Narrowed 2026-10-13 by #436, once: the owner removed the addenda and dated
-  notes card runs had written into the ADRs, which were never meant to be there, and trimmed
-  ADR-008's sections ADR-013 replaced to a line each. Their text is in git history.)*
+  notes card runs had written into the ADRs, which were never meant to be there; restated each
+  sentence a run had changed in place as it now holds, with the card named; and trimmed ADR-008's
+  sections ADR-013 replaced to a line each. Their text is in git history.)*
 - **Not covered yet:** the tool's own commits (a cancel's, a retry's, landing's), and a person's own
   pushes and interactive sessions. A check on the forge for those is left open, as is a path-scoped
   deny on the agents' file tools, which would not stop a file written through the shell. The

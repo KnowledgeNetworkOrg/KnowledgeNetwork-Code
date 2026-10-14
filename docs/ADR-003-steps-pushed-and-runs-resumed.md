@@ -257,4 +257,7 @@ details in `STEP_MOVES_SPEC.md`. The rest stands.
 - **A stop while the brief is built, when a pass begins.** It was recorded as an unreadable card. It is
   an interrupt: the next step, if a tool's or an agent's, becomes `Interrupted`; if a person's, it
   is marked reached, and keeps waiting. So is a stop at any time before the next step begins, once
-  the run reaches it (#190).
+  the run reaches it (#190). A run whose process ended in the gap between one step's ending and the
+  next step's start is still missed by the startup visit, and stays stuck until #194
+  (`STEP_MOVES_SPEC.md` §4, C4). *(Since #194 it is found at the next start: a tool's or an agent's
+  next step becomes `Interrupted`, a person's is marked reached, and it is never started by itself.)*

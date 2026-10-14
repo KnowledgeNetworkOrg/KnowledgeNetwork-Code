@@ -19,7 +19,7 @@ deserve an identity of its own or does it live inside something else?
 | Thing | Owned by | Identity | Relationship | Where it goes |
 | --- | --- | --- | --- | --- |
 | **Run** — one attempt at one card | this tool | its eight-character id | the root; everything else hangs off it | **a row** |
-| **Step** — one stage of one run | this tool | its position in the run's list. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17). **Narrowed 2026-10-12 by #374:** its commits and file are now filed by its `Id` too | many per run, ordered; never read apart from its run; never exists alone | **inside the run's row**, as a list |
+| **Step** — one stage of one run | this tool | its `Id` (§17), under which its moves, costs, commits and file are filed; the live list still addresses it by its position (#373, #374) | many per run, ordered; never read apart from its run; never exists alone | **inside the run's row**, as a list |
 | **Working copy** — a folder on a fresh branch cut from a base commit | this tool | its own eight-character id, generated separately from the run's | exactly one per run, born in `prepare`, dies with the run | **columns on the run's row** |
 | **Pull request** | GitHub | its number | none or one per run | **a reference** on the run's row: number and link |
 | **Card** — an issue on the project board | GitHub | its issue number and project-item id | many runs per card, across restarts | **a reference** on the run's row: number, title, link, item id |
@@ -200,7 +200,8 @@ Position in the list is the step's identity. Today the code addresses a step by 
 a step repeats — a second review round — name stops being an identity and position is the only
 one left. The list already has positions; the code will need to use them. That is a finding
 about the code, surfaced by designing the schema, and it belongs to whichever card first makes
-a step repeat. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id` (§17). **Narrowed 2026-10-12 by #374:** its commits and file are now filed by its `Id` too.
+a step repeat. *(Since #373 a step also has a lasting `Id`, under which its moves and costs are
+filed, and since #374 its commits and file (§17); the live list still addresses it by its position.)*
 
 `durationSeconds` is computed and is written because the serializer writes get-only properties;
 it is ignored on the way back in and not worth a second set of options. `RunStep` has `required`
@@ -343,7 +344,7 @@ makes, built with the same helpers. *(Changed 2026-10-10 by #348, in place and w
 2026-10-13. It read "that step `Failed` … and every later step `Skipped`".)* **Narrowed 2026-09-14 by ADR-003:** only when the running
 step's performer is the tool or the agent; a step a *person* performs is left waiting, because
 no process was lost. Today every step is one of the first two, so the behaviour is identical;
-the wording keeps the approval card from having to undo it. **Extended 2026-10-08 by #194:** a run
+the wording keeps the approval card from having to undo it. Since #194, a run
 whose process ended between two steps — no step `Running`, the next one not begun — is ended at
 that next step, which becomes `Interrupted` with *"The tool stopped before this step began."*; a
 person's next step is marked reached. It is never started by itself. The board is **not** told; the status reporter's own comment
@@ -626,8 +627,8 @@ first. Any one of these moves it out:
 2. It grows or changes on its own. In the list, every change rewrites the whole list, which is why
    the moves are a table.
 3. Other rows must refer to it by an identity of its own, not by its step's position.
-   **Narrowed 2026-10-11 by #373:** an identity inside the list is enough while rows are only read
-   with their run, so steps gaining an `Id` does not move them into a table (§17).
+   *(Since #373 steps have an `Id`, kept inside the list: rows are still read only with their run,
+   so an identity inside the list is enough (§17).)*
 4. It is read without its run, and is large enough that reading the whole run for it costs.
 
 A kind of step with fields of its own keeps them in the list until one of these holds; a table per
