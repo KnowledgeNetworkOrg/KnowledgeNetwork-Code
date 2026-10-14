@@ -163,7 +163,7 @@ a run's own branch, when a run that never merged is discarded. A retry first com
 ended attempt left behind, with its outcome, attempt and cause
 (`RunCoordinator.CommitLeftBehindAsync`). It then puts the step's starting files back with
 `read-tree`, commits them as `Retry <step> <card> — attempt <n>` (`RunCoordinator.GoBackAsync`;
-ADR-003 calls it the Resume commit), and pushes.
+#74 called it the Resume commit), and pushes.
 
 So every attempt is in the pull ref, each with its commit, trailers and words file. Nothing an
 attempt did is lost, and that is what ADR-003 wanted. The cost is that a card retried many times

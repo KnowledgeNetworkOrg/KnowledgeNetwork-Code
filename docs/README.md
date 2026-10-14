@@ -58,9 +58,9 @@ to the archived file (owner, 2026-10-13; `archive/README.md`).
 Where the current rule is read today, when an older ADR's text has been replaced:
 
 - **The loops, the review block, their pauses and who reviews:** ADR-013. ADR-008 keeps §1, §2, §5,
-  §6 but its "Who reviews", and its addenda on step marks, the Delivery rename, one form per loop
-  and one write per decision, as ADR-013 narrows them; its §3, §4, §6's "Who reviews" and §7, and its
-  addendum of 2026-10-12, are kept as written for the record.
+  §6 but its "Who reviews", and its addenda on step marks and the Delivery rename, as ADR-013
+  narrows them; its §3, §4, §6's "Who reviews" and §7, and its addendum of 2026-10-12, are each a
+  line naming what replaced them, and their text is in git history (#436).
 - **The conflict judge that watches each run:** ADR-014. Its question is one of ADR-013 §8's pauses
   outside a loop.
 - **A step's states and events:** `STEP_MOVES_SPEC.md` §1 and §2, which ADR-009 decides.

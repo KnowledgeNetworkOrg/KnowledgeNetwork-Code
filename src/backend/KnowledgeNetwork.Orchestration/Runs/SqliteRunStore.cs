@@ -544,7 +544,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         connection.Execute(StepCostsTable, transaction: transaction);
 
-        // A run's history is written once (ADR-009, addendum of 2026-10-11; RUN_STORE_DESIGN.md §17).
+        // A run's history is written once (#373; RUN_STORE_DESIGN.md §17).
         connection.Execute(
             """
             CREATE TRIGGER StepMovesAreNeverChanged BEFORE UPDATE ON StepMoves

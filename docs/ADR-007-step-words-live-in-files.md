@@ -41,15 +41,11 @@ never does (`ADR-001` §8). A step that says nothing — prepare, land — write
 
 ### 2. The name is the step's identity, its name, and its performer
 
-**Amended 2026-10-12 by #374:** until then the number was the step's 1-based position in the run's
-list, two digits (`<NN>`, so `02-plan-…`). A step inserted in front of a step that had a file moved
-its position, and a reader would have looked under the wrong number, so the number is now the step's
-identity.
-Branches written before #374 still hold two-digit names.
-
 ```
 <NNN>-<stepname>-<performer>.md
 ```
+
+Branches written before #374 hold two-digit names.
 
 - **`NNN`** — the step's lasting identity (`ADR-004`, `#373`), zero-padded to three digits. The
   identity is given when the step is created and never reused, so a directory listing sorts near the

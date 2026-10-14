@@ -221,7 +221,7 @@ means; this table is where to read whether it holds.
 | 4 | The loop pauses for a person between steps, never inside one | ADR-008 §4 and §5; the pause is now ADR-013 §8 |
 | 5 | The reviewer is the other agent; the fixer is the run's | ADR-008 §6, its "Who reviews" replaced by ADR-013 §4 |
 | 6 | A failed Check is retried three times, then the run fails | Reversed on 2026-10-02 (#195); since 2026-10-13 there is no check loop (ADR-013 §1) |
-| 7 | Land has its own small fallback loop | ADR-008, addendum of 2026-10-04; now ADR-013 §1 |
+| 7 | Land has its own small fallback loop | Built by #167; now ADR-013 §1 |
 | 8 | Choosing the model is in this milestone | Built (#162, #163); the model belongs to the step (ADR-006) |
 | 9 | The Plan stage stays as it is: one Plan step, and no plan loop | ADR-008, "Not now"; a Review before any Edit reviews the plan (ADR-013 §1) |
 | 10 | Check stays after the review loop | Replaced by ADR-013 §1: the sealed review block tests first |

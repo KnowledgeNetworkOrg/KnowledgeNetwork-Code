@@ -18,7 +18,7 @@ public interface IRunStore
     /// </summary>
     /// <param name="start">
     /// False stores the run with no move, so every step stays waiting and the run is queued
-    /// (<c>ADR-009</c>, addendum of 2026-10-02): its prepare starts later by an ordinary
+    /// (#200): its prepare starts later by an ordinary
     /// <see cref="StepEvent.Start"/>.
     /// </param>
     /// <returns>The run as stored, with its first step running unless <paramref name="start"/> is false.</returns>

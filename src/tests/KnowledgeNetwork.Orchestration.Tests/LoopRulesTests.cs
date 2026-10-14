@@ -68,7 +68,7 @@ public sealed class LoopRulesTests
     public void Forms_Always_HoldEachLoopsLimitAndTheLoopsInsideIt()
     {
         // The bounds decide when a run asks the person (ADR-008 §3), and the Land loop's count walks
-        // over the check loop's steps (ADR-009, addendum of 2026-10-06): a change to either changes the rule.
+        // over the check loop's steps (#271): a change to either changes the rule.
         Assert.Null(LoopRules.Review.Limit);
         Assert.Equal(3, LoopRules.Check.Limit);
         Assert.Equal(3, LoopRules.Land.Limit);
@@ -929,7 +929,7 @@ public sealed class LoopRulesTests
     public void AfterTrial_ConflictsWithNoResolvesLeft_AsksInTheStageOfTheStepBeforeLand()
     {
         // Only the Resolve and its Check go into Delivery after a step of another stage; the decision
-        // keeps the stage of the step before it (ADR-009, addendum of 2026-10-06).
+        // keeps the stage of the step before it (#271).
         var run = AfterThreeResolves();
         run = run.WithStep(10, step => step with { Stage = RunStage.Review });
 

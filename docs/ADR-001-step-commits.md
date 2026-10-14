@@ -171,8 +171,8 @@ What each is for:
 | --- | --- |
 | `Run-Id` | groups every commit belonging to one run |
 | `Step` | the step path — top-level name, then any sub-steps |
-| `Step-Id` | the step's lasting identity within its run, which a reader matches on (added 2026-10-12 by #374; the identity is #373's) |
-| `Step-Position` | where the step stood in the list when the commit was made; nothing finds a step by it (row added 2026-10-12 by #374) |
+| `Step-Id` | the step's lasting identity within its run, which a reader matches on |
+| `Step-Position` | where the step stood in the list when the commit was made; nothing finds a step by it |
 | `Step-Base` | the commit the enclosing top-level step began at, so its whole diff is computable from any child |
 | `Card` | the issue this run is doing |
 | `Board-Item` | the project-board handle needed to move the card |
@@ -184,7 +184,7 @@ What each is for:
 and `Cause`, what caused the attempt: `card`, `person` for a resume, `retry` reserved. `Outcome`
 gains the word `stopped`, for a step a person ended on purpose.
 *(Superseded 2026-09-15 by ADR-003's addendum of that date: the word is `cancelled`, not `stopped`;
-`interrupted` joined it by ADR-003's addendum of 2026-10-02. Marked 2026-10-13.)*
+`interrupted` joined it by #74. Marked 2026-10-13.)*
 
 **Trailers are not free-form.** Git only recognises a trailer block if it is the last
 paragraph and every line in it parses. A stray blank line, or a body paragraph that
@@ -343,8 +343,8 @@ position argued from first principles.
 **The task brief asks the agent to work it out.** It is told to look for a solution or project
 file, a package manifest, a build script, or instructions in `README` or `CONTRIBUTING`, to build
 and then test the part of the repository the change touched, and to reply `PASS` or `FAIL` on the
-first line by itself. *Widened 2026-10-03 by #219 to the whole repository and the plan's own
-check — see the addendum of that date below.*
+first line by itself. *(Since #219: the whole repository's build and test suite, and the plan's own
+`Verify:` check.)*
 
 The alternative was a configured build command. That would be right for one repository and wrong
 for every other, and this tool is pointed at whatever repository a card happens to live in. A
@@ -416,26 +416,6 @@ this record:
   input" indefinitely because some ways of ending skipped closing their questions. Today
   nothing hangs off a run except its commits, so this costs nothing; it is written down
   for whenever something does.
-
-
-## Addendum, 2026-10-03 — `check` runs the whole repository and the plan's own check
-
-Changed by #219. Since #199 a writer runs only the narrowest test, so a `check` that tested only
-"the part of the repository the change touched" meant the whole suite never ran in a run at all.
-The brief now tells the agent to build the whole repository and run its whole test suite, as the
-repository describes them. It leaves out only a suite that needs an opt-in flag or a credential,
-and names each one it left out on a line of its own.
-
-`check` is also handed the plan, and runs the plan's `Verify:` check — the commands on that line
-and the lines under it — once. Its reply gains a `Verify:` line saying whether that check ran and
-how it went, and a passing step's sentence carries that line — or "Verify: not reported." when the
-reply has no readable one — so a pull request never reads a bare "passed" over a check that was
-not run. A check that could not be run here, because it needs a browser, a person or a service, is
-said rather than skipped, and does not on its own fail the step.
-
-What stays the same is the principle above: the repository is asked, not configured. The brief
-still names no one repository's build, flag or command, and where the repository has a lockfile it
-installs dependencies from it without changing it, and names it if it changed anyway.
 
 
 ## Still open

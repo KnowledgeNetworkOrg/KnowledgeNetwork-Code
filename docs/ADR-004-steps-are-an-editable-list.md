@@ -66,7 +66,8 @@ chose, free text, shown on the board. Today's five steps map as: Prepare is of k
 Understand of kind Plan, Change of kind Edit, Check of kind Check, Land of kind Land. Names may
 repeat — two review rounds are two steps named alike — so a step is addressed by its position
 in the run's list, never by its name. The run store already keys steps by position; the code
-moves to match. **Narrowed 2026-10-11 by #373:** a step is still addressed by its position in the live list; its record (moves, costs, and after #374 its commits and file) is filed by its `Id`. **Narrowed 2026-10-12 by #374:** its commits and file are now filed by its `Id` too.
+moves to match. *(Since #373 and #374 a step's record, its commits and its file are filed by its
+`Id`; the live list still goes by position.)*
 
 ### 3. Prepare is always first and Land is always last
 
@@ -238,9 +239,8 @@ how a list is *shown*; nothing about how it runs changes.
   run copies the workflow's list onto the run. From then on the two are separate: editing the workflow changes runs started later, and
   editing a run's list changes that run only — this is how one run's later stages are customised.
   Finished work is addressed by position — each step's commit and transcript carry it, and a
-  restart resumes by it — so nothing before the current step may move. *(Narrowed 2026-10-12 by
-  #374: a finished step's commit and file are named by its `Id`, so an insert never changes which
-  belongs to which step; the live list, and a restart's walk, still go by position.)* A person may
+  restart resumes by it — so nothing before the current step may move. *(Since #374 a finished
+  step's commit and file are named by its `Id`; the live list still goes by position.)* A person may
   change a run's list in exactly one way: **while the run is failed or paused, add, remove or reorder steps in
   stages the run has not yet entered.** The stage the run is in and every stage before it are
   locked, so the board never shows a run going back. A check that fails in implementation is

@@ -133,8 +133,8 @@ public sealed record PauseFacts
 /// <remarks>
 /// Only decides. It never touches the store, git, GitHub, the clock or a log: it is handed a run and
 /// what happened, and returns the change to make. <see cref="RunCoordinator"/> keeps every write and
-/// names every move's event (ADR-009 §4). Why the forms are fixed in code: ADR-008, addendum of
-/// 2026-10-06.
+/// names every move's event (ADR-009 §4). Why the forms are fixed in code: ADR-008 §1
+/// and #268.
 /// </remarks>
 public static class LoopRules
 {

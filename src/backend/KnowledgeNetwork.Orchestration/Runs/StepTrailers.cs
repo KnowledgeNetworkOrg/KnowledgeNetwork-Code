@@ -15,7 +15,7 @@ public enum StepOutcome
 
     /// <summary>
     /// The tool stopped before the step finished. Not a fault in the work and not a person's
-    /// decision, so it has a word of its own (ADR-003, addendum of 2026-10-02).
+    /// decision, so it has a word of its own (#74).
     /// </summary>
     Interrupted,
 

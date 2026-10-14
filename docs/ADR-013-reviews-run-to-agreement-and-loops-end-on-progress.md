@@ -59,8 +59,9 @@ number of tries. This record decides how that changes:
 ## What this replaces, narrows and keeps
 
 **Read this record for the loops.** ADR-008 still holds where a loop may live and how the tool adds
-its steps (§1, §2, §5, the rest of §6, and the addenda on step marks, the Delivery rename, one form
-per loop and one write per decision), as narrowed below. Which loops there are, what ends them,
+its steps (§1, §2, §5, the rest of §6, and the addenda on step marks and the Delivery rename), as
+narrowed below. One form per loop is #268's, and one write per decision is
+#194's. Which loops there are, what ends them,
 when they pause, what a person answers and who reviews are here.
 
 It **replaces**:
@@ -68,11 +69,11 @@ It **replaces**:
 - ADR-008 §3 (the loops), §4 (a pause), §6's "Who reviews", §7 (review rounds), and its addendum of
   2026-10-12. What became of each of that addendum's six points is ADR-008's addendum of
   2026-10-13.
-- ADR-008's addenda of 2026-09-30 (the thread), 2026-10-02 (the check loop's pause), 2026-10-04 (the
-  Land loop as built) and 2026-10-06 (#305, a decision's three choices) **stay as the detail** of how
-  those rules were built. This record restates their rules and wins where they differ: there is no
-  check loop any more (§1), so the 2026-10-04 addendum's option 1, "a failing Check after a Resolve
-  is the check loop's", now reads as the Land loop's. Each is marked so.
+- ADR-008's addendum of 2026-09-30 (the thread) **stays as the detail** of how the thread was
+  built. This record restates its rules and wins where they differ. The addenda card runs wrote
+  after it, on the check loop's pause (#195), the Land loop as built (#167), the loops in one place
+  (#268), a decision's three choices (#305) and one decision in one write (#194), were removed on
+  2026-10-13; this record restates what still holds of them.
 - ADR-001's notes that a failed Check is fixed and checked again "at most three times": a failing
   Check is answered by the review block's loop, or in Delivery by the Land loop (§1).
 
@@ -116,8 +117,8 @@ It **narrows**, and each passage is marked where it stands:
 It **keeps**:
 
 - the person's list is a line with no conditions; the loops are the tool's own, fixed in code, and
-  each is a form that is never read from settings (ADR-004, ADR-008 and its addendum of
-  2026-10-06). A level is a form too: a person picks one, never writes one;
+  each is a form that is never read from settings (ADR-004, ADR-008 §1,
+  #268). A level is a form too: a person picks one, never writes one;
 - one step is one agent session, and every round is a fresh session (ADR-008 §6);
 - a decision arrives as a press, never as a word the tool searches a reply for (ADR-010);
 - a person is asked between two steps, never inside one, about finished work, and no machine
@@ -209,7 +210,7 @@ It **keeps**:
   whatever the change touched. A Fix may answer one that lies outside the card "not fixed", with
   why; it stays open, so the loop pauses and the person decides. **`BLOCKED`**, the Check's third
   answer, is for something outside the code that stops the build or the tests from running at all,
-  and pauses at once, with no Fix (ADR-008, addendum of 2026-10-02).
+  and pauses at once, with no Fix (#173).
 - **The cost ceiling and the conflict judge pause any of them,** and the steps between them too
   (§7, §8, ADR-014).
 - **The review loop starts at the block's Check,** the first step the workflow places in it, and
@@ -217,7 +218,7 @@ It **keeps**:
 - **The review loop ends on a signed-off review and a passing Check,** so no Fix of it reaches the
   pull request untested or unreviewed, unless a person or the cost ceiling ends it there (§7, §10).
 - **The Land merge is git's.** The trial merge runs on the machine and is always aborted; the merge
-  is open only inside a Resolve (ADR-008, addendum of 2026-10-04).
+  is open only inside a Resolve (#167).
 - **Every step a loop adds carries that loop and its round** (ADR-008, addendum of 2026-09-25), the
   Land loop's review steps included.
 
@@ -339,7 +340,7 @@ has; then the block's Check must pass on the code signed off (§1). The verdict 
 
 ### 5. The two reviewers of a round run side by side
 
-This reverses the addendum of 2026-10-12's "one after another, never at the same time", and is a
+This reverses "one after another, never at the same time" (ADR-008's addendum of 2026-10-12, point 4; what became of it is the addendum of 2026-10-13), and is a
 decision rather than a setting, as ADR-001 §6 requires.
 
 - **Only steps that read.** ADR-001 §6's reason against steps side by side, separate working copies
@@ -353,8 +354,8 @@ decision rather than a setting, as ADR-001 §6 requires.
   pressed (its verdict and its findings) and what it cost in memory, and is still `Running` in the
   record, until its partner ends too. Then the tool writes and commits the two words files one after
   the other, in list order, and after that records both endings (succeeded, failed or interrupted),
-  their findings, their costs and the round's decision in one write (ADR-008, addendum of
-  2026-10-08: one decision, one write). So two commits never race, and no step is ever recorded
+  their findings, their costs and the round's decision in one write
+  (one decision, one write, #194). So two commits never race, and no step is ever recorded
   `Succeeded` without its words committed. A failed reviewer commits as any failed step does
   (ADR-001 §7).
 - **Neither sees the other's words.** While a reviewer runs, nothing of its partner's from the same

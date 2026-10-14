@@ -86,6 +86,7 @@ exists today. **Resume**, on a run, continues that run from its last checkpoint;
   is thrown away — ADR-001's rule 7, applied to the leftovers.
 - The working copy's files are restored to the **last good checkpoint**, which is the commit the
   previous step ended on, **without moving the branch**. The marker commit stays in history.
+  *(As #74 built it: never resetting the branch. One ordinary commit restores the files on top.)*
   History on a run's branch is linear and only ever grows, so every push is a fast-forward and
   there is never a force push.
 - The step's entry in the row goes back to running, with an **attempt** counter one higher.
@@ -209,13 +210,9 @@ renamed before anything holds it; nothing already built changes.
   `RUN_STORE_DESIGN.md` §5 and never written — so this is a renaming of something unbuilt
   rather than a broken promise about stored words. The step's commit carries
   `Outcome: cancelled`.
-- **Cancel does what a stop was going to do~~, and one thing more~~.** It tries to end the agent
-  immediately, commits and pushes whatever the agent had done, keeps the working copy, opens no
-  pull request~~ — and **moves the project card back to the column it was in when Run was
-  pressed**. That column is recorded when the run starts, so a reset needs no guess about which
-  column a board calls its first. A card whose column was never recorded is left alone~~.
-  **Superseded 2026-09-25 by the owner, in #186:** a card only moves forward on the board, so a
-  cancel leaves it where the run put it.
+- **Cancel does what a stop was going to do.** It tries to end the agent immediately, commits and
+  pushes whatever the agent had done, keeps the working copy, opens no pull request, and leaves the
+  card where the run put it on the board (the owner, 2026-09-25, in #186: a card only moves forward).
 - **A cancelled run is an ending, not a failure.** It stays on the run board, drawn apart from
   red, and resuming it from its checkpoint stays possible.
 - **Discard is offered only when a run is not working.** While a run works, the action offered
@@ -260,25 +257,4 @@ details in `STEP_MOVES_SPEC.md`. The rest stands.
 - **A stop while the brief is built, when a pass begins.** It was recorded as an unreadable card. It is
   an interrupt: the next step, if a tool's or an agent's, becomes `Interrupted`; if a person's, it
   is marked reached, and keeps waiting. So is a stop at any time before the next step begins, once
-  the run reaches it (#190). *(A run whose process ended in the gap between one step's ending and
-  the next step's start is ended at the next start by #194: its next tool's or agent's step becomes
-  `Interrupted`, a person's step is marked reached, and it is never started by itself
-  (`STEP_MOVES_SPEC.md` §4, C4).)* *(Changed 2026-10-10 by #348, in place and without a mark; marked
-  2026-10-13. It read "is still missed by the startup visit, and stays stuck until #194".)*
-
-## Addendum, 2026-10-02 — Resume, as built (#74)
-
-#74 built the resume this record decided in rules 2 and 3, against the moves and the starting point
-#190 added and ADR-009 records. Two things are said more exactly; nothing else changes.
-
-- **Rule 3's "without moving the branch" is "never resetting the branch".** Going back restores
-  the working copy's *files* to the resumed step's recorded starting point without touching `HEAD`,
-  and then writes a **Resume commit** whose tree equals that starting point's. So `HEAD` does move,
-  by one ordinary commit on top of what the ended attempt left; what never happens is a reset, a
-  forced push, or a rewrite of history. The branch reads starting point → attempt 1's ending →
-  Resume → attempt 2, which is exactly rule 3's "history is linear and only ever grows".
-- **Rule 4's `Outcome` gains `interrupted`.** The commit that records what an interrupted attempt
-  left carries `Outcome: interrupted`, not `failed`: a machine switching off is no fault in the work.
-  The end-of-attempt words are now `failed`, `interrupted` and `cancelled`.
-- Also from rule 4, now held by the code: an attempt's commit carries `Attempt`, and `Cause` is
-  `card` for the first attempt and `person` for a resume. `retry` stays reserved.
+  the run reaches it (#190).

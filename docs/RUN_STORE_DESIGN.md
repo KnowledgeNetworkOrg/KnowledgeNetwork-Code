@@ -645,7 +645,7 @@ before it reads it as null, and the layout version does not change (§11).
 **2026-10-06, #272:** the stored step gains `pauseAnswer`: `Continue` or `Accept`, the answer a
 person gave at a pause. A row written before it reads it as null, and its pause is read from
 `acceptedOpenFindings` (true is Accept) or, failing that, as Continue once it has succeeded. The
-older field is still written with every step, but always false (ADR-009, addendum of 2026-10-06).
+older field is still written with every step, but always false (#272).
 The layout version does not change.
 
 **2026-10-06, #305:** `pauseAnswer` is renamed `decision`, and its words are the new
@@ -859,7 +859,7 @@ deletes it, losing only working memory (§15)". Confirmed by the owner 2026-10-1
 
 ## 17. Addendum, 2026-10-11 — version 8: steps have an identity (#373)
 
-ADR-009's addendum of 2026-10-11 makes a run's history append-only. Until now a step's moves and
+#373 makes a run's history append-only. Until now a step's moves and
 costs were filed under its position, so inserting a step in front of one that had moved rewrote
 them (§11), and dropping one with history was refused. This section is the layout that replaces
 both.
