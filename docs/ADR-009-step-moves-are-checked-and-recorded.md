@@ -2,7 +2,8 @@
 
 Decided 2026-09-25 by the owner, while reviewing #186 (cancel, #54); the words, the `Interrupted`
 state and the starting point added 2026-09-26. Status: **accepted. #190 built it on 2026-09-27, except
-§6's step origin, which #193 builds.**
+§6's step origin, which #193 builds.** *(Marked 2026-10-13: #193 built §6's step origin on
+2026-09-30, PR #211.)*
 
 The table, the words, and every way a step ends are in `STEP_MOVES_SPEC.md`. This record decides
 that they exist, and why.
@@ -14,6 +15,8 @@ This record **narrows**:
   every move a step makes. The branch still keeps each attempt's work.
 - ADR-003's restart rule: a step the tool's stopping ends is `Interrupted`, not `Failed`.
 - ADR-003 rule 3's checkpoint: a retry goes back to the step's recorded starting point.
+  *(Changed 2026-10-06 by #307, in place and without a mark: it said "a resume". "Resume" became
+  "retry" the same way in the problem, §3, §5, §7 and the cards, for the addendum of 2026-10-06. Marked 2026-10-13.)*
 - `ADR-008-loops-live-inside-a-stage.md` §2 and §4: the steps a loop inserts are marked as that
   loop's, instead of being recognised by their kind, stage and name. A Check that goes round is
   `FixRequested`, not `Retried`.
@@ -78,9 +81,14 @@ It **keeps**:
 - **Twelve events:** `Start`, `Finish`, `RequestFix`, `Fail`, `Interrupt`, `Cancel`, `Answer`,
   `ContinueWithFeedback`, `ContinueWithoutResolution`, `Pause`, `Resume`, `Retry`. *Thirteen, with
   `RunOutOfAllowance`, by the addendum of 2026-10-02 below.*
+  *(Changed 2026-10-06 by #307, in place and without a mark: it said seven states, without `Paused`,
+  and ten events ending `Continue`, `Accept`, `Resume`, eleven with `RunOutOfAllowance`. Marked 2026-10-13.)*
 - **`Retry` and `Resume` are the only moves backwards.** `Retry` returns a tool's or an agent's
   step to `Running`, and a person's step to `Waiting`, since a person's step never runs. `Resume`
-  returns a `Paused` decision to `Waiting`, with its three choices back.
+  returns a `Paused` decision to `Waiting`, with its three choices back. *(Changed 2026-10-06 by
+  #307, in place and without a mark: it said "Resume is the only move backwards". Marked 2026-10-13.)*
+  *(Narrowed 2026-10-04 by #167 and 2026-10-10 by #270, addenda below: a Land step retries to
+  `Waiting` too, whether or not it started. Marked 2026-10-13.)*
 - **The Land step is the only step that cannot be cancelled once it has started.** Publishing
   half of the work is worse than finishing it (#186). It can still be interrupted.
 - **Every word is stored**, so `RUN_STORE_DESIGN.md` §5's rules apply to the events as they do to
@@ -93,6 +101,9 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 
 - **`RequestFix` and `FixRequested`**, for a Check that said FAIL while rounds were left. It was
   `Retried`, which says the step ran again; it does not. A Fix and a new Check follow it.
+  *(Narrowed 2026-10-02 by ADR-008's addendum of that date, #195: a Check that said FAIL is
+  `FixRequested` whenever the run moves past it, to a Fix and another Check or, with no rounds left,
+  to a decision; so is one that said BLOCKED (#173, built by #258). Marked 2026-10-13.)*
 - **`Interrupt` and `Interrupted`**, for the tool stopping — a normal shutdown, a crash, or the
   machine switching off. Until now that was `Failed`. It differs from a failure in everything a
   person sees: the board is not told, the draft is left open, nothing is known to be wrong with
@@ -113,7 +124,8 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
   3. write the step and append the move, or refuse.
 - **The caller names the event.** It cannot be worked out from the states before and after:
   `Waiting → Succeeded` is an `Answer`, a `ContinueWithFeedback` or a
-  `ContinueWithoutResolution`.
+  `ContinueWithoutResolution`. *(Changed 2026-10-06 by #307, in place and without a mark: it said
+  "an `Answer`, a `Continue` or an `Accept`". Marked 2026-10-13.)*
 - Two moves that race are settled by the store: one is written, and the other is refused. A
   refused move ends quietly when it lost a race, and is logged as an error otherwise.
 - A new run is saved with its first step already running, so `Add` makes that first move too —
@@ -129,7 +141,8 @@ Each word was chosen by the owner, on 2026-09-26, after every way a step ends wa
 - A step's previous state is its last move's `FromState`; a step with no moves has never left
   Waiting. **Narrowed 2026-10-11 by #373:** its last move with its `StepId`.
 - A Decide step's move names the answer, `ContinueWithFeedback`, `ContinueWithoutResolution` or
-  `Pause`, so the choice outlives the process (#183 §1).
+  `Pause`, so the choice outlives the process (#183 §1). *(Changed 2026-10-06 by #307, in place and
+  without a mark: it said "`Continue` or `Accept`". Marked 2026-10-13.)*
 - The step keeps its `State`. It is a copy of its last move's `ToState`, written by the same
   function in the same transaction, and nothing reads the moves to find a step's state.
 - **Every attempt of a tool's or an agent's step records its starting point:** the commit the
@@ -165,6 +178,9 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   so a stored step without the field reads as one. *(Since 2026-10-13 a pause may also be one
   outside a loop, which has no loop, and `CheckLoop` is no longer written: a step added for a
   failing Check is its loop's. ADR-013 §1 and §8, ADR-014.)*
+  *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: an origin of its own, `LockedFiles`,
+  for the decision the tool inserts after a step that changed locked files. It is not a loop, and it
+  is answered by two more events, `Allow` and `Drop`.)*
 - **The words follow:** a *workflow step* and an *added step*, not a person's step and a loop
   step. "A person's step" clashed with a step a person performs (`RunPerformer.Person`). A pause
   is an Approve step whose origin is not `Workflow`.
@@ -200,6 +216,9 @@ marks"; after the rename in the addendum below it is "each step carries its orig
 
 **Addendum, 2026-10-02 (owner), #197.**
 
+*(Changed 2026-10-06 by #307, in place and without a mark: "resumes it" and "Resuming" below were
+renamed "retries it" and "Retrying", by the addendum of 2026-10-06. Marked 2026-10-13.)*
+
 - **`Interrupted` now means the work was cut off from outside**, not only that the tool stopped:
   both the tool stopping and the account's usage allowance running out end a step this way.
 - **Running out of allowance ends an agent's step `Running → Interrupted` by a new event,
@@ -222,6 +241,9 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   step has not begun.
 
 **Addendum, 2026-10-04, #167.**
+
+*(Changed 2026-10-06 by #307, in place and without a mark: "resume" below was renamed "retry", by the
+addendum of 2026-10-06, and "§1's "Resume returns…"" became "§2's "`Retry` returns…"". Marked 2026-10-13.)*
 
 - **A Land step that never started retries to `Waiting`, not `Running`.** §2's "`Retry` returns a
   tool's or an agent's step to `Running`" holds for a Land that has started; a Land with no started
@@ -249,7 +271,9 @@ marks"; after the rename in the addendum below it is "each step carries its orig
   and pauses the check loop adds between them (#271).
 - **A pause records its answer as a word.** `PauseAnswer` is Continue or Accept, written in the same
   write as the steps the answer adds. `AcceptedOpenFindings` is no longer written, and is read only
-  for steps stored before `PauseAnswer` (#272).
+  for steps stored before `PauseAnswer` (#272). *(Renamed 2026-10-06 by #305, PR #307:
+  `PauseAnswer` is now `RunStep.Decision`, and `AcceptedOpenFindings` is no longer read, addendum
+  below. Marked 2026-10-13.)*
 
 **Addendum, 2026-10-06, #305.**
 
@@ -407,4 +431,5 @@ finds a step by it.
 
 *Re-ordered 2026-09-30, after the wave 1 cards were audited: #200, a cap on concurrent runs, runs
 before #74, and #194 follows #183. `IMPLEMENTATION_ORDER.md`, "Revised on 2026-09-30" and items 10
-to 17, holds the order now.*
+to 17, holds the order now.* *(Both citations of `IMPLEMENTATION_ORDER.md` here mean the version now
+at `archive/IMPLEMENTATION_ORDER_2026-10-07.md`. Marked 2026-10-13.)*

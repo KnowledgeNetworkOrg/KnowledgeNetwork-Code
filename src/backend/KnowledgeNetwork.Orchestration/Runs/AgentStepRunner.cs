@@ -66,6 +66,12 @@ public sealed record AgentStepResult
     /// will not change it, so the coordinator asks the person rather than sending the loop round.
     /// </summary>
     public bool HadNoProgress { get; init; }
+
+    /// <summary>
+    /// The locked files this step's commit changed, which a person must allow or drop before the run
+    /// goes on (ADR-010, addendum of 2026-10-13). Empty when it changed none.
+    /// </summary>
+    public IReadOnlyList<string> Held { get; init; } = [];
 }
 
 /// <summary>The fixed list a FLAG line may name, decided now because extending it is the costly part.</summary>
@@ -172,7 +178,8 @@ public sealed class AgentStepRunner(
     ILogger<AgentStepRunner> logger,
     IStepCosts? costs = null,
     IOptions<DiagnosticsOptions>? diagnostics = null,
-    IBaseMerge? baseMerge = null) : IAgentStepRunner
+    IBaseMerge? baseMerge = null,
+    ILockedFilesGuard? lockedFiles = null) : IAgentStepRunner
 {
     public async Task<AgentStepResult> RunAsync(
         Run run,
@@ -386,8 +393,12 @@ public sealed class AgentStepRunner(
             directory,
             stoppingToken);
 
+        IReadOnlyList<string> held = verdict.StageEverything
+            ? await HeldAsync(run, brief, directory, stoppingToken)
+            : [];
+
         var commit = await RecordAsync(
-            description, run, position, step, stepBase, watched, verdict, checkVerdict, wordsFile, directory, stoppingToken);
+            description, run, position, step, stepBase, watched, verdict, checkVerdict, wordsFile, directory, held, stoppingToken);
 
         // A lost commit leaves a Review's or a Check's words nowhere the next step can read them,
         // and nothing is committed, so there is nothing on the branch to correct.
@@ -397,8 +408,9 @@ public sealed class AgentStepRunner(
         // The push happens whether the step succeeded or failed, so the branch on GitHub is never
         // more than one step behind the working copy. A step whose commit could not be written has
         // nothing to push, and a push that fails does not fail the step — it is only logged, inside
-        // the push method itself, and the next push carries what this one could not.
-        if (commit is not null && run.Branch is { Length: > 0 } branch)
+        // the push method itself, and the next push carries what this one could not. A commit that
+        // holds locked files waits for the person: the push of their answer carries it.
+        if (commit is not null && held.Count == 0 && run.Branch is { Length: > 0 } branch)
         {
             await commits.PushAsync(directory, branch, stoppingToken);
         }
@@ -424,9 +436,15 @@ public sealed class AgentStepRunner(
             detail += " Its words could not be written to its file.";
         }
 
+        if (commit is null)
+        {
+            held = [];
+        }
+
         return new AgentStepResult
         {
             Succeeded = succeeded,
+            Held = held,
             Detail = detail,
             Commit = commit,
             SessionId = watched.SessionId,
@@ -670,9 +688,13 @@ public sealed class AgentStepRunner(
         {
             var walk = position - 1;
 
-            for (; walk >= 0 && run.Steps[walk].Origin == RunStepOrigin.ReviewLoop; walk--)
+            // A locked-files decision between two of the loop's steps is not part of the thread.
+            for (; walk >= 0 && run.Steps[walk].Origin is RunStepOrigin.ReviewLoop or RunStepOrigin.LockedFiles; walk--)
             {
-                earlier.Insert(0, (walk, run.Steps[walk]));
+                if (run.Steps[walk].Origin == RunStepOrigin.ReviewLoop)
+                {
+                    earlier.Insert(0, (walk, run.Steps[walk]));
+                }
             }
 
             if (walk >= 0 && run.Steps[walk].Kind == RunStepKind.Review)
@@ -878,7 +900,8 @@ public sealed class AgentStepRunner(
         {
             var earlier = run.Steps[at];
 
-            if (earlier.Performer != RunPerformer.Person)
+            // A locked-files decision is about which files the run keeps, not about the work.
+            if (earlier.Performer != RunPerformer.Person || earlier.Origin == RunStepOrigin.LockedFiles)
             {
                 continue;
             }
@@ -1480,6 +1503,36 @@ public sealed class AgentStepRunner(
         return files.Count > 5 ? $"{named}, and {files.Count - 5} more" : named;
     }
 
+    /// <summary>
+    /// The locked files about to be committed, or none when the repository locks nothing.
+    /// </summary>
+    /// <remarks>
+    /// A guard that cannot read the working copy holds nothing and says so in the log: the commit
+    /// that follows asks git the same questions, and it fails the step if git is gone.
+    /// </remarks>
+    private async Task<IReadOnlyList<string>> HeldAsync(
+        Run run,
+        TaskBrief brief,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (lockedFiles is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return await lockedFiles.HeldAsync(directory, $"{brief.Title}\n{brief.Body}", cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not check its change against the locked files", run.Id);
+
+            return [];
+        }
+    }
+
     private async Task<string?> RecordAsync(
         string description,
         Run run,
@@ -1491,6 +1544,7 @@ public sealed class AgentStepRunner(
         CheckVerdict? checkVerdict,
         string wordsFile,
         string directory,
+        IReadOnlyList<string> held,
         CancellationToken cancellationToken)
     {
         var name = step.Name.ToLowerInvariant();
@@ -1524,7 +1578,8 @@ public sealed class AgentStepRunner(
                         description,
                         watched.SessionId,
                         step.Attempt,
-                        StepTrailers.CauseOf(step.Attempt)),
+                        StepTrailers.CauseOf(step.Attempt),
+                        held),
                 },
                 cancellationToken);
         }

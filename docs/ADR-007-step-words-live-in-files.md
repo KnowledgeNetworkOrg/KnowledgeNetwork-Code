@@ -54,7 +54,8 @@ Branches written before #374 still hold two-digit names.
 - **`NNN`** — the step's lasting identity (`ADR-004`, `#373`), zero-padded to three digits. The
   identity is given when the step is created and never reused, so a directory listing sorts near the
   order the run ran and the name never moves when a step is inserted in front of it (`#374`). The
-  run record page (`#375`) gives the exact order. Gaps are normal.
+  run record page (`#375`) gives the exact order. Gaps are normal. *(Marked 2026-10-13: #375 is
+  still open, so no page gives the exact order yet.)*
 - **`stepname`** — the step's own name, lowercased, with every run of characters outside
   `[a-z0-9]` folded to one `-`. Names are free text and two steps may share one (`ADR-004`); the
   number is what tells them apart.
@@ -73,6 +74,9 @@ So a default run's folder reads:
 003-edit-claude-sonnet-5-xhigh.md
 004-check-claude-sonnet-5-xhigh.md
 ```
+
+*(Superseded 2026-09-24 by ADR-008 §7: the default run also has a Review, so its folder reads
+`002-plan-…`, `003-edit-…`, `004-review-…`, `005-check-…`. Marked 2026-10-13.)*
 
 A run with one review round adds files for the review and the fix, under their own identities; an
 approval step after the plan writes `003-approve-person.md`.
@@ -147,7 +151,9 @@ record says only that the words they carry live in files.
 - **Whether the run record page moves into the folder.** It stays beside it for now; moving it
   changes a path nothing needs changed.
 - **Whether a resumed old run backfills its files.** Nothing reads an old run's words today; the
-  rule is needed when resume (`#74`) is built.
+  rule is needed when resume (`#74`) is built. *(Marked 2026-10-13: #74 was built 2026-10-02 by
+  #222, and is called Retry since #305; this question was not decided with it.)*
 - **What a second attempt at the same step does to its file** (a retry, `#74`). One file per
   identity means the later attempt overwrites the earlier in the working copy while the branch
-  keeps both commits. Not decided.
+  keeps both commits. Not decided. *(Changed 2026-10-12 by #382, in place and without a mark;
+  marked 2026-10-13: it said "One file per position". #74 was built 2026-10-02 by #222.)*

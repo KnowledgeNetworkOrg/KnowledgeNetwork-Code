@@ -381,7 +381,7 @@ public sealed partial class RunCoordinatorTests
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), TwoWorkflowReviews(maxFixes: 2));
+                new PretendWorkspaces(), TwoWorkflowReviews(maxFixes: 2), runOptions: Rounds(2));
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
@@ -405,6 +405,39 @@ public sealed partial class RunCoordinatorTests
                     ("Check", W, null), ("Land", W, null),
                 ],
                 Marks(waiting));
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_LoopLimitsInTheSettings_AreCopiedOntoTheRunsSteps()
+    {
+        // The person's settings decide each loop's limit, and the run keeps them from its start, so a
+        // later change never moves the limit under it. A Review the workflow gives no bound still
+        // starts no loop.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = Coordinated(
+                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
+                new PretendWorkspaces(),
+                new ListSource(
+                [
+                    new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                    new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                    new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 5 },
+                    new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent },
+                    new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
+                    new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+                ]),
+                runOptions: new FixedOptions<RunOptions>(
+                    new RunOptions { RunsAtOnce = 5, ReviewRounds = 7, CheckFixes = 4, ConflictRounds = 2 }));
+
+            var started = await coordinator.StartAsync(Request());
+
+            Assert.Equal(
+                [null, null, 7, null, 4, 2],
+                started.Steps.Select(step => step.MaxFixes));
 
             await Cleared(coordinator, started.Id);
         });
@@ -464,7 +497,8 @@ public sealed partial class RunCoordinatorTests
                     new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
                     new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 2 },
                     new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-                ]));
+                ]),
+                runOptions: Rounds(2));
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);

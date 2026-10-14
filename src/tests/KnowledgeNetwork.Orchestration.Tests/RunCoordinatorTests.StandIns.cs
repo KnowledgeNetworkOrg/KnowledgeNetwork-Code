@@ -866,7 +866,8 @@ public sealed partial class RunCoordinatorTests
             Run run,
             int position,
             string words,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            DecideAnswer? answer = null)
         {
             Answered.Enqueue((position, words));
 
@@ -886,7 +887,8 @@ public sealed partial class RunCoordinatorTests
             Run run,
             int position,
             string words,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            DecideAnswer? answer = null)
         {
             stop();
 
@@ -909,7 +911,8 @@ public sealed partial class RunCoordinatorTests
             Run run,
             int position,
             string words,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            DecideAnswer? answer = null)
         {
             started.TrySetResult();
 
@@ -931,7 +934,8 @@ public sealed partial class RunCoordinatorTests
             Run run,
             int position,
             string words,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            DecideAnswer? answer = null) =>
             throw new InvalidOperationException("The person's step runner failed.");
     }
 

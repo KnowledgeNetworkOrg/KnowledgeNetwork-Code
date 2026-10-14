@@ -1,6 +1,9 @@
 # Step moves — the words, the table, every way a step ends, and how a run recovers
 
-Written 2026-09-26 while reviewing #191, from the code on `main` at `0c4f40a`.
+Written 2026-09-26 while reviewing #191, from the code on `main` at `0c4f40a`. §1 and §2 were
+checked again on 2026-10-13 against `main` at `3e834d2` (`RunModels.cs`, `StepMoveTable.cs`):
+eight step states and thirteen events. Two more events, `Allow` and `Drop`, came on 2026-10-13
+with the locked-files decision (ADR-010, addendum of 2026-10-13 on locked files): fifteen.
 `ADR-009-step-moves-are-checked-and-recorded.md` decides that a step's state moves only as a
 table allows, that every move is recorded, and that a step records where it started. This file is
 that table, and the list of every way a step ends, each traced to the code that makes it. Where the
@@ -52,12 +55,14 @@ endings are found (§7).
 | `Cancel` | a person ended the run: Cancel on the board (§4, D) |
 | `Answer` | a person answered a gate |
 | `ContinueWithFeedback`, `ContinueWithoutResolution`, `Pause` | a person answered a decision (a Decide step) *(renamed and added 2026-10-06, #305)* |
+| `Allow`, `Drop` | a person answered a locked-files decision: keep the step's change to the locked files, or put them back *(2026-10-13, ADR-010 addendum)* |
 | `Resume` | a person resumed a paused run: the decision goes back to waiting *(2026-10-06, #305)* |
 | `Retry` | a person retried an ended run (#74) *(renamed from `Resume` 2026-10-06, #305)* |
 
 Every event is a verb, and most lead to the state of the same meaning. The exceptions are plain:
 `Start` leads to `Running`, `Retry` back to `Running` or `Waiting`, `Resume` to `Waiting`,
-`RunOutOfAllowance` to `Interrupted`, and the two answers that end the loop to `Succeeded`.
+`RunOutOfAllowance` to `Interrupted`, and the answers that end a decision (`ContinueWithFeedback`,
+`ContinueWithoutResolution`, `Allow`, `Drop`) to `Succeeded`.
 
 ### The run's own state, derived from its steps
 
@@ -73,7 +78,7 @@ the card that builds it, #417.)*
 ## 2. The table
 
 A step starts only when every step before it is done (`Succeeded` or `FixRequested`). The table
-sees one step, so the store checks this itself: `Start`, `Retry` and the three answers are refused
+sees one step, so the store checks this itself: `Start`, `Retry` and the answers are refused
 while any step before is not done (added 2026-09-27, #190). *(ADR-013 §5, not built yet: the second
 Review step of a round starts with the first, #417.)*
 
@@ -81,7 +86,8 @@ Review step of a round starts with the first, #417.)*
 | --- | --- | --- | --- |
 | Waiting | `Start` | Running | a tool's or an agent's step begins |
 | Waiting | `Answer` | Succeeded | a person answers a gate |
-| Waiting | `ContinueWithFeedback`, `ContinueWithoutResolution` | Succeeded | a person answers a decision |
+| Waiting | `ContinueWithFeedback`, `ContinueWithoutResolution` | Succeeded | a person answers a loop's decision |
+| Waiting | `Allow`, `Drop` | Succeeded | a person answers a locked-files decision; Drop's commit puts the held files back *(2026-10-13)* |
 | Waiting | `Pause` | Paused | a person chooses Pause run at a decision *(2026-10-06, #305)* |
 | Waiting | `Cancel` | Cancelled | a person cancels at a gate or between two steps. The server takes it at a decision too; an open card's page offers none there, so a person pauses first (D3, D8) *(2026-10-06, #305)* |
 | Waiting | `Fail` | Failed | building the brief went wrong, before the step began |
@@ -110,10 +116,15 @@ Everything else is refused.
   retry must not put Land back to `Running` (2026-10-04, #167; #270). A Land that had started runs
   the trial again, so a base that moved on is caught before it publishes.
 - **Pause and Resume move only a decision.** `Pause` and `Resume` are refused on any step that is
-  not a loop's own Decide step, so a workflow's approve step cannot rest a run *(2026-10-06, #305)*.
+  not a Decide step the tool inserted, so a workflow's approve step cannot rest a run *(2026-10-06,
+  #305)*.
   *(ADR-013 §8, not built yet: also the Decide steps of the pauses outside a loop.)*
+- **Each decision takes its own answers** *(2026-10-13)*. A locked-files decision (origin
+  `LockedFiles`, inserted directly after a step whose commit held locked files) takes `Allow`,
+  `Drop` and `Pause`; a loop's decision takes `ContinueWithFeedback`, `ContinueWithoutResolution`
+  and `Pause`. The table refuses each the other's.
 - **Only a person's step is answered, and only a Check asks for a fix.** `Answer`,
-  `ContinueWithFeedback`, `ContinueWithoutResolution` and `Pause` move only a person's step, `Start`
+  `ContinueWithFeedback`, `ContinueWithoutResolution`, `Allow`, `Drop` and `Pause` move only a person's step, `Start`
   and `Interrupt` never do, and `RequestFix` moves only a Check. The "When" column says so; the
   table refuses the rest (added 2026-09-27, #190). **Only an agent's step runs out of allowance**
   (2026-10-02, #197): the tool's and the person's steps do not spend it.
@@ -154,9 +165,11 @@ Everything else is refused.
 
 ## 4. Every way a step ends
 
-Each row is traced to `main` at `0c4f40a`. "Today" is what the code wrote before #190; the moves
+Each row was first traced to `main` at `0c4f40a`; a row added or changed since says so with its date
+and card. "Today" is what the code wrote before #190; the moves
 are what it writes after. **2026-09-27:** #190 built the moves, so they are what the code writes
-now, and "Today" is kept as the history of what they replaced. There are 20 endings with a move, one
+now, and "Today" is kept as the history of what they replaced. There are 23 endings with a move
+(A4, B7 and D4 no longer reached), one
 stop found and ended at the next start (C4, closed by #194), and two cancels that are refused.
 
 ### A. The step's work went wrong
@@ -289,9 +302,9 @@ Every ending waits for a person today. What a person can do, and what each leave
 | **Discard** | **#89, built 2026-10-05** | Forgets the run, but only once it has come to rest, and undoes what it published | **Database:** the row and its moves are deleted, and the working copy is removed. **GitHub:** an open pull request is closed unmerged and its branch is deleted; a merged pull request, its branch and its card are left alone; a run with no pull request still has its branch deleted. The card is moved back to the column recorded at start, the earliest run's when the card was run again, unless another run of the card is still under way. A run still working, waiting at a person's step, or unwinding from a failure is refused until it is cancelled or has rested, and a discard cut short by the tool stopping keeps the run for after the restart (ADR-003, addendum of 2026-09-15) | Frees the working copy's disk |
 | **Retry without a person** | no | The tool retries an ending on its own, up to a ceiling | **Must say who retried.** The branch already reserves `Cause: retry`. `StepMoves` has no column saying who made a move; the card that builds this adds one. That is a version change under `RUN_STORE_DESIGN.md` §5's rules, though not a fresh start | The same as Retry, up to ADR-003's borrowed ceiling of three, spent while nobody watches. Unattended allowance is the cost to cap |
 
-### What #74 must do, rewritten against #190
+### What #74 does, rewritten against #190
 
-#74's text was written before this design, and the verdicts below count on it being rewritten to:
+#74's text was written before this design. It was rewritten, and built on 2026-10-02 (#222), to:
 
 - retry a step that is `Interrupted`, as well as `Failed` and `Cancelled`;
 - go back to the retried step's own `startCommit`, not the commit of the step before;
@@ -299,7 +312,8 @@ Every ending waits for a person today. What a person can do, and what each leave
   changed nothing, so it has no starting point and needs none;
 - refuse a step that started but has no `startCommit` (its read failed, #190 item 6), with a sentence;
 - return a person's step to `Waiting`, not `Running`, with the question it was asking when it was
-  cancelled put back as its sentence *(2026-10-06, #305)*;
+  cancelled put back as its sentence *(2026-10-06, #305)*, and a Land step to `Waiting` too
+  *(2026-10-04, #167; 2026-10-10, #270)*;
 - clear a tool's or an agent's step's start time when the retry returns it to `Waiting`, so it still
   reads as never started however often it is retried *(2026-10-04, #167)*;
 - take `Attempt` from #190 rather than adding it;
@@ -338,8 +352,10 @@ remedy is outside anything the tool can do.
 **An edge at Land.** Land records the pull request's number in the move that ends it, once landing
 returns; since 2026-09-27 (#190) a stop after that is recorded too, pull request and all. A run with
 no draft, stopped while landing still worked but after GitHub had created its pull request (C1 or
-C2 at Land), leaves a pull request the row does not know about: a retry would try to open a second
-one and fail as A5, and Discard could not close it. Rare, and noted rather than designed for.
+C2 at Land), leaves a pull request the row does not know about. *(2026-10-08, #194:)* opening a pull
+request is "find or open", so a retry adopts it rather than opening a second one. *(2026-10-11,
+#270:)* a cancel with no number looks for it by the run's branch and closes it. Discard still goes
+by the stored number alone, and deletes the branch.
 
 ## 6. Design sessions needed
 
@@ -352,7 +368,7 @@ when its turn comes. None is in the current milestone's order.
   does at its bound, and the person continues with feedback (another round of fixes, the bound counting from the decision),
   continues without resolution (the failing Check's words go into the pull request description), or pauses the run.
   *(Worded so since #305; the three answers were Continue, Accept and Stop.)*
-  `IMPLEMENTATION_ORDER.md`'s decision 6 of 2026-09-24 assumed #74's resume (now Retry) "continues it"; it does
+  `archive/IMPLEMENTATION_ORDER_2026-10-07.md`'s decision 6 of 2026-09-24 assumed #74's resume (now Retry) "continues it"; it does
   not, on its own.
 - **B7 — a Fix with nothing to answer (#196).** Retry re-runs the Fix, whose Review or Check still left no
   words. It is reached only when that step's words could not be sealed by a commit, since a Review

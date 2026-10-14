@@ -90,6 +90,8 @@ wants one agent per stage simply sets the same agent on each step of that stage.
 | the pull request body | the agent that performed each listed step | to do |
 | the run board | the agent on each step; the run card names one agent when they all agree, and says "mixed" when they do not | to do |
 
+*(Built 2026-09-20 by #121, pull request #130: the three "to do" rows above. Marked 2026-10-13.)*
+
 Two words for two things, deliberately: the **stored step** holds the registry name (`claude`,
 `opencode`), which is what the registry dispatches on, and the **trailer** holds the human
 description and version (`claude-code 2.1.269`), which is what a reader wants.

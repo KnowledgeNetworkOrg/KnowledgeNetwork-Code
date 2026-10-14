@@ -10,7 +10,8 @@ This record **narrows**:
 
 - `VISION.md`, *One computer, one person, one running copy of the tool*: the tool is now internal
   and its finished runs are read from more than one computer. Each run still has one writer, the
-  computer that ran it; any other computer only reads;
+  computer that ran it; any other computer only reads; *(Narrowed 2026-10-09 by ADR-012 §1: the
+  tool is for a team and for others who set it up themselves, each running their own copy; marked 2026-10-13.)*
 - `ADR-001-step-commits.md` and `ADR-002-remembering-runs.md`, which say a run's history lives in
   its branch: the branch is deleted when its pull request merges, and the history then lives in
   the pull ref (§2);
@@ -108,7 +109,9 @@ It **keeps**:
   cancelled, or finished without changing anything.
 - **GitHub only, for now.** The tool is internal. Git-based hosts come next (GitLab and Azure
   DevOps, with #131), and the pull ref does not carry over to them unchanged (Still open). Jira is
-  later and needs its own answer, because it holds no commits.
+  later and needs its own answer, because it holds no commits. *(Narrowed 2026-10-09 by ADR-012 §1
+  and §2: the tool is each person's own copy, not an internal one, and another forge is built only as
+  a connector, when somebody using the tool needs it; marked 2026-10-13.)*
 
 ### 2. The record lives in the run's own git history, not beside it
 
@@ -221,7 +224,8 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
   runs still on this computer. Cost across merged runs is read from the pull refs' trailers (§6).
 - **Anyone who can read the repository can read what a run cost** (accepted by the owner,
   2026-10-07). Fine for this internal, private repository; it would matter if the tool were run
-  against a public one.
+  against a public one. *(Narrowed 2026-10-09 by ADR-012 §1: other people now run the tool against
+  repositories of their own, so "internal, private" describes this repository only; marked 2026-10-13.)*
 - **The run board loses merged and closed runs.** It lists what the runs database holds, so after
   §1 it shows only runs whose pull request has not merged or closed. A merged run is read from its
   done card (#302) and its pull request. No card builds a history list from GitHub.
@@ -237,6 +241,8 @@ as well as dollars) are this record's reading of "cost data", for the owner to c
   a commit as a step's ending only when it has `Step`, `Step-Id` and `Outcome`, and reads the
   `Attempt` trailer to tell a left-behind commit from the attempt that followed it. `Step-Position`
   stays as where the step stood when the commit was made, but nothing finds a step by it (#374).
+  *(Changed 2026-10-12 by #382, in place and without a mark: a reader needed `Step`, `Step-Position`
+  and `Outcome`. Marked 2026-10-13.)*
 
 ## What it changes in the cards
 

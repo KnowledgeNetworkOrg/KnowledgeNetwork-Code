@@ -600,9 +600,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// </summary>
     private static (int Position, RunStep Step)? LastContinueWithoutResolutionCheck(Run run) =>
         LastContinueWithoutResolutionCheckDecision(run) is { } decision
-        && decision - 1 >= 0
-        && run.Steps[decision - 1].Kind == RunStepKind.Check
-            ? (decision - 1, run.Steps[decision - 1])
+        && LoopRules.Before(run, decision) is var before and >= 0
+        && run.Steps[before].Kind == RunStepKind.Check
+            ? (before, run.Steps[before])
             : null;
 
     /// <summary>

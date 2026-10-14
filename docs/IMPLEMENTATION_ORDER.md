@@ -5,6 +5,9 @@ is for, how to tell it is reached, and which rules decide the order inside it. I
 tracks progress or lists cards line by line, because those details went stale within days of each
 rewrite.
 
+**Amended on 2026-10-13 for ADR-013** (#410): the words used below, milestone 2 and milestone 3's
+reviewers follow its rules.
+
 ## How this file stays true
 
 - **Nothing here changes because a card merged.** A line that would need editing when work
@@ -28,7 +31,9 @@ version of 2026-10-08, amended 2026-10-11; a card or ADR that cites a line or a 
 before it, with the owner's decisions of 2026-09-23 and 2026-09-24, is
 `docs/archive/IMPLEMENTATION_ORDER_2026-10-07.md`; a citation of an "item N", a "decision N of
 <date>" or one of its dated sections means that file, and those decisions stand unless it marks
-them replaced, reversed or deferred.
+them replaced, reversed or deferred. *(Changed 2026-10-13 by the owner: the archive decides
+nothing. Those decisions, and where each stands now, are in the addendum of 2026-10-13 at the end
+of this file; a citation of one still means the archived wording.)*
 
 **Words used below.** A **run** takes one card through its steps in an isolated copy of the
 repository and opens a pull request. A **review** is an agent judging the change, and sorting what
@@ -83,7 +88,9 @@ one that did not write the change (one, at the lowest level, Minimal), review on
 `<model>-<effort>`. Rounds go on until no agent has an open objection, with every answer checked
 against the new code, not the reply. Fixed round limits give way to measured progress and a
 strictness level, review and test become one sealed block that tests first, and a cost ceiling
-pauses a run, never fails it. The rules are
+pauses a run, never fails it. *(The cost ceiling is parked, 2026-10-13: cost is an epic of its own,
+ADR-013's addendum of that date on the cost ceiling. The fixed round limits do not give way: they
+are the person's settings, its addendum on loop limits.)* The rules are
 `ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md` (owner, 2026-10-12 and 2026-10-13,
 #328's six decisions, revised with the owner's answers to its audit). A conflict judge watches each
 run and records what goes wrong (`ADR-014-a-conflict-judge-watches-each-run.md`). The owner still
@@ -111,12 +118,16 @@ once (ADR-013 §10).
   the counts exist before the fixed limits go (ADR-014).
 - **Progress is measured, and the cost ceiling built, before the round limits go.** Without a count
   of open findings that holds across rounds, nothing stops a loop whose every review finds something
-  new; without a ceiling, nothing stops one that creeps (ADR-013 §6).
+  new; without a ceiling, nothing stops one that creeps (ADR-013 §6). *(Changed 2026-10-13: the
+  round limits do not go. They are the person's settings, and a measure or a ceiling only adds to
+  them; ADR-013's addendum of that date on loop limits.)*
 - **Two reviewers one after the other before two side by side.** Running them together changes the
   coordinator's walk, so it comes once the second reviewer works, and runs alone.
 - **A run's cost is kept before a ceiling is checked against it.** Today cost is stored only where
   a diagnostics switch is on, so a running total that does not depend on it comes first, and the
-  ceiling's default amount is set from real runs after it (ADR-013 §7).
+  ceiling's default amount is set from real runs after it (ADR-013 §7). *(The ceiling is parked,
+  2026-10-13. Whether the always-kept total (#411), which the conflict judge's first card waits
+  on, stays here or goes with the cost epic is still the owner's to say.)*
 - **Smaller cards that only change what agents are told, or only what the pull request says,** run
   beside the rest.
 
@@ -165,6 +176,7 @@ another person's runs only as the forge sees them, so this needs its own decisio
 - **Code-health cards** (label `refactor`) run beside the backend cards, in the order their own
   "Run after" lines give, unless a milestone takes one: milestone 1 took #368 as its demo.
 - **"Plan stage"** (#95, #151) is not placed. The decisions of 2026-09-23 about it stand.
+  *(They are in the addendum of 2026-10-13 below, 2026-09-23 decisions 1–4.)*
 
 ## How cards run side by side
 
@@ -176,3 +188,40 @@ another person's runs only as the forge sees them, so this needs its own decisio
   later merge can undo that merge: #173's card would have reverted #219's Check rule, and review
   caught it before PR #258 merged. Compare dictated text with `main`.
 - A pull request opened by a run is reviewed by the house rule until milestone 2 automates it.
+
+## Addendum, 2026-10-13 — the decisions of 2026-09-23 and 2026-09-24, out of the archive
+
+Decided by the owner on 2026-10-13: the archive is history and decides nothing, so the owner's
+decisions of 2026-09-23 and 2026-09-24 are listed here with where each stands. Their wording stays
+in `archive/IMPLEMENTATION_ORDER_2026-10-07.md`, which a citation of "decision N of <date>" still
+means; this table is where to read whether it holds.
+
+**Decided on 2026-09-23**
+
+| # | Decision | Where it stands |
+| --- | --- | --- |
+| 1 | The sign-off is before the run, not inside it: a card is designed with an agent and signed off before it can run (#95) | Deferred to the plan stage; stands |
+| 2 | The design is a run of its own: agent steps write a brief, each question is a person gate, the last gate is the sign-off | Deferred to the plan stage; stands |
+| 3 | Signing off leaves a label on the card, and the board refuses Run without it | Deferred to the plan stage; stands. Until then the `ready to run` label is added by hand |
+| 4 | The person presses Run; a sign-off does not start the work run | Deferred to the plan stage; stands |
+| 5 | A stuck run waits for a person instead of ending | Replaced on 2026-09-24 by decisions 4, 6 and 7; now ADR-013 §6 and §8 |
+| 6 | The reviewer is the other agent | Kept on 2026-09-24 (decision 5); now ADR-013 §4 |
+| 7 | Review rounds: three by default, ending early | Replaced on 2026-09-24 by decision 3; now ADR-013 §6 |
+| 8 | The first pass of #122 is the board picker alone | Replaced on 2026-09-24 by decision 8 |
+| 9 | Pull-request comments are read, not answered | Deferred on 2026-10-04 with #147, its questions reopened there |
+| 10 | Stop (#54) and resume (#74) are both in | Built; resume is Retry since #307 |
+
+**Decided on 2026-09-24**
+
+| # | Decision | Where it stands |
+| --- | --- | --- |
+| 1 | The review stage and choosing the model first; the plan stage later | Stands: the plan stage is not placed (above) |
+| 2 | Two tiers: stages are a line, and a loop lives only inside a stage | ADR-008 §1 and §2. A person editing a started run's stages was withdrawn on 2026-09-27 (ADR-004) |
+| 3 | The Review stage is a loop, bounded at five rounds | ADR-008 §3, replaced by ADR-013 §1 and §6 |
+| 4 | The loop pauses for a person between steps, never inside one | ADR-008 §4 and §5; the pause is now ADR-013 §8 |
+| 5 | The reviewer is the other agent; the fixer is the run's | ADR-008 §6, its "Who reviews" replaced by ADR-013 §4 |
+| 6 | A failed Check is retried three times, then the run fails | Reversed on 2026-10-02 (#195); since 2026-10-13 there is no check loop (ADR-013 §1) |
+| 7 | Land has its own small fallback loop | ADR-008, addendum of 2026-10-04; now ADR-013 §1 |
+| 8 | Choosing the model is in this milestone | Built (#162, #163); the model belongs to the step (ADR-006) |
+| 9 | The Plan stage stays as it is: one Plan step, and no plan loop | ADR-008, "Not now"; a Review before any Edit reviews the plan (ADR-013 §1) |
+| 10 | Check stays after the review loop | Replaced by ADR-013 §1: the sealed review block tests first |

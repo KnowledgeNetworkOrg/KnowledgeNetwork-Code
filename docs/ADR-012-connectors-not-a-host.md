@@ -27,6 +27,10 @@ It **narrows**:
   which put a workflow in a database table: it is a profile's file (§5); and
   `ADR-003-steps-pushed-and-runs-resumed.md`, *The boundary: one computer, one person, one
   instance*, as `VISION.md`'s section of that name above.
+- *(added 2026-10-13, each marked where it stands)* `ADR-011-a-runs-lasting-record-is-its-pull-request.md`'s
+  "the tool is now internal", §1's "The tool is internal. Git-based hosts come next" and the cost
+  it accepts "for this internal, private repository": each person runs their own copy (§1), and
+  another forge is only a connector (§2).
 
 It **keeps**:
 

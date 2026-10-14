@@ -68,7 +68,8 @@ The first button is the Review's verdict, `submit_verdict`, with the values `PAS
 Decided by the owner (decision A of #251).
 
 - A reviewer that finishes without a valid press fails its step, as a review with no readable
-  verdict fails today, and Resume (#74) is the recovery.
+  verdict fails today, and Resume (#74) is the recovery. *(Renamed 2026-10-06 by #305, PR #307:
+  Resume for an ended run is now Retry. Marked 2026-10-13.)*
 - A press counts only when the agent finished. One that crashed or timed out after pressing fails
   as it does today, as a Check's verdict already counts only when its agent finished.
 - Asking the agent again is not built now. With buttons, a missed press is rare and easy to count;
@@ -248,3 +249,62 @@ bucket for findings, so they are said again here. The rules are in
   Minimal after.
 - **The finding button (§8, #213) carries the bucket**, so the tool knows a Nit without reading the
   prose (§5).
+
+## Addendum, 2026-10-13 — locked files wait for a person's Allow
+
+Decided by the owner on 2026-10-13, after a review of the runs since 2026-09-25 found the run's own
+agent had changed a rule document or an ADR in 24 of 27 runs, 11 of them rewriting decision text in
+place without a date, and the run's reviewer had flagged it 3 times. Most of those edits were asked
+for by the card, so neither the prompts nor the review could stop them. The owner's permission to
+change such a file is a decision, so by §1 it arrives as a button press.
+
+- **Three tiers, listed in the repository's `.kncode/locked-files`:**
+  - **Locked:** a run never keeps a change to it until a person presses Allow. A card asking for
+    the change does not grant it. The list file is always locked, so a run cannot unlock a file
+    by editing the list in the same change.
+  - **Named by the card:** a run keeps the change when the card's title or words name the file, by
+    its path or its name; otherwise it is held like a locked file.
+  - **Free:** everything else.
+
+  A repository without the file locks nothing. The list is the repository's, so a change to it is
+  made by a person's pull request.
+- **The tool checks at each agent step's commit**, in deterministic code and whatever the agent:
+  the files the step is about to commit, against the list as the step's starting commit has it.
+  Files a base merge brings in cleanly are not the agent's change, so a Resolve is judged only on
+  what it changed beyond them: a file left in conflict is the agent's, since the agent wrote it.
+  Dropping one puts back the run's side, so the base's change to that file is lost with the
+  agent's; Allow, or a pause to resolve it by hand, is the answer there. The run's own record
+  under `.kncode/runs/` is never a change.
+- **A held file stays on the machine.** The step's commit names each held file in a `Held` trailer
+  (narrowing ADR-001's commit shape), and that commit is not pushed until the person answers
+  (narrowing ADR-003's "pushed as it finishes"). The answer's push carries it.
+- **The person decides at a decision the tool inserts directly after the step**, before anything
+  the step's loop adds, so nothing builds on a change the person has not allowed:
+  - **Allow** keeps the change.
+  - **Drop** puts the held files back as they were before the step, in the answer's own commit.
+  - **Pause run** rests the run, as at any decision.
+
+  A step that ends the run gets no decision, because a retry puts its files back anyway.
+- **What it narrows in ADR-009.** §6's origins gain one of their own, `LockedFiles`. It is not a
+  loop: it adds no rounds, every loop's count passes over it, and its answer drops no steps. §2 and
+  §5 gain two events, `Allow` and `Drop`, which answer only this decision; a loop's Continue answers
+  are refused at it. The decision sits in the held step's stage, so §1's stage rule holds.
+- **What it narrows in ADR-013, ADR-014, ADR-008 and VISION.** It is a third decision outside a
+  loop, beside ADR-013 §8's cost ceiling and conflict judge, with its own three choices (Allow,
+  Drop, Pause run) in place of §8's. It is never combined with another reason to ask: it comes first
+  and alone, directly after the step, and any loop's, cost ceiling's or judge's reason after the
+  same step is ADR-013 §8's one decision, after it. The same marks go beside ADR-013 §8, ADR-014 §5,
+  ADR-008 §5 and VISION's addendum of 2026-10-13.
+- **An ADR changes only by a mark or an addendum.** When a locked document needs to change, its old
+  text is never rewritten or deleted: the change is a dated mark beside the passage (Narrowed,
+  Superseded, Amended, Reversed or Changed, with the date and the card or ADR that did it) or a
+  dated addendum at the end. A document too marked to read is remade instead: a new one holds the
+  current rule, and the old one is marked superseded and retired (`docs/README.md`). An agent in a
+  run proposes such a change in its reply and does not make it; the person makes it, or allows it
+  at the decision.
+- **Not covered yet:** the tool's own commits (a cancel's, a retry's, landing's), and a person's own
+  pushes and interactive sessions. A check on the forge for those is left open, as is a path-scoped
+  deny on the agents' file tools, which would not stop a file written through the shell. The
+  commit check holds either way. Also open, as neither is built: a reader's edit the tool commits
+  apart (ADR-013 §5, ADR-014 §1), which is not an agent step's commit, and whether the conflict
+  judge (ADR-014 §2) runs before or after a locked-files decision.

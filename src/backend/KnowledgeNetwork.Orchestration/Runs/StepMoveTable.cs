@@ -15,7 +15,8 @@ public static class StepMoveTable
     {
         // Only a person answers. A person's step never runs, so it is never started, never running,
         // and never moved by the tool stopping.
-        (_, StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution or StepEvent.Pause)
+        (_, StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution
+            or StepEvent.Allow or StepEvent.Drop or StepEvent.Pause)
             when step.Performer != RunPerformer.Person => null,
         (_, StepEvent.Start or StepEvent.Interrupt) when step.Performer == RunPerformer.Person => null,
         (RunStepState.Running, _) when step.Performer == RunPerformer.Person => null,
@@ -26,11 +27,17 @@ public static class StepMoveTable
         // Only a Check says FAIL and goes round (ADR-008 §3).
         (_, StepEvent.RequestFix) when step.Kind != RunStepKind.Check => null,
 
-        // Pause and Resume exist only at a loop's own decision.
+        // Pause and Resume exist only at a decision.
         (_, StepEvent.Pause or StepEvent.Resume) when !LoopRules.IsDecision(step) => null,
 
+        // Allow and Drop answer only a locked-files decision, and only it is answered by them.
+        (_, StepEvent.Allow or StepEvent.Drop) when step.Origin != RunStepOrigin.LockedFiles => null,
+        (_, StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution)
+            when step.Origin == RunStepOrigin.LockedFiles => null,
+
         (RunStepState.Waiting, StepEvent.Start) => RunStepState.Running,
-        (RunStepState.Waiting, StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution) => RunStepState.Succeeded,
+        (RunStepState.Waiting, StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution
+            or StepEvent.Allow or StepEvent.Drop) => RunStepState.Succeeded,
         (RunStepState.Waiting, StepEvent.Pause) => RunStepState.Paused,
         (RunStepState.Waiting, StepEvent.Cancel) => RunStepState.Cancelled,
         (RunStepState.Waiting, StepEvent.Fail) => RunStepState.Failed,

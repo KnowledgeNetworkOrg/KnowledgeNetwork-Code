@@ -14,17 +14,17 @@ Three parts, and the tool is the loop they make:
 1. **Something visual to orchestrate from** — you dispatch and steer agent work by
    looking at a picture of it. Today that picture is a kanban board.
 2. **Something gated to verify with** — an agent's output is not trusted on arrival;
-   it passes checks before it counts. The only working version of that today lives in
-   the sibling `KnowledgeNetwork` repository.
+   it passes checks before it counts. It is in progress here, as each run's checks, reviews
+   and pauses; the sibling `KnowledgeNetwork` repository's pipeline is reference.
 3. **Something analytical to see the change with** — a code analyser turns what the
    agent changed into a picture of what it touched.
 
 **Work goes out as a picture and comes back as a picture.** The loop closes when the
 third part feeds the first.
 
-The first part, the MVP, is built and finished; its record is archived at
-`docs/archive/MVP.md`. `docs/VISION.md` says what each part means, what exists, and
-what is still undecided.
+The first part, the MVP, is built and finished; its record is archived at `docs/archive/MVP.md`. The
+second is in progress; the third is parked. `docs/VISION.md` says what each part means, what exists,
+and what is still undecided.
 
 ## The one idea worth knowing
 

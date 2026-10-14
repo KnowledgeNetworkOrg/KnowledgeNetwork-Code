@@ -23,11 +23,16 @@ public interface IPersonStepRunner
     /// Where the waiting step sits in the run, counted from 0. Its <em>name</em> and position make
     /// up the file the answer is written to (<c>ADR-007-step-words-live-in-files.md</c> §2).
     /// </param>
+    /// <param name="answer">
+    /// The choice at a decision, or null at an ordinary gate. Drop puts back the locked files the
+    /// step before held, in the same commit as the answer.
+    /// </param>
     Task<PersonStepResult> AnswerAsync(
         Run run,
         int position,
         string words,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        DecideAnswer? answer = null);
 }
 
 /// <summary>
@@ -48,13 +53,15 @@ public interface IPersonStepRunner
 public sealed class PersonStepRunner(
     IStepCommits commits,
     IRunRecordFile record,
-    ILogger<PersonStepRunner> logger) : IPersonStepRunner
+    ILogger<PersonStepRunner> logger,
+    ILockedFilesGuard? lockedFiles = null) : IPersonStepRunner
 {
     public async Task<PersonStepResult> AnswerAsync(
         Run run,
         int position,
         string words,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DecideAnswer? answer = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(position);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
@@ -81,10 +88,48 @@ public sealed class PersonStepRunner(
             return Refused("The run's working copy could not be read, so the answer was not taken.");
         }
 
+        IReadOnlyList<string> dropped = [];
+
+        if (answer == DecideAnswer.Drop)
+        {
+            // The locked-files decision sits directly after the step it holds, and that step's commit
+            // names what it held.
+            if (lockedFiles is null || position == 0 || run.Steps[position - 1].Commit is not { } held)
+            {
+                return Refused("There is no held change before this decision to drop.");
+            }
+
+            try
+            {
+                dropped = await lockedFiles.HeldByAsync(directory, held, cancellationToken);
+
+                // A commit that names nothing held would be dropped in words only.
+                if (dropped.Count == 0)
+                {
+                    return Refused("The step before this decision names no held files, so nothing was dropped.");
+                }
+
+                await lockedFiles.PutBackAsync(directory, $"{held}^1", dropped, cancellationToken);
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not put its locked files back", run.Id);
+
+                await UndoDropAsync(directory, dropped);
+
+                return Refused("The locked files could not be put back, so the run is still waiting.");
+            }
+        }
+
         var wordsFile = StepFiles.PathOf(run, step.Id, step.Name, "person");
 
         if (!await WriteWordsAsync(run, wordsFile, words, directory, cancellationToken))
         {
+            if (dropped.Count > 0)
+            {
+                await UndoDropAsync(directory, dropped);
+            }
+
             return Refused("The answer could not be written to its file.");
         }
 
@@ -137,6 +182,11 @@ public sealed class PersonStepRunner(
             // this answer is being abandoned — and the writer logs its own refusal if it cannot.
             await record.WriteAsync(run, directory, CancellationToken.None);
 
+            if (dropped.Count > 0)
+            {
+                await UndoDropAsync(directory, dropped);
+            }
+
             logger.LogWarning(ex, "Run {RunId} could not commit the answer to {Step}", run.Id, step.Name);
 
             return Refused("The answer could not be committed, so the run is still waiting.");
@@ -152,9 +202,25 @@ public sealed class PersonStepRunner(
         return new PersonStepResult
         {
             Succeeded = true,
-            Detail = "The person answered; the run carries on.",
+            Detail = dropped.Count > 0
+                ? "The person dropped the change to the locked files; they are back as they were, and the run carries on."
+                : "The person answered; the run carries on.",
             Commit = commit,
         };
+    }
+
+    /// <summary>A drop that was not committed goes back, or the next answer would commit it.</summary>
+    /// <remarks>Never throws: the answer is already being refused, and the log says what stayed.</remarks>
+    private async Task UndoDropAsync(string directory, IReadOnlyList<string> dropped)
+    {
+        try
+        {
+            await lockedFiles!.PutBackAsync(directory, "HEAD", dropped, CancellationToken.None);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Could not undo a drop of locked files in {Directory}", directory);
+        }
     }
 
     /// <summary>

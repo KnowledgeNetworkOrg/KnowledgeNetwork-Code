@@ -583,7 +583,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     /// step before it is done.
     /// </summary>
     private static bool Begins(StepEvent @event) =>
-        @event is StepEvent.Start or StepEvent.Retry or StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution;
+        @event is StepEvent.Start or StepEvent.Retry or StepEvent.Answer or StepEvent.ContinueWithFeedback
+            or StepEvent.ContinueWithoutResolution or StepEvent.Allow or StepEvent.Drop;
 
     /// <summary>Whether a step is not yet done: neither succeeded nor asked for its fix.</summary>
     private static bool Undone(RunStep step) =>

@@ -77,8 +77,10 @@ public sealed class SettingsStoreTests
     public async Task SaveAsync_FileCarriesReviewRounds_DropsThem()
     {
         // Review rounds were a setting until the review loop took their place (ADR-008). A file
-        // written back then still says how many, and nothing reads the number any more, so the
-        // next save leaves it out rather than keeping a setting that looks as if it did something.
+        // written back then still says how many under "Review", and nothing reads that section any
+        // more, so the next save leaves it out rather than keeping a setting that looks as if it did
+        // something. The rounds are a setting again, under "Runs" (ADR-013, addendum of 2026-10-13
+        // on loop limits).
         using var folder = new TempFolder();
 
         var file = FileIn(folder);
@@ -93,7 +95,7 @@ public sealed class SettingsStoreTests
             Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
         });
 
-        Assert.DoesNotContain("Rounds", await File.ReadAllTextAsync(path));
+        Assert.DoesNotContain("\"Review\"", await File.ReadAllTextAsync(path));
     }
 
     [Fact]
@@ -164,6 +166,46 @@ public sealed class SettingsStoreTests
 
         Assert.Equal(1, store.Read().Runs.SilenceNoteMinutes);
         Assert.Equal(2, store.Read().Runs.SilenceStopMinutes);
+    }
+
+    [Fact]
+    public async Task SaveAsync_LoopLimitsSet_KeepsThem()
+    {
+        // Copied by hand like every other field, so one the store forgets never reaches the file.
+        using var folder = new TempFolder();
+
+        var runs = new FixedOptions<RunOptions>(new RunOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            runs);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Runs = new RunOptions { RunsAtOnce = 2, ReviewRounds = 8, CheckFixes = 4, ConflictRounds = 2 },
+        });
+
+        Assert.Equal((8, 4, 2), (stored.Runs.ReviewRounds, stored.Runs.CheckFixes, stored.Runs.ConflictRounds));
+
+        runs.CurrentValue = stored.Runs;
+        var read = store.Read().Runs;
+
+        Assert.Equal((8, 4, 2), (read.ReviewRounds, read.CheckFixes, read.ConflictRounds));
+    }
+
+    [Fact]
+    public void Read_NoRunsSection_ReadsTheLoopsDefaults()
+    {
+        // The limits a run had before they were settings: five rounds of review, three of each other.
+        using var folder = new TempFolder();
+
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+        var read = store.Read().Runs;
+
+        Assert.Equal((5, 3, 3), (read.ReviewRounds, read.CheckFixes, read.ConflictRounds));
     }
 
     [Fact]

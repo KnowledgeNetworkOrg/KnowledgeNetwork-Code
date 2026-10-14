@@ -79,7 +79,8 @@ In the owner's words, 2026-10-13:
 
   Nothing is read from its prose.
 - **Its cost counts** toward the run's total and its cost ceiling (ADR-013 §7), and is shown apart
-  from the steps' cost. The ceiling never holds back a judge session.
+  from the steps' cost. The ceiling never holds back a judge session. *(The cost ceiling is parked,
+  2026-10-13: ADR-013's addendum of that date on the cost ceiling.)*
 
 ### 2. When it runs
 
@@ -156,7 +157,9 @@ In the owner's words, 2026-10-13:
 - **The question is a pause outside a loop** (ADR-013 §8): an ordinary decision with the three
   choices, sitting before the next step and carrying no loop. When the round already added a decision
   of its own, or the cost ceiling would hold back the next step, the question rides in that one
-  decision, and the person answers once (ADR-013 §8).
+  decision, and the person answers once (ADR-013 §8). *(Narrowed 2026-10-13 by ADR-010's addendum
+  on locked files: the question never rides in a locked-files decision, which comes first and
+  alone.)*
   - **Continue with feedback** goes on; the words reach later agent steps, and the count of the loop
     it sits in starts again (ADR-013 §6).
   - **Continue without resolution** ends a loop only at a step that loop added, and never skips a

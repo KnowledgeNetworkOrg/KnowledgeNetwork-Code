@@ -21,7 +21,11 @@ public sealed record LoopForm
     /// <summary>The name its added steps carry.</summary>
     public required RunStepOrigin Name { get; init; }
 
-    /// <summary>The most rounds before it asks the person; null means the judged step's MaxFixes.</summary>
+    /// <summary>
+    /// The most rounds before it asks the person when the judged step carries none of its own; null
+    /// means only the step's MaxFixes counts. A run copies the person's settings onto its steps when
+    /// it starts, so this is the limit of a run stored before that.
+    /// </summary>
     public int? Limit { get; init; }
 
     /// <summary>The loops that may run inside this one; its round count walks over their steps.</summary>
@@ -147,6 +151,12 @@ public static class LoopRules
     /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
     public const string ContinueWithoutResolutionEnding = " — Continued without resolution.";
 
+    /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
+    public const string AllowEnding = " — Allowed.";
+
+    /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
+    public const string DropEnding = " — Dropped.";
+
     /// <summary>
     /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round, and
     /// never stops at a decision on a FLAG or a repeated finding either.
@@ -167,13 +177,19 @@ public static class LoopRules
     };
 
     /// <summary>
-    /// Three because that is the number every automatic retry in this tool starts from (ADR-008 §3).
-    /// Continue with feedback at its decision grants a fresh three.
+    /// The limit of the check loop and the Land loop when a run's step carries none: three, the number
+    /// every automatic retry in this tool starts from (ADR-008 §3), and the settings' default.
+    /// </summary>
+    public const int DefaultLimit = 3;
+
+    /// <summary>
+    /// Its limit is the judged Check's own MaxFixes, the person's setting when the run started.
+    /// Continue with feedback at its decision grants a fresh one.
     /// </summary>
     public static readonly LoopForm Check = new()
     {
         Name = RunStepOrigin.CheckLoop,
-        Limit = 3,
+        Limit = DefaultLimit,
         Owns =
         [
             new StepMatch { Kind = RunStepKind.Check },
@@ -182,13 +198,13 @@ public static class LoopRules
     };
 
     /// <summary>
-    /// Three for the same reason as <see cref="Check"/>. Its steps always sit together directly before
-    /// Land, with the check loop's steps between them.
+    /// Its limit is the Land step's own MaxFixes, as <see cref="Check"/>'s is its Check's. Its steps
+    /// always sit together directly before Land, with the check loop's steps between them.
     /// </summary>
     public static readonly LoopForm Land = new()
     {
         Name = RunStepOrigin.LandLoop,
-        Limit = 3,
+        Limit = DefaultLimit,
         LoopsRunningInsideIt = [RunStepOrigin.CheckLoop],
         Owns = [new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.LandLoop] }],
     };
@@ -196,18 +212,44 @@ public static class LoopRules
     // After the three forms it lists: declared above them, it would be filled with nulls.
     public static readonly IReadOnlyList<LoopForm> Forms = [Review, Check, Land];
 
-    /// <summary>Whether a step is a decision a loop inserted, recognised by its origin and not its name.</summary>
+    /// <summary>Whether a step is a decision the tool inserted, recognised by its origin and not its name.</summary>
     public static bool IsDecision(RunStep step) =>
         step.Kind == RunStepKind.Approve
         && step.Origin != RunStepOrigin.Workflow;
 
     /// <summary>A decision's sentence once answered: its reason, then the choice's own ending.</summary>
-    public static string AnsweredSentence(string reason, DecideAnswer answer) => answer switch
+    public static string AnsweredSentence(string reason, DecideAnswer answer) => reason + EndingOf(answer);
+
+    private static string EndingOf(DecideAnswer? answer) => answer switch
     {
-        DecideAnswer.ContinueWithFeedback => reason + ContinueWithFeedbackEnding,
-        DecideAnswer.ContinueWithoutResolution => reason + ContinueWithoutResolutionEnding,
-        _ => reason,
+        DecideAnswer.ContinueWithFeedback => ContinueWithFeedbackEnding,
+        DecideAnswer.ContinueWithoutResolution => ContinueWithoutResolutionEnding,
+        DecideAnswer.Allow => AllowEnding,
+        DecideAnswer.Drop => DropEnding,
+        _ => "",
     };
+
+    /// <summary>The answers a decision offers, in the order the card shows them.</summary>
+    public static IReadOnlyList<DecideAnswer> ChoicesAt(RunStep step) =>
+        step.Origin == RunStepOrigin.LockedFiles
+            ? [DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause]
+            : [DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause];
+
+    /// <summary>
+    /// The nearest step before a position that is not a locked-files decision, or -1. The loops read
+    /// the step a decision answers as the one before it, and a locked-files decision may sit between.
+    /// </summary>
+    public static int Before(Run run, int position)
+    {
+        var at = position - 1;
+
+        while (at >= 0 && run.Steps[at].Origin == RunStepOrigin.LockedFiles)
+        {
+            at--;
+        }
+
+        return at;
+    }
 
     /// <summary>Every decision in a run, in order, with what a person reads and chose at each.</summary>
     public static IReadOnlyList<PauseFacts> PausesOf(Run run)
@@ -233,31 +275,16 @@ public static class LoopRules
         Loop = step.Origin,
         Round = step.Round,
         Reason = ReasonOf(step),
-        Choices =
-        [
-            DecideAnswer.ContinueWithFeedback,
-            DecideAnswer.ContinueWithoutResolution,
-            DecideAnswer.Pause,
-        ],
+        Choices = ChoicesAt(step),
         Waiting = run.CurrentPosition == position
             && step.State is RunStepState.Waiting or RunStepState.Paused,
         Answer = AnswerAt(step),
     };
 
-    private static string ReasonOf(RunStep step)
-    {
-        var sentence = step.Detail ?? "";
-
-        return AnswerAt(step) switch
-        {
-            DecideAnswer.ContinueWithFeedback => TrimEnding(sentence, ContinueWithFeedbackEnding),
-            DecideAnswer.ContinueWithoutResolution => TrimEnding(sentence, ContinueWithoutResolutionEnding),
-            _ => sentence,
-        };
-    }
+    private static string ReasonOf(RunStep step) => TrimEnding(step.Detail ?? "", EndingOf(AnswerAt(step)));
 
     private static string TrimEnding(string sentence, string ending) =>
-        sentence.EndsWith(ending, StringComparison.Ordinal)
+        ending.Length > 0 && sentence.EndsWith(ending, StringComparison.Ordinal)
             ? sentence[..^ending.Length]
             : sentence;
 
@@ -289,6 +316,11 @@ public static class LoopRules
         for (var at = Math.Min(position, run.Steps.Count - 1); at >= 0; at--)
         {
             var step = run.Steps[at];
+
+            if (step.Origin == RunStepOrigin.LockedFiles)
+            {
+                continue;
+            }
 
             if (step.Origin == loop)
             {
@@ -367,14 +399,54 @@ public static class LoopRules
     /// Called with the run as it stood when the step started: nothing between then and the write
     /// changes a position or a field the change copies, so deciding early gives the same list.
     /// </remarks>
-    public static LoopDecision AfterStepEnded(Run run, int position, AgentStepResult result) =>
-        OwnerOf(run.Steps[position])?.Name switch
+    /// <para>
+    /// A step whose commit held locked files is followed first by a locked-files decision, before
+    /// whatever its loop adds, so the person allows or drops the change before anything builds on
+    /// it. A step that ends the run gets none: a retry puts its files back anyway.
+    /// </para>
+    public static LoopDecision AfterStepEnded(Run run, int position, AgentStepResult result)
+    {
+        var decided = OwnerOf(run.Steps[position])?.Name switch
         {
             RunStepOrigin.CheckLoop => AfterCheck(run, position, result),
             RunStepOrigin.ReviewLoop => AfterReviewStep(run, position, result),
             RunStepOrigin.LandLoop => AfterResolve(run, position, result),
             _ => LoopDecision.NothingToDo,
         };
+
+        var endsTheRun = !result.Succeeded && decided.Outcome == LoopOutcome.Passes;
+
+        return result.Held.Count == 0 || endsTheRun ? decided : HoldingLockedFiles(run, position, result.Held, decided);
+    }
+
+    /// <summary>The loop's decision with a locked-files decision put first, directly after the step.</summary>
+    private static LoopDecision HoldingLockedFiles(
+        Run run,
+        int position,
+        IReadOnlyList<string> held,
+        LoopDecision decided)
+    {
+        var step = run.Steps[position];
+
+        var decision = new RunStep
+        {
+            Name = DecisionName,
+            Kind = RunStepKind.Approve,
+            Performer = RunPerformer.Person,
+            Detail = $"This step changed {(held.Count == 1 ? "a locked file" : "locked files")}: {FilesNamed(held)}. "
+                + "Allow keeps the change; Drop puts the files back as they were before the step.",
+            Origin = RunStepOrigin.LockedFiles,
+        };
+
+        var change = decided.Change ?? ChangeAfter(run, position, step.Stage, []);
+
+        return decided with
+        {
+            Loop = decided.Loop ?? RunStepOrigin.LockedFiles,
+            Outcome = LoopOutcome.AskThePerson,
+            Change = change with { Added = [decision, .. change.Added], AddsADecision = true },
+        };
+    }
 
     /// <summary>Whether the trial merge is made before Land: always, but for one continued without resolution.</summary>
     /// <remarks>Land is always waiting when the walk reaches it, a retried one included (#270).</remarks>
@@ -389,7 +461,7 @@ public static class LoopRules
         }
 
         var land = run.Steps.Count - 1;
-        var limit = Land.Limit!.Value;
+        var limit = run.Steps[land].MaxFixes ?? Land.Limit!.Value;
         var highest = run.Steps.Where(IsResolve).Select(step => step.Round ?? 0).DefaultIfEmpty(0).Max();
 
         if (RoundsSinceLastDecision(run, land - 1, Land.Name) < limit)
@@ -428,11 +500,22 @@ public static class LoopRules
             return LoopDecision.NothingToDo;
         }
 
+        if (!ChoicesAt(run.Steps[decision]).Contains(answer))
+        {
+            return NotTaken(run.Steps[decision].Origin, $"Run {{RunId}} was answered {answer}, which its decision does not offer.");
+        }
+
         return run.Steps[decision].Origin switch
         {
             RunStepOrigin.ReviewLoop => AfterReviewAnswer(run, decision, answer),
             RunStepOrigin.CheckLoop => AfterCheckAnswer(run, decision, answer),
             RunStepOrigin.LandLoop => AfterLandAnswer(run, decision, answer),
+            RunStepOrigin.LockedFiles => new LoopDecision
+            {
+                Loop = RunStepOrigin.LockedFiles,
+                Outcome = LoopOutcome.Passes,
+                Change = ChangeAfter(run, decision, run.Steps[decision].Stage, []) with { Answer = answer },
+            },
             _ => LoopDecision.NothingToDo,
         };
     }
@@ -467,7 +550,7 @@ public static class LoopRules
         }
 
         var loop = Check.Name;
-        var limit = Check.Limit!.Value;
+        var limit = step.MaxFixes ?? Check.Limit!.Value;
 
         if (!EndsAsFixRequested(step, result.CheckVerdict))
         {
@@ -624,12 +707,14 @@ public static class LoopRules
     {
         var loop = Check.Name;
 
-        if (decision - 1 < 0 || run.Steps[decision - 1].Kind != RunStepKind.Check)
+        var before = Before(run, decision);
+
+        if (before < 0 || run.Steps[before].Kind != RunStepKind.Check)
         {
             return NotTaken(loop, "Run {RunId} carried on from a check decision with no check before it to answer.");
         }
 
-        var check = run.Steps[decision - 1];
+        var check = run.Steps[before];
 
         if (answer == DecideAnswer.ContinueWithoutResolution)
         {
@@ -762,7 +847,7 @@ public static class LoopRules
             Performer = judge.Performer,
             Agent = judge.Agent,
             Model = judge.Model,
-            MaxFixes = kind == RunStepKind.Review ? judge.MaxFixes : null,
+            MaxFixes = judge.MaxFixes,
             Origin = loop,
             Round = round,
         };

@@ -124,10 +124,12 @@ Only the landing step's push stays mandatory, because without it there is no pul
 Added 2026-09-07. Two outcomes are not enough. A step that cannot proceed because the task
 is ambiguous has neither succeeded nor failed — it is waiting. `Outcome: needs-input` is
 that third ending, and the question itself goes in the commit body where a person reads it.
+*(Superseded 2026-09-20 by ADR-007 §4 and §6: a step's commit has no body; a step's words, and a
+person's, are in the step's own file. Marked 2026-10-13.)*
 
 **No step can reach this state today.** The agent runner launches with the question tool
 switched off and every prompt refused rather than waited on, exactly so an unattended run
-cannot hang — see `MODULES_DESIGN.md`, module 5. The value is therefore reserved, not
+cannot hang — see `archive/MODULES_DESIGN.md`, module 5. The value is therefore reserved, not
 produced. The cost of that choice is that an agent which does not understand a card guesses
 instead of asking, and the guess is only caught at review.
 
@@ -138,6 +140,12 @@ history or supporting two vocabularies at once. Reserving it costs nothing today
 ## The commit shape
 
 Proposed, not settled. An example of what the landing code would write:
+
+*(Marked 2026-10-13. As built, a step commit carries up to twelve trailers, in this order: `Run-Id`, `Step`,
+`Step-Id`, `Step-Position`, `Step-Base`, `Card`, `Board-Item`, `Agent`, `Session`, `Attempt`, `Cause`,
+`Outcome`. The code's list is `src/backend/KnowledgeNetwork.Orchestration/Runs/StepTrailers.cs`.)*
+*(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a step whose commit changed locked
+files adds one `Held` trailer per file, before `Outcome`.)*
 
 ```
 Add board write-back for card #42
@@ -153,6 +161,9 @@ Board-Item: PVTI_kwHOAn99mM4BdoR7
 Agent: claude-code 2.1.263
 Outcome: succeeded
 ```
+
+*(Superseded 2026-09-20 by ADR-007 §4: the body goes; a step's commit is one subject line and the
+trailers, and its words are in the step's file. Marked 2026-10-13.)*
 
 What each is for:
 
@@ -172,6 +183,8 @@ What each is for:
 `Attempt`, which attempt at this step the commit records; `Session`, the agent's session id;
 and `Cause`, what caused the attempt: `card`, `person` for a resume, `retry` reserved. `Outcome`
 gains the word `stopped`, for a step a person ended on purpose.
+*(Superseded 2026-09-15 by ADR-003's addendum of that date: the word is `cancelled`, not `stopped`;
+`interrupted` joined it by ADR-003's addendum of 2026-10-02. Marked 2026-10-13.)*
 
 **Trailers are not free-form.** Git only recognises a trailer block if it is the last
 paragraph and every line in it parses. A stray blank line, or a body paragraph that
@@ -184,7 +197,7 @@ should build them with `git interpret-trailers` rather than string concatenation
 which failed, how deep the decomposition went — all of it is `git log` on the branch that
 run worked on.
 
-That makes the run store deferred in `MODULES_DESIGN.md` (module 7) less necessary rather
+That makes the run store deferred in `archive/MODULES_DESIGN.md` (module 7) less necessary rather
 than more: for step history there is nothing left for it to hold. It survives only for
 facts that live outside any one branch — that a run exists at all, and where to find it.
 
@@ -212,7 +225,7 @@ a quality judgement, it is a floor: anything that can subdivide can subdivide fo
 
 ## The cost, honestly
 
-**This is part-two machinery arriving during a part-one MVP.** The MVP as `MVP.md` defines
+**This is part-two machinery arriving during a part-one MVP.** The MVP as `archive/MVP.md` defines
 it is one agent, one step, one commit. None of the recursion is needed for that.
 
 It is written down now anyway, because the alternative is worse. The commit format is the
@@ -220,9 +233,10 @@ thing every later step reads. Changing it after real runs exist means either rew
 history or supporting two formats at once. Deciding the shape early is cheap; retrofitting
 it is not.
 
-**The build order does not change.** `MODULES_DESIGN.md` still stands as written. This
+**The build order does not change.** `archive/MODULES_DESIGN.md` still stands as written. This
 record says what the landing step writes when it gets there, not that it should be built
-sooner.
+sooner. *(Since 2026-10-13 the archive decides nothing: that build order was the MVP's, finished
+on 2026-09-11, and `archive/MODULES_DESIGN.md` is its record. Marked 2026-10-13.)*
 
 ## Addendum, 2026-09-07 — the five top-level steps
 
@@ -265,6 +279,8 @@ of git commands, `understand` produces one plan, and `check` runs a command and 
 stream is disposable, so without a commit the plan would survive only in output nobody
 keeps. An empty commit whose message is the plan puts it in the branch, where rule 4 hands
 it to the next step for free and a reviewer can read it beside the diff it produced.
+*(Superseded 2026-09-20 by ADR-007 §1 and §4: the plan is in the step's own file, which its commit
+seals; the message is one subject line and the trailers. Marked 2026-10-13.)*
 
 **`prepare` and `land` commit nothing.** They bracket the work rather than doing it: prepare
 creates the base that `Step-Base` names, and land publishes what the others built. A commit
@@ -272,7 +288,7 @@ from either would carry no diff and no meaning.
 
 **`prepare` is the one place rule 7 cannot reach.** A prepare that fails has no branch to
 commit the failure into. Its failure is recorded by the run instead — which is the minimum
-that module 7 of `MODULES_DESIGN.md` has to hold outside any branch, and an argument that
+that module 7 of `archive/MODULES_DESIGN.md` has to hold outside any branch, and an argument that
 the minimum is not zero.
 
 ### Why not more, and why not fewer

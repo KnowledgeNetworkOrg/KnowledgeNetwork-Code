@@ -203,6 +203,50 @@ export function SettingsPage() {
             />
           </Section>
 
+          <Section
+            title="Loops"
+            blurb="How far a run goes on its own before it asks you. A run keeps the numbers it started with."
+          >
+            <Field
+              label="Rounds of review"
+              hint="How many times a review may send the change back for a fix before the run stops and asks you. The loop ends sooner at the first clean review. 1 or more."
+              value={draft.runs.reviewRounds === 0 ? '' : String(draft.runs.reviewRounds)}
+              inputMode="numeric"
+              onChange={(text) =>
+                setDraft({
+                  ...draft,
+                  runs: { ...draft.runs, reviewRounds: Number(text.replace(/\D/g, '')) || 0 },
+                })
+              }
+            />
+
+            <Field
+              label="Fixes for a failing check"
+              hint="How many times the agent may fix the build and tests before the run stops and asks you. 1 or more."
+              value={draft.runs.checkFixes === 0 ? '' : String(draft.runs.checkFixes)}
+              inputMode="numeric"
+              onChange={(text) =>
+                setDraft({
+                  ...draft,
+                  runs: { ...draft.runs, checkFixes: Number(text.replace(/\D/g, '')) || 0 },
+                })
+              }
+            />
+
+            <Field
+              label="Tries at a merge conflict"
+              hint="How many times the agent may resolve a conflict with the base branch before Land stops and asks you. 1 or more."
+              value={draft.runs.conflictRounds === 0 ? '' : String(draft.runs.conflictRounds)}
+              inputMode="numeric"
+              onChange={(text) =>
+                setDraft({
+                  ...draft,
+                  runs: { ...draft.runs, conflictRounds: Number(text.replace(/\D/g, '')) || 0 },
+                })
+              }
+            />
+          </Section>
+
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"

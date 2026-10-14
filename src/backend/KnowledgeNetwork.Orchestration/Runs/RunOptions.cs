@@ -24,4 +24,17 @@ public sealed class RunOptions
     /// off. Time the machine slept does not count.
     /// </summary>
     public int SilenceStopMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// How many rounds of review a run's review loop goes before it asks the person: the Fix steps
+    /// one Review may add. Copied onto the run's Reviews when it starts (ADR-013, addendum of
+    /// 2026-10-13 on loop limits).
+    /// </summary>
+    public int ReviewRounds { get; set; } = Workflow.DefaultMaxFixes;
+
+    /// <summary>How many fixes a failing Check gets before the run asks the person. Copied onto the run's Checks when it starts.</summary>
+    public int CheckFixes { get; set; } = LoopRules.DefaultLimit;
+
+    /// <summary>How many tries at a merge conflict before Land asks the person. Copied onto the run's Land when it starts.</summary>
+    public int ConflictRounds { get; set; } = LoopRules.DefaultLimit;
 }

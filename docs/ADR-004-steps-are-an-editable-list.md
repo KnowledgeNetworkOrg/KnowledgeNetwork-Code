@@ -216,6 +216,8 @@ how a list is *shown*; nothing about how it runs changes.
   board's columns, always all five, in that order. One column per kind was the earlier plan
   (#79 as first written); it made a run with several review rounds bounce between the edit and
   review columns, and it would have grown a column for every kind added.
+  *(Superseded 2026-09-26 by ADR-008's addendum of that date (ADR-009): the fifth stage is Delivery,
+  `RunStage.Delivery`; the Land step keeps its kind and name. Marked 2026-10-13.)*
 - **Every step belongs to one stage, and a stage holds any number of steps.** The list stays
   a list of any length; the columns stay a kanban. A run sits in the stage of its current step,
   and its card's strip still shows every step in order.
@@ -264,6 +266,7 @@ one.
     person's answer at a gate is always picked up by an agent and never goes straight to landing
     unread, so an Approve may not be the step before Land and two may not be adjacent.
   - Stages never go backwards, and the list ends in the land stage (addendum of 2026-09-16).
+    *(Superseded 2026-09-26 by ADR-008's addendum of that date: the Delivery stage. Marked 2026-10-13.)*
   - Only a kind the engine can run may be chosen (§4).
   - *(Since 2026-10-13, ADR-013 §1: a Check and a Review come only together, as one sealed review
     block, at most one per workflow, in the Review stage, the Check first; a Review of the plan,
@@ -293,7 +296,9 @@ one.
 
 - **§1's "no loops" now holds between stages.** The stages are a line, and the list a person
   authors has no conditions. Inside a stage the tool may run a loop, and only the loops ADR-008
-  lists: Review → Fix, a failed Check retried, and a merge conflict at Land.
+  lists: Review → Fix, a failed Check retried, and a merge conflict at Land. *(That list is now
+  ADR-013 §1: the review block's loop and the Land loop; there is no check loop. Marked
+  2026-10-13.)*
 - **The 2026-09-16 sentence "Neither the agent nor the tool ever changes the list"** now reads:
   the agent never does, and the tool does so only by inserting a loop's steps after the current
   step, in the current stage.
@@ -312,7 +317,8 @@ run's list. The rest stands.
   #78).
 - **Only the tool changes a started run's list, and only as ADR-008 §2 and ADR-009 §1 allow:** a
   loop inserts its steps after the current step, in the current stage, and Accept at a pause
-  drops the steps the loop had queued after it.
+  drops the steps the loop had queued after it. *(Superseded 2026-10-06 by #305 (ADR-008, addendum
+  of that date): Accept is now Continue without resolution. Marked 2026-10-13.)*
 - **Why:** a person's edits to a live run meet every loop, pause, resume and restart path, in
   combinations nobody can foresee or test. With this rule, every change to a started run's list
   is one the tool made.
@@ -321,9 +327,12 @@ run's list. The rest stands.
   drops the person's second Review (#183 §4). #193 marks every step a loop inserts with its loop
   and round (ADR-009 §6), and Accept then drops only its own loop's steps. Until the workflow can
   be edited (#77, #78) every run uses the default list, where the guess is right.
+  *(Built 2026-09-30 by #193, pull request #211: each step carries its origin and round, and the
+  loops read them instead of guessing. Marked 2026-10-13.)*
 - **What a person does instead:** to change a run's remaining steps, stop it (a failed run has
   already stopped) and start a new run from the workflow. This is the answer ADR-008 §4 already
-  gives for changing the card at a pause.
+  gives for changing the card at a pause. *(ADR-008 §4 is now ADR-013 §8: pause the run, cancel it,
+  edit the card and start a new run. Marked 2026-10-13.)*
 - **Nothing built is removed.** The right was never built. The one checker of the 2026-09-22
   addendum is now required in two places: when a workflow is saved (once #77 and #78 make that
   possible) and when a run starts.

@@ -47,6 +47,8 @@ rewritten on 2026-10-08: its dated revisions, its numbered items, and the owner'
 dated sections mean that file. **It is the one exception to the warning above:** the owner's
 decisions in it still stand, unless it marks them replaced, reversed or deferred. Its order of
 cards does not; the live order is `docs/IMPLEMENTATION_ORDER.md`.
+*(Reversed 2026-10-13 by the owner: there is no exception. The archive decides nothing; where each
+of those decisions stands is in `docs/IMPLEMENTATION_ORDER.md`, addendum of 2026-10-13.)*
 
 ## The order of cards from 2026-10-08 to 2026-10-11
 
@@ -60,3 +62,16 @@ are a snapshot; the GitHub milestones and the board are live.
 
 The premise lives in `docs/VISION.md`; the repository `README.md` says how to run the
 tool; `CLAUDE.md` orients a coding agent.
+
+## How a document comes here (2026-10-13)
+
+Decided by the owner on 2026-10-13. `docs/` is the active store and this folder is history:
+
+- **A document that no longer holds as a whole is retired here.** Its name carries the date it was
+  retired (`NAME_YYYY-MM-DD.md`), and its first lines say when, by whom, and what replaced it.
+- **Nothing here decides anything.** A decision that still holds is lifted into an active document
+  before its file is retired.
+- **A retired ADR keeps its number.** `docs/README.md` keeps its row in the index, marked
+  superseded, with a link to the file here.
+- **The files here from before 2026-10-13** keep their names; what this README says about each
+  still describes them.

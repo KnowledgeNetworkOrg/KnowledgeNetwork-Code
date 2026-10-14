@@ -53,6 +53,12 @@ export interface RunSettings {
   silenceNoteMinutes: number
   /** Silent minutes before a step is stopped; 0 turns the stop off. */
   silenceStopMinutes: number
+  /** Rounds of review before a run asks the person; 1 or more. A run keeps the value it started with. */
+  reviewRounds: number
+  /** Fixes a failing Check gets before a run asks the person; 1 or more. */
+  checkFixes: number
+  /** Tries at a merge conflict before Land asks the person; 1 or more. */
+  conflictRounds: number
 }
 
 export interface ToolSettings {

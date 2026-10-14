@@ -8,11 +8,11 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// What each agent step is told to do.
 /// </summary>
 /// <remarks>
-/// Six prompts, one per agent step and one for each thing a fix answers, sharing a header that
+/// Seven prompts, one per agent step and one for each thing a fix answers, sharing a header that
 /// states the card. The rules repeated in each are not belt-and-braces: an agent told what it may
 /// not do produces a cleaner refusal than one that discovers it by being denied halfway through.
 /// <para>
-/// Every step ends by asking for an <c>Assumptions:</c> line. That is the cheapest answer this
+/// Every step but Check ends by asking for an <c>Assumptions:</c> line. That is the cheapest answer this
 /// project has to its own worst failure mode — an agent that cannot ask a question guesses
 /// instead, and a guess nobody wrote down is only found by reading the diff.
 /// </para>
@@ -172,6 +172,7 @@ public static class AgentPrompts
           request; you never do.
         - Follow the conventions of the code you are changing.
         - Keep the change to what the card asked for. Anything else belongs on another card.
+        - {LockedFilesInstruction}
 
         Reply with:
         1. A short summary of what you changed and why, in plain sentences.
@@ -222,6 +223,7 @@ public static class AgentPrompts
         - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - Change only what the findings need. Anything else belongs on another card.
+        - {LockedFilesInstruction}
 
         Reply with:
         {FixReply(answer)}
@@ -279,6 +281,7 @@ public static class AgentPrompts
         - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
+        - {LockedFilesInstruction}
 
         Reply with:
         1. A short summary of what you changed to make the check pass, in plain sentences.
@@ -352,7 +355,7 @@ public static class AgentPrompts
         - Where the repository has a lockfile, install dependencies from it without changing it
           (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
         - You may fix a mistake in the change if any of these fails because of it. Do not start new
-          work.
+          work, and do not change a file listed in {LockedFiles.ListPath}: if one is wrong, say so in your reply.
         - If something outside the change stops the build or the tests (the machine refuses to run a
           file you built, a tool or SDK the repository needs is missing, the network cannot be
           reached), do not try to get around it. Change no setting of the machine, skip no test, and
@@ -420,6 +423,7 @@ public static class AgentPrompts
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
         - Do not run git, the GitHub CLI or docker. They are denied to you.
+        - The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change. A change the card asks for in one of them that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.
 
         Reply with:
         1. PASS, MINOR or REVISE on the first line, by itself. PASS: no Must fix findings. MINOR: only Optional findings worth reading. REVISE: at least one Must fix finding.
@@ -565,6 +569,16 @@ public static class AgentPrompts
         + $"reply with one line on its own: `{StepReply.FlagHeading}: <category>: <one question>`. The category is one of: "
         + string.Join(", ", FlagCategories.Names)
         + ". When nothing is stuck, leave the line out; do not write it with \"none\".";
+
+    /// <summary>
+    /// For every step that may change files. The tool holds such a change for the person anyway
+    /// (ADR-010, addendum of 2026-10-13); told first, the agent names the change instead of making
+    /// one the person then has to drop.
+    /// </summary>
+    private static readonly string LockedFilesInstruction =
+        $"Do not change a file listed under [locked] in {LockedFiles.ListPath}, if the repository has one, even where the card or "
+        + "the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, "
+        + $"under {StepReply.AssumptionsHeading}:, what you would have changed there and why; the person makes that change.";
 
     /// <summary>
     /// What a Review or a Fix does with a change outside the card rather than blocking on it: the

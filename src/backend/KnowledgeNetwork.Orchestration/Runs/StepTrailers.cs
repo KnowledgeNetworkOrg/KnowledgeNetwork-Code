@@ -42,6 +42,7 @@ public static class StepTrailers
     /// <param name="sessionId">The agent's own id for the conversation, when it announced one.</param>
     /// <param name="attempt">Left out for a commit that is no attempt's record: a person's answer, landing's.</param>
     /// <param name="cause">From <see cref="CauseOf"/>.</param>
+    /// <param name="held">The locked files the commit changed, one trailer each (ADR-010, addendum of 2026-10-13).</param>
     public static IReadOnlyList<KeyValuePair<string, string>> For(
         Run run,
         string step,
@@ -52,7 +53,8 @@ public static class StepTrailers
         string? agent = null,
         string? sessionId = null,
         int? attempt = null,
-        string? cause = null)
+        string? cause = null,
+        IReadOnlyList<string>? held = null)
     {
         var trailers = new List<KeyValuePair<string, string>>
         {
@@ -93,6 +95,11 @@ public static class StepTrailers
             {
                 trailers.Add(new KeyValuePair<string, string>("Cause", cause));
             }
+        }
+
+        foreach (var path in held ?? [])
+        {
+            trailers.Add(new KeyValuePair<string, string>(LockedFilesGuard.Trailer, path));
         }
 
         // "needs-input" is the third value ADR-001 reserves. The person's step is deliberately not

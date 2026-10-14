@@ -373,7 +373,10 @@ public sealed class RunCoordinator(
             .FirstOrDefault(status => status is not null)
             ?? request.StartedFromStatus;
 
-        var numbered = Workflow.NewSteps(steps);
+        // The loops' limits are the person's settings as they stand now, and the run keeps them: a
+        // setting changed later never moves the limit under a run already going, nor under its retry.
+        var limits = runOptions.CurrentValue;
+        var numbered = Workflow.NewSteps(steps.Select(step => Limited(step, limits)));
 
         var run = new Run
         {
@@ -867,6 +870,20 @@ public sealed class RunCoordinator(
     /// <exception cref="ArgumentException">
     /// The step names only a model, and the agent it takes does not offer it.
     /// </exception>
+    /// <summary>
+    /// A workflow step with the loops' limits from the person's settings: the rounds a Review's loop
+    /// goes, the fixes a failing Check gets, and the tries at a merge conflict before Land (ADR-013,
+    /// addendum of 2026-10-13 on loop limits).
+    /// </summary>
+    private static WorkflowStep Limited(WorkflowStep step, RunOptions limits) => step.Kind switch
+    {
+        // A Review the workflow gives no limit starts no loop, and the setting does not give it one.
+        RunStepKind.Review when step.MaxFixes is not null => step with { MaxFixes = limits.ReviewRounds },
+        RunStepKind.Check => step with { MaxFixes = limits.CheckFixes },
+        RunStepKind.Land => step with { MaxFixes = limits.ConflictRounds },
+        _ => step,
+    };
+
     private static WorkflowStep Stamped(
         WorkflowStep step,
         AgentChoice writing,
@@ -1338,7 +1355,16 @@ public sealed class RunCoordinator(
             // neither carried on nor ended.
             if (deciding && answer is null)
             {
-                return Refused("This run is at a decision: choose continue with feedback, continue without resolution or pause.");
+                return Refused(step.Origin == RunStepOrigin.LockedFiles
+                    ? "This run is at a decision: choose allow, drop or pause."
+                    : "This run is at a decision: choose continue with feedback, continue without resolution or pause.");
+            }
+
+            // Each decision offers its own choices: a loop's carry on, a locked-files decision's
+            // Allow and Drop (ADR-010, addendum of 2026-10-13).
+            if (deciding && !LoopRules.ChoicesAt(step).Contains(answer!.Value))
+            {
+                return Refused($"This decision does not offer {answer}.");
             }
 
             // Pause is not an answer to the loop: the run rests where it is, nothing is sealed and
@@ -1363,7 +1389,7 @@ public sealed class RunCoordinator(
 
             try
             {
-                result = await personSteps.AnswerAsync(run, position, words, attempt.Token);
+                result = await personSteps.AnswerAsync(run, position, words, attempt.Token, deciding ? answer : null);
             }
             catch (Exception ex)
             {
@@ -1384,9 +1410,14 @@ public sealed class RunCoordinator(
 
             // The caller names the event: at a decision the answer itself, so the choice outlives
             // the process (ADR-009 §5). Pause rested the run and never reaches here.
-            var answered = deciding && answer == DecideAnswer.ContinueWithFeedback ? StepEvent.ContinueWithFeedback
-                : deciding && answer == DecideAnswer.ContinueWithoutResolution ? StepEvent.ContinueWithoutResolution
-                : StepEvent.Answer;
+            var answered = !deciding ? StepEvent.Answer : answer switch
+            {
+                DecideAnswer.ContinueWithFeedback => StepEvent.ContinueWithFeedback,
+                DecideAnswer.ContinueWithoutResolution => StepEvent.ContinueWithoutResolution,
+                DecideAnswer.Allow => StepEvent.Allow,
+                DecideAnswer.Drop => StepEvent.Drop,
+                _ => StepEvent.Answer,
+            };
 
             var choice = deciding ? answer : null;
 
@@ -2037,6 +2068,10 @@ public sealed class RunCoordinator(
 
             case RunStepOrigin.LandLoop:
                 logger.LogInformation("Run {RunId} resolves its conflict again from the decision.", runId);
+                break;
+
+            case RunStepOrigin.LockedFiles:
+                logger.LogInformation("Run {RunId} carries on with its change to locked files {Answer}.", runId, answer == DecideAnswer.Allow ? "allowed" : "dropped");
                 break;
         }
     }

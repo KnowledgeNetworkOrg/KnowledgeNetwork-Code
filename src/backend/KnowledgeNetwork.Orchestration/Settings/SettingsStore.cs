@@ -62,6 +62,9 @@ public sealed class SettingsStore(
             RunsAtOnce = runs.CurrentValue.RunsAtOnce,
             SilenceNoteMinutes = runs.CurrentValue.SilenceNoteMinutes,
             SilenceStopMinutes = runs.CurrentValue.SilenceStopMinutes,
+            ReviewRounds = runs.CurrentValue.ReviewRounds,
+            CheckFixes = runs.CurrentValue.CheckFixes,
+            ConflictRounds = runs.CurrentValue.ConflictRounds,
         },
     };
 
@@ -108,6 +111,9 @@ public sealed class SettingsStore(
             RunsAtOnce = settings.Runs.RunsAtOnce,
             SilenceNoteMinutes = settings.Runs.SilenceNoteMinutes,
             SilenceStopMinutes = settings.Runs.SilenceStopMinutes,
+            ReviewRounds = settings.Runs.ReviewRounds,
+            CheckFixes = settings.Runs.CheckFixes,
+            ConflictRounds = settings.Runs.ConflictRounds,
         },
     };
 }

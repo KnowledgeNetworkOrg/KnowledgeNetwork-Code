@@ -37,6 +37,8 @@ ADR-001's rule 8 — *the tool commits; the agent never does* — gains a second
 step commit, successful or failed, the tool pushes the branch. Failure is not a special case:
 a failed step already commits a marked failure, and that commit is pushed by the same rule as
 a successful one. There is no separate "push on failure" path to build or to get wrong.
+*(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a step commit that holds locked files
+is not pushed until the person allows or drops them; the answer's push carries it.)*
 
 **A push that fails does not fail the step.** The work is committed locally and the step did
 its job. The failure is logged, and the next push sends everything not yet on GitHub, because
@@ -113,7 +115,8 @@ The commit trailers gain three: `Attempt`, the attempt number; `Session`, the ag
 id; and `Cause`, what caused this attempt — `card` for a run started from the board, `person`
 for a resume, with `retry` reserved for an automatic retry if one is ever built. `Outcome`
 gains the word `stopped`. So each attempt's own record lives with its own commit, and the row
-holds only the current state.
+holds only the current state. *(Superseded 2026-09-15 by this record's addendum of that date: the
+word is `cancelled`, not `stopped`. Marked 2026-10-13.)*
 
 That closes ADR-001's open item on whether a trailer should record what caused a step: yes,
 and Orca's reason for it — its coordinator was mistaken for a worker underneath itself because
@@ -126,6 +129,8 @@ running when the tool stopped is failed if its performer is the tool or the agen
 process is gone; it keeps waiting if its performer is a person, because nothing was lost.** The
 failed step carries the sentence *"The tool was stopped before this step finished."* and every
 later step is skipped; the project board is not told. Such a run is then resumable under rule 3.
+*(Superseded 2026-09-26 by ADR-009, this record's addendum of 2026-09-25: the running step is
+`Interrupted`, not failed, and later steps stay `Waiting`, since `Skipped` is no longer written. Marked 2026-10-13.)*
 
 That one rule handles an approval gate, a review round, and any step not yet invented, without
 naming any of them. It is what makes the structure generic: the tool never needs to know what a
@@ -181,6 +186,7 @@ writer.
   trailers, minus the attempt. Small, and runnable at any time.
 - **Stop a run that is under way**, #54 — now also commits the agent's leftovers as a marked
   stop, with `Outcome: stopped`, and pushes it. A stop is the end of an attempt, not of the run.
+  *(Superseded 2026-09-15 by this record's addendum of that date: `Outcome: cancelled`. Marked 2026-10-13.)*
 - **Runs are still there after the tool restarts**, #69 — the restart rule is worded by
   performer, so the approval card never has to undo it.
 - **Resume a run from its last checkpoint** — rules 2 and 3, the attempt counter, `Cause`.
@@ -257,7 +263,8 @@ details in `STEP_MOVES_SPEC.md`. The rest stands.
   the run reaches it (#190). *(A run whose process ended in the gap between one step's ending and
   the next step's start is ended at the next start by #194: its next tool's or agent's step becomes
   `Interrupted`, a person's step is marked reached, and it is never started by itself
-  (`STEP_MOVES_SPEC.md` §4, C4).)*
+  (`STEP_MOVES_SPEC.md` §4, C4).)* *(Changed 2026-10-10 by #348, in place and without a mark; marked
+  2026-10-13. It read "is still missed by the startup visit, and stays stuck until #194".)*
 
 ## Addendum, 2026-10-02 — Resume, as built (#74)
 

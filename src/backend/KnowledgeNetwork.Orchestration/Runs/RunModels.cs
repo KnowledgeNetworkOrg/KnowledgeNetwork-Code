@@ -37,6 +37,13 @@ public enum RunStepOrigin
 
     /// <summary>Inserted by the Land loop: a Resolve, the Check after it, or the Decide step.</summary>
     LandLoop,
+
+    /// <summary>
+    /// The Decide step the tool inserts after a step whose commit changed locked files, to Allow or
+    /// Drop the change (ADR-010, addendum of 2026-10-13). Not a loop: it adds no rounds, and every
+    /// loop's walk passes over it.
+    /// </summary>
+    LockedFiles,
 }
 
 /// <summary>Who performs a step. The trust boundary, made visible.</summary>
@@ -156,6 +163,12 @@ public enum StepEvent
     /// <summary>A person answered a decision with Continue without resolution.</summary>
     ContinueWithoutResolution,
 
+    /// <summary>A person kept a step's change to locked files.</summary>
+    Allow,
+
+    /// <summary>A person dropped a step's change to locked files: the files are put back.</summary>
+    Drop,
+
     /// <summary>A person chose Pause run at a decision.</summary>
     Pause,
 
@@ -218,7 +231,8 @@ public static class RunStates
 }
 
 /// <summary>
-/// The three answers a person may give at a decision (a Decide step), as a loop waits on them.
+/// The answers a person may give at a decision (a Decide step): a loop's three, or a locked-files
+/// decision's Allow, Drop and Pause.
 /// Carried beside the words so the coordinator knows which it got rather than having to read the
 /// words back.
 /// </summary>
@@ -241,6 +255,12 @@ public enum DecideAnswer
 
     /// <summary>Rest the run: the loop stops, the draft pull request stays open, and nothing is cancelled.</summary>
     Pause,
+
+    /// <summary>At a locked-files decision: keep the step's change to the locked files.</summary>
+    Allow,
+
+    /// <summary>At a locked-files decision: put the locked files back as they were before the step.</summary>
+    Drop,
 }
 
 /// <summary>
@@ -318,10 +338,16 @@ public sealed record RunStep
     public string? Model { get; init; }
 
     /// <summary>
-    /// The most Fix steps the review loop may insert after this Review. Null means a REVISE here
-    /// starts no loop, which is so for every other kind and for every run stored before the loop.
+    /// The limit of the loop that judges this step, copied from the person's settings when the run
+    /// started: on a Review, the most Fix steps its loop may insert; on a Check, the most fixes a
+    /// failing Check gets; on Land, the most tries at a merge conflict. Null on a Review means a
+    /// REVISE here starts no loop; null on a Check or Land, as in a run stored before the setting,
+    /// means <see cref="LoopRules.DefaultLimit"/>.
     /// </summary>
-    /// <remarks>Decided by <c>ADR-008-loops-live-inside-a-stage.md</c>, §3 and §7.</remarks>
+    /// <remarks>
+    /// Decided by <c>ADR-008-loops-live-inside-a-stage.md</c>, §3 and §7, and made the person's
+    /// setting by ADR-013's addendum of 2026-10-13 on loop limits.
+    /// </remarks>
     public int? MaxFixes { get; init; }
 
     /// <summary>
@@ -387,7 +413,7 @@ public sealed record RunStep
 
     /// <summary>
     /// The answer a person gave at this decision: Continue with feedback or Continue without
-    /// resolution. Null on every other step, and on a decision not yet answered. Never Pause: that
+    /// resolution, or Allow or Drop. Null on every other step, and on a decision not yet answered. Never Pause: that
     /// rests the run before anything is recorded.
     /// </summary>
     public DecideAnswer? Decision { get; init; }
@@ -470,7 +496,8 @@ public sealed record WorkflowStep
 
     /// <summary>
     /// On a Review, the most Fix steps its loop may insert before it stops at a Decide step (#165).
-    /// Null means a REVISE here starts no loop.
+    /// Null means a REVISE here starts no loop. A run replaces the number with the person's setting
+    /// when it starts, and gives its Checks and its Land their own (<see cref="RunOptions"/>).
     /// </summary>
     /// <remarks>
     /// A bound rather than a number of rounds: the loop stops at the first clean review, so the
@@ -513,7 +540,7 @@ public sealed record Workflow
         ],
     };
 
-    /// <summary>The owner's upper bound on a review loop's Fix steps (ADR-008).</summary>
+    /// <summary>The owner's upper bound on a review loop's Fix steps (ADR-008), and the setting's default.</summary>
     public const int DefaultMaxFixes = 5;
 
     /// <summary>

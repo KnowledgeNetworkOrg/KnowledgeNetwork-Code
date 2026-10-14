@@ -82,6 +82,9 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 
 *Replaced 2026-10-13 by ADR-013 §1, §6 and §10. Kept as written.*
 
+*(Changed 2026-10-04 by #257, in place and without a mark: the check-loop row's "Then" said "the run
+fails". "As written" is the text after that change. Marked 2026-10-13.)*
+
 | Where | Loop | Ends when | At most | Then |
 | --- | --- | --- | --- | --- |
 | Review | Review → Fix | a review has no Must fix (PASS or MINOR) | 5 Fix steps, set on the Review step | a pause (§4) |
@@ -103,6 +106,10 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 ### 4. A pause is a person step the tool inserts
 
 *Replaced 2026-10-13 by ADR-013 §4, §6, §7 and §8. Kept as written.*
+
+*(Changed 2026-10-04 by #257, in place and without a mark: it said "Only the review loop and the Land
+loop pause", had no check-loop bullet, and Accept's pull request got only "the open findings". "As
+written" is the text after that change. Marked 2026-10-13.)*
 
 - **Only the review loop, the check loop and the Land loop pause.** A pause is an Approve-kind step named **Decide**, inserted like any loop step. There is no new kind, just as a Fix is an Edit named Fix.
 - **The run waits exactly as at a gate (#145):** the step is waiting, the run is idle, and the project board is unmoved. The window on the run's page (#146) shows why the run paused.
@@ -131,7 +138,8 @@ This narrows the 2026-09-16 sentence. The agent still never changes the list. Th
 
 This narrows VISION's *never in the middle*. A person may now be asked in the middle of a run, but only:
 - at a Decide step;
-- for one of the reasons in §4; *(or a pause outside a loop, ADR-013 §8)*
+- for one of the reasons in §4; *(or a pause outside a loop, ADR-013 §8)* *(or a step whose
+  commit held locked files: ADR-010's addendum on locked files, 2026-10-13)*
 - about a finished piece of work, with one question. *(One per reason: per reviewer when both
   reviewers of a round flag, and per reason when several fall between two steps, ADR-013 §5 and §8.)*
 
@@ -157,7 +165,9 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 *Replaced 2026-10-13 by ADR-013 §1, §3, §4 and §6. Kept as written.*
 
 - **The default workflow becomes Prepare, Plan, Edit, Review, Check, Land.** Its Review step carries the upper bound.
-- **The rounds number in Settings (#102) goes.** So does the default of three rounds.
+- **The rounds number in Settings (#102) goes.** So does the default of three rounds. *(Reversed
+  2026-10-13 by ADR-013's addendum on loop limits: the rounds are a setting again, beside the check
+  and Land loops' limits, and a run keeps the numbers it started with.)*
 - **A Review step a person places is where a loop starts,** not one round among several placed in a row.
 
 ## What it costs, honestly
@@ -176,6 +186,8 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 - **A loop in Plan or PlanReview, and a Plan step handed a review of its plan.** Whether a card's plan is sound is checked on the card, before the run (#95), which moved to the next milestone.
 - **A pause anywhere other than the review loop, the check loop and Land.** *(Since 2026-10-13
   there is no check loop, and ADR-013 §8 lists the pauses outside a loop.)*
+  *(Changed 2026-10-04 by #257, in place and without a mark: it said "the review loop and Land".
+  Marked 2026-10-13.)*
 - **Resuming an agent's session across steps.**
 - **A limit on how long a paused run waits.** For now it waits until it is answered or discarded (#151).
 - **The tool filing a new card for something noticed outside a card's scope.**
@@ -190,7 +202,8 @@ This narrows VISION's *never in the middle*. A person may now be asked in the mi
 - #166: a failed Check is retried.
 - #167: Land catches a merge conflict.
 
-The order they run in is in `IMPLEMENTATION_ORDER.md`.
+The order they run in is in `IMPLEMENTATION_ORDER.md`. *(Now `archive/IMPLEMENTATION_ORDER_2026-10-07.md`,
+"The order". Marked 2026-10-13.)*
 
 ## Addendum, 2026-09-25, extended 2026-09-26 — a loop's steps carry their loop (ADR-009)
 
@@ -271,7 +284,7 @@ detail of how they were built.*
 
 - **A Check that still fails after its last fix does not fail the run.** It pauses at a Decide
   step, exactly as the review loop does at its bound. This reverses decision 6 of 2026-09-24 in
-  `IMPLEMENTATION_ORDER.md`.
+  `IMPLEMENTATION_ORDER.md` *(now `archive/IMPLEMENTATION_ORDER_2026-10-07.md`; marked 2026-10-13)*.
 - **Why.** Resume does not continue a failed Check on its own (A4 of `STEP_MOVES_SPEC.md` §6): it
   re-runs the Check on the same files, which fails again, and the rounds still count as spent. So a
   failed Check was a dead end, and pausing gives the person a way on.
@@ -367,7 +380,9 @@ two sentences above are narrowed and one exception is written down.
   a rule a person writes. `LoopRules` only decides: it returns a change, and never touches the
   store, git, GitHub or a log. The coordinator keeps every write. The `CheckLoop` class and the
   `PauseAt` named in the addenda above are gone, and an Accept is no longer recorded in
-  `AcceptedOpenFindings` but in `PauseAnswer` (ADR-009, addendum of 2026-10-06).
+  `AcceptedOpenFindings` but in `PauseAnswer` (ADR-009, addendum of 2026-10-06). *(Renamed
+  2026-10-06 by #305, PR #307: `PauseAnswer` is now `RunStep.Decision`, the addendum of that date
+  below. Marked 2026-10-13.)*
 - **§2's "never removes or reorders a step" is narrowed.** An answer at a pause drops the waiting
   steps its own loop inserted directly after it, as ADR-009 §1 allows. ADR-004's addendum of
   2026-09-27 allowed this for Accept. #268 also does it for Continue at a review pause that a Fix

@@ -4,7 +4,8 @@ Decided 2026-09-11. Status: ~~**accepted in principle; the shape is issue #55.**
 2026-09-16** — issues #68, #69 and #70; the shape is `RUN_STORE_DESIGN.md`. What is
 still open is listed at the bottom, and it is open on purpose. **Narrowed 2026-10-07 by
 `ADR-011-a-runs-lasting-record-is-its-pull-request.md`:** the store is a run's working memory
-until its pull request merges or is closed; the lasting record is on GitHub.
+until its pull request merges or is closed; the lasting record is on GitHub. *(Changed 2026-10-07 by
+#315, in place and without a mark; marked 2026-10-13. It read "until its pull request merges".)*
 
 This record supersedes one rule, and it is the only rule it touches: **"there is no local
 storage of any kind"** is withdrawn. It also closes a question `ADR-001-step-commits.md`
@@ -16,8 +17,8 @@ output is streamed and disposable.** What is being kept is the index, not the ch
 
 ## What the rule was, and why it was right
 
-Written 2026-09-06, and repeated in `CLAUDE.md`, `MVP.md`, `MODULES_DESIGN.md` and
-`MVP_HANDOFF.md`. The argument, in its own words: guessing an execution schema before
+Written 2026-09-06, and repeated in `CLAUDE.md`, `archive/MVP.md`, `archive/MODULES_DESIGN.md` and
+`archive/MVP_HANDOFF.md`. The argument, in its own words: guessing an execution schema before
 watching a single real run is exactly the pre-design this project moved away from. Build
 the runner first, then persist the shape that turned out to matter.
 
@@ -36,7 +37,7 @@ requests. The thing the rule was waiting for has happened.
 
 Three pieces of evidence, in the order they arrived.
 
-**2026-09-07, recorded in `MODULES_DESIGN.md`.** Losing run history on restart costs more
+**2026-09-07, recorded in `archive/MODULES_DESIGN.md`.** Losing run history on restart costs more
 than predicted: a run holds the only handle to its working copy, so a restart strands the
 folder. Three test runs left three checked-out copies on disk with nothing left that knew
 how to release them. Recorded at the time as not changing the decision, which was the right
@@ -78,6 +79,9 @@ write the same field. Nothing stored here may become a second copy of the board,
 column name may be stored or keyed off — column names belong to whoever owns the board.
 A run's step history still lives in its own branch, as ADR-001 decided; what is stored
 outside it is the index and the things that live nowhere else.
+*(Reversed 2026-10-13 by the owner: "no column name may be stored or keyed off" no longer holds. A
+run may store the column its card started from, and act on it. The rest of the paragraph stands.
+See the addendum of that date.)*
 
 ## Two constraints carried from Orca
 
@@ -102,7 +106,8 @@ it seemed likely to matter.
 - ~~**Whether a stored run is ever deleted**, and by what — age, count, or only by hand.~~
   **Answered 2026-10-07 by ADR-011:** a run's row goes as soon as its pull request merges, or
   is closed on a run that finished, wherever that happened. A run with no pull request is kept, for now, until it is
-  discarded or its card is run again.
+  discarded or its card is run again. *(Changed 2026-10-07 by #315, in place and without a mark;
+  marked 2026-10-13. It read "once its pull request has merged, however it merged, and GitHub has the run".)*
 - ~~**What a restart does with a run that was mid-step when the engine stopped.** It cannot
   be resumed: the agent process is gone. Whether it reads as failed, as stopped, or as
   something with its own name is undecided, and it overlaps with issue #54, which is about
@@ -111,6 +116,22 @@ it seemed likely to matter.
   step finished.", when its performer is the tool or the agent, because the process is gone;
   it is left *waiting* when its performer is a person, because nothing was lost. The run is
   then resumable from its last checkpoint — the attempt ended, not the run.
+  *(Superseded 2026-09-26 by ADR-009: such a step is `Interrupted`, not failed (ADR-003, addendum of
+  2026-09-25). Marked 2026-10-13.)*
 - **Whether the store is also what stops a second run starting on a card that already has
   one.** Issue #56 can be answered from what is in memory today; whether it *should* be
   answered from the store instead is a separate question.
+
+## Addendum, 2026-10-13 — a run may store the column its card started from
+
+Decided by the owner on 2026-10-13. "No column name may be stored or keyed off" was written under
+different assumptions: before a run moved its own card, and before Discard put a card back where
+it was. Since #279 (2026-10-05) the code has stored the column a run's card sat in when the run
+started (`StartedFromStatus`), and Discard moves the card back there. The rule is reversed, not
+worked around.
+
+- **Reversed:** a run may store the name of the column its card started from, and act on it. It is
+  an undo fact: where the card was, never where it is.
+- **What stays:** GitHub owns task state. A run never keeps a second copy of the board, so there is
+  still no `Cards` table, and where a card is now is always read from GitHub. A run and the board
+  still never write the same field.

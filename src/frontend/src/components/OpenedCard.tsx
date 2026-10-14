@@ -77,6 +77,14 @@ const attemptsOf = (run: Run) => run.steps.reduce((sum, step) => sum + step.atte
 // The picked stop's owner when the pull request's run is shown: it has no id of its own.
 const PR_RUN = 'pull-request'
 
+/** What a refused button at a decision says went wrong, by the choice it sent. */
+const DECIDE_REFUSED: Record<Exclude<DecideAnswer, 'ContinueWithFeedback'>, string> = {
+  Pause: 'Could not pause the run',
+  ContinueWithoutResolution: 'Could not continue without resolution',
+  Allow: 'Could not allow the change',
+  Drop: 'Could not drop the change',
+}
+
 // The board sits inside the shell's sliding pair, whose transform would make a fixed box fixed to
 // the pair and not to the screen, so the popup is drawn on the body. It sits under the app header,
 // which is not part of the board it dims; the header marks itself, so nothing else on the page is
@@ -432,7 +440,7 @@ export function OpenedCard({
     }, reasonOf)
 
   const decide = (run: Run, answer: Exclude<DecideAnswer, 'ContinueWithFeedback'>) =>
-    act(answer === 'Pause' ? 'Could not pause the run' : 'Could not continue without resolution', async () => {
+    act(DECIDE_REFUSED[answer], async () => {
       await answerRun(run.id, '', answer)
       onChanged(false)
     })
@@ -577,6 +585,25 @@ export function OpenedCard({
                     onClick={() => void decide(latest, 'ContinueWithoutResolution')}
                   >
                     continue without resolution
+                  </PillButton>
+                )}
+                {pause.choices.includes('Drop') && (
+                  <PillButton
+                    disabled={busy || offline}
+                    title={offline ? CARD_DROP_REASONS.offline : undefined}
+                    onClick={() => void decide(latest, 'Drop')}
+                  >
+                    drop the change
+                  </PillButton>
+                )}
+                {pause.choices.includes('Allow') && (
+                  <PillButton
+                    tone="primary"
+                    disabled={busy || offline}
+                    title={offline ? CARD_DROP_REASONS.offline : undefined}
+                    onClick={() => void decide(latest, 'Allow')}
+                  >
+                    allow
                   </PillButton>
                 )}
               </>

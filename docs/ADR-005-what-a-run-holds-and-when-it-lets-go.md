@@ -5,7 +5,7 @@ Decided 2026-09-16. Status: **accepted; the cards are #90 and #91.** **Amended 2
 pull request has merged or closed, wherever that happened. The rows and rules it changes are marked
 below.
 
-This record fills a gap rather than reversing anything. `MODULES_DESIGN.md` §3 decided that
+This record fills a gap rather than reversing anything. `archive/MODULES_DESIGN.md` §3 decided that
 releasing a working copy is unconditional *"and whatever sequences a run decides whether to call
 it."* Releasing was built. The job of deciding when to call it was never given to anything except
 Discard.

@@ -265,6 +265,10 @@ with the columns every layout has carried since the first (`Id`, `Repository`, `
 `StartedAt`, `Steps`, `Branch`, `Directory`, `BaseCommit`). Other programs keep their own number in
 the same place and may have a table of that common name, so a versioned file without them is not
 this tool's and is left alone like a restored dump.
+*(Changed 2026-10-12 by #383, in place and without a mark; marked 2026-10-13. It began "`PRAGMA user_version = 1`
+at creation", and a refused file came "with a sentence telling the person to delete `runs.db`".)*
+*(A mark "**Superseded 2026-10-11 by #373:** the layout is version 8; a file at version 1 to 7 is refused with the same
+sentence, and an empty file is started afresh at version 8 (§17)." stood here until #383 removed it on 2026-10-12; marked 2026-10-13.)*
 
 **The wipe (#381).** Rather than tell the person to delete by hand, a start offers the wipe for an
 older or newer file. It prints the store's sentence saying what was found and what wiping costs, and
@@ -305,6 +309,9 @@ A file at version 0 with no tables is started afresh; one with tables and no ver
 left alone, since dropping them would lose rows nobody asked to lose — that one was not made by this
 tool and its files are deleted by hand. The in-place upgrades written for #202 and #89 are gone
 (§14).
+*(The paragraphs from "The wipe (#381)" to here were written 2026-10-12 by #383, in place and without a
+mark; marked 2026-10-13. Before them, the person deleted a refused file by hand. Confirmed by the
+owner 2026-10-13: the wipe removes the working copies.)*
 
 **The database is the only copy.** No in-memory mirror. Reads go to the file; at this scale they
 cost microseconds, and a cache that mirrors a database is a second copy of the same field.
@@ -332,7 +339,8 @@ and the narration are all gone. Before the list can be asked for (one explicit c
 host is built, not a side effect of a constructor), every stored run is visited. A run with a
 step still `Running` is ended where it stood: that step `Interrupted` with *"The tool was stopped
 before this step finished."* and every later step left `Waiting` — the shape `StopAsync` already
-makes, built with the same helpers. **Narrowed 2026-09-14 by ADR-003:** only when the running
+makes, built with the same helpers. *(Changed 2026-10-10 by #348, in place and without a mark; marked
+2026-10-13. It read "that step `Failed` … and every later step `Skipped`".)* **Narrowed 2026-09-14 by ADR-003:** only when the running
 step's performer is the tool or the agent; a step a *person* performs is left waiting, because
 no process was lost. Today every step is one of the first two, so the behaviour is identical;
 the wording keeps the approval card from having to undo it. **Extended 2026-10-08 by #194:** a run
@@ -366,7 +374,8 @@ knows about, including the two from 2026-09-10, are #41's sweep and stay there.
   on the record.
 - **Deletion by age or count.** Rows go only by hand, through Discard. ADR-002's open item stays
   open. **Since 2026-10-07 (ADR-011):** a run's row goes once its pull request merges or is closed;
-  see §15.
+  see §15. *(Changed 2026-10-07 by #315, in place and without a mark; marked 2026-10-13. It read
+  "once its pull request merges".)*
 - **Indexes.** Direct to add when a question wants one.
 
 ## 9. When it is built
@@ -426,8 +435,8 @@ workflow is rows, not shape, and was never a reason for it.
 
 - Comments that state the old rule are corrected in the same change: the `Run` record's
   remarks, the `RunsController` remarks, the settings-store registration comment, and
-  `useRuns.ts` in the browser. Documents likewise, with a dated line each: `MVP.md`,
-  `MODULES_DESIGN.md` module 7, `MVP_HANDOFF.md`, and `CLAUDE.md`'s "Building it is issue #55".
+  `useRuns.ts` in the browser. Documents likewise, with a dated line each: `archive/MVP.md`,
+  `archive/MODULES_DESIGN.md` module 7, `archive/MVP_HANDOFF.md`, and `CLAUDE.md`'s "Building it is issue #55".
 - Tests run against the real driver on a temporary file, never `:memory:`, which dies with
   its connection. The one test that matters most reads the `Steps` column back as plain text
   and asserts it contains `"Prepare"` and `"Succeeded"` — the vocabulary contract, tested. The
@@ -526,7 +535,8 @@ What this changes in the sections above:
   step goes to `Interrupted` from `Waiting` when the tool had stopped by the time the run reached
   it. A run whose process ended in the gap between two steps is ended at the next start too: its
   next tool's or agent's step goes to `Interrupted`, and a person's step is marked reached
-  (`STEP_MOVES_SPEC.md` §4, C4; #194).
+  (`STEP_MOVES_SPEC.md` §4, C4; #194). *(Changed 2026-10-10 by #348, in place and without a mark;
+  marked 2026-10-13. It read "A run whose process ended in the gap between two steps is still missed".)*
 - **§10's Entity Framework trigger:** `StepMoves` is the second table, so #77's `Workflows` would
   be the third, and #77 reconsiders it.
 
@@ -830,6 +840,8 @@ and this store the working memory of a run whose pull request has not merged or 
 - **A run's row goes as soon as its pull request merges, or is closed on a run that finished**,
   wherever that happened.
   §8's *rows go only by hand* no longer holds for a run whose pull request merged or closed.
+  *(Changed 2026-10-07 by #315, in place and without a mark; marked 2026-10-13. This bullet and the
+  sentence above it named only a merge: "A run's row goes once its pull request has merged".)*
 - **Its `StepMoves` and `StepCosts` go with it**, since `Remove` deletes all three. §12's
   *measurements outlive any run* and the cross-run queries in §14 therefore cover only runs that
   have not merged. What each agent step spent also travels in its commit's trailers (ADR-011 §6),
@@ -842,6 +854,8 @@ an older build stopped between a step's ending and the steps that ending added, 
 visit cannot always tell apart (a Review's REVISE is not stored on its step). Rather than guard
 against such runs, a version 6 file is refused like any older one, and the person is offered the
 wipe (§6), which loses the working memory (§15) and removes each run's working copy.
+*(Changed 2026-10-12 by #383, in place and without a mark; marked 2026-10-13. It read "and the person
+deletes it, losing only working memory (§15)". Confirmed by the owner 2026-10-13.)*
 
 ## 17. Addendum, 2026-10-11 — version 8: steps have an identity (#373)
 
@@ -880,7 +894,9 @@ both.
 - **Version 8, from an empty file only.** A version 7 file is refused like any older one, and the
   start offers the wipe (§6), as §16 did for version 6: its rows carry no `StepId`, and working one
   out from a position is the shift this replaces. The person loses the working memory (§15) and
-  each run's working copy.
+  each run's working copy. *(Changed 2026-10-12 by #383, in place and without a mark; marked
+  2026-10-13. It read "with the sentence telling the person to delete it … The person loses only
+  working memory (§15)". Confirmed by the owner 2026-10-13.)*
 
 Commit trailers and step files name a step by its `Id` (#374). Every step commit carries a
 `Step-Id` trailer beside the `Step-Position` it held when the commit was made, and nothing finds a

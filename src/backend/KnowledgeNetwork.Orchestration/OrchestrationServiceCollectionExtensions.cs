@@ -94,6 +94,10 @@ public static class OrchestrationServiceCollectionExtensions
         // for the process, same reason as the run store: every watcher has to see the same thing.
         services.AddSingleton<IRunEventHub, RunEventHub>();
 
+        // Holding a step's changes to the repository's locked files until a person allows them
+        // (ADR-010, addendum of 2026-10-13).
+        services.AddSingleton<ILockedFilesGuard, LockedFilesGuard>();
+
         services.AddSingleton<IAgentStepRunner, AgentStepRunner>();
 
         // A person's step: the run waits, and what the person answers is written where every other

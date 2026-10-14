@@ -195,6 +195,122 @@ public sealed class PersonStepRunnerTests
         Assert.Contains("working copy", result.Detail);
     }
 
+    [NeedsGitFact]
+    public async Task AnswerAsync_DropAtALockedFilesDecision_PutsTheHeldFilesBackInTheAnswersCommit()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Rules"]);
+
+        await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+        await repository.WriteAsync("docs/ADR-014.md", "a new decision\n");
+        await repository.WriteAsync("src/reader.cs", "code\n");
+
+        var held = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #42",
+            StageEverything = true,
+            Trailers = [new("Held", "CLAUDE.md"), new("Held", "docs/ADR-014.md"), new("Outcome", "succeeded")],
+        });
+
+        var runner = NewGuarded(repository);
+        var run = LockedFilesDecisionRun(repository.Path, held);
+
+        var result = await runner.AnswerAsync(run, 3, "", CancellationToken.None, DecideAnswer.Drop);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("rules\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
+        Assert.False(File.Exists(Path.Combine(repository.Path, "docs", "ADR-014.md")));
+
+        var committed = await repository.Git.RunAsync(repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.Contains("CLAUDE.md", committed.StandardOutput);
+        Assert.Contains("docs/ADR-014.md", committed.StandardOutput);
+        Assert.DoesNotContain("src/reader.cs", committed.StandardOutput);
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_AllowAtALockedFilesDecision_LeavesTheHeldFiles()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+
+        var held = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #42",
+            StageEverything = true,
+            Trailers = [new("Held", "CLAUDE.md"), new("Outcome", "succeeded")],
+        });
+
+        var result = await NewGuarded(repository).AnswerAsync(
+            LockedFilesDecisionRun(repository.Path, held), 3, "", CancellationToken.None, DecideAnswer.Allow);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("rules, rewritten\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_DropWithNoGuard_Refuses()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var result = await New(repository).AnswerAsync(
+            LockedFilesDecisionRun(repository.Path, "abc"), 3, "", CancellationToken.None, DecideAnswer.Drop);
+
+        Assert.False(result.Succeeded);
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_DropWhenTheStepNamesNoHeldFiles_Refuses()
+    {
+        // Dropping nothing would push the change under a sentence that says it was dropped.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+
+        var unmarked = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #42",
+            StageEverything = true,
+            Trailers = [new("Outcome", "succeeded")],
+        });
+
+        var result = await NewGuarded(repository).AnswerAsync(
+            LockedFilesDecisionRun(repository.Path, unmarked), 3, "", CancellationToken.None, DecideAnswer.Drop);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("rules, rewritten\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
+    }
+
+    private static PersonStepRunner NewGuarded(TempRepository repository) =>
+        new(
+            repository.Commits,
+            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            NullLogger<PersonStepRunner>.Instance,
+            new LockedFilesGuard(repository.Git));
+
+    /// <summary>Prepare, Plan, an Edit whose commit held locked files, its locked-files decision at 3, then Land.</summary>
+    private static Run LockedFilesDecisionRun(string directory, string heldCommit)
+    {
+        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Approve,
+            RunStepKind.Land)).ToList();
+
+        steps[2] = steps[2] with { State = RunStepState.Succeeded, Commit = heldCommit };
+        steps[3] = steps[3] with { Origin = RunStepOrigin.LockedFiles, Name = "Decide" };
+
+        return WaitingRun(directory) with { Steps = steps, NextStepId = 6 };
+    }
+
     private static PersonStepRunner New(TempRepository repository) =>
         new(
             repository.Commits,

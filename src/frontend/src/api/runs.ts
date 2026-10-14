@@ -35,9 +35,10 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
  *
  * Added by ADR-009 §6. `Workflow` is a step copied from the workflow when the run started — the
  * default; the others are steps a loop inserted. `LandLoop` is a Resolve, the Check after it, or
- * the Decide pause of the Land loop. Never null.
+ * the Decide pause of the Land loop. `LockedFiles` is the decision the tool inserts after a step
+ * that changed locked files, answered Allow or Drop (ADR-010, addendum of 2026-10-13). Never null.
  */
-export type RunStepOrigin = 'Workflow' | 'ReviewLoop' | 'CheckLoop' | 'LandLoop'
+export type RunStepOrigin = 'Workflow' | 'ReviewLoop' | 'CheckLoop' | 'LandLoop' | 'LockedFiles'
 
 /**
  * Who does a step. The tool's steps are deterministic git and GitHub calls; the agent's edit
@@ -460,10 +461,10 @@ export const fetchRunWords = (id: string, signal?: AbortSignal) =>
  * page refreshes the run instead of waiting for the answer. A run that is not waiting comes back
  * as an ordinary {@link ApiError} carrying the server's sentence.
  *
- * At a decision (an approve step a loop inserted, recognised by its origin rather than its name)
- * the answer carries which of the three it was — continue with feedback, continue without
- * resolution, or pause — rather than leaving the server to read the words back. An ordinary
- * approve step is answered with words alone.
+ * At a decision (an approve step the tool inserted, recognised by its origin rather than its name)
+ * the answer carries which choice it was — continue with feedback, continue without resolution or
+ * pause at a loop's, allow, drop or pause at a locked-files decision — rather than leaving the
+ * server to read the words back. An ordinary approve step is answered with words alone.
  */
 export const answerRun = (
   id: string,
@@ -472,8 +473,8 @@ export const answerRun = (
   signal?: AbortSignal,
 ) => postJson<Run>(`/api/runs/${id}/answer`, { words, answer }, signal)
 
-/** The three answers a person may give at a decision. Mirrors the backend's `DecideAnswer`. */
-export type DecideAnswer = 'ContinueWithFeedback' | 'ContinueWithoutResolution' | 'Pause'
+/** The answers a person may give at a decision. Mirrors the backend's `DecideAnswer`. */
+export type DecideAnswer = 'ContinueWithFeedback' | 'ContinueWithoutResolution' | 'Pause' | 'Allow' | 'Drop'
 
 /** The runs waiting to start, and why they wait. Mirrors the backend's `RunQueue`. */
 export interface RunQueue {

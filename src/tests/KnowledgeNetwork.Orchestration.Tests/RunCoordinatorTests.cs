@@ -493,6 +493,13 @@ public sealed partial class RunCoordinatorTests
     private static FixedOptions<RunOptions> Limit(int runsAtOnce) =>
         new(new RunOptions { RunsAtOnce = runsAtOnce });
 
+    /// <summary>
+    /// The rounds of review a test chooses, standing in for the settings file: a run copies them onto
+    /// every Review its workflow gives a bound.
+    /// </summary>
+    private static FixedOptions<RunOptions> Rounds(int reviewRounds) =>
+        new(new RunOptions { RunsAtOnce = 5, ReviewRounds = reviewRounds });
+
     /// <summary>The silence settings a test chooses, standing in for the settings file.</summary>
     private static FixedOptions<RunOptions> Silence(int note, int stop, int runsAtOnce = 5) =>
         new(new RunOptions

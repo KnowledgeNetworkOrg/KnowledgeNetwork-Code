@@ -79,6 +79,20 @@ public sealed class ToolSettingsTests
         Assert.StartsWith("A board owner is needed", settings.WhyRefused());
     }
 
+    [Theory]
+    [InlineData(0, 3, 3)]
+    [InlineData(5, 0, 3)]
+    [InlineData(5, 3, 0)]
+    public void WhyRefused_LoopRoundsBelowOne_Refuses(int review, int check, int conflict)
+    {
+        // A loop with no rounds would ask the person before trying anything; that is a run without
+        // the loop, which the workflow says, not a setting.
+        var settings = Complete();
+        settings.Runs = new RunOptions { RunsAtOnce = 2, ReviewRounds = review, CheckFixes = check, ConflictRounds = conflict };
+
+        Assert.Equal("Each loop's rounds must be 1 or more.", settings.WhyRefused());
+    }
+
     [Fact]
     public void WhyRefused_EverySectionSensible_SavesThem()
     {

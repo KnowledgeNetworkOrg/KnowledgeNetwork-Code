@@ -350,6 +350,28 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_CheckCarryingItsOwnLimit_AsksAtThatLimit()
+    {
+        // The limit is the person's setting the run copied onto its Check, not the default of three.
+        var run = Run(CheckStep(CL, 1) with { MaxFixes = 1 });
+
+        Assert.Equal(LoopOutcome.AskThePerson, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+    }
+
+    [Fact]
+    public void AfterStepEnded_CheckLoopAddsACheck_CarriesTheJudgedChecksLimit()
+    {
+        // Each round's Check restates the one it follows, limit included, or the second round would
+        // fall back to the default.
+        var run = Run(CheckStep(W, null) with { MaxFixes = 5 });
+
+        var decision = Ended(run, 0, check: CheckVerdict.Fail);
+
+        Assert.Equal(LoopOutcome.Again, decision.Outcome);
+        Assert.Equal(5, decision.Change!.Added.Single(step => step.Kind == RunStepKind.Check).MaxFixes);
+    }
+
+    [Fact]
     public void AfterStepEnded_CheckSaidNothing_Passes()
     {
         // Only a FAIL or a BLOCKED is taken: a Check that gave no verdict did not succeed, and the
@@ -888,6 +910,22 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
+    public void AfterTrial_LandCarryingItsOwnLimit_AsksAtThatLimit()
+    {
+        // One try at the conflict, as the person set it: after the first Resolve the next conflict
+        // asks rather than resolving again.
+        var run = Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, stage: RunStage.Review),
+            Resolve(1),
+            CheckStep(LL, 1, stage: RunStage.Delivery)) with { BaseBranch = "main" };
+
+        run = run.WithStep(run.Steps.Count - 1, land => land with { MaxFixes = 1 });
+
+        Assert.Equal(LoopOutcome.AskThePerson, LoopRules.AfterTrial(run, ["a.cs"]).Outcome);
+    }
+
+    [Fact]
     public void AfterTrial_ConflictsWithNoResolvesLeft_AsksInTheStageOfTheStepBeforeLand()
     {
         // Only the Resolve and its Check go into Delivery after a step of another stage; the decision
@@ -1383,6 +1421,130 @@ public sealed class LoopRulesTests
         Assert.False(LoopRules.LandContinuedWithoutResolution(Run(Resolve(1))));
     }
 
+    [Fact]
+    public void AfterStepEnded_EditHeldLockedFiles_AsksThePersonAtALockedFilesDecision()
+    {
+        var run = Around(ReviewStep(W, null));
+
+        var decision = Ended(run, 2, held: ["CLAUDE.md"]);
+
+        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        AssertChange(decision.Change, 2, 5, RunStepKind.Edit, RunStage.Implementation, added: 1);
+        Assert.True(decision.Change!.AddsADecision);
+        Assert.Equal(RunStepOrigin.LockedFiles, decision.Change.Added[0].Origin);
+        Assert.Equal(RunStepKind.Approve, decision.Change.Added[0].Kind);
+        Assert.StartsWith("This step changed a locked file: CLAUDE.md.", decision.Change.Added[0].Detail);
+    }
+
+    [Fact]
+    public void AfterStepEnded_CheckFailsAndHeldLockedFiles_PutsTheLockedFilesDecisionBeforeTheRound()
+    {
+        // The person allows or drops the change before a Fix builds on it.
+        var run = Around(ReviewStep(W, null), CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review));
+
+        var decision = Ended(run, 4, check: CheckVerdict.Fail, held: ["docs/ADR-004.md"]);
+
+        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        Assert.True(decision.EndsAsFixRequested);
+        Assert.Equal(
+            [RunStepOrigin.LockedFiles, CL, CL],
+            decision.Change!.Added.Select(step => step.Origin));
+    }
+
+    [Fact]
+    public void AfterStepEnded_FailedStepHeldLockedFiles_AddsNoDecision()
+    {
+        // The run ends at the step, and a retry puts its files back.
+        var run = Around(ReviewStep(W, null));
+
+        Assert.Same(LoopDecision.NothingToDo, Ended(run, 2, succeeded: false, held: ["CLAUDE.md"]));
+    }
+
+    [Fact]
+    public void AfterAnswer_AllowAtALockedFilesDecision_RecordsTheAnswerAndAddsNothing()
+    {
+        var run = Around(LockedFilesDecision(), ReviewStep(W, null));
+
+        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.Allow);
+
+        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        Assert.Equal(DecideAnswer.Allow, decision.Change!.Answer);
+        Assert.Empty(decision.Change.Added);
+        Assert.False(decision.Change.DropsTheLoopsWaitingSteps);
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithFeedbackAtALockedFilesDecision_IsNotTaken()
+    {
+        var run = Around(LockedFilesDecision(), ReviewStep(W, null));
+
+        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.ContinueWithFeedback);
+
+        Assert.Null(decision.Change);
+        Assert.NotNull(decision.NotTakenWarning);
+    }
+
+    [Fact]
+    public void AfterAnswer_CheckDecisionAfterALockedFilesDecision_ReadsTheCheckBeforeBoth()
+    {
+        var run = Around(
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
+            LockedFilesDecision(RunStage.Review),
+            Decision(CL, 0, RunStage.Review));
+
+        var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback);
+
+        Assert.Null(decision.NotTakenWarning);
+        Assert.Equal([RunStepKind.Edit, RunStepKind.Check], decision.Change!.Added.Select(step => step.Kind));
+    }
+
+    [Fact]
+    public void RoundsSinceLastDecision_LockedFilesDecisionBetweenRounds_IsPassedOver()
+    {
+        // Stopping at it would lose the loop's own decision behind it and ask the person too soon.
+        var run = Run(
+            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
+            Fix(CL, 4),
+            LockedFilesDecision(RunStage.Review),
+            CheckStep(CL, 4));
+
+        Assert.Equal(1, LoopRules.RoundsSinceLastDecision(run, 3, CL));
+    }
+
+    [Fact]
+    public void ChoicesAt_LockedFilesDecision_IsAllowDropAndPause()
+    {
+        Assert.Equal(
+            [DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause],
+            LoopRules.ChoicesAt(LockedFilesDecision()));
+    }
+
+    [Fact]
+    public void PausesOf_AllowedLockedFilesDecision_ReadsTheReasonWithoutItsEnding()
+    {
+        var run = Run(LockedFilesDecision() with
+        {
+            State = RunStepState.Succeeded,
+            Decision = DecideAnswer.Allow,
+            Detail = LoopRules.AnsweredSentence("This step changed a locked file: CLAUDE.md.", DecideAnswer.Allow),
+        });
+
+        var pause = Assert.Single(LoopRules.PausesOf(run));
+
+        Assert.Equal("This step changed a locked file: CLAUDE.md.", pause.Reason);
+        Assert.Equal(DecideAnswer.Allow, pause.Answer);
+    }
+
+    private static RunStep LockedFilesDecision(RunStage stage = RunStage.Implementation) => new()
+    {
+        Name = "Decide",
+        Kind = RunStepKind.Approve,
+        Performer = RunPerformer.Person,
+        Stage = stage,
+        Origin = RunStepOrigin.LockedFiles,
+        Detail = "This step changed a locked file: CLAUDE.md.",
+    };
+
     private static LoopDecision Ended(
         Run run,
         int position,
@@ -1390,7 +1552,8 @@ public sealed class LoopRulesTests
         CheckVerdict? check = null,
         ReviewVerdict? verdict = null,
         Flag? flag = null,
-        bool noProgress = false) =>
+        bool noProgress = false,
+        IReadOnlyList<string>? held = null) =>
         LoopRules.AfterStepEnded(
             run,
             position,
@@ -1402,6 +1565,7 @@ public sealed class LoopRulesTests
                 Verdict = verdict,
                 Flag = flag,
                 HadNoProgress = noProgress,
+                Held = held ?? [],
             });
 
     private static int LastCount(Run run) =>

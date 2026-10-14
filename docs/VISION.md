@@ -95,6 +95,8 @@ stopped" and "this counts", something must build it, test it, review it, and put
 human in front of it. That shaped sequence — build, verify, review, approve, merge —
 is the second part.
 
+*(Changed 2026-10-13 by the owner: part two is in progress, built in this repository. See the
+addendum of that date on part two.)*
 **The only working version of this today is in the sibling repository**, plain
 `KnowledgeNetwork`. It holds a Python pipeline that drives Claude Code and Codex
 through gated pull requests, and it has already answered questions this repository has
@@ -111,6 +113,8 @@ committed to. What *is* settled is that this tool does not grow a second orchest
 runtime alongside the sibling's, and that no workflow *engine* gets added — GitHub's
 issue → branch → pull request → review → merge is already a durable state machine, and
 a second checkpoint store buys complexity rather than safety.
+*(Settled 2026-10-13 by the owner: what was undecided is decided. Verification is built here, in
+this tool's own code, as a run's loops; the addendum of that date on part two.)*
 *(Narrowed 2026-10-04: the tool may have one engine of its own, which decides what follows an
 event inside a run by rules written in its code. GitHub's flow still owns the work, and a
 person's workflow is still a list. See the addendum of that date.)*
@@ -169,6 +173,8 @@ remain **candidates, not a schedule**, and nothing here starts them. Both are im
 to a loop that now exists, which is a reason to consider them rather than an instruction to
 build them. What changed on 2026-09-18 is only that part one is behind us instead of in
 front of us.
+*(Narrowed 2026-10-13 by the owner: part two is in progress; part three stays a candidate. The
+addendum of that date on part two.)*
 
 ## What this is not
 
@@ -539,7 +545,11 @@ addendum of 2026-09-24). *(Or at a pause outside a loop: the addendum of
 - **"Asked between two steps only where a loop pauses"** gains the pauses outside a loop (ADR-013
   §8): a run also pauses, between two steps, when it reaches its cost ceiling (ADR-013 §7) and when
   the conflict judge, an agent that watches each run on the side, asks the person (ADR-014). Each is the same decision, with the same three
-  choices, and none fails the run; no machine answers.
+  choices, and none fails the run; no machine answers. *(Narrowed 2026-10-13 by ADR-010's addendum
+  on locked files: a run also pauses after a step whose commit held locked files, with its own
+  choices, Allow, Drop and Pause run.)*
+  *(The cost ceiling is parked, 2026-10-13: ADR-013's addendum of that date on the cost
+  ceiling.)*
 - **"What a person may set is still a quantity"** gains one kind: a strictness level, picked by
   name from rows fixed in code (ADR-013 §3). A level chooses among shapes fixed in code, one reviewer
   or two and a review at Land or none; a person never writes a level, and never shapes a loop. The
@@ -549,3 +559,18 @@ addendum of 2026-09-24). *(Or at a pause outside a loop: the addendum of
   reviews after,
   which a person places or leaves out but never takes apart or reorders (ADR-013 §1). The loop
   inside it is the tool's, like every loop.
+
+## Addendum, 2026-10-13 — part two is in progress here
+
+Decided by the owner on 2026-10-13. Verification, part two, is no longer a candidate: it is in
+progress, and it is built in this repository, in the tool's own code, as each run's loops. The
+Check, the review loop and its decisions, the Land loop and the merge button exist today
+(ADR-008); the sealed review block, the second reviewer and the conflict judge are decided and
+being built (ADR-013, ADR-014, milestone 2 of `IMPLEMENTATION_ORDER.md`).
+
+- **This narrows** "What is undecided" in part two (it is built here, not moved or called across),
+  and "candidates, not a schedule" in the MVP section (part two is scheduled; part three is not).
+- **What stays:** verification is still a means, not a goal; the tool still grows no second
+  orchestration runtime; and the sibling's pipeline is still where its first answers came from,
+  kept as reference.
+- **Part three, the analyser, stays parked**, as `CLAUDE.md` says.

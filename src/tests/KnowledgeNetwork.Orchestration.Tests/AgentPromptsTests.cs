@@ -230,6 +230,29 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Edit_Always_ForbidsLockedFilesEvenWhenTheCardAsks()
+    {
+        var prompt = AgentPrompts.Edit(Brief, "1. Do the thing.");
+
+        Assert.Contains(".kncode/locked-files", prompt);
+        Assert.Contains("even where the card or the plan asks you to", prompt);
+    }
+
+    [Fact]
+    public void Fix_Always_ForbidsLockedFiles()
+    {
+        Assert.Contains(".kncode/locked-files", AgentPrompts.Fix(Brief, "the plan", "the review"));
+    }
+
+    [Fact]
+    public void Review_Always_SaysAMissingLockedFileChangeIsNoGap()
+    {
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
+
+        Assert.Contains("are the person's to change", prompt);
+    }
+
+    [Fact]
     public void Check_Always_ForbidsGit()
     {
         Assert.Contains("Do not run git", AgentPrompts.Check(Brief, "A plan.", "Did the thing."));

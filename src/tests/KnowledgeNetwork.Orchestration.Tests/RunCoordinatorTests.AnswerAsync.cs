@@ -79,7 +79,8 @@ public sealed partial class RunCoordinatorTests
                     new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 2 },
                     new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
                     new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-                ]));
+                ]),
+                runOptions: Rounds(2));
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
@@ -632,7 +633,7 @@ public sealed partial class RunCoordinatorTests
         {
             using var coordinator = Coordinated(
                 store, Reviewing(ReviewVerdict.Revise), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), OneReview(maxFixes: 2));
+                new PretendWorkspaces(), OneReview(maxFixes: 2), runOptions: Rounds(2));
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);

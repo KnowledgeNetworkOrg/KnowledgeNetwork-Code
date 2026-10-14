@@ -440,6 +440,9 @@ decision rather than a setting, as ADR-001 §6 requires.
   built **and** the cost ceiling (§7) is built, and not before: once they go, a loop that keeps
   finding new lows one finding at a time is stopped only by the ceiling, the conflict judge or the
   person.
+  *(Changed 2026-10-13 by the owner: the numbers stay, as the person's settings. A measure or the
+  cost ceiling, once built, may stop a loop sooner; neither replaces them. The addendum of that date
+  on loop limits.)*
 - **`(again)`.** Today a review marks a Must fix that repeats one raised anywhere in the thread
   with `(again)`, and the loop pauses at once. It keeps doing so until the count is built. From
   then, a repeated finding is an open finding in the count, and the level's patience decides.
@@ -448,6 +451,9 @@ decision rather than a setting, as ADR-001 §6 requires.
   the check loop goes finishes them under the old rules.
 
 ### 7. The cost ceiling pauses between steps, outside any loop
+
+*(Parked 2026-10-13 by the owner: cost is an epic of its own, and this section waits for it. See
+the addendum of that date on the cost ceiling.)*
 
 - **One amount, set in Settings, for every level.** The default is not picked yet: it is set from
   a couple of weeks of real runs once the always-kept total exists. Only two runs with costs were
@@ -488,8 +494,12 @@ decision rather than a setting, as ADR-001 §6 requires.
 - **A pause is a decision step the tool adds** (a step of the Approve kind named Decide). The run
   waits as at a gate: nothing is alive, the board is not moved, and the run's page shows why.
 - **Two pauses belong to no loop,** and carry no loop and no round, each with a mark of its own:
-  the cost ceiling's (§7) and the conflict judge's question (ADR-014). Every other pause is a loop's
+  the cost ceiling's (§7) and the conflict judge's question (ADR-014). *(The cost ceiling's is
+  parked, 2026-10-13: the addendum of that date on the cost ceiling.)* Every other pause is a loop's
   own. A Check is always in a loop, since a person never places one outside the review block (§1).
+  *(Narrowed 2026-10-13 by ADR-010's addendum on locked files: a third decision belongs to no loop,
+  after a step whose commit held locked files. Its choices are Allow, Drop and Pause run, and it is
+  never one of the reasons below: it comes first and alone, directly after the step.)*
 - **One decision between two steps.** When more than one reason to ask falls between the same two
   steps (a loop's own decision, a pause outside a loop), the tool adds one decision carrying each
   reason; the person answers once, and the answer does for each reason what that reason's own
@@ -734,3 +744,39 @@ the pull request's changes cannot carry a comment (§9); an old run had no rule 
 - **Replies on a posted comment's thread when a Fix answers it.**
 - **Reading other people's pull request comments back into a run** (#147, parked).
 - **A limit on how long a paused run waits.**
+
+## Addendum, 2026-10-13 — the cost ceiling is parked
+
+Decided by the owner on 2026-10-13. What a run may spend, and what happens when it reaches that
+limit, is a decision that will change as runs are measured. Cost becomes an epic of its own, so §7
+is parked as written: nothing in it is built, and #412 waits for that epic.
+
+- **Kept as written, not decided:** §7, the cost ceiling's mark in §8, and every place this record
+  says "the cost ceiling" pauses or bounds a run. They are read as the epic's starting point.
+- **What follows from §6:** the round numbers stay, as the person's settings (the addendum of that
+  date on loop limits). Nothing else in this record waits on the cost epic.
+- **ADR-014 is unchanged:** a judge session's cost is still counted, and with no ceiling nothing
+  holds one back.
+
+## Addendum, 2026-10-13 — the loop limits are the person's setting
+
+Decided by the owner on 2026-10-13. How far a run goes on its own before it asks is something a
+person will want to tune, so the loops' limits become settings. Cost, once its epic is built, is
+another dimension on top of them, not their replacement.
+
+- **Three settings, under Runs:** the rounds of review before the run asks (default five,
+  `Workflow.DefaultMaxFixes`), the fixes a failing Check gets (default three), and the tries at a
+  merge conflict before Land asks (default three). Each is 1 or more.
+- **A run keeps the limits it started with.** They are copied onto its steps when it starts, as a
+  Review's, a Check's and Land's `MaxFixes`, so a setting changed later never moves the limit under
+  a run already going, nor under its Retry. A run stored before the settings reads the old numbers.
+  A Review its workflow gives no bound still starts no loop.
+- **This changes §6:** the numbers stay. A measure of progress or the cost ceiling (§7, parked)
+  may stop a loop sooner once built; neither removes the person's limit.
+- **And reverses ADR-008 §7's "the rounds number in Settings goes"**, which this record had already
+  replaced as a whole. A loop's shape is still the tool's: a person sets how many rounds, never
+  which steps.
+- **What stays:** a level (§3) is still picked by name and never written by a person. Its "rounds
+  without progress" row counts something else, rounds that made no progress, and stays fixed in
+  code. When the check loop goes (§1), the review block's test Fixes take the Check setting and its
+  review Fixes the review setting, as §6 has them take today's numbers.
