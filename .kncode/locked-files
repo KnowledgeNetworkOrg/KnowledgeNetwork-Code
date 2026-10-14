@@ -17,11 +17,6 @@ docs/archive/
 .claude/
 design-system/
 
-# What a run's own agents are told and allowed, and the guard itself: a run that changed these
-# would rewrite its reviewer's instructions or remove its own guardrails.
-src/backend/KnowledgeNetwork.Orchestration/Agents/AgentPrompts.cs
-src/backend/KnowledgeNetwork.Orchestration/Agents/ClaudeCodeHarness.cs
-src/backend/KnowledgeNetwork.Orchestration/Agents/OpencodeConfig.cs
 src/backend/KnowledgeNetwork.Orchestration/Runs/LockedFiles.cs
 src/backend/KnowledgeNetwork.Orchestration/Runs/LockedFilesGuard.cs
 
@@ -33,3 +28,7 @@ global.json
 src/backend/KnowledgeNetwork.Api/appsettings.json
 src/backend/KnowledgeNetwork.Orchestration/Runs/LoopRules.cs
 src/backend/KnowledgeNetwork.Orchestration/Runs/StepMoveTable.cs
+
+src/backend/KnowledgeNetwork.Orchestration/Agents/AgentPrompts.cs
+src/backend/KnowledgeNetwork.Orchestration/Agents/ClaudeCodeHarness.cs
+src/backend/KnowledgeNetwork.Orchestration/Agents/OpencodeConfig.cs

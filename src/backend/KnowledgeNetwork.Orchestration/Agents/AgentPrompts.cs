@@ -423,7 +423,7 @@ public static class AgentPrompts
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
         - Do not run git, the GitHub CLI or docker. They are denied to you.
-        - The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change. A change the card asks for in one of them that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.
+        - The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.
 
         Reply with:
         1. PASS, MINOR or REVISE on the first line, by itself. PASS: no Must fix findings. MINOR: only Optional findings worth reading. REVISE: at least one Must fix finding.

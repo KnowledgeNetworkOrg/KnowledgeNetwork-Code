@@ -253,6 +253,14 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Review_Always_SaysAFileTheCardNamesIsTheCards()
+    {
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
+
+        Assert.Contains("a file listed under [named by the card] that the card names: that one is the card's like any other file", prompt);
+    }
+
+    [Fact]
     public void Check_Always_ForbidsGit()
     {
         Assert.Contains("Do not run git", AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
