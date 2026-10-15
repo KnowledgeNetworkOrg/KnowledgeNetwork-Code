@@ -1,7 +1,7 @@
 import React from 'react'
 import { IconButton } from '../chrome/IconButton.jsx'
 import { Caret, CARET_INK } from '../nav/TreeRow.jsx'
-import { StatusDot, CardNumber, CardAssignees, LabelChip } from './IssueCard.jsx'
+import { StatusDot, CardNumber, CardAssignees, LabelChip, LABEL_CHIP_PAD } from './IssueCard.jsx'
 import { LabelName } from '../graph/DomainDot.jsx'
 import { PaneScroller, SCROLLER_INSET } from '../chrome/Pane.jsx'
 
@@ -177,7 +177,8 @@ export function OpenedAt(at, now = Date.now()) {
  *  issue here (owner 2026-10-06): the footer's "GitHub ↗" already opens it, and a second and third
  *  link to the same page were noise. Then what GitHub says about it, one line each: `status` (the
  *  board column), `labels` as chips with no label word (they explain themselves), each in its
- *  GitHub colour snapped to the ring (`LabelChip`, owner 2026-10-12), and `comments`: the count alone, "3" ("none" at zero; owner 2026-10-12: the thread itself is `CardComments`, under the issue's text, so who wrote last and when is read there). Each is
+ *  GitHub colour snapped to the ring (`LabelChip`, owner 2026-10-12), the row hung left by the chip's
+ *  padding so each label's TEXT starts on the edge the lines above start on (owner 2026-10-15), and `comments`: the count alone, "3" ("none" at zero; owner 2026-10-12: the thread itself is `CardComments`, under the issue's text, so who wrote last and when is read there). Each is
  *  drawn only when passed. `number` and `issueUrl` are accepted and not drawn. `opened`
  *  (owner 2026-10-06): who opened the issue and when, "cookc, 5 Oct, 14:20", worded by `OpenedAt`. */
 export function CardWhere({ repository, assignees = [], status, column, labels = [], comments, opened }) {
@@ -194,7 +195,7 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
       {st ? <WhereFact label="status">{st}</WhereFact> : null}
       {opened && (opened.by || when) ? <WhereFact label="opened">{opened.by ? <>{opened.by}{when ? <span style={{ color: 'var(--text-2)' }}>, {when}</span> : null}</> : when}</WhereFact> : null}
       {comments ? <WhereFact label="comments">{nc ? nc : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
-      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
+      {labels.length ? <span data-where-labels="" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginLeft: -LABEL_CHIP_PAD }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
     </div>
   )
 }

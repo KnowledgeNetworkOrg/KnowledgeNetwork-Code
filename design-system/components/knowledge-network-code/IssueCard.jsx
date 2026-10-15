@@ -308,11 +308,14 @@ export function CardChip({ tone = 'plain', quiet = false, children }) {
  *  hue: a label is a tag, and must not out-shout the run chip or ▶ run. `quiet` draws it neutral;
  *  NOTHING IN THE SYSTEM PASSES IT (owner 2026-10-15: a done card keeps its labels in colour, as the
  *  popup always did). Kept for a caller that has a reason. Same box as `CardChip`. */
+/** a label chip's side padding, 5, CHOSEN. Exported so a row of chips under text can hang left by
+ *  it and put the chip's TEXT on the text's edge (`CardWhere`, owner 2026-10-15) */
+export const LABEL_CHIP_PAD = 5
 export function LabelChip({ label, quiet = false }) {
   const name = LabelName(label)
   if (!name) return null
   const p = quiet ? { wash: 'var(--surface-sunken)', ink: 'var(--text-2)' } : LabelPaint(label)
-  return <span data-label-hue={quiet ? undefined : p.hue || undefined} style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{name}</span>
+  return <span data-label-hue={quiet ? undefined : p.hue || undefined} style={{ fontSize: 11, fontWeight: 500, padding: '1px ' + LABEL_CHIP_PAD + 'px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{name}</span>
 }
 
 /** the blocked STATUS: a stop sign and "blocked" in an OUTLINED chip, in the status slot where a run's

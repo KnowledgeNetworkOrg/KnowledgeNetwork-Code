@@ -169,7 +169,7 @@ export function CardFilterHit(title: unknown, filter?: { query?: string; hit?: b
 
 /** @deprecated (owner 2026-10-04: the card uses the system's buttons). Use `PillButton`: a card's
  *  text actions are pills, lower case — `quiet` for plain ("change…", "run again"), `primary` for
- *  the one move forward ("▶ run", "merge PR #239", "send answer"), `danger` for "stop run" and
+ *  the one move forward ("▶ run", "merge PR #239", "send answer"), `danger` for "cancel run" and
  *  "discard". This name forwards `kind` plain → quiet, primary → primary, stop → danger. */
 export function CardButton(props: { kind?: 'plain' | 'primary' | 'stop'; onClick?: () => void; disabled?: boolean; title?: string; glyph?: string; children?: ReactNode }): JSX.Element
 /** @deprecated use `IconButton` at `size={24}`: the card's corner mark (`MinimizeMark`; owner
@@ -220,6 +220,8 @@ export function CardChip(props: { tone?: 'priority' | 'size' | 'blocked' | 'plai
  *  it themselves from `labels`; use it directly only to draw a label somewhere else.
  *  WHAT THE HOST MUST DO: pass GitHub's `{ name, color }` (read `color` in the labels query). Bare
  *  names still work, but then every hue comes from the name and the repo owner's colours are lost. */
+/** a label chip's side padding (5, CHOSEN): hang a row of chips left by it to put their text on the edge of the text above */
+export const LABEL_CHIP_PAD: number
 export function LabelChip(props: { label: string | { name: string; color?: string | null }; /** neutral wash and ink. NOT for a done card (owner 2026-10-15): a closed card keeps its labels in their colours; `GrownCard` and `CardPopup` never pass it */ quiet?: boolean }): JSX.Element
 /** 2 — a board card's run line stops at this many lines and ends in …. CHOSEN */
 export const RUN_LINE_MAX: number
