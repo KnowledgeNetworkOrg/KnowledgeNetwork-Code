@@ -93,6 +93,43 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_StepFilesCommittedApart_RoundTripsThem()
+    {
+        // A Review's or Check's stray files ride in the one JSON step list, so no version change is
+        // needed, exactly as the Check verdict does.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[3] = steps[3] with { FilesCommittedApart = ["notes.md", "artifacts/report.txt"] };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.Equal(["notes.md", "artifacts/report.txt"], found!.Steps[3].FilesCommittedApart);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutFilesCommittedApart_ReadThemAsNone()
+    {
+        // A row written before a Review or a Check committed a stray file apart has no such field,
+        // and it reads as none rather than making the row unreadable.
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "filesCommittedApart");
+
+        var found = store.Find(run.Id);
+
+        Assert.NotNull(found);
+        Assert.All(found!.Steps, step => Assert.Empty(step.FilesCommittedApart));
+    }
+
+    [Fact]
     public void Add_StepDecision_RoundTripsItByName()
     {
         // The answer is a word like every other stored word (RUN_STORE_DESIGN.md §5).
@@ -1044,6 +1081,27 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         Assert.Equal((RunStepState.Interrupted, StepEvent.Retry, RunStepState.Running), (move.FromState, move.Event, move.ToState));
         Assert.Equal("feed003", move.BranchCommit);
+    }
+
+    [Fact]
+    public void Move_RetryFromInterrupted_ClearsTheFilesCommittedApart()
+    {
+        // A step's fields are its current attempt's, so a retry clears the stray files the ended
+        // attempt committed apart, exactly as it clears the Check verdict.
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(
+            run.Id, 1, StepEvent.Interrupt, "The tool was stopped before this step finished.",
+            otherChanges: current => current.Recording(
+                1, "beefed2", "sess-1", new StepRanWith { Program = "claude-code 2" },
+                filesCommittedApart: ["notes.md"])));
+
+        var retried = MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003")).Steps[1];
+
+        Assert.Empty(retried.FilesCommittedApart);
     }
 
     [Fact]

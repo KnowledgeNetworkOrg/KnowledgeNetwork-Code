@@ -462,6 +462,64 @@ public sealed class StepCommitsTests
         Assert.Equal(3, parents.StandardOutput.Trim().Split(' ').Length);
     }
 
+    [NeedsGitFact]
+    public async Task ChangedPathsAsync_UnusualNamesNewFolderAndDeletion_NamesEachAsOnDiskAndStagesThem()
+    {
+        // The paths go straight back to git add when a Review's or a Check's leftovers are
+        // committed apart. A name git would quote and escape ("caf\303\251.md") names no file
+        // there, so the commit came out empty and the file fell into the next step's commit.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("café.md", "accented\n");
+        await repository.WriteAsync("two words.md", "spaced\n");
+        await repository.WriteAsync("notes/deep/a.md", "in a folder git has never seen\n");
+        File.Delete(Path.Combine(repository.Path, "README.md"));
+
+        var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
+
+        Assert.Equal(
+            ["README.md", "café.md", "notes/deep/a.md", "two words.md"],
+            paths.Order(StringComparer.Ordinal));
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Files left by the review #31",
+            AlsoStage = paths,
+        });
+
+        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+    }
+
+    [NeedsGitFact]
+    public async Task ChangedPathsAsync_RunRecordAndLockedList_LeavesOutOnlyTheRecord()
+    {
+        // The locked-files list sits beside the runs' records, but a change to it is a stray edit
+        // like any other: it must be committed apart so the Held trailer that names it is true.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
+        await repository.WriteAsync(".kncode/locked-files", "CLAUDE.md\n");
+
+        var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
+
+        Assert.Equal([".kncode/locked-files"], paths);
+    }
+
+    [NeedsGitFact]
+    public async Task ChangedPathsAsync_StagedRename_NamesBothSides()
+    {
+        // Committing only the new side would leave the old path's deletion behind for the next
+        // step's commit to sweep up.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.Git.RunAsync(repository.Path, ["mv", "README.md", "GUIDE.md"]);
+
+        var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
+
+        Assert.Equal(["GUIDE.md", "README.md"], paths.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>Leaves git mid-merge with the side branch, so MERGE_HEAD is present.</summary>
     private static async Task LeaveAMergeOpenAsync(TempRepository repository)
     {

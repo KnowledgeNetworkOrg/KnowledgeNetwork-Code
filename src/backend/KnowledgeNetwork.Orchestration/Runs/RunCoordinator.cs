@@ -2657,7 +2657,8 @@ public sealed class RunCoordinator(
                     result.Outcome == AgentOutcome.OutOfAllowance
                         ? StepEvent.RunOutOfAllowance
                         : StepEvent.Fail,
-                    slept: power.Read().SleptSince(asleep));
+                    slept: power.Read().SleptSince(asleep),
+                    filesCommittedApart: result.FilesCommittedApart);
 
                 return;
             }
@@ -2677,7 +2678,8 @@ public sealed class RunCoordinator(
                     otherChanges: run =>
                     {
                         var recorded = run.Recording(
-                            position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict);
+                            position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict,
+                            result.FilesCommittedApart);
 
                         return decision.Change is { } change ? recorded.Applying(change) : recorded;
                     });
@@ -2699,7 +2701,8 @@ public sealed class RunCoordinator(
                     result.SessionId,
                     result.RanWith,
                     slept: power.Read().SleptSince(asleep),
-                    alsoChanging: run => run.Recording(position, null, null, checkVerdict: result.CheckVerdict));
+                    alsoChanging: run => run.Recording(position, null, null, checkVerdict: result.CheckVerdict),
+                    filesCommittedApart: result.FilesCommittedApart);
 
                 return;
             }
@@ -3291,7 +3294,8 @@ public sealed class RunCoordinator(
         StepRanWith? ranWith = null,
         StepEvent @event = StepEvent.Fail,
         TimeSpan slept = default,
-        Func<Run, Run>? alsoChanging = null)
+        Func<Run, Run>? alsoChanging = null,
+        IReadOnlyList<string>? filesCommittedApart = null)
     {
         try
         {
@@ -3303,7 +3307,8 @@ public sealed class RunCoordinator(
                 @event,
                 detail,
                 otherChanges: run =>
-                    (alsoChanging?.Invoke(run) ?? run).Recording(position, commit, sessionId, ranWith));
+                    (alsoChanging?.Invoke(run) ?? run)
+                        .Recording(position, commit, sessionId, ranWith, filesCommittedApart: filesCommittedApart));
 
             if (stopped is null)
             {

@@ -331,31 +331,60 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewWritesFiles_SucceedsButLeavesThemUncommitted()
+    public async Task RunAsync_ReviewWritesFiles_CommitsThemApartWithTheStepsTrailers()
     {
-        // The reviewer was told to report and never to edit. Sweeping up what it wrote anyway would
-        // put a file in the review's commit that the review never claimed and the next step's
-        // commit would then absorb without anyone seeing where it came from.
+        // The reviewer was told to report and never to edit. Anything it wrote anyway is the step's
+        // doing, so it rides in a commit of its own right after the review's, under the step's name,
+        // rather than being absorbed by the next step's commit (ADR-013 §5).
         using var repository = await TempRepository.NewAsync();
 
+        var run = RunWithAReview(repository.Path);
         var agent = ScriptedAgent.Editing(
             "notes.md", "the reviewer should not have written this", "PASS\n\nMust fix: none.");
-        var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
+        var result = await Runner(repository, agent).RunAsync(run, 3, Brief);
 
         Assert.True(result.Succeeded);
+        Assert.Equal(["notes.md"], result.FilesCommittedApart);
+        Assert.Equal(await repository.Commits.HeadAsync(repository.Path), result.Commit);
 
-        var committed = await repository.Git.RunAsync(
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
+
+        Assert.StartsWith("Files left by the review", subject);
+
+        var trailers = await repository.TrailersOfHeadAsync();
+
+        Assert.Equal("review", trailers["Step"]);
+        Assert.Equal("succeeded", trailers["Outcome"]);
+
+        // The review's own commit is the apart commit's parent, and it does not carry the stray file.
+        var own = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD^"]);
+
+        Assert.DoesNotContain("notes.md", own.StandardOutput);
+        Assert.Contains(".kncode/runs/a3f21b9c/004-review-claude.md", own.StandardOutput);
+
+        // The next step commits against the apart commit and so does not carry the stray file either.
+        var afterReview = run
+            .Succeeded(3, result.Detail)
+            .Recording(3, result.Commit, result.SessionId, result.RanWith, filesCommittedApart: result.FilesCommittedApart);
+
+        var checkedResult = await Runner(repository, ScriptedAgent.Saying("PASS\ndotnet test"))
+            .RunAsync(afterReview, 4, Brief);
+
+        Assert.True(checkedResult.Succeeded);
+
+        var next = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.DoesNotContain("notes.md", committed.StandardOutput);
-        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+        Assert.DoesNotContain("notes.md", next.StandardOutput);
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewDoesNotFinish_LeavesItsFilesUncommittedToo()
+    public async Task RunAsync_ReviewDoesNotFinish_CommitsItsFilesApartToo()
     {
-        // The same rule on the failure path: a review that never gave a verdict stages nothing, so
-        // the file it wrote anyway stays visible rather than vanishing into its own commit.
+        // The same rule on the failure path: a review that never gave a verdict still left the file
+        // it wrote, and that file is committed apart under the review's own name rather than kept
+        // out of the history.
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Editing(
@@ -363,12 +392,71 @@ public sealed partial class AgentStepRunnerTests
         var result = await Runner(repository, agent).RunAsync(RunWithAReview(repository.Path), 3, Brief);
 
         Assert.False(result.Succeeded);
+        Assert.Equal(["notes.md"], result.FilesCommittedApart);
 
-        var committed = await repository.Git.RunAsync(
-            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+        var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
 
-        Assert.DoesNotContain("notes.md", committed.StandardOutput);
-        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+        Assert.StartsWith("Files left by the review", subject);
+        Assert.Equal("failed", (await repository.TrailersOfHeadAsync())["Outcome"]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewChangesNothing_MakesOneCommit()
+    {
+        // A review that leaves nothing behind makes its own single commit, as it always has: there is
+        // no stray file to commit apart.
+        using var repository = await TempRepository.NewAsync();
+
+        var before = await repository.CommitCountAsync();
+        var result = await Runner(repository, ScriptedAgent.Saying("PASS\n\nMust fix: none."))
+            .RunAsync(RunWithAReview(repository.Path), 3, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.Empty(result.FilesCommittedApart);
+        Assert.Equal(before + 1, await repository.CommitCountAsync());
+        Assert.StartsWith("Review #31", (await repository.MessageOfHeadAsync()).Split('\n')[0]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewChangesALockedFile_HoldsItInTheCommitApartAndDoesNotPush()
+    {
+        // A review's stray change to a locked file is held for the person exactly as an edit's is,
+        // but it rides in the commit apart: that commit is the step's recorded commit, so a Drop at
+        // the decision after the review reads the held file back from it (ADR-013 §5).
+        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+
+        Directory.CreateDirectory(Path.Combine(repository.Directory, ".kncode"));
+        await File.WriteAllTextAsync(
+            Path.Combine(repository.Directory, LockedFiles.ListPath), "[locked]\nCLAUDE.md\n");
+        await File.WriteAllTextAsync(Path.Combine(repository.Directory, "CLAUDE.md"), "rules\n");
+        await repository.Git.RunAsync(repository.Directory, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
+
+        var agent = ScriptedAgent.Editing(
+            "CLAUDE.md", "rules, rewritten by the review\n", "PASS\n\nMust fix: none.");
+        var runner = new AgentStepRunner(
+            new TestAgentRegistry(agent),
+            repository.Commits,
+            Record,
+            new RunEventHub(),
+            NullLogger<AgentStepRunner>.Instance,
+            lockedFiles: new LockedFilesGuard(repository.Git));
+
+        var run = RunWithAReview(repository.Directory) with { Branch = repository.Branch };
+        var result = await runner.RunAsync(run, 3, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(["CLAUDE.md"], result.Held);
+        Assert.Equal(["CLAUDE.md"], result.FilesCommittedApart);
+        Assert.Equal(await repository.Commits.HeadAsync(repository.Directory), result.Commit);
+
+        var trailers = await repository.Git.RunAsync(
+            repository.Directory, ["log", "-1", "--format=%(trailers:key=Held,valueonly)"]);
+
+        Assert.Equal("CLAUDE.md", trailers.StandardOutput.Trim());
+        Assert.False(
+            await repository.OriginHasBranchAsync(repository.Branch),
+            "a held change reached the remote before the person answered");
     }
 
     [NeedsGitFact]

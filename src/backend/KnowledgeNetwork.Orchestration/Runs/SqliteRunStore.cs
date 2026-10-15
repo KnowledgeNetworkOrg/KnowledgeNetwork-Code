@@ -732,6 +732,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 SessionId = null,
                 RanWith = null,
                 CheckVerdict = null,
+                FilesCommittedApart = Array.Empty<string>(),
             },
 
             // Pausing rests the run and resuming rouses it: neither ends the step, so its times and
@@ -1125,6 +1126,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 RanWith = step.RanWith,
                 Decision = step.Decision,
                 QueueReleasedAt = step.QueueReleasedAt,
+                FilesCommittedApart = step.FilesCommittedApart is { Length: > 0 } apart
+                    ? apart
+                    : Array.Empty<string>(),
             })
             .ToList();
 
@@ -1182,6 +1186,13 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         /// same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public CheckVerdict? CheckVerdict { get; init; }
+
+        /// <summary>
+        /// The files a Review or a Check left behind, which were committed apart from it, or null —
+        /// in every row written before this fact existed, by the same no-upgrade reasoning as
+        /// <see cref="Agent"/>.
+        /// </summary>
+        public string[]? FilesCommittedApart { get; init; }
 
         public RunStepState State { get; init; } = RunStepState.Waiting;
 

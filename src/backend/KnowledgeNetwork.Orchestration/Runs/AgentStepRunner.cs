@@ -72,6 +72,13 @@ public sealed record AgentStepResult
     /// goes on (ADR-010, addendum of 2026-10-13). Empty when it changed none.
     /// </summary>
     public IReadOnlyList<string> Held { get; init; } = [];
+
+    /// <summary>
+    /// The files a Review or a Check left in the working copy besides its record and words, which
+    /// were committed apart from it (ADR-013 §5). Empty for every other step and for one that left
+    /// nothing.
+    /// </summary>
+    public IReadOnlyList<string> FilesCommittedApart { get; init; } = [];
 }
 
 /// <summary>The fixed list a FLAG line may name, decided now because extending it is the costly part.</summary>
@@ -400,6 +407,18 @@ public sealed class AgentStepRunner(
         var commit = await RecordAsync(
             description, run, position, step, stepBase, watched, verdict, checkVerdict, wordsFile, directory, held, stoppingToken);
 
+        // A Review or a Check was told only to read, so anything else it left behind is committed
+        // apart rather than swept into the next step's commit (ADR-013 §5). The commit apart becomes
+        // this step's recorded commit, which is what Drop reads the held files back from.
+        IReadOnlyList<string> filesCommittedApart = [];
+
+        if (commit is not null && step.Kind is RunStepKind.Review or RunStepKind.Check)
+        {
+            (commit, held, filesCommittedApart) = await CommitApartAsync(
+                run, position, step, stepBase, directory, brief, watched, verdict, description,
+                commit, held, stoppingToken);
+        }
+
         // A lost commit leaves a Review's or a Check's words nowhere the next step can read them,
         // and nothing is committed, so there is nothing on the branch to correct.
         var unsealed = commit is null && step.Kind is RunStepKind.Review or RunStepKind.Check;
@@ -445,6 +464,7 @@ public sealed class AgentStepRunner(
         {
             Succeeded = succeeded,
             Held = held,
+            FilesCommittedApart = filesCommittedApart,
             Detail = detail,
             Commit = commit,
             SessionId = watched.SessionId,
@@ -1177,9 +1197,9 @@ public sealed class AgentStepRunner(
         if (watched.Outcome != AgentOutcome.Succeeded)
         {
             // A failed run still commits, so the failure can be examined rather than guessed at.
-            // A plan or a review stages nothing even then: both were told not to edit, and sweeping
-            // up files they were not supposed to create would hide the fact that they did.
-            return new Verdict(false, kind is not (RunStepKind.Plan or RunStepKind.Review), null);
+            // A plan, a review or a check stages nothing even then: all were told not to edit, and
+            // sweeping up files they were not supposed to create would hide the fact that they did.
+            return new Verdict(false, kind is not (RunStepKind.Plan or RunStepKind.Review or RunStepKind.Check), null);
         }
 
         return kind switch
@@ -1203,10 +1223,10 @@ public sealed class AgentStepRunner(
 
             RunStepKind.Check => CheckVerdictOf(watched.Message) switch
             {
-                CheckVerdict.Pass => new Verdict(true, true, null),
-                CheckVerdict.Fail => new Verdict(false, true, FailBecause(watched.Message)),
-                CheckVerdict.Blocked => new Verdict(false, true, BlockedBecause(watched.Message)),
-                _ => new Verdict(false, true, "the agent did not say whether the check passed"),
+                CheckVerdict.Pass => new Verdict(true, false, null),
+                CheckVerdict.Fail => new Verdict(false, false, FailBecause(watched.Message)),
+                CheckVerdict.Blocked => new Verdict(false, false, BlockedBecause(watched.Message)),
+                _ => new Verdict(false, false, "the agent did not say whether the check passed"),
             },
 
             RunStepKind.Review when ReviewReply.VerdictOf(watched.Message) is not null =>
@@ -1496,7 +1516,7 @@ public sealed class AgentStepRunner(
     }
 
     /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>
-    private static string FilesNamed(IReadOnlyList<string> files)
+    internal static string FilesNamed(IReadOnlyList<string> files)
     {
         var named = string.Join(", ", files.Take(5));
 
@@ -1590,6 +1610,87 @@ public sealed class AgentStepRunner(
             logger.LogWarning(ex, "Run {RunId} could not commit its {Step} step", run.Id, name);
 
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Commits whatever a Review or a Check left in the working copy besides its record and words,
+    /// in a commit of its own right after the step's, and hands back that commit as the step's.
+    /// </summary>
+    /// <remarks>
+    /// The stray files are the step's doing whether or not it claimed them, so they are named in a
+    /// commit of their own rather than left for the next step to absorb. That commit carries the
+    /// step's trailers and any locked files among them, so Drop at the decision after the step reads
+    /// them back and puts them where they were before it. A commit that cannot be written is logged
+    /// and the step's own commit is kept, exactly as a lost step commit is today.
+    /// </remarks>
+    private async Task<(string Commit, IReadOnlyList<string> Held, IReadOnlyList<string> Files)> CommitApartAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string stepBase,
+        string directory,
+        TaskBrief brief,
+        Watched watched,
+        Verdict verdict,
+        string description,
+        string commit,
+        IReadOnlyList<string> held,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<string> stray;
+
+        try
+        {
+            stray = await commits.ChangedPathsAsync(directory, cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not list what its {Step} step left behind", run.Id, step.Name);
+
+            return (commit, held, Array.Empty<string>());
+        }
+
+        if (stray.Count == 0)
+        {
+            return (commit, held, Array.Empty<string>());
+        }
+
+        var name = step.Name.ToLowerInvariant();
+        var left = await HeldAsync(run, brief, directory, cancellationToken);
+
+        try
+        {
+            var apart = await commits.WriteAsync(
+                new StepCommitRequest
+                {
+                    Directory = directory,
+                    Subject = $"Files left by the {name} {Card(run)}",
+                    StageEverything = false,
+                    AlsoStage = stray,
+                    Trailers = StepTrailers.For(
+                        run,
+                        name,
+                        step.Id,
+                        position,
+                        stepBase,
+                        watched.Outcome == AgentOutcome.OutOfAllowance ? StepOutcome.Interrupted
+                            : verdict.Succeeded ? StepOutcome.Succeeded : StepOutcome.Failed,
+                        description,
+                        watched.SessionId,
+                        step.Attempt,
+                        StepTrailers.CauseOf(step.Attempt),
+                        left),
+                },
+                cancellationToken);
+
+            return (apart, left, stray);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not commit what its {Step} step left behind", run.Id, name);
+
+            return (commit, held, Array.Empty<string>());
         }
     }
 

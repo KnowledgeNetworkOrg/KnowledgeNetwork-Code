@@ -208,13 +208,15 @@ public static class RunEdits
         string? commit,
         string? sessionId,
         StepRanWith? ranWith = null,
-        CheckVerdict? checkVerdict = null) =>
+        CheckVerdict? checkVerdict = null,
+        IReadOnlyList<string>? filesCommittedApart = null) =>
         run.WithStep(position, step => step with
         {
             Commit = commit ?? step.Commit,
             SessionId = sessionId ?? step.SessionId,
             RanWith = ranWith ?? step.RanWith,
             CheckVerdict = checkVerdict ?? step.CheckVerdict,
+            FilesCommittedApart = filesCommittedApart ?? step.FilesCommittedApart,
         });
 
     private static void Within(Run run, int position)

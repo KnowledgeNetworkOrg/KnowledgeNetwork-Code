@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -574,6 +575,393 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task Body_AChangeNoReviewSaw_ListsTheSucceededFixAndResolve()
+    {
+        // A check-loop Fix and a Land-loop Resolve both ran after the last review, so no review saw
+        // them. A Fix that failed is not listed even though its commit changed files, because no
+        // reader is asked to review a step that did not succeed.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Edit,
+                RunStepKind.Edit,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" })
+            .WithStep(4, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.CheckLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "fix-base",
+                Commit = "fix-changed",
+                Detail = "Fixed what the check found.",
+            })
+            .WithStep(5, step => step with
+            {
+                Name = "Resolve",
+                Origin = RunStepOrigin.LandLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "resolve-base",
+                Commit = "resolve-changed",
+                Detail = "Resolved the conflict.",
+            })
+            .WithStep(6, step => step with
+            {
+                Name = "Failed fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                State = RunStepState.Failed,
+                StartCommit = "failed-base",
+                Commit = "failed-commit",
+                Detail = "The failed fix changed files but is not listed.",
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var commits = new BodyCommits("")
+        {
+            SizeOfCommit = _ => new DiffSize(1, 1, 1),
+        };
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        var section = Section(body, "Changed after the last review");
+
+        Assert.Contains("Fixed what the check found.", section);
+        Assert.Contains("Resolved the conflict.", section);
+        Assert.DoesNotContain("The failed fix changed files but is not listed.", section);
+    }
+
+    [Fact]
+    public async Task Body_AFixASecondReviewSaw_IsNotListed()
+    {
+        // A Fix a later Review successfully read is exactly the change a review saw, so it is not
+        // named as one no review saw.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .WithStep(3, step => step with { Commit = "review-1" })
+            .WithStep(4, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "fix-base",
+                Commit = "fix-changed",
+                Detail = "Fixed the finding.",
+            })
+            .Succeeded(5, "Reviewed the change in 9s: PASS.")
+            .WithStep(5, step => step with { Commit = "review-2" }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var commits = new BodyCommits("") { SizeOfCommit = _ => new DiffSize(1, 1, 1) };
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.DoesNotContain("## Changed after the last review", body);
+    }
+
+    [Fact]
+    public async Task Body_AFixThatChangedOnlyTheRunsOwnFiles_IsNotListed()
+    {
+        // MeasureAsync leaves the bookkeeping folder out, so a Fix whose commit changed nothing else
+        // changed nothing of the work and is not a change after the last review.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" })
+            .WithStep(4, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.CheckLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "fix-base",
+                Commit = "fix-own",
+                Detail = "Fixed what the check found.",
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var commits = new BodyCommits("") { SizeOfCommit = _ => DiffSize.Nothing };
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.DoesNotContain("## Changed after the last review", body);
+    }
+
+    [Fact]
+    public async Task Body_ACheckThatLeftStrayFiles_IsListedWithThem()
+    {
+        // A Review or a Check that was told only to read but left a file behind has it named where a
+        // reader sees which part of the branch no review covers.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)
+            .Succeeded(3, "The build and tests passed.")
+            .WithStep(3, step => step with
+            {
+                Commit = "check-commit",
+                FilesCommittedApart = ["notes.md", "generated.txt"],
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Contains("## Changed after the last review", body);
+        Assert.Contains("notes.md", body);
+        Assert.Contains("generated.txt", body);
+    }
+
+    [Fact]
+    public async Task Body_AReviewWithNoStrayFiles_IsNotListed()
+    {
+        // A Review that left nothing behind is not a change after the last review, so the heading is
+        // not drawn over it.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.DoesNotContain("## Changed after the last review", body);
+    }
+
+    [Fact]
+    public async Task Body_WithoutAnyChangeAfterTheLastReview_OmitsTheHeading()
+    {
+        // A run with no such change gets the description it got before the section existed.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(0, "Copied the repository.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(3, "Reviewed the change in 9s: PASS.") with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.DoesNotContain("## Changed after the last review", body);
+    }
+
+    [Fact]
+    public async Task Body_AReviewThatLeftStrayFiles_IsListedWithThem()
+    {
+        // The same rule for a Review: what it left is named on its own line, after the lead.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with
+            {
+                Commit = "review-commit",
+                FilesCommittedApart = ["notes.md"],
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        var section = Section(body, "Changed after the last review");
+
+        Assert.Contains("Reviewed the change in 9s: PASS.", section);
+        Assert.Contains("It left notes.md.", section);
+    }
+
+    [Fact]
+    public async Task Body_ACheckWithNoStrayFiles_IsNotListed()
+    {
+        // A Check that only read is not a change after the last review.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)
+            .Succeeded(3, "The build and tests passed.")
+            .WithStep(3, step => step with { Commit = "check-commit" }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.DoesNotContain("## Changed after the last review", body);
+    }
+
+    [Fact]
+    public async Task Body_TheWorkflowsOwnEditWithNoReview_IsNotListed()
+    {
+        // The card's own Edit is the change itself, not a fix made after a review, even in a run
+        // with no Review to see it: only a Fix or a Resolve is named.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Land)
+            .WithStep(2, step => step with
+            {
+                State = RunStepState.Succeeded,
+                StartCommit = "edit-base",
+                Commit = "edit-changed",
+                Detail = "Changed the reader.",
+            })
+            .Succeeded(3, "The build and tests passed.") with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var commits = new BodyCommits("") { SizeOfCommit = _ => new DiffSize(3, 40, 2) };
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.DoesNotContain("## Changed after the last review", body);
+    }
+
+    [Fact]
+    public async Task Body_AFixWithNoRecordedCommit_IsListed()
+    {
+        // Its commit was never written, so what it changed cannot be measured and still reaches the
+        // branch in the next step's commit: it is named rather than left out.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" })
+            .WithStep(4, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.CheckLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "fix-base",
+                Commit = null,
+                Detail = "Fixed what the check found.",
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Contains("Fixed what the check found.", Section(body, "Changed after the last review"));
+    }
+
+    [Fact]
+    public async Task Body_AFixGitCannotMeasure_IsListedAndTheRestOfTheBodyStays()
+    {
+        // What the Fix changed cannot be told, so it is named rather than left out: the section
+        // warns the owner. The failed measurement must not empty the other sections either.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" })
+            .WithStep(4, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.CheckLoop,
+                State = RunStepState.Succeeded,
+                StartCommit = "fix-base",
+                Commit = "fix-gone",
+                Detail = "Fixed what the check found.",
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var commits = new BodyCommits("PASS\n\nMust fix: none.")
+        {
+            SizeOfCommit = _ => throw new GitCommandException("bad object fix-gone", GitFailure.Unknown),
+        };
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Assert.Contains("Fixed what the check found.", Section(body, "Changed after the last review"));
+        Assert.Contains("## What the reviewer found", body);
+    }
+
+    [Fact]
     public async Task BodyAsync_StepSentenceCarriesCommentClose_ReadsBackTheSameSteps()
     {
         // A sentence holding '-->' would close the block's HTML comment early if it were not
@@ -706,6 +1094,24 @@ public sealed class PullRequestWordsTests
     }
 
     /// <summary>
+    /// One section of the body: from its heading to the next, or the rest of the body when it is the
+    /// last one. Used to tell what the section says from what a step's line elsewhere says.
+    /// </summary>
+    private static string Section(string body, string heading)
+    {
+        var start = body.IndexOf($"## {heading}", StringComparison.Ordinal);
+
+        if (start < 0)
+        {
+            return "";
+        }
+
+        var next = body.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
+
+        return next < 0 ? body[start..] : body[start..next];
+    }
+
+    /// <summary>
     /// A run with a Land-loop Decide a person continued without resolution, for the conflict
     /// section's own rules.
     /// </summary>
@@ -789,6 +1195,9 @@ public sealed class PullRequestWordsTests
     private sealed class BodyCommits(string reviewReply, string checkReply = "")
         : DelegatingStepCommits(new PretendCommits())
     {
+        /// <summary>The size MeasureAsync reports for a commit, when a test needs one bigger than none.</summary>
+        public Func<string, DiffSize>? SizeOfCommit { get; set; }
+
         public override Task<string> FileAsync(
             string directory,
             string commit,
@@ -800,6 +1209,10 @@ public sealed class PullRequestWordsTests
                 "check-commit" => checkReply,
                 _ => "",
             });
+
+        public override Task<DiffSize> MeasureAsync(
+            string directory, string from, string to, CancellationToken cancellationToken = default) =>
+            Task.FromResult(SizeOfCommit is null ? DiffSize.Nothing : SizeOfCommit(to));
 
         public override Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
             Task.FromResult("basecafe0");

@@ -91,6 +91,20 @@ public interface IStepCommits
     /// </remarks>
     Task<bool> AnythingChangedAsync(string directory, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The paths that differ from the last commit, including files nobody has told git about yet,
+    /// leaving out only the runs' own records and words: both sides of a rename or a copy, each
+    /// spelled as it is on disk.
+    /// </summary>
+    /// <remarks>
+    /// A Review or a Check is told only to read, so the paths this names are the files it left
+    /// behind — the ones committed apart from it rather than swept into the next step's commit
+    /// (ADR-013 §5). Narrower than <see cref="AnythingChangedAsync"/>'s bookkeeping on purpose:
+    /// the locked-files list sits in the same folder, and a change to it is a stray edit like any
+    /// other, held as <see cref="ILockedFilesGuard.HeldAsync"/> holds it.
+    /// </remarks>
+    Task<IReadOnlyList<string>> ChangedPathsAsync(string directory, CancellationToken cancellationToken = default);
+
     /// <summary>How much changed between two commits.</summary>
     Task<DiffSize> MeasureAsync(
         string directory,
@@ -194,6 +208,45 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
             cancellationToken: cancellationToken);
 
         return result.StandardOutput.Trim().Length > 0;
+    }
+
+    public async Task<IReadOnlyList<string>> ChangedPathsAsync(
+        string directory,
+        CancellationToken cancellationToken = default)
+    {
+        // -z, because without it git quotes and escapes any unusual name ("caf\303\251.md"), and
+        // that spelling names no file when it is handed back to git add.
+        var result = await git.RunAsync(
+            directory,
+            [
+                "status", "--porcelain=v1", "-z", "--untracked-files=all", "--",
+                ".", $":(exclude){RunRecordFile.Folder}/runs",
+            ],
+            cancellationToken: cancellationToken);
+
+        var paths = new List<string>();
+        var entries = result.StandardOutput.Split('\0');
+
+        for (var at = 0; at < entries.Length; at++)
+        {
+            // An entry is two status letters, a space, then the path. Anything shorter is not a
+            // file git named.
+            if (entries[at].Length < 4)
+            {
+                continue;
+            }
+
+            paths.Add(entries[at][3..]);
+
+            // A rename or a copy is followed by the path it came from, as an entry of its own.
+            // Both are named, so committing them records the old path's deletion too.
+            if (entries[at][0] is 'R' or 'C' && at + 1 < entries.Length)
+            {
+                paths.Add(entries[++at]);
+            }
+        }
+
+        return paths;
     }
 
     public async Task<DiffSize> MeasureAsync(

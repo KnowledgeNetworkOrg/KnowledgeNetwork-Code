@@ -412,6 +412,12 @@ public sealed record RunStep
     public string? Commit { get; init; }
 
     /// <summary>
+    /// The files a Review or a Check left in the working copy besides its own record and words, which
+    /// were committed apart from it under its name (ADR-013 §5). Empty for every other step.
+    /// </summary>
+    public IReadOnlyList<string> FilesCommittedApart { get; init; } = Array.Empty<string>();
+
+    /// <summary>
     /// The answer a person gave at this decision: Continue with feedback or Continue without
     /// resolution, or Allow or Drop. Null on every other step, and on a decision not yet answered. Never Pause: that
     /// rests the run before anything is recorded.

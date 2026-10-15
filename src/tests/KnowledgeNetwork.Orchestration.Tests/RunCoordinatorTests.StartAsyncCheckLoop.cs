@@ -295,4 +295,70 @@ public sealed partial class RunCoordinatorTests
             await Cleared(coordinator, started.Id);
         });
     }
+
+    [Fact]
+    public async Task StartAsync_CheckLeavesFiles_StoresThemOnItsStep()
+    {
+        // The step runner names what a Check left behind; the coordinator must carry that onto the
+        // stored step, because the pull request's description reads it from there and nowhere else.
+        await WithFreshStore(async store =>
+        {
+            var steps = new ShapedSteps((run, position) =>
+                run.Steps[position].Kind == RunStepKind.Check
+                    ? PretendSteps.Fine("Check") with
+                    {
+                        CheckVerdict = CheckVerdict.Pass,
+                        FilesCommittedApart = ["notes.md"],
+                    }
+                    : PretendSteps.Fine(run.Steps[position].Name));
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+                NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitForEnd(store, started.Id);
+
+            Assert.Equal(RunState.Finished, finished.State);
+            Assert.Equal(["notes.md"], finished.Steps.Single(step => step.Kind == RunStepKind.Check).FilesCommittedApart);
+            Assert.All(
+                finished.Steps.Where(step => step.Kind != RunStepKind.Check),
+                step => Assert.Empty(step.FilesCommittedApart));
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_StepFailsLeavingFiles_StoresThemOnItsStep()
+    {
+        // The same on the way a failed step stops the run: what it left is still named on it.
+        await WithFreshStore(async store =>
+        {
+            var steps = new ShapedSteps((run, position) =>
+                run.Steps[position].Kind == RunStepKind.Plan
+                    ? new AgentStepResult
+                    {
+                        Succeeded = false,
+                        Detail = "The plan step failed.",
+                        Commit = "abcdef1234567890",
+                        FilesCommittedApart = ["notes.md"],
+                    }
+                    : PretendSteps.Fine(run.Steps[position].Name));
+
+            using var coordinator = Coordinated(
+                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
+                NoReviewList());
+
+            var started = await coordinator.StartAsync(Request());
+            var stopped = await WaitForEnd(store, started.Id);
+
+            var plan = stopped.Steps.Single(step => step.Kind == RunStepKind.Plan);
+
+            Assert.Equal(RunStepState.Failed, plan.State);
+            Assert.Equal(["notes.md"], plan.FilesCommittedApart);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
 }

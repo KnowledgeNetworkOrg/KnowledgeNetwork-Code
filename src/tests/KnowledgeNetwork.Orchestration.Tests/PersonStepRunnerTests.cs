@@ -288,6 +288,51 @@ public sealed class PersonStepRunnerTests
         Assert.Equal("rules, rewritten\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
     }
 
+    [NeedsGitFact]
+    public async Task AnswerAsync_DropAfterAReviewsCommitApart_PutsTheReviewsOwnVersionBack()
+    {
+        // A Review's stray edit to a locked file is committed apart, and that commit is the step's
+        // recorded commit. Drop reads the held file from its trailers and restores it from the
+        // commit's parent — the review's own commit — so the stray edit is undone and only what the
+        // run had at the review stays (ADR-013 §5).
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Rules"]);
+
+        // The review's own commit: its record and words only, so CLAUDE.md is as the run had it.
+        var own = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Review #42",
+            StageEverything = false,
+        });
+
+        // The commit apart: the reviewer's stray edit to the locked file, named in the Held trailer.
+        await repository.WriteAsync("CLAUDE.md", "rules, rewritten by the review\n");
+        var apart = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Files left by the review #42",
+            StageEverything = false,
+            AlsoStage = ["CLAUDE.md"],
+            Trailers = [new("Held", "CLAUDE.md"), new("Outcome", "succeeded")],
+        });
+
+        var result = await NewGuarded(repository).AnswerAsync(
+            ReviewDecisionRun(repository.Path, apart), 3, "", CancellationToken.None, DecideAnswer.Drop);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("rules\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
+
+        // The premise: the parent the drop restores from is the review's own commit.
+        var parent = await repository.Git.RunAsync(
+            repository.Path, ["rev-parse", $"{apart}^1"]);
+
+        Assert.Equal(own, parent.StandardOutput.Trim());
+    }
+
     private static PersonStepRunner NewGuarded(TempRepository repository) =>
         new(
             repository.Commits,
@@ -302,6 +347,22 @@ public sealed class PersonStepRunnerTests
             RunStepKind.Prepare,
             RunStepKind.Plan,
             RunStepKind.Edit,
+            RunStepKind.Approve,
+            RunStepKind.Land)).ToList();
+
+        steps[2] = steps[2] with { State = RunStepState.Succeeded, Commit = heldCommit };
+        steps[3] = steps[3] with { Origin = RunStepOrigin.LockedFiles, Name = "Decide" };
+
+        return WaitingRun(directory) with { Steps = steps, NextStepId = 6 };
+    }
+
+    /// <summary>Prepare, Plan, a Review whose commit apart held a locked file, its decision at 3, then Land.</summary>
+    private static Run ReviewDecisionRun(string directory, string heldCommit)
+    {
+        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Review,
             RunStepKind.Approve,
             RunStepKind.Land)).ToList();
 

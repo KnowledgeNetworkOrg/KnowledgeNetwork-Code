@@ -549,4 +549,80 @@ public sealed partial class AgentStepRunnerTests
         Assert.Contains("The check step failed: FAIL.", result.Detail);
         Assert.DoesNotContain("Verify**", result.Detail);
     }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckWritesFiles_CommitsThemApartUnderTheCheck()
+    {
+        // A Check was told to read, not edit. Its own commit holds only its words file and the
+        // record, and anything else it wrote is committed apart under the check's name (ADR-013 §5).
+        using var repository = await TempRepository.NewAsync();
+        var run = NewRun(repository.Path) with
+        {
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        };
+
+        var agent = ScriptedAgent.Editing("artifacts/report.txt", "generated", "PASS\ndotnet test");
+        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(["artifacts/report.txt"], result.FilesCommittedApart);
+
+        var own = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD^"]);
+
+        Assert.Contains(".kncode/runs/a3f21b9c.md", own.StandardOutput);
+        Assert.Contains(".kncode/runs/a3f21b9c/003-check-claude.md", own.StandardOutput);
+        Assert.DoesNotContain("artifacts/report.txt", own.StandardOutput);
+
+        var apart = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.Contains("artifacts/report.txt", apart.StandardOutput);
+        Assert.StartsWith("Files left by the check", (await repository.MessageOfHeadAsync()).Split('\n')[0]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckChangesTheLockedList_CommitsItApartAndHoldsIt()
+    {
+        // The list sits in the tool's own folder, but it is not the run's bookkeeping: a Check that
+        // edits it is held, as one that staged everything always was, and the commit apart carries
+        // the edit its Held trailer names, so Allow keeps it and Drop restores it.
+        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+
+        Directory.CreateDirectory(Path.Combine(repository.Directory, ".kncode"));
+        await File.WriteAllTextAsync(
+            Path.Combine(repository.Directory, LockedFiles.ListPath), "[locked]\nCLAUDE.md\n");
+        await repository.Git.RunAsync(repository.Directory, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
+
+        var agent = ScriptedAgent.Editing(LockedFiles.ListPath, "[locked]\n", "PASS\ndotnet test");
+        var runner = new AgentStepRunner(
+            new TestAgentRegistry(agent),
+            repository.Commits,
+            Record,
+            new RunEventHub(),
+            NullLogger<AgentStepRunner>.Instance,
+            lockedFiles: new LockedFilesGuard(repository.Git));
+
+        var run = NewRun(repository.Directory) with
+        {
+            Branch = repository.Branch,
+            Steps = Workflow.NewSteps(Kinds(
+                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
+        };
+        var result = await runner.RunAsync(run, 2, Brief);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal([LockedFiles.ListPath], result.Held);
+        Assert.Equal([LockedFiles.ListPath], result.FilesCommittedApart);
+
+        var apart = await repository.Git.RunAsync(
+            repository.Directory, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.Contains(LockedFiles.ListPath, apart.StandardOutput);
+        Assert.False(
+            await repository.OriginHasBranchAsync(repository.Branch),
+            "a held change reached the remote before the person answered");
+    }
 }

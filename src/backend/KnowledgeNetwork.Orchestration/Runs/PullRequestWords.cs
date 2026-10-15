@@ -78,6 +78,20 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     private const string ContinueWithoutResolutionCheckUnreadable =
         "(The check's words could not be read back from its commit.)";
 
+    /// <summary>
+    /// The heading the pull request lists the changes no review saw under: a Fix or Resolve the run
+    /// made after its last review, or the stray files a Review or a Check left behind (ADR-013 §10).
+    /// </summary>
+    private const string ChangedAfterTheLastReviewHeading = "Changed after the last review";
+
+    /// <summary>
+    /// The sentence that section opens with, naming the kinds of change it lists, so a reader knows
+    /// why a part of the branch has no review after it.
+    /// </summary>
+    private const string ChangedAfterTheLastReviewLead =
+        "No review saw these changes. They were made after the last review: to make the build and tests "
+        + "pass, to resolve a conflict with the base branch, or by a step that was told only to read.";
+
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
     public static string Title(Run run) =>
         run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
@@ -100,6 +114,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         string? reviewerSection;
         string? withoutResolutionFindings;
         string? withoutResolutionCheck;
+        string? changedAfterTheLastReview;
         var reply = "";
 
         try
@@ -115,6 +130,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             withoutResolutionFindings = ContinueWithoutResolutionFindingsSection(run, reply);
             withoutResolutionCheck = ContinueWithoutResolutionCheckSection(
                 run, await LastContinueWithoutResolutionCheckReplyAsync(run, run.Directory!, cancellationToken));
+            changedAfterTheLastReview = await ChangedAfterTheLastReviewSectionAsync(run, run.Directory!, cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -125,6 +141,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             reviewerSection = null;
             withoutResolutionFindings = null;
             withoutResolutionCheck = null;
+            changedAfterTheLastReview = null;
             reply = "";
         }
 
@@ -137,6 +154,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             reviewerSection,
             withoutResolutionFindings,
             withoutResolutionCheck,
+            changedAfterTheLastReview,
             ContinueWithoutResolutionConflictSection(run),
             RunBlock.Write(run, reply, assumptions));
     }
@@ -154,6 +172,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         string? reviewerSection,
         string? withoutResolutionFindings,
         string? withoutResolutionCheck,
+        string? changedAfterTheLastReview,
         string? withoutResolutionConflict,
         string runBlock)
     {
@@ -240,6 +259,17 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             body.AppendLine($"## {ContinueWithoutResolutionConflictHeading}");
             body.AppendLine();
             body.AppendLine(withoutResolutionConflict);
+        }
+
+        // The changes no review saw: a Fix or Resolve after the last review, or the stray files a
+        // Review or a Check left behind. Listed so a reader knows which part of the branch has no
+        // review after it (ADR-013 §10).
+        if (changedAfterTheLastReview is not null)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {ChangedAfterTheLastReviewHeading}");
+            body.AppendLine();
+            body.AppendLine(changedAfterTheLastReview);
         }
 
         body.AppendLine();
@@ -592,6 +622,113 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
         return $"A person chose to land without merging {baseBranch} in. This pull request conflicts "
             + $"with {baseBranch}, and the conflict is resolved on GitHub.";
+    }
+
+    /// <summary>
+    /// The changes no review saw, as the body lists them: every step after which no Review step
+    /// succeeded that is a Fix or Resolve which changed something of its own, or a Review or Check
+    /// whose stray files were committed apart. Null when there are none.
+    /// </summary>
+    /// <remarks>
+    /// A Fix a later review saw is not named: it is exactly the change a review read. A Fix that
+    /// changed only the run's own record and words changed nothing of the work, because
+    /// <see cref="IStepCommits.MeasureAsync"/> leaves the bookkeeping folder out.
+    /// </remarks>
+    private async Task<string?> ChangedAfterTheLastReviewSectionAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var named = new List<string>();
+
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            if (!await ChangedAfterTheLastReviewAsync(run, position, step, directory, cancellationToken))
+            {
+                continue;
+            }
+
+            var line = Line(run, step);
+
+            if (step.FilesCommittedApart.Count > 0)
+            {
+                line += $" It left {AgentStepRunner.FilesNamed(step.FilesCommittedApart)}.";
+            }
+
+            named.Add(line);
+        }
+
+        if (named.Count == 0)
+        {
+            return null;
+        }
+
+        var section = new StringBuilder();
+
+        section.AppendLine(ChangedAfterTheLastReviewLead);
+        section.AppendLine();
+
+        foreach (var line in named)
+        {
+            section.AppendLine(line);
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Whether one step is a change no review saw: a Fix or Resolve that changed something of the
+    /// work, or a Review or Check whose stray files were committed apart.
+    /// </summary>
+    private async Task<bool> ChangedAfterTheLastReviewAsync(
+        Run run,
+        int position,
+        RunStep step,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        // A review that ran after this step saw its change, so this is not one no review saw.
+        if (run.Steps
+            .Skip(position + 1)
+            .Any(later => later is { Kind: RunStepKind.Review, State: RunStepState.Succeeded }))
+        {
+            return false;
+        }
+
+        if (step.Kind is RunStepKind.Review or RunStepKind.Check)
+        {
+            return step.FilesCommittedApart.Count > 0;
+        }
+
+        // A Fix or a Resolve is an Edit the workflow did not write. It counts only when it succeeded
+        // and its commit changed something beyond the run's own record and words, which
+        // MeasureAsync leaves out because they are under the bookkeeping folder.
+        if (step is not { Kind: RunStepKind.Edit, State: RunStepState.Succeeded }
+            || step.Origin == RunStepOrigin.Workflow)
+        {
+            return false;
+        }
+
+        // When what it changed cannot be told — its commit was never recorded, or git cannot
+        // measure it — it is named. This section warns the owner, so an unknown errs toward
+        // saying so, and one failed measurement must not empty the rest of the body.
+        if (step.Commit is not { Length: > 0 } commit || step.StartCommit is not { Length: > 0 } start)
+        {
+            return true;
+        }
+
+        try
+        {
+            return (await commits.MeasureAsync(directory, start, commit, cancellationToken)).Files > 0;
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not measure its {Step} step", run.Id, step.Name);
+
+            return true;
+        }
     }
 
     /// <summary>
