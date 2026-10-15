@@ -68,7 +68,7 @@ public sealed class OpencodeEventReader(string model)
             return [];
         }
 
-        return Text(o, "type") switch
+        return AgentJson.Text(o, "type") switch
         {
             "step_start" => Started(o),
             "tool_use" => ToolUse(o["part"] as JsonObject),
@@ -91,7 +91,7 @@ public sealed class OpencodeEventReader(string model)
         }
 
         _startedAt = Timestamp(o);
-        _sessionId ??= Text(o, "sessionID");
+        _sessionId ??= AgentJson.Text(o, "sessionID");
 
         // opencode does not announce its loaded tools or model on the wire, so these are the
         // harness's own words rather than something read off the stream.
@@ -100,7 +100,7 @@ public sealed class OpencodeEventReader(string model)
 
     private IReadOnlyList<AgentEvent> ToolUse(JsonObject? part)
     {
-        var tool = Text(part, "tool") ?? "a tool";
+        var tool = AgentJson.Text(part, "tool") ?? "a tool";
 
         var state = part?["state"] as JsonObject;
 
@@ -109,28 +109,30 @@ public sealed class OpencodeEventReader(string model)
 
         var events = new List<AgentEvent>
         {
-            new AgentUsedTool(tool, DescribeInput(input)),
+            new AgentUsedTool(tool, AgentJson.DescribeInput(input, InterestingInputs)),
         };
 
-        var status = Text(state, "status");
+        var status = AgentJson.Text(state, "status");
 
-        if (status == "error" && Refusal(Text(state, "error")))
+        if (status == "error" && Refusal(AgentJson.Text(state, "error")))
         {
             // The central rule working, arriving in opencode's own words. Not a fault.
-            events.Add(new AgentRefused(Shorten(Text(state, "error") ?? $"{tool} was refused.")));
+            events.Add(new AgentRefused(AgentJson.Shorten(AgentJson.Text(state, "error") ?? $"{tool} was refused.")));
         }
         else if (status == "error")
         {
-            events.Add(new AgentToolReturned(Shorten(Text(state, "error") ?? Flatten(output)), true));
+            events.Add(new AgentToolReturned(
+                AgentJson.Shorten(AgentJson.Text(state, "error") ?? AgentJson.Flatten(output)), true));
         }
         else
         {
             // A command that ran and failed is still "completed" to opencode: the failure is only in
             // the exit code it keeps beside the output. A build that does not compile arrives this
             // way, and reading it as a success is exactly what check must never do.
-            var exit = Number(state?["metadata"] as JsonObject, "exit");
+            var exit = AgentJson.Number(state?["metadata"] as JsonObject, "exit");
 
-            events.Add(new AgentToolReturned(Shorten(Flatten(output)), exit is { } code && code != 0));
+            events.Add(new AgentToolReturned(
+                AgentJson.Shorten(AgentJson.Flatten(output)), exit is { } code && code != 0));
         }
 
         return events;
@@ -139,12 +141,12 @@ public sealed class OpencodeEventReader(string model)
     private IReadOnlyList<AgentEvent> TextPart(JsonObject? part)
     {
         // opencode folds thinking into the text stream as its own part type.
-        if (Text(part, "type") == "reasoning")
+        if (AgentJson.Text(part, "type") == "reasoning")
         {
             return Thought(part);
         }
 
-        if (NotBlank(Text(part, "text")) is not { } said)
+        if (AgentJson.NotBlank(AgentJson.Text(part, "text")) is not { } said)
         {
             return [];
         }
@@ -156,7 +158,7 @@ public sealed class OpencodeEventReader(string model)
 
     private IReadOnlyList<AgentEvent> Thought(JsonObject? part)
     {
-        var thought = NotBlank(Text(part, "text") ?? Text(part, "reasoning"));
+        var thought = AgentJson.NotBlank(AgentJson.Text(part, "text") ?? AgentJson.Text(part, "reasoning"));
 
         return thought is null ? [] : [new AgentThought(thought)];
     }
@@ -166,7 +168,7 @@ public sealed class OpencodeEventReader(string model)
         // Every step is counted and priced, whether or not it is the last.
         _steps++;
 
-        if (Number(part, "cost") is { } cost)
+        if (AgentJson.Number(part, "cost") is { } cost)
         {
             _cost = (_cost ?? 0) + (decimal)cost;
         }
@@ -174,25 +176,25 @@ public sealed class OpencodeEventReader(string model)
         if (part?["tokens"] is JsonObject tokens)
         {
             _sawTokens = true;
-            _inputTokens = Add(_inputTokens, Number(tokens, "input"));
-            _outputTokens = Add(_outputTokens, Number(tokens, "output"));
-            _reasoningTokens = Add(_reasoningTokens, Number(tokens, "reasoning"));
+            _inputTokens = Add(_inputTokens, AgentJson.Number(tokens, "input"));
+            _outputTokens = Add(_outputTokens, AgentJson.Number(tokens, "output"));
+            _reasoningTokens = Add(_reasoningTokens, AgentJson.Number(tokens, "reasoning"));
 
             var cache = tokens["cache"] as JsonObject;
-            _cacheReadTokens = Add(_cacheReadTokens, Number(cache, "read"));
-            _cacheWriteTokens = Add(_cacheWriteTokens, Number(cache, "write"));
+            _cacheReadTokens = Add(_cacheReadTokens, AgentJson.Number(cache, "read"));
+            _cacheWriteTokens = Add(_cacheWriteTokens, AgentJson.Number(cache, "write"));
         }
 
         // "stop" is opencode's settled answer; "tool-calls" means it is still going and will open
         // a new step. Anything else is treated as not having finished, so the process exit code is
         // what decides a failed run.
-        if (Text(part, "reason") != "stop" || _sawStop)
+        if (AgentJson.Text(part, "reason") != "stop" || _sawStop)
         {
             return [];
         }
 
         _sawStop = true;
-        _sessionId ??= Text(o, "sessionID");
+        _sessionId ??= AgentJson.Text(o, "sessionID");
 
         var duration = _startedAt is { } started
             ? Adjust(CurrentTime(o) - started)
@@ -219,9 +221,11 @@ public sealed class OpencodeEventReader(string model)
 
     private static IReadOnlyList<AgentEvent> Trouble(JsonObject? part, JsonObject o)
     {
-        var reason = Text(part, "message") ?? Text(o, "message") ?? "opencode reported a problem.";
+        var reason = AgentJson.Text(part, "message")
+            ?? AgentJson.Text(o, "message")
+            ?? "opencode reported a problem.";
 
-        return [new AgentTrouble(Shorten(reason))];
+        return [new AgentTrouble(AgentJson.Shorten(reason))];
     }
 
     /// <summary>
@@ -232,55 +236,19 @@ public sealed class OpencodeEventReader(string model)
     private static bool Refusal(string? error) =>
         error?.Contains("specified a rule which prevents you", StringComparison.OrdinalIgnoreCase) == true;
 
-    private static string DescribeInput(JsonNode? input)
-    {
-        if (input is not JsonObject fields)
-        {
-            return "";
-        }
-
-        foreach (var key in InterestingInputs)
-        {
-            if (NotBlank(Text(fields, key)) is { } value)
-            {
-                return Shorten(value);
-            }
-        }
-
-        return Shorten(fields.ToJsonString());
-    }
-
-    private static string Flatten(JsonNode? content) => content switch
-    {
-        JsonValue value => value.ToString(),
-        JsonArray array => string.Join(
-            " ",
-            array.OfType<JsonObject>().Select(block => Text(block, "text") ?? "").Where(t => t.Length > 0)),
-        _ => "",
-    };
-
     private static DateTimeOffset? Timestamp(JsonObject o) =>
-        Number(o, "timestamp") is { } ms ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms) : null;
+        AgentJson.Number(o, "timestamp") is { } ms
+            ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms)
+            : null;
 
     private static DateTimeOffset CurrentTime(JsonObject o) =>
-        Number(o, "timestamp") is { } ms
+        AgentJson.Number(o, "timestamp") is { } ms
             ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms)
             : DateTimeOffset.UtcNow;
 
     private static TimeSpan Adjust(TimeSpan span) => span < TimeSpan.Zero ? TimeSpan.Zero : span;
 
-    private static string? Text(JsonObject? o, string key) =>
-        o?[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
-
-    private static double? Number(JsonObject? o, string key) =>
-        o?[key] is JsonValue value && value.TryGetValue<double>(out var number) ? number : null;
-
     /// <summary>Null until a step reports the field, so an unreported number never reads as zero.</summary>
     private static long? Add(long? total, double? value) =>
         value is { } number ? (total ?? 0) + (long)number : total;
-
-    private static string? NotBlank(string? text) =>
-        string.IsNullOrWhiteSpace(text) ? null : text.Trim();
-
-    private static string Shorten(string text) => text.ReplaceLineEndings(" ").Trim().Shortened();
 }

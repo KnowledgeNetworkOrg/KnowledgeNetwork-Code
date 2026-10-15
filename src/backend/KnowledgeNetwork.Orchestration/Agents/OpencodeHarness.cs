@@ -41,7 +41,6 @@ public sealed class OpencodeHarness(
     {
         var model = request.Model ?? _options.Model;
         var reader = new OpencodeEventReader(model);
-        var sawFinish = false;
 
         var launch = new StreamingProcessRequest
         {
@@ -63,43 +62,10 @@ public sealed class OpencodeHarness(
             "Launching opencode ({Model}, agent {Agent}) in {Directory}",
             model, _options.AgentName, request.WorkingDirectory);
 
-        await foreach (var next in processes.StreamAsync(launch, cancellationToken).AsJsonLines(logger, cancellationToken))
+        await foreach (var next in AgentProcess.StreamAsync(
+            processes, launch, reader.Translate, Note, logger, cancellationToken))
         {
-            switch (next)
-            {
-                case JsonOutputLine json:
-                    foreach (var translated in reader.Translate(json.Json))
-                    {
-                        sawFinish |= translated is AgentRunFinished;
-
-                        Note(translated);
-
-                        yield return translated;
-                    }
-
-                    break;
-
-                case MalformedOutputLine bad:
-                    yield return new AgentTrouble($"A line of agent output did not parse: {bad.Reason}");
-                    break;
-
-                case ProcessErrorLine error:
-                    yield return new AgentTrouble(error.Text);
-                    break;
-
-                case ProcessEnded ended when ended.Outcome == ProcessOutcome.TimedOut:
-                    yield return Stopped(AgentOutcome.TimedOut, ended, "The agent ran out of time and was stopped.");
-                    break;
-
-                case ProcessEnded ended when !sawFinish:
-                    yield return Stopped(
-                        AgentOutcome.Failed,
-                        ended,
-                        ended.StandardError.Length > 0
-                            ? ended.StandardError
-                            : $"The agent stopped without finishing (exit code {ended.ExitCode}).");
-                    break;
-            }
+            yield return next;
         }
     }
 
@@ -110,28 +76,9 @@ public sealed class OpencodeHarness(
             return _description;
         }
 
-        try
-        {
-            var result = await collect.RunAsync(
-                new ProcessRequest
-                {
-                    FileName = OpencodeExecutable.Resolve(_options.Executable),
-                    Arguments = ["--version"],
-                    Timeout = TimeSpan.FromSeconds(30),
-                },
-                cancellationToken);
-
-            // It answers with a plain version number, e.g. "1.18.31".
-            var version = result.StandardOutput.Trim().Split(' ').FirstOrDefault() ?? "";
-
-            return _description = version.Length > 0 ? $"opencode {version}" : "opencode";
-        }
-        catch (ProcessRunException ex)
-        {
-            logger.LogDebug(ex, "Could not read the agent's version.");
-
-            return _description = "opencode";
-        }
+        // It answers with a plain version number, e.g. "1.18.31".
+        return _description = await AgentProcess.VersionAsync(
+            collect, OpencodeExecutable.Resolve(_options.Executable), "opencode", logger, cancellationToken);
     }
 
     /// <summary>The configured variant, opencode's word for effort, or null when none is set.</summary>
@@ -175,9 +122,6 @@ public sealed class OpencodeHarness(
 
         return args;
     }
-
-    private static AgentRunFinished Stopped(AgentOutcome outcome, ProcessEnded ended, string text) =>
-        new(outcome, text, ended.Duration, 0, null, null);
 
     private void Note(AgentEvent next)
     {

@@ -39,7 +39,6 @@ public sealed class ClaudeCodeHarness(
     {
         var settings = await IsolatedSettingsAsync(cancellationToken);
         var model = request.Model ?? _options.Model;
-        var sawFinish = false;
 
         var launch = new StreamingProcessRequest
         {
@@ -54,47 +53,10 @@ public sealed class ClaudeCodeHarness(
             "Launching the agent ({Model}, effort {Effort}) in {Directory}",
             model, _options.Effort, request.WorkingDirectory);
 
-        await foreach (var next in processes.StreamAsync(launch, cancellationToken).AsJsonLines(logger, cancellationToken))
+        await foreach (var next in AgentProcess.StreamAsync(
+            processes, launch, AgentEventReader.Translate, Note, logger, cancellationToken))
         {
-            switch (next)
-            {
-                case JsonOutputLine json:
-                    foreach (var translated in AgentEventReader.Translate(json.Json))
-                    {
-                        sawFinish |= translated is AgentRunFinished;
-
-                        Note(translated);
-
-                        yield return translated;
-                    }
-
-                    break;
-
-                case MalformedOutputLine bad:
-                    // Reported rather than dropped. A line that does not parse at the moment a run
-                    // gets interesting is exactly the thing worth knowing about.
-                    yield return new AgentTrouble($"A line of agent output did not parse: {bad.Reason}");
-                    break;
-
-                case ProcessErrorLine error:
-                    yield return new AgentTrouble(error.Text);
-                    break;
-
-                case ProcessEnded ended when ended.Outcome == ProcessOutcome.TimedOut:
-                    // The time limit beats anything the agent said on its way out.
-                    yield return Stopped(AgentOutcome.TimedOut, ended, "The agent ran out of time and was stopped.");
-                    break;
-
-                case ProcessEnded ended when !sawFinish:
-                    // It died without a closing record. Standard error is the only account of why.
-                    yield return Stopped(
-                        AgentOutcome.Failed,
-                        ended,
-                        ended.StandardError.Length > 0
-                            ? ended.StandardError
-                            : $"The agent stopped without finishing (exit code {ended.ExitCode}).");
-                    break;
-            }
+            yield return next;
         }
     }
 
@@ -108,28 +70,9 @@ public sealed class ClaudeCodeHarness(
             return _description;
         }
 
-        try
-        {
-            var result = await collect.RunAsync(
-                new ProcessRequest
-                {
-                    FileName = "claude",
-                    Arguments = ["--version"],
-                    Timeout = TimeSpan.FromSeconds(30),
-                },
-                cancellationToken);
-
-            // It answers "2.1.265 (Claude Code)". The number is the part worth recording.
-            var version = result.StandardOutput.Trim().Split(' ').FirstOrDefault() ?? "";
-
-            return _description = version.Length > 0 ? $"claude-code {version}" : "claude-code";
-        }
-        catch (ProcessRunException ex)
-        {
-            logger.LogDebug(ex, "Could not read the agent's version.");
-
-            return _description = "claude-code";
-        }
+        // "claude" answers "2.1.265 (Claude Code)"; the number is the part worth recording.
+        return _description = await AgentProcess.VersionAsync(
+            collect, "claude", "claude-code", logger, cancellationToken);
     }
 
     private IReadOnlyList<string> Arguments(string settings, string model)
@@ -193,9 +136,6 @@ public sealed class ClaudeCodeHarness(
 
         return path;
     }
-
-    private static AgentRunFinished Stopped(AgentOutcome outcome, ProcessEnded ended, string text) =>
-        new(outcome, text, ended.Duration, 0, null, null);
 
     private void Note(AgentEvent next)
     {

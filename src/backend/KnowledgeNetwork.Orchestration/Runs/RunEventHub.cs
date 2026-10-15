@@ -343,7 +343,7 @@ public sealed class RunEventHub : IRunEventHub
         /// <remarks>
         /// Precision is not the point; keeping a run's backlog from growing without bound while a
         /// long run is under way is. Most of these fields are already capped at a couple of hundred
-        /// characters by <c>AgentEventReader.Shorten</c> before they ever reach here — the one that
+        /// characters by <c>AgentJson.Shorten</c> before they ever reach here — the one that
         /// is not is the agent's own spoken text, which is exactly the case this bound exists for.
         /// </remarks>
         private static long EstimateBytes(AgentEvent @event) => 64 + @event switch

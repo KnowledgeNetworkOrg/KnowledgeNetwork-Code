@@ -36,7 +36,7 @@ public static class AgentEventReader
             return [];
         }
 
-        return Text(o, "type") switch
+        return AgentJson.Text(o, "type") switch
         {
             "system" => System(o),
             "assistant" => Assistant(o),
@@ -53,20 +53,21 @@ public static class AgentEventReader
         };
     }
 
-    private static IReadOnlyList<AgentEvent> System(JsonObject o) => Text(o, "subtype") switch
+    private static IReadOnlyList<AgentEvent> System(JsonObject o) => AgentJson.Text(o, "subtype") switch
     {
         "init" =>
         [
             new AgentRunStarted(
-                Text(o, "model"),
-                Text(o, "session_id"),
+                AgentJson.Text(o, "model"),
+                AgentJson.Text(o, "session_id"),
                 (o["tools"] as JsonArray)?.Count ?? 0),
         ],
 
         // The central rule working as designed, not a fault. The message is already a sentence.
         "permission_denied" =>
         [
-            new AgentRefused(Text(o, "message") ?? $"{Text(o, "tool_name") ?? "A tool"} was refused."),
+            new AgentRefused(
+                AgentJson.Text(o, "message") ?? $"{AgentJson.Text(o, "tool_name") ?? "A tool"} was refused."),
         ],
 
         // "status" and "thinking_tokens" are housekeeping and say nothing a person wants.
@@ -79,22 +80,22 @@ public static class AgentEventReader
 
         foreach (var block in Blocks(o))
         {
-            switch (Text(block, "type"))
+            switch (AgentJson.Text(block, "type"))
             {
-                case "text" when NotBlank(Text(block, "text")) is { } said:
+                case "text" when AgentJson.NotBlank(AgentJson.Text(block, "text")) is { } said:
                     events.Add(new AgentSaid(said));
                     break;
 
                 // Arrives empty when the model is not exposing its reasoning, which is most of
                 // the time. An empty thought is not a thought.
-                case "thinking" when NotBlank(Text(block, "thinking")) is { } thought:
+                case "thinking" when AgentJson.NotBlank(AgentJson.Text(block, "thinking")) is { } thought:
                     events.Add(new AgentThought(thought));
                     break;
 
                 case "tool_use":
                     events.Add(new AgentUsedTool(
-                        Text(block, "name") ?? "a tool",
-                        DescribeInput(block["input"])));
+                        AgentJson.Text(block, "name") ?? "a tool",
+                        AgentJson.DescribeInput(block["input"], InterestingInputs)));
                     break;
             }
         }
@@ -108,13 +109,13 @@ public static class AgentEventReader
 
         foreach (var block in Blocks(o))
         {
-            if (Text(block, "type") != "tool_result")
+            if (AgentJson.Text(block, "type") != "tool_result")
             {
                 continue;
             }
 
             events.Add(new AgentToolReturned(
-                Shorten(Flatten(block["content"])),
+                AgentJson.Shorten(AgentJson.Flatten(block["content"])),
                 block["is_error"] is JsonValue flag && flag.TryGetValue<bool>(out var failed) && failed));
         }
 
@@ -143,16 +144,16 @@ public static class AgentEventReader
 
     private static AgentEvent Finished(JsonObject o)
     {
-        var text = Text(o, "result") ?? "";
+        var text = AgentJson.Text(o, "result") ?? "";
         var failed = o["is_error"] is JsonValue flag && flag.TryGetValue<bool>(out var value) && value;
 
         return new AgentRunFinished(
             failed ? Blame(o, text) : AgentOutcome.Succeeded,
             text,
-            TimeSpan.FromMilliseconds(Number(o, "duration_ms") ?? 0),
-            (int)(Number(o, "num_turns") ?? 0),
-            Number(o, "total_cost_usd") is { } cost ? (decimal)cost : null,
-            Text(o, "session_id"),
+            TimeSpan.FromMilliseconds(AgentJson.Number(o, "duration_ms") ?? 0),
+            (int)(AgentJson.Number(o, "num_turns") ?? 0),
+            AgentJson.Number(o, "total_cost_usd") is { } cost ? (decimal)cost : null,
+            AgentJson.Text(o, "session_id"),
             Usage(o));
     }
 
@@ -163,7 +164,7 @@ public static class AgentEventReader
     private static AgentUsage? Usage(JsonObject o)
     {
         var usage = o["usage"] as JsonObject;
-        var modelTime = Number(o, "duration_api_ms") is { } ms ? TimeSpan.FromMilliseconds(ms) : (TimeSpan?)null;
+        var modelTime = AgentJson.Number(o, "duration_api_ms") is { } ms ? TimeSpan.FromMilliseconds(ms) : (TimeSpan?)null;
 
         if (usage is null && modelTime is null)
         {
@@ -180,7 +181,7 @@ public static class AgentEventReader
     }
 
     private static long? Whole(JsonObject? o, string key) =>
-        o is not null && Number(o, key) is { } number ? (long)number : null;
+        o is not null && AgentJson.Number(o, key) is { } number ? (long)number : null;
 
     /// <summary>
     /// Why a failed run failed, in terms that matter to whoever is reading a board.
@@ -194,7 +195,7 @@ public static class AgentEventReader
     /// </remarks>
     private static AgentOutcome Blame(JsonObject o, string text)
     {
-        var reason = $"{Text(o, "subtype")} {Text(o, "stop_reason")} {Text(o, "terminal_reason")} {text}"
+        var reason = $"{AgentJson.Text(o, "subtype")} {AgentJson.Text(o, "stop_reason")} {AgentJson.Text(o, "terminal_reason")} {text}"
             .ToLowerInvariant();
 
         var soundsLikeAllowance =
@@ -206,55 +207,9 @@ public static class AgentEventReader
         return soundsLikeAllowance ? AgentOutcome.OutOfAllowance : AgentOutcome.Failed;
     }
 
-    /// <summary>
-    /// The interesting part of a tool call, on one line. Falling back to the whole input keeps an
-    /// unfamiliar tool legible instead of blank.
-    /// </summary>
-    private static string DescribeInput(JsonNode? input)
-    {
-        if (input is not JsonObject fields)
-        {
-            return "";
-        }
-
-        foreach (var key in InterestingInputs)
-        {
-            if (NotBlank(Text(fields, key)) is { } value)
-            {
-                return Shorten(value);
-            }
-        }
-
-        return Shorten(fields.ToJsonString());
-    }
-
     private static IEnumerable<JsonObject> Blocks(JsonObject o) =>
         (o["message"]?["content"] as JsonArray)?.OfType<JsonObject>() ?? [];
 
-    /// <summary>
-    /// A tool result's content as plain text. It arrives either as a string or as a list of
-    /// blocks, depending on the tool.
-    /// </summary>
-    private static string Flatten(JsonNode? content) => content switch
-    {
-        JsonValue value => value.ToString(),
-        JsonArray array => string.Join(
-            " ",
-            array.OfType<JsonObject>().Select(block => Text(block, "text") ?? "").Where(t => t.Length > 0)),
-        _ => "",
-    };
-
     private static double? Fraction(JsonNode? window) =>
         window?["utilization"] is JsonValue value && value.TryGetValue<double>(out var used) ? used : null;
-
-    private static string? Text(JsonObject o, string key) =>
-        o[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
-
-    private static double? Number(JsonObject o, string key) =>
-        o[key] is JsonValue value && value.TryGetValue<double>(out var number) ? number : null;
-
-    private static string? NotBlank(string? text) =>
-        string.IsNullOrWhiteSpace(text) ? null : text.Trim();
-
-    private static string Shorten(string text) => text.ReplaceLineEndings(" ").Trim().Shortened();
 }

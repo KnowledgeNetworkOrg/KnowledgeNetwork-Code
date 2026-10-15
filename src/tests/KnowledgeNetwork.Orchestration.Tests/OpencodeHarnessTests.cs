@@ -27,7 +27,7 @@ public sealed class OpencodeHarnessTests
         var config = process.Launched!.Environment![OpencodeConfig.Variable];
 
         Assert.Contains("\"model\":\"overridden\"", config);
-        Assert.DoesNotContain("deepseek-v4-flash-vision-exp", config);
+        Assert.DoesNotContain(new OpencodeOptions().Model, config);
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public sealed class OpencodeHarnessTests
 
         var config = process.Launched!.Environment![OpencodeConfig.Variable];
 
-        Assert.Contains("\"model\":\"opencode/deepseek-v4-flash-vision-exp\"", config);
+        Assert.Contains("\"model\":\"opencode-go/deepseek-v4.1-flash\"", config);
     }
 
     [Fact]

@@ -22,7 +22,11 @@ public sealed class OpencodeOptions
     public string AgentName { get; set; } = "knowledge-network";
 
     /// <summary>Which model to run, as provider/model.</summary>
-    public string Model { get; set; } = "opencode/deepseek-v4-flash-vision-exp";
+    /// <remarks>
+    /// An OpenCode Go model, so the default needs that plan. A person without the plan sets
+    /// <c>Opencode:Model</c> to one that <c>opencode models</c> lists.
+    /// </remarks>
+    public string Model { get; set; } = "opencode-go/deepseek-v4.1-flash";
 
     /// <summary>
     /// The model variant — opencode's word for how hard the model works, as <c>high</c>, <c>max</c>
