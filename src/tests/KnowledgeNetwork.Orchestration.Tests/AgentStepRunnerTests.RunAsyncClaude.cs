@@ -57,13 +57,6 @@ public sealed partial class AgentStepRunnerTests
         Assert.True(understood.Succeeded, understood.Detail);
         Assert.NotNull(understood.Commit);
 
-        // The plan is readable where the next step will look for it, named with what this agent
-        // announced it ran with.
-        Assert.NotEmpty(await repository.Commits.FileAsync(
-            repository.Path,
-            understood.Commit!,
-            StepFiles.PathOf(run, run.Steps[1].Id, run.Steps[1] with { RanWith = understood.RanWith })));
-
         var afterPlanning = await repository.TrailersOfHeadAsync();
 
         Assert.Equal("plan", afterPlanning["Step"]);
@@ -71,10 +64,15 @@ public sealed partial class AgentStepRunnerTests
         Assert.StartsWith("claude-code ", afterPlanning["Agent"]);
 
         // 2. Change — the edits the card asked for, handed the plan step's file the way the
-        // coordinator hands it on: the run carries that step's commit, not the words.
+        // coordinator hands it on: the run carries that step's commit and what it ran with, not
+        // the words.
         var afterPlan = run
             .Succeeded(1, understood.Detail)
-            .Recording(1, understood.Commit, understood.SessionId);
+            .Recording(1, understood.Commit, understood.SessionId, understood.RanWith);
+
+        // The plan is readable where the next step will look for it. The name carries the model
+        // this agent announced, so a run handed on without it would point at nothing.
+        Assert.NotEmpty(await WordsHandedOnAsync(repository, afterPlan, 1));
 
         var changed = await runner.RunAsync(afterPlan, 2, brief);
 
@@ -88,21 +86,52 @@ public sealed partial class AgentStepRunnerTests
 
         Assert.Equal("edit", (await repository.TrailersOfHeadAsync())["Step"]);
 
-        // 3. Check — asserted loosely on purpose. Whether a build passes is the agent's finding,
-        // not this test's; what is being proven here is that the step reaches a clear verdict and
-        // records it either way.
+        // 3. Review, then 4. Check, in the default list's order — both asserted loosely on purpose.
+        // What the reviewer thinks of the change and whether a build passes are the agent's
+        // findings, not this test's; what is being proven here is that each step reaches a clear
+        // verdict and records it either way. A REVISE would add a Fix in a real run; this run is
+        // built by hand, so the Check follows the Review whatever it said.
         var afterEdit = afterPlan
             .Succeeded(2, changed.Detail)
-            .Recording(2, changed.Commit, changed.SessionId);
+            .Recording(2, changed.Commit, changed.SessionId, changed.RanWith);
 
-        var checkd = await runner.RunAsync(afterEdit, 3, brief);
+        var reviewed = await runner.RunAsync(afterEdit, 3, brief);
+
+        Assert.NotNull(reviewed.Commit);
+        Assert.NotEmpty(reviewed.Detail);
+        Assert.Equal("review", (await repository.TrailersOfHeadAsync())["Step"]);
+
+        var afterReview = afterEdit
+            .Succeeded(3, reviewed.Detail)
+            .Recording(
+                3, reviewed.Commit, reviewed.SessionId, reviewed.RanWith,
+                filesCommittedApart: reviewed.FilesCommittedApart);
+
+        // The Check reads the Review's words the same way the Edit read the plan.
+        Assert.NotEmpty(await WordsHandedOnAsync(repository, afterReview, 3));
+
+        var checkd = await runner.RunAsync(afterReview, 4, brief);
 
         Assert.NotNull(checkd.Commit);
         Assert.NotEmpty(checkd.Detail);
         Assert.Equal("check", (await repository.TrailersOfHeadAsync())["Step"]);
 
-        Assert.Equal(5, await repository.CommitCountAsync());
+        // One commit for the throwaway repository, one for the greeting, one per step, and one
+        // more for a Review or a Check that left files besides its words, which the tool commits
+        // apart. Whether a real agent leaves a scratch file is its own affair, not this test's.
+        var committedApart = new[] { reviewed, checkd }.Count(step => step.FilesCommittedApart.Count > 0);
+
+        Assert.Equal(6 + committedApart, await repository.CommitCountAsync());
     }
+
+    /// <summary>
+    /// The words a step left, read from the name the next step computes from the run it is handed.
+    /// </summary>
+    private static Task<string> WordsHandedOnAsync(TempRepository repository, Run run, int position) =>
+        repository.Commits.FileAsync(
+            repository.Path,
+            run.Steps[position].Commit!,
+            StepFiles.PathOf(run, run.Steps[position].Id, run.Steps[position]));
 
     /// <summary>A step runner driving the real Claude Code CLI and real git.</summary>
     private static AgentStepRunner NewRealRunner()
