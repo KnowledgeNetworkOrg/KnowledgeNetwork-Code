@@ -196,6 +196,10 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
   column?: string
   /** pass GitHub's `{ name, color }`: a bare name takes its hue from the name */
   labels?: IssueLabel[]
+  /** the issue's comments: `count` alone, drawn as the number ("3"; 0 says "none"). Leave the whole
+   *  prop out only while the comments have not loaded. `latestBy` and
+   *  `latestWhen` are accepted and NOT drawn since 2026-10-12 (owner): the thread itself is
+   *  `CardComments`, under the issue's text in the card stop. Stop passing them */
   comments?: { count: number; latestBy?: string; latestWhen?: ReactNode }
   opened?: { by?: string; at?: number | string }
 }) {
@@ -211,7 +215,7 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
       <CardAssignees names={assignees} />
       {st ? <WhereFact label="status">{st}</WhereFact> : null}
       {opened && (opened.by || when) ? <WhereFact label="opened">{opened.by ? <>{opened.by}{when ? <span style={{ color: 'var(--text-2)' }}>, {when}</span> : null}</> : when}</WhereFact> : null}
-      {comments ? <WhereFact label="comments">{nc ? <>{nc}{comments.latestBy ? <span style={{ color: 'var(--text-2)' }}>, latest {comments.latestBy}{comments.latestWhen ? <> {comments.latestWhen}</> : null}</span> : null}</> : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
+      {comments ? <WhereFact label="comments">{nc ? nc : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
       {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
     </div>
   )

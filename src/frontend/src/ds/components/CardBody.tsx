@@ -1,8 +1,9 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's parser, metrics and helpers beside the components, as its module does. */
-import { createContext, useContext, useMemo, useState } from 'react'
+import { createContext, memo, useContext, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from 'react'
 import { Caret } from './TreeRow'
-import { CardLink } from './IssueCard'
+import { CardAssignees, CardLink } from './IssueCard'
+import { OpenedAt } from './CardPopup'
 
 export interface CardBodyProps {
   /** the issue body as GitHub stores it, unrendered markdown. Do not strip the headings: they ARE the folds */
@@ -304,13 +305,115 @@ export function CardBody({ markdown, label = 'the card, as written on GitHub', r
   return (
     <CardRepo.Provider value={repository || null}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontFamily: 'var(--font-ui)', color: 'var(--text-1)', minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+        {label || n > 1 ? <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
           <span style={{ ...sl, marginRight: 'auto' }}>{label}</span>
           {n > 1 ? <CardLink onClick={() => setOpen(all ? {} : Object.fromEntries(paths.map((p) => [p, true])))} style={{ fontSize: 12.5 }}>{all ? 'Close all' : 'Open all'}</CardLink> : null}
-        </div>
+        </div> : null}
         {body.intro.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: n ? 6 : 0 }}><Blocks blocks={body.intro} /></div> : null}
         {n ? <div style={{ display: 'flex', flexDirection: 'column' }}>{body.sections.map((s, i) => <SectionRow key={i} s={s} path={String(i)} first={!i} open={open} setOpen={setOpen} />)}</div> : null}
       </div>
+    </CardRepo.Provider>
+  )
+}
+
+/** One comment as the host passes it: `by` the author's login, `at` GitHub's raw `createdAt`,
+ *  `body` the unrendered markdown. `agent` and `note` are the host's own. */
+export interface CardCommentItem {
+  id?: string | number
+  /** the author's login, or null for a deleted account ("ghost") */
+  by?: string | null
+  at?: number | string
+  body?: string
+  agent?: boolean
+  note?: string
+}
+
+export interface CardCommentsProps {
+  comments: CardCommentItem[]
+  /** GitHub's totalCount, when it may exceed `comments.length`; default `comments.length` */
+  total?: number
+  repository?: string
+  issueUrl?: string
+  /** how many show before "Show N earlier"; default `CARD_COMMENTS_SHOWN` */
+  shown?: number
+}
+
+/** 3, chosen (owner 2026-10-12): the latest exchange without burying the issue's own text. */
+export const CARD_COMMENTS_SHOWN = 3
+
+/** A comment's markdown, drawn by the card's reader but never folded: a heading in a comment is a
+ *  bold line. A heading's own ** are dropped first, so "## **Note**" cannot close the bold early. */
+function commentBlocks(md: string): CardBodyBlock[] {
+  const b = ParseCardBody(md)
+  const flat = (secs: CardBodySection[]): CardBodyBlock[] =>
+    secs.flatMap((s): CardBodyBlock[] => [
+      { t: 'p', text: '**' + s.heading.replace(/\*\*/g, '') + '**' },
+      ...s.blocks,
+      ...flat(s.subs || []),
+    ])
+  return b.intro.concat(flat(b.sections))
+}
+const COMMENT_HEAD: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '0 6px', fontSize: 12.5, lineHeight: 1.5 }
+const COMMENT_TAG: CSSProperties = { fontSize: 11, color: 'var(--text-2)', border: '1px solid var(--border-hair)', borderRadius: 4, padding: '0 4px' }
+const COMMENTS_LABEL: CSSProperties = { fontSize: 10.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text-3)' }
+const COMMENTS_LINK: CSSProperties = { fontSize: 12.5, fontWeight: 500, color: 'var(--text-accent)', textDecorationThickness: 1, textUnderlineOffset: 2, alignSelf: 'flex-start' }
+function GitHubLink({ href, children }: { href: string; children: ReactNode }) {
+  const [lit, setLit] = useState(false)
+  return <a href={href} target="_blank" rel="noopener noreferrer" onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)} style={{ ...COMMENTS_LINK, textDecoration: lit ? 'underline' : 'none' }}>{children}</a>
+}
+/** One comment. `by` missing (a deleted account) reads "ghost", as GitHub shows it, so the avatar
+ *  column never collapses. Memoised: the thread re-renders on "Show earlier", its comments do not. */
+const CardComment = memo(function CardComment({ c }: { c: CardCommentItem }) {
+  const blocks = useMemo(() => commentBlocks(c.body || ''), [c.body])
+  const by = c.by || 'ghost'
+  const when = OpenedAt(c.at)
+  const iso = when ? new Date(c.at as string | number).toISOString() : undefined
+  return (
+    <article data-comment="" tabIndex={-1} aria-label={'comment by ' + by} style={{ display: 'flex', gap: 10, minWidth: 0, outline: 'none' }}>
+      <span aria-hidden="true" style={{ flex: 'none', paddingTop: 1 }}><CardAssignees names={[by]} /></span>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, flex: 1 }}>
+        <div style={COMMENT_HEAD}>
+          <b style={{ fontWeight: 600, color: 'var(--text-1)' }}>{by}</b>
+          {c.agent ? <span style={COMMENT_TAG}>agent</span> : null}
+          {c.note || when ? <span style={{ color: 'var(--text-3)' }}>{c.note}{c.note && when ? ', ' : ''}{when ? <time dateTime={iso}>{when}</time> : null}</span> : null}
+        </div>
+        {blocks.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}><Blocks blocks={blocks} /></div> : null}
+      </div>
+    </article>
+  )
+})
+
+/**
+ * The issue's comments, under its text in the card stop: a hairline, "comments on GitHub" and the
+ * count, then the thread oldest first. Only the last `CARD_COMMENTS_SHOWN` show until "Show N earlier
+ * comments" is pressed. Each comment draws the author, an "agent" tag, the host's `note`, the moment
+ * worded by `OpenedAt`, then its markdown through the card's own reader, never folded. Reading only:
+ * "Reply on GitHub ↗". Zero comments says "No comments yet." It draws its own rule and space above.
+ */
+export function CardComments({ comments, total, repository, issueUrl, shown = CARD_COMMENTS_SHOWN }: CardCommentsProps) {
+  const list = comments || []
+  const count = Math.max(total || 0, list.length)
+  const older = count - list.length
+  const [all, setAll] = useState(false)
+  const box = useRef<HTMLElement>(null)
+  const hidden = all ? 0 : Math.max(0, list.length - shown)
+  const showAll = () => {
+    setAll(true)
+    setTimeout(() => { const el = box.current && box.current.querySelector<HTMLElement>('[data-comment]'); if (el) el.focus({ preventScroll: true }) }, 0)
+  }
+  return (
+    <CardRepo.Provider value={repository || null}>
+      <section ref={box} aria-label="comments on GitHub" style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 22, paddingTop: 20, borderTop: '1px solid var(--border-hair)', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+          <span style={COMMENTS_LABEL}>comments on GitHub</span>
+          {count ? <span style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{count}</span> : null}
+        </div>
+        {count ? null : <span style={{ fontSize: 13, color: 'var(--text-2)' }}>No comments yet.</span>}
+        {!hidden && older > 0 && issueUrl ? <GitHubLink href={issueUrl}>{older} older {older === 1 ? 'comment' : 'comments'} on GitHub ↗</GitHubLink> : null}
+        {hidden ? <CardLink onClick={showAll} style={{ fontSize: 12.5, alignSelf: 'flex-start' }}>Show {hidden} earlier {hidden === 1 ? 'comment' : 'comments'}</CardLink> : null}
+        {list.slice(hidden).map((c, i) => <CardComment key={c.id != null ? c.id : hidden + i} c={c} />)}
+        {issueUrl ? <GitHubLink href={issueUrl}>Reply on GitHub ↗</GitHubLink> : null}
+      </section>
     </CardRepo.Provider>
   )
 }

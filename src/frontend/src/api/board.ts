@@ -70,15 +70,25 @@ export const fetchBoard = (signal?: AbortSignal) =>
 export const fetchBoardConfig = (signal?: AbortSignal) =>
   request<BoardConfig>('/api/board/config', { signal })
 
+/** One comment on an issue, as GitHub returns it: the node's id, the author's login (null for a
+ *  deleted account), its `createdAt` as an ISO moment, unworded, and the unrendered markdown. */
+export interface IssueCardComment {
+  id: string
+  by: string | null
+  at: string
+  body: string
+}
+
 /** One card's issue: its text as GitHub stores it, unrendered markdown, and what GitHub says about it. */
 export interface IssueCardDetail {
   body: string
   /** A login, or "" when GitHub names no one. */
   author: string
   createdAt: string
+  /** GitHub's totalCount, which may exceed `comments.length` when the thread is long. */
   commentCount: number
-  latestCommentBy: string | null
-  latestCommentWhen: string | null
+  /** The newest comments, oldest first as GitHub orders them. */
+  comments: IssueCardComment[]
 }
 
 /**

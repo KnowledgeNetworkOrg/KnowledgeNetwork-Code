@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CARD_POPUP_INSET,
   CARD_DROP_REASONS,
   CardBody,
   CardChip,
+  CardComments,
   CardLink,
   CardPopup,
   CardRunState,
@@ -755,10 +756,20 @@ export function OpenedCard({
           <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>{issue.error}</span>
         </Notice>
       )
-    ) : issue.card.body.trim() === '' ? (
-      <p className="text-[13px] text-ink-3">The card has no text.</p>
     ) : (
-      <CardBody key={card.number} markdown={issue.card.body} repository={card.repository ?? undefined} />
+      <Fragment key={card.number}>
+        {issue.card.body.trim() === '' ? (
+          <p className="text-[13px] text-ink-3">The card has no text.</p>
+        ) : (
+          <CardBody markdown={issue.card.body} repository={card.repository ?? undefined} />
+        )}
+        <CardComments
+          comments={issue.card.comments}
+          total={issue.card.commentCount}
+          repository={card.repository ?? undefined}
+          issueUrl={card.url ?? undefined}
+        />
+      </Fragment>
     )
 
   return createPortal(
@@ -877,15 +888,7 @@ export function OpenedCard({
             status={card.status ?? undefined}
             labels={card.labels}
             opened={issue.card === null ? undefined : { by: issue.card.author || undefined, at: issue.card.createdAt }}
-            comments={
-              issue.card === null
-                ? undefined
-                : {
-                    count: issue.card.commentCount,
-                    latestBy: issue.card.latestCommentBy ?? undefined,
-                    latestWhen: issue.card.latestCommentWhen === null ? undefined : ago(issue.card.latestCommentWhen),
-                  }
-            }
+            comments={issue.card === null ? undefined : { count: issue.card.commentCount }}
           />
         }
         footer={footer}
@@ -913,7 +916,10 @@ export function OpenedCard({
             wordsError={wordsError}
             readOnly={viewing || isClosed}
             offline={offline}
-            onAnswered={() => onChanged(false)}
+            onAnswered={() => {
+              onChanged(false)
+              issue.reload()
+            }}
           />
         ) : prStep !== undefined ? (
           <PrStepDetail step={prStep} review={prRun?.review} assumptions={prRun?.assumptions} />
