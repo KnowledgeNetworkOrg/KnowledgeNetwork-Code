@@ -359,6 +359,55 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
+    public async Task WriteAsync_AlsoStageNameWithBrackets_CommitsOnlyThatFile()
+    {
+        // A path here is a name on disk. Read as a pattern, "a[1].md" also matches "a1.md", and a
+        // file the step never named would ride in its commit.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("a[1].md", "named\n");
+        await repository.WriteAsync("a1.md", "not named\n");
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Files left by the review #31",
+            AlsoStage = ["a[1].md"],
+        });
+
+        var committed = await repository.Git.RunAsync(
+            repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        Assert.Equal(["a[1].md"], committed.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [NeedsGitFact]
+    public async Task WriteAsync_AlsoStageDeletedFolder_CommitsEveryFileInItsDeletion()
+    {
+        // Landing clears the steps' words by naming their folder, so a folder must still stage
+        // everything under it when paths are read literally.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(".kncode/runs/a3f21b9c/001-plan-claude.md", "a plan\n");
+        await repository.WriteAsync(".kncode/runs/a3f21b9c/002-edit-claude.md", "an edit\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The steps' words"]);
+
+        Directory.Delete(Path.Combine(repository.Path, ".kncode", "runs", "a3f21b9c"), recursive: true);
+
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Remove the run record now that #31 carries it",
+            AlsoStage = [".kncode/runs/a3f21b9c"],
+        });
+
+        var left = await repository.Git.RunAsync(repository.Path, ["status", "--porcelain"]);
+
+        Assert.Equal("", left.StandardOutput.Trim());
+    }
+
+    [NeedsGitFact]
     public async Task AnythingChangedAsync_CleanThenUntrackedFile_FalseThenTrue()
     {
         // Only the working copy can answer "did this run change anything": whether a model edits

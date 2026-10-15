@@ -359,9 +359,12 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
                 // one that could not be staged — because whatever was going to write it did not —
                 // must not take the record of the step down with it. Staging a path that has been
                 // deleted records the deletion, which is how the record is cleared away at the end.
+                // Literal, because a path here is a name on disk, not a pattern: without it
+                // "a[1].md" also stages "a1.md", and a leading ":" is read as pathspec magic. A
+                // folder still stages everything under it.
                 var staged = await git.TryRunAsync(
                     request.Directory,
-                    ["add", "--", path],
+                    ["--literal-pathspecs", "add", "--", path],
                     cancellationToken: cancellationToken);
 
                 if (!staged.Succeeded)
