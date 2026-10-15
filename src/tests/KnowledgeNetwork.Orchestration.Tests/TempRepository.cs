@@ -15,6 +15,11 @@ namespace KnowledgeNetwork.Orchestration.Tests;
 /// It sets its own name and email locally, so the test does not depend on how the machine running
 /// it happens to be configured, and does not write that machine's identity into anything.
 /// </para>
+/// <para>
+/// For the same reason it turns off line-ending conversion. Git for Windows sets
+/// <c>core.autocrlf=true</c> for the whole machine, so a file git writes back (a checkout, a
+/// restore) would come out with <c>\r\n</c> and fail a test that wrote <c>\n</c>.
+/// </para>
 /// </remarks>
 internal sealed class TempRepository : IDisposable
 {
@@ -42,6 +47,7 @@ internal sealed class TempRepository : IDisposable
         await git.RunAsync(directory, ["init", "--initial-branch=main"]);
         await git.RunAsync(directory, ["config", "user.name", "Step Commit Test"]);
         await git.RunAsync(directory, ["config", "user.email", "tests@example.invalid"]);
+        await git.RunAsync(directory, ["config", "core.autocrlf", "false"]);
 
         await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "README.md"), "start\n");
 
