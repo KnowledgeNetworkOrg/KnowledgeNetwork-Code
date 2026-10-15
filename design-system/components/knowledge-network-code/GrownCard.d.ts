@@ -102,12 +102,14 @@ export interface GrownCardProps {
    *  card's `IssueCard repository` */
   repository?: string
   style?: Record<string, string | number>
-  /** THE ISSUE IS CLOSED (owner 2026-10-04, option B3): the softer ink, quiet chips, a grey "done"
+  /** THE ISSUE IS CLOSED (owner 2026-10-04, option B3): the softer ink, quiet priority and size chips,
+   *  LABELS STILL IN THEIR COLOURS (owner 2026-10-15), a grey "done"
    *  chip and the hollow dot; in place of the run body one line and a link to the pull request. No
    *  buttons but open. `run` and `waitsOn` are ignored. DONE = THE ISSUE IS CLOSED on GitHub, never a column
-   *  name. Word it by GitHub's `state_reason`: completed with a merged PR → line "Merged as PR #231,
-   *  closed 3 days ago." and the PR link; completed without one → "Closed 3 days ago.";
-   *  `not_planned` → `label: 'not planned'`, line "Closed as not planned, 3 days ago.", no PR link */
+   *  name. THE LINE SAYS ONLY WHAT THE CHIP CANNOT (owner 2026-10-15): a merged PR → line "Merged as
+   *  PR #231." and the PR link; `not_planned` → `label: 'not planned'`, no line; a plain close →
+   *  pass `done={{}}` and NO line: the card draws nothing there, not "Closed.". Never put the close
+   *  date in the line: it would repeat on every grown card (the Done column already groups by it) */
   done?: { line?: ReactNode; label?: string; prUrl?: string; prLabel?: string; /** what the card cost to finish, ALL runs (owner 2026-10-04): "2 runs, $0.43 in total." — one run: "1 run, $0.31." Its own line under `line` */ total?: ReactNode }
   /** blockers that reopened while this card ran: the acorn line under the run's "now", above Stop.
    *  The run is not stopped (owner 2026-10-04) */

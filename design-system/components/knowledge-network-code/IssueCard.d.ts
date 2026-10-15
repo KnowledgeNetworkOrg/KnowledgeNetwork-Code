@@ -220,7 +220,7 @@ export function CardChip(props: { tone?: 'priority' | 'size' | 'blocked' | 'plai
  *  it themselves from `labels`; use it directly only to draw a label somewhere else.
  *  WHAT THE HOST MUST DO: pass GitHub's `{ name, color }` (read `color` in the labels query). Bare
  *  names still work, but then every hue comes from the name and the repo owner's colours are lost. */
-export function LabelChip(props: { label: string | { name: string; color?: string | null }; /** a closed card: neutral, like its other chips */ quiet?: boolean }): JSX.Element
+export function LabelChip(props: { label: string | { name: string; color?: string | null }; /** neutral wash and ink. NOT for a done card (owner 2026-10-15): a closed card keeps its labels in their colours; `GrownCard` and `CardPopup` never pass it */ quiet?: boolean }): JSX.Element
 /** 2 — a board card's run line stops at this many lines and ends in …. CHOSEN */
 export const RUN_LINE_MAX: number
 /** step key → what the running line says it is doing ("implementation" → "implementing"). Unlisted keys show as given */

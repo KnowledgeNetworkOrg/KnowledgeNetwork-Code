@@ -68,9 +68,13 @@ function Link({ number, title, where, state }) {
  * - **neither** — who will run it (`startWith`), Change… and ▶ Run. This and the popup's
  *   footer are the only two places a run starts.
  *
- * DONE (`done`, owner 2026-10-04, option B3): the softer ink and quiet chips, a grey "done" chip,
- * the hollow dot, and in place of the run body one line ("Merged as PR #231, closed 3 days ago.")
- * with a link to the pull request. No buttons but open: nothing on a closed card runs.
+ * DONE (`done`, owner 2026-10-04, option B3): the softer ink, quiet priority and size chips, a grey "done" chip,
+ * LABELS IN THEIR OWN COLOURS (owner 2026-10-15: a closed card already says it is done; its labels
+ * still sort it, and the popup never greyed them),
+ * the hollow dot, and in place of the run body one line ("Merged as PR #231.") with a link to the
+ * pull request. NO LINE IS DRAWN WHEN THERE IS NOTHING TO SAY (owner 2026-10-15): a plain closed
+ * issue shows only its "done" chip; the old "Closed." fallback repeated the chip on every card, and
+ * a close date would repeat on every card too. No buttons but open: nothing on a closed card runs.
  *
  * OPEN IS BACK AT THE FOOT (owner 2026-10-09, replacing the maximize square of 2026-10-06): a quiet
  * "open" pill in the bottom right corner, after stop run or ▶ run, on every body, done included.
@@ -143,13 +147,13 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <LabelChip key={LabelName(l)} label={l} quiet={!!done} />)}
+        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}
       </div>
       {summary && !blocked ? <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-2)' }}>{summary}</div> : null}
       {!blocked && blocks.length ? <LinkList name="blocks" items={blocks} /> : null}
-      {done ? (
+      {done && (done.line || done.total || done.prUrl) ? (
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-2)' }}>
-          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{done.line || 'Closed.'}{done.total ? <><br />{done.total}</> : null}</span>
+          {done.line || done.total ? <span data-done-line="" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{done.line}{done.line && done.total ? <br /> : null}{done.total}</span> : null}
           {done.prUrl ? <a href={done.prUrl} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500, color: 'var(--text-accent)', textDecoration: 'none', whiteSpace: 'nowrap' }}>{done.prLabel || 'the pull request'} ↗</a> : null}
         </div>
       ) : null}

@@ -1,9 +1,24 @@
 import React from 'react'
 import { LoadingLine, Spinner } from '../chrome/Spinner.jsx'
 
-/** WHAT AN EMPTY COLUMN SAYS, by role (owner 2026-10-04). One quiet line, in words that say what the
- *  column is FOR, so an empty one reads as "nothing to do here", not "something failed to load".
- *  A role the host has not mapped gets `fallback`. */
+/** WHAT AN EMPTY COLUMN SAYS (owner 2026-10-15, replacing the role words of 2026-10-04): one of a
+ *  handful of lines that NAME NO COLUMN, because the user names the columns on GitHub (a column called
+ *  "Ready" plays the backlog role, and said "Nothing in the backlog."). Several, so a board with
+ *  three empty columns does not say the same thing three times. CHOSEN wording. THE COUNT IS ODD ON
+ *  PURPOSE (derived, not chosen): React's StrictMode runs `EmptyColumn`'s pick twice in development,
+ *  so the counter below steps by 2 there; with an odd count a step of 2 still visits every line and
+ *  neighbours still differ (with six, development showed three lines and repeated the fourth column).
+ *  Adding or removing a line: keep the count odd. */
+export const EMPTY_COLUMN_LINES = [
+  'Nothing here yet.',
+  'No cards here.',
+  'Empty for now.',
+  'All clear here.',
+  'Quiet here for now.',
+]
+
+/** @deprecated (owner 2026-10-15): no longer drawn; `EmptyColumn` takes a line from
+ *  `EMPTY_COLUMN_LINES`. Its words named roles, and the user names the columns. */
 export const EMPTY_COLUMN_WORDS = {
   backlog: 'Nothing in the backlog.',
   progress: 'Nothing running.',
@@ -11,6 +26,10 @@ export const EMPTY_COLUMN_WORDS = {
   done: 'Nothing done yet.',
   fallback: 'No cards here.',
 }
+
+/* the next empty column's line: starts at a random line each page load, then steps on, so empty
+   columns side by side never repeat each other while there are lines left */
+let emptyNext = Math.floor(Math.random() * EMPTY_COLUMN_LINES.length)
 
 /** the empty column's height, so a drag has somewhere to land and the board's columns keep one
  *  baseline. 96, CHOSEN: about one board card. */
@@ -20,12 +39,17 @@ export const EMPTY_COLUMN_MIN = 96
  * AN EMPTY COLUMN (owner 2026-10-04): one quiet line inside the well, centred, at least one card
  * tall. While a card is dragged over it, the host passes `children` (a `CardDropLine`) and it sits
  * above the words, so the column accepts the drop like any other gap.
+ *
+ * ITS LINE (owner 2026-10-15) is picked once, when the empty column mounts, and kept while it stays
+ * empty: a re-render or a drag over it never changes it. A host that remounts its columns (a new
+ * `key`) gets a new line, which is harmless. `role` is accepted and no longer read.
  */
 export function EmptyColumn({ role, children }) {
+  const [line] = React.useState(() => EMPTY_COLUMN_LINES[emptyNext++ % EMPTY_COLUMN_LINES.length])
   return (
     <div style={{ minHeight: EMPTY_COLUMN_MIN, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'stretch', gap: 10, padding: '12px 8px', border: '1px dashed var(--border-hair)', borderRadius: 12, fontFamily: 'var(--font-ui)' }}>
       {children}
-      <span style={{ textAlign: 'center', fontSize: 12.5, color: 'var(--text-3)' }}>{EMPTY_COLUMN_WORDS[role] || EMPTY_COLUMN_WORDS.fallback}</span>
+      <span data-empty-line="" style={{ textAlign: 'center', fontSize: 12.5, color: 'var(--text-3)' }}>{line}</span>
     </div>
   )
 }
@@ -62,4 +86,4 @@ export function SavingLine({ children = 'saving…' }) {
 }
 
 /** the pieces as one object, under the file's name: the same function objects */
-export const BoardStates = { EmptyColumn, CardPlaceholder, BoardLoading, SavingLine, WORDS: EMPTY_COLUMN_WORDS, MIN: EMPTY_COLUMN_MIN }
+export const BoardStates = { EmptyColumn, CardPlaceholder, BoardLoading, SavingLine, LINES: EMPTY_COLUMN_LINES, WORDS: EMPTY_COLUMN_WORDS, MIN: EMPTY_COLUMN_MIN }

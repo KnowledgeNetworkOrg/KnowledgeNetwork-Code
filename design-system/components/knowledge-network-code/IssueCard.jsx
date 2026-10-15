@@ -305,8 +305,9 @@ export function CardChip({ tone = 'plain', quiet = false, children }) {
 /** A GITHUB LABEL AS A CHIP, IN ITS OWN COLOUR (owner 2026-10-12). Pass `label` as GitHub has it,
  *  `{ name, color }`, or a bare name. The hue is the GitHub colour snapped to the ring; a grey stays
  *  neutral; a name with no colour gets a hue from the name (`LabelPaint`). Light wash, ink in the
- *  hue: a label is a tag, and must not out-shout the run chip or ▶ run. `quiet` (a closed card)
- *  draws it neutral, like every other chip on that card. Same box as `CardChip`. */
+ *  hue: a label is a tag, and must not out-shout the run chip or ▶ run. `quiet` draws it neutral;
+ *  NOTHING IN THE SYSTEM PASSES IT (owner 2026-10-15: a done card keeps its labels in colour, as the
+ *  popup always did). Kept for a caller that has a reason. Same box as `CardChip`. */
 export function LabelChip({ label, quiet = false }) {
   const name = LabelName(label)
   if (!name) return null
