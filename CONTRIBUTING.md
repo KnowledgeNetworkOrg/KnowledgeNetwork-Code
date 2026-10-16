@@ -18,8 +18,8 @@ Checked in review.
 
 A comment carries what the code cannot: the reason it is shaped this way, the constraint it must
 respect, the thing that was observed when it was written. Write one only where a careful reader
-would otherwise get the code wrong. Plain code needs no comment, and a well-named member needs no summary that repeats its name. When
-in doubt, leave it out.
+would otherwise get the code wrong. Plain code needs no comment, and a well-named member needs
+no summary that repeats its name. When in doubt, leave it out.
 
 A comment never:
 
@@ -66,11 +66,8 @@ public void Plan_CardHasNoBody_SaysNoDescription()
 | Instead of | Write |
 | --- | --- |
 | `A_card_with_no_description_says_so_rather_than_handing_over_a_blank` | `Plan_CardHasNoBody_SaysNoDescription` |
-| `A_gigantic_card_is_cut_down_rather_than_sent_whole` | `Plan_BodyOver20k_TruncatesUnder30k` |
+| `A_gigantic_card_is_cut_down_with_a_note_rather_than_sent_whole` | `Plan_BodyOver100k_SaysHowMuchWasShown` |
 | `Changing_is_handed_the_plan_that_was_produced` | `Edit_Always_IncludesPlanText` |
-
-The examples use the prompt names from #98, which renames `Understand` to `Plan` and `Change` to
-`Edit` so that they match the step kinds.
 
 ## Test classes and files
 
@@ -84,6 +81,73 @@ The examples use the prompt names from #98, which renames `Understand` to `Plan`
 - **A test class too long to read in one file is a `partial` class split by subject into
   `<Type>.<Subject>.cs` files.** The file name up to its first dot names the type, and every such
   file holds a part of that `partial` type.
+
+## How tests are written
+
+The C# tests use the stack ADR-015 decides: xUnit v3, Shouldly, NSubstitute, Verify and
+`FakeTimeProvider`. The suite moves to it area by area, in the order epic #466 gives.
+
+Decided 2026-10-14 and built card by card: the libraries and the folders arrive with #456, the
+builders, the "no other calls" helper and #404's pass-through tests with #457. Until each has
+merged, a new test is written as the tests beside it are.
+
+- **Folders mirror the code.** A test file sits in the folder that mirrors the namespace of the
+  class it tests (`Runs/`, `Agents/`…), and its own namespace follows its folder:
+  `KnowledgeNetwork.Orchestration.Tests.Runs.RunEditsTests` tests
+  `KnowledgeNetwork.Orchestration.Runs.RunEdits`. A class in `KnowledgeNetwork.Orchestration`
+  itself, such as `Shortening`, has its tests at the top level too, as does the test of these
+  rules, `TestNamingTests` (`TestRulesTests` once #456 renames it).
+- **Every helper type sits in the folder of `Support/` named for its job,** unless it is nested
+  in the one test class that uses it:
+  - `Support/Builders/` makes what a test starts from: a run, a step, a run part-way through, a
+    workflow's steps, the step runner and the coordinator;
+  - `Support/Fakes/` stands in for a part of the tool, and holds the "no other calls" helper
+    that checks an NSubstitute fake;
+  - `Support/Files/` makes throwaway folders and repositories;
+  - `Support/Conditions/` sets what a test needs from the machine it runs on: whether it may run
+    there (the `Needs…Fact` attributes), the local addresses it may use, and which tests run one
+    after another because they open a real SQLite file.
+
+  A helper's name says what it does, in as many words as that takes. A helper has no tests of
+  its own: the tests that use it fail when it breaks. The one exception is `DelegatingRunStore`
+  and `DelegatingStepCommits`, which pass each call on to what they wrap: a call one of them
+  drops may break no other test, so `Runs/IRunStoreTests` and `Runs/IStepCommitsTests`, named
+  after the interface each wraps, check every member (#404). `StandIns/` and `Recordings/` stay
+  where they are: they hold files the tests read or run, not C# types.
+- **Builders first.** A run, a step, the step runner and the coordinator are made by the shared
+  builders in `Support/Builders/`, each named after what it builds (`RunBuilder`). A test states
+  only what differs from the usual. A private helper stays only where it states something the
+  builders cannot, such as a real working folder, and says why.
+- **A shared base class may set up what does not change.** Where several test classes need the
+  same unchanging environment, such as a throwaway repository with a store in it, they may share
+  a base class that sets it up. It sits in the folder of `Support/` for its job, holds no tests
+  (a test in a base class runs again in every class built on it), and is built on no other class
+  of the test project. What differs from test to test still comes from the builders.
+- **Checks are Shouldly,** written on the value checked: `result.ShouldBe(expected)`, not
+  `Assert.Equal(expected, result)`. Every test checks its result.
+- **A simple fake**, one that only returns fixed answers or records its calls, **is made with
+  NSubstitute.** Its analyzers' findings are build errors in the test project. A hand-written
+  simple fake becomes NSubstitute when its area is converted and that reads better; it is never
+  forced.
+  - A fake that carries behaviour (it scripts a sequence, holds state, or waits to be released)
+    stays hand-written. So does one that refuses calls: it fails at the call itself, while the
+    code runs, for a call that must never happen. It sits in `Support/Fakes/`, or nested in its
+    test class when only that class uses it (as "Test classes and files" allows).
+  - Where it matters that an NSubstitute fake received nothing else, check that afterwards with
+    the shared "no other calls" helper, an extension in `Support/Fakes/`.
+- **A long text is a snapshot** (Verify), kept beside its test as a `.verified.txt` file. A new
+  snapshot records what the code produces today: accept it as written, never edit it to what the
+  text ought to say. When the text changes on purpose, run the test and accept the new
+  `.received.txt` in its place: the difference the pull request shows is what the reviewer reads.
+  A fragment check stays where it says why a part matters.
+- **Time is the fake clock** wherever a test waits on a timer: give the code a `FakeTimeProvider`
+  and move time on with `Advance`. A short real wait that gives a background task time to act is
+  not a timer, and may stay.
+- **Real git, real SQLite and real processes stay** where a test is about what they do.
+- **Old files keep their old style until their area is converted.** A new test in an old file
+  follows its file, unless its card says otherwise. A new file uses this stack.
+
+Checked in review, except what the test of these rules checks (below).
 
 ## Browser tests
 
@@ -108,11 +172,20 @@ form. Its comments follow the same rule as any other code's.
 
 ## How the test rules are checked
 
-`TestNamingTests` fails the suite and lists every offender, for each of these:
+`TestNamingTests` (`TestRulesTests` once #456 renames it) fails the suite and lists every
+offender, for each of these:
 
 - a test not named `Member_Context_ExpectedResult`;
 - a test class not named after a class in the tool, plus `Tests`;
 - a test whose first part is not a member of the class it tests;
-- a file that does not hold exactly one type named after the file.
+- a file that does not hold exactly one type named after the file;
+- once #456 adds them: a test class whose namespace does not mirror the class it tests, a file
+  whose folder is not its namespace, a helper type outside the folders of `Support/` that is not
+  nested in a test class, and a base class of test classes that sits outside them, holds a test
+  or is built on another class of the test project;
+- once the card that converts an area switches it on: a plain `Assert` in that area;
+- once #457 and #460 add them: a step runner or a coordinator made with `new AgentStepRunner(`
+  or `new RunCoordinator(` anywhere but the builders.
 
-`TestNamingTests` itself is the one exception, because it tests the suite rather than a class.
+The test of these rules is itself the one exception, because it tests the suite rather than a
+class.

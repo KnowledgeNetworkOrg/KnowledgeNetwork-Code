@@ -8,6 +8,8 @@ rewrite.
 **Amended on 2026-10-13 for ADR-013** (#410): the words used below, milestone 2 and milestone 3's
 reviewers follow its rules.
 
+**Amended on 2026-10-15 for ADR-015** (#455): the "Test foundations" milestone, beside the others.
+
 ## How this file stays true
 
 - **Nothing here changes because a card merged.** A line that would need editing when work
@@ -176,6 +178,15 @@ another person's runs only as the forge sees them, so this needs its own decisio
   in the order the design system gives them.
 - **Code-health cards** (label `refactor`) run beside the backend cards, in the order their own
   "Run after" lines give, unless a milestone takes one: milestone 1 took #368 as its demo.
+- **"Test foundations"** (ADR-015) runs beside the milestones, as a GitHub milestone of its own.
+  - **For:** the C# tests move to one stack (xUnit v3, Shouldly, NSubstitute, Verify, a fake
+    clock), into folders that mirror the code, with shared builders, so a test states only what
+    it is about and a failure says what broke. No test changes what it proves.
+  - **Reached when:** epic #466's "Done when" holds; the epic holds its cards and their order.
+  - **The order inside it:** the rules first (#455), then the move to v3 and to folders (#456),
+    which runs alone because it moves nearly every test file. A feature card that adds or edits a
+    file in the C# test project waits from #456's start until the epic's last stage has merged;
+    one that touches no file there runs at any time.
 - **"Plan stage"** (#95, #151) is not placed. The decisions of 2026-09-23 about it stand.
   *(They are in the addendum of 2026-10-13 below, 2026-09-23 decisions 1–4.)*
 

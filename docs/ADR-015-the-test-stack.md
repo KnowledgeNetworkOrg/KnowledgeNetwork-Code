@@ -1,0 +1,150 @@
+# ADR-015 — The C# tests use xUnit v3, Shouldly, NSubstitute, Verify and a fake clock
+
+Decided 2026-10-14 by the owner, who asked for the C# test suite to be refactored and chose its
+libraries; the plan that carries it out was agreed on 2026-10-15 (epic #466, card #455). Status:
+**accepted. Built card by card by #456 to #461 and #467; a dated mark beside this line says when
+the last has merged.**
+
+The rules a test author follows are in `CONTRIBUTING.md`, "How tests are written". This record
+decides the libraries those rules use, and why.
+
+## In short
+
+- **xUnit v3** runs the tests, in place of xUnit v2.
+- **Shouldly** writes the checks, in place of xUnit's `Assert`.
+- **NSubstitute** makes the simple fakes, and its analyzers' findings are build errors.
+- **Verify** keeps a long text, such as a prompt or a pull request description, as a snapshot file
+  next to its test.
+- **FakeTimeProvider** stands in for time wherever a test waits on a timer.
+- **What a test proves does not change.** Real git, real SQLite and real processes stay where a
+  test is about them, and a fake that refuses calls or carries behaviour stays hand-written.
+
+## The problem
+
+Counted on `main` at `24f7be2`, 2026-10-15:
+
+- **The tests are one flat folder** of 148 files: 1,542 tests in about 37,800 lines, with 42 shared
+  helpers mixed in among them.
+- **Setup is written out again in each file.** 21 test files keep their own private helpers that
+  make a run or a step, 63 in all; `new AgentStepRunner(` appears 22 times in 10 files; the
+  coordinator's tests build the coordinator through two private helpers, called about 260 times in
+  24 files.
+- **Every check is xUnit's `Assert`.** A failed `Assert.Equal` says what it expected and what it
+  got, but not which value it was looking at, so a failure is read by opening the test.
+- **xUnit v2 is finished.** Its last release was 2.9.3, on 2025-01-08; new work goes into v3.
+- **Long texts are checked in fragments.** A prompt or a pull request description is tested by a
+  few `Assert.Contains`, so a change elsewhere in the text passes unseen.
+- **Time is hurried, not controlled.** `HurriedTime` runs timers a thousand times faster, but the
+  waits are still real, so those tests depend on the machine's speed.
+
+## The decision
+
+### 1. xUnit v3 runs the tests
+
+The package is `xunit.v3`. Its own version numbers run ahead of the name: it was at 4.0.2 on
+2026-10-15, and that is still xUnit v3; there is no v4. The test project builds as a program, as v3
+needs. The `Needs…Fact` attributes keep skipping, not failing, a test whose program is missing.
+
+### 2. Shouldly writes the checks
+
+A check is written on the value it checks: `result.ShouldBe(3)`. When it fails, Shouldly names the
+expression that failed, `result should be 3 but was 4`, so the failure says what broke without
+opening the test. The owner knows it, so its failures are already familiar.
+
+### 3. NSubstitute makes the simple fakes; its analyzers' findings are errors
+
+A simple fake is one that returns fixed answers or records the calls it received. NSubstitute
+makes one in a line, where a hand-written class takes a file.
+
+NSubstitute can only stand in for a member it can override. Asked to fake one it cannot, the real
+member runs, and NSubstitute either throws an error that names some other call or quietly sets up
+a different call than the one written; either way the test proves less than it says.
+`NSubstitute.Analyzers.CSharp` finds that misuse while building, and its findings are build errors
+in the test project, so such a test fails the build.
+
+A fake that carries behaviour (it scripts a sequence, holds state, or waits to be released) stays
+hand-written: its code says what it does more plainly than a chain of NSubstitute setups would. So
+does a fake that refuses calls, because it fails at the call itself, while the code runs. When it
+is enough to know afterwards that an NSubstitute fake received nothing else, a shared helper
+(#457) says so in one line.
+
+### 4. Verify keeps long texts as snapshots
+
+A test of a long text hands the whole text to Verify, which compares it with a `.verified.txt` file
+beside the test. A change to the text then shows in a pull request as a readable difference, line
+by line. A first run, or a mismatch, writes a `.received.txt` instead; it is never committed.
+
+A snapshot is worth having only if it records what the code does, so a new one is accepted as
+the code writes it; a fragment check stays where a test must say why a part of the text matters.
+The rules are in `CONTRIBUTING.md`. Snapshot files must keep `\n` line endings on every machine,
+and #456 adds a `.gitattributes` for that. (#449 met the same Windows line-ending trap in the
+tests' throwaway repositories, and fixed it there by turning line-ending conversion off.)
+
+### 5. FakeTimeProvider stands in for time
+
+The coordinator already takes a `TimeProvider`. A test that waits on a timer gives it a
+`FakeTimeProvider` and moves time on with `Advance`, so the test takes no real time and no longer
+depends on the machine's speed. `HurriedTime` goes.
+
+A short real wait that gives a background task time to act is not waiting on a timer, so the fake
+clock cannot replace it. Those stay until a card of their own deals with them.
+
+### 6. What does not change
+
+- **What each test proves.** A converted test keeps its name, its why-comment and every check; it
+  may gain a clearer failure message, never lose a check.
+- **Real git, real SQLite and real processes**, where a test is about what they do.
+- **The rules on test names and on one type per file** (`CONTRIBUTING.md`, "Test names", "Test
+  classes and files"), and the checks of them in `TestNamingTests`, which #456 renames
+  `TestRulesTests`. #456 and later cards add checks beside them, listed in `CONTRIBUTING.md`.
+- **Two styles live side by side** until each area is converted, so no card has to convert a file
+  it only touches; the rule is in `CONTRIBUTING.md`, and the order is epic #466's.
+
+## Considered, and not taken
+
+- **Staying on xUnit v2.** It works today, but it is finished, and every later year of tests would
+  have to move anyway.
+- **TUnit.** Faster, because it finds tests while building, but moving to it means rewriting every
+  test's attributes and set-up, where v3 changes little.
+- **MSTest or NUnit.** Nothing to gain over xUnit, and a rewrite to get it.
+- **FluentAssertions v8.** It needs a paid licence for commercial use since v8 (January 2025).
+- **AwesomeAssertions**, the free continuation of FluentAssertions v7. Sound, but the owner knows
+  Shouldly, and the two do the same job.
+- **Moq.** In August 2023 two releases, 4.20.0 and 4.20.1, shipped SponsorLink, a hidden check
+  that hashed each developer's git email and sent it off; 4.20.2 took it out after an outcry. The
+  owner rejected Moq for that, and because its releases rest on a single maintainer.
+- **Keeping the hand-written fakes for everything.** They stay where they carry behaviour (§3); for
+  a fake that only returns an answer, a class per fake is the repeated setup this record is about.
+
+## What it costs, honestly
+
+- **One large move.** Installing v3 and moving 146 of the test project's 148 C# files (#456)
+  touches nearly every file, so it runs alone.
+- **Two styles side by side** until the last area is converted. A reader meets `Assert` in one file
+  and Shouldly in the next.
+- **Feature cards that add or edit a file in the test project wait** from #456's start until the
+  last stage has merged (epic #466).
+- **Snapshots must be read.** A snapshot that changes is a difference a reviewer reads, and one
+  accepted without reading proves nothing.
+- **Five more packages** to keep up to date in the test project.
+
+## Still open
+
+- **The short real waits** that give a background task time to act (in the coordinator's tests,
+  `RunEventHubTests` and `StreamingProcessRunnerTests`). They wait on threads, not timers. A card of
+  their own if they prove flaky.
+- **The front-end tests** are not covered by this record.
+
+## The cards, in order
+
+This list is the order as agreed on 2026-10-15. Epic #466 holds the order and why, and wins where
+the two differ.
+
+1. **#455** — this record and `CONTRIBUTING.md`'s "How tests are written". By hand: it edits
+   locked files.
+2. **#456** — xUnit v3 and the libraries, and every test file moved to the folder that mirrors the
+   code it tests. Runs alone.
+3. **#457** — shared builders, the fake clock and the "no other calls" helper; beside it **#458**,
+   the Agents, Processes and Power tests, which need none of #457.
+4. **#459, #460, #467 and #461** — the remaining areas, side by side: the small folders, the
+   coordinator, the step runner, and the rest of `Runs/`.
