@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -18,8 +19,8 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("PASS\ndotnet build\ndotnet test");
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.True(result.Succeeded);
-        Assert.Contains("passed", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        result.Detail.ShouldContain("passed", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -36,10 +37,10 @@ public sealed partial class AgentStepRunnerTests
             "Verify: not run — the build failed");
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("Two tests in the reader suite broke.", result.Detail);
-        Assert.DoesNotContain("dotnet build", result.Detail);
-        Assert.DoesNotContain("FAIL", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("Two tests in the reader suite broke.", Case.Sensitive);
+        result.Detail.ShouldNotContain("dotnet build", Case.Sensitive);
+        result.Detail.ShouldNotContain("FAIL", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -52,8 +53,8 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("I had a look around the repository and it seems fine.");
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("did not say whether the check passed", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("did not say whether the check passed", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -66,11 +67,9 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("BLOCKED: Windows blocked the test host.");
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(CheckVerdict.Blocked, result.CheckVerdict);
-        Assert.Contains(
-            "The check was blocked by something outside the change: Windows blocked the test host.",
-            result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
+        result.Detail.ShouldContain("The check was blocked by something outside the change: Windows blocked the test host.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -84,7 +83,7 @@ public sealed partial class AgentStepRunnerTests
 
         var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
 
-        Assert.StartsWith("Blocked check #31", subject);
+        subject.ShouldStartWith("Blocked check #31", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -97,7 +96,7 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("BLOCKED: no SDK\nFAIL\nReaderTests fails.");
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.Equal(CheckVerdict.Blocked, result.CheckVerdict);
+        result.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
     }
 
     [NeedsGitFact]
@@ -111,9 +110,9 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("BLOCKED: " + new string('x', 400));
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.Contains(new string('x', 200) + "…", result.Detail);
-        Assert.DoesNotContain(new string('x', 201), result.Detail);
-        Assert.DoesNotContain("….", result.Detail);
+        result.Detail.ShouldContain(new string('x', 200) + "…", Case.Sensitive);
+        result.Detail.ShouldNotContain(new string('x', 201), Case.Sensitive);
+        result.Detail.ShouldNotContain("….", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -122,31 +121,39 @@ public sealed partial class AgentStepRunnerTests
         // The Check is the step that runs the plan's own proof, so the plan has to reach it, read
         // back out of the plan step's commit the way a Review's plan is (#219).
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var planner = ScriptedAgent.Saying(
             "1. Buffer the reads.\nVerify: node tools/parity.mjs\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
-        Assert.True(planned.Succeeded);
+        planned.Succeeded.ShouldBeTrue();
 
         var checker = ScriptedAgent.Saying("PASS\nVerify: ran — passed\ndotnet build");
-        var checkedResult = await Runner(repository, checker).RunAsync(After(run, (1, planned)), 3, Brief);
+        var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 3, Brief);
 
-        Assert.True(checkedResult.Succeeded);
+        checkedResult.Succeeded.ShouldBeTrue();
 
-        var prompt = Assert.Single(checker.Prompts);
+        var prompt = checker.Prompts.ShouldHaveSingleItem();
 
-        Assert.Contains("<plan>", prompt);
-        Assert.Contains("1. Buffer the reads.", prompt);
-        Assert.Contains("Verify: node tools/parity.mjs", prompt);
-        Assert.Contains("Build the whole repository", prompt);
-        Assert.Contains("whole test suite", prompt);
-        Assert.Contains("\"Verify:\"", prompt);
+        prompt.ShouldContain("<plan>", Case.Sensitive);
+        prompt.ShouldContain("1. Buffer the reads.", Case.Sensitive);
+        prompt.ShouldContain("Verify: node tools/parity.mjs", Case.Sensitive);
+        prompt.ShouldContain("Build the whole repository", Case.Sensitive);
+        prompt.ShouldContain("whole test suite", Case.Sensitive);
+        prompt.ShouldContain("\"Verify:\"", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -155,21 +162,26 @@ public sealed partial class AgentStepRunnerTests
         // A Check placed with no Plan step at all still runs: it is told no plan was recorded, so
         // there is no proof to run, and the reply says so rather than being handed empty tags (#219).
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var agent = ScriptedAgent.Saying("PASS\nVerify: not run — no plan\ndotnet build");
-        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 2, Brief);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
-        var prompt = Assert.Single(agent.Prompts);
+        var prompt = agent.Prompts.ShouldHaveSingleItem();
 
-        Assert.Contains("(No plan was recorded for this run.)", prompt);
-        Assert.Contains("\"not run — no plan\"", prompt);
+        prompt.ShouldContain("(No plan was recorded for this run.)", Case.Sensitive);
+        prompt.ShouldContain("\"not run — no plan\"", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -178,17 +190,17 @@ public sealed partial class AgentStepRunnerTests
         // A Check the check loop inserts after a Fix runs the same proof as the first one, so it
         // finds the plan by the same lookup, past the Fix and the failed Check before it (#219).
         using var repository = await TempRepository.NewAsync();
-        var run = (NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Check,
-                RunStepKind.Edit,
-                RunStepKind.Check,
-                RunStepKind.Land)),
-        })
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build()
             .WithStep(4, step => step with { Origin = RunStepOrigin.CheckLoop, Round = 1 })
             .WithStep(5, step => step with { Origin = RunStepOrigin.CheckLoop, Round = 1 });
 
@@ -196,25 +208,30 @@ public sealed partial class AgentStepRunnerTests
             "1. Buffer the reads.\nVerify: node tools/parity.mjs\nAssumptions: none"));
         run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
 
-        var firstCheck = await Runner(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."))
+        var firstCheck = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("FAIL\nReaderTests fails.")),
+                repository.Commits)
+            .Build()
             .RunAsync(run, 3, Brief);
 
-        Assert.NotNull(firstCheck.Commit);
+        firstCheck.Commit.ShouldNotBeNull();
 
         run = After(run, (3, firstCheck));
         run = await RanAsync(repository, run, 4, ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Fixed."));
 
         var secondChecker = ScriptedAgent.Saying("PASS\ndotnet build\nLeft out: nothing\nVerify: ran — passed");
-        var secondCheck = await Runner(repository, secondChecker).RunAsync(run, 5, Brief);
+        var secondCheck = await new AgentStepRunnerBuilder(new TestAgentRegistry(secondChecker), repository.Commits)
+            .Build()
+            .RunAsync(run, 5, Brief);
 
-        Assert.True(secondCheck.Succeeded, secondCheck.Detail);
+        secondCheck.Succeeded.ShouldBeTrue(secondCheck.Detail);
 
-        var prompt = Assert.Single(secondChecker.Prompts);
+        var prompt = secondChecker.Prompts.ShouldHaveSingleItem();
 
-        Assert.Contains("<plan>", prompt);
-        Assert.Contains("1. Buffer the reads.", prompt);
-        Assert.Contains("Verify: node tools/parity.mjs", prompt);
-        Assert.DoesNotContain("(No plan was recorded for this run.)", prompt);
+        prompt.ShouldContain("<plan>", Case.Sensitive);
+        prompt.ShouldContain("1. Buffer the reads.", Case.Sensitive);
+        prompt.ShouldContain("Verify: node tools/parity.mjs", Case.Sensitive);
+        prompt.ShouldNotContain("(No plan was recorded for this run.)", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -223,20 +240,23 @@ public sealed partial class AgentStepRunnerTests
         // The board's sentence, and the pull request's line for the step, carry the Check's own
         // Verify line, so "passed" is never read over a plan's check that was not run.
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var agent = ScriptedAgent.Saying(
             "PASS\ndotnet build\nLeft out: nothing\nVerify: not run — needs a browser");
-        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 2, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.StartsWith(
-            "The build and tests passed. Verify: not run — needs a browser. Recorded as ",
-            result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        result.Detail.ShouldStartWith("The build and tests passed. Verify: not run — needs a browser. Recorded as ", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -260,19 +280,22 @@ public sealed partial class AgentStepRunnerTests
         })
         {
             using var repository = await TempRepository.NewAsync();
-            var run = NewRun(repository.Path) with
-            {
-                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-            };
+            var run = RunBuilder.WithSteps(
+                    StepBuilder.Prepare(),
+                    StepBuilder.Edit(),
+                    StepBuilder.Check(),
+                    StepBuilder.Land())
+                .InDirectory(repository.Path)
+                .OnBranch(RunBranch)
+                .Build();
 
             var agent = ScriptedAgent.Saying($"PASS\n3. dotnet build\nLeft out: nothing\n{verifyLine}");
-            var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+            var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+                .Build()
+                .RunAsync(run, 2, Brief);
 
-            Assert.True(result.Succeeded);
-            Assert.StartsWith(
-                "The build and tests passed. Verify: not run — needs a browser. Recorded as ",
-                result.Detail);
+            result.Succeeded.ShouldBeTrue();
+            result.Detail.ShouldStartWith("The build and tests passed. Verify: not run — needs a browser. Recorded as ", Case.Sensitive);
         }
     }
 
@@ -282,18 +305,23 @@ public sealed partial class AgentStepRunnerTests
         // The reply puts Verify last, so a Verify line quoted earlier, say from the plan, is not
         // taken for the check's own.
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var agent = ScriptedAgent.Saying(
             "PASS\nVerify: npm run build\nLeft out: nothing\n4. Verify: ran — passed");
-        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 2, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.StartsWith("The build and tests passed. Verify: ran — passed. Recorded as ", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        result.Detail.ShouldStartWith("The build and tests passed. Verify: ran — passed. Recorded as ", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -311,18 +339,22 @@ public sealed partial class AgentStepRunnerTests
         })
         {
             using var repository = await TempRepository.NewAsync();
-            var run = NewRun(repository.Path) with
-            {
-                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-            };
+            var run = RunBuilder.WithSteps(
+                    StepBuilder.Prepare(),
+                    StepBuilder.Edit(),
+                    StepBuilder.Check(),
+                    StepBuilder.Land())
+                .InDirectory(repository.Path)
+                .OnBranch(RunBranch)
+                .Build();
 
             var agent = ScriptedAgent.Saying(reply);
-            var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+            var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+                .Build()
+                .RunAsync(run, 2, Brief);
 
-            Assert.True(result.Succeeded);
-            Assert.StartsWith(
-                "The build and tests passed. Verify: not reported. Recorded as ", result.Detail);
+            result.Succeeded.ShouldBeTrue();
+            result.Detail.ShouldStartWith("The build and tests passed. Verify: not reported. Recorded as ", Case.Sensitive);
         }
     }
 
@@ -334,13 +366,15 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var checker = ScriptedAgent.Saying("PASS\ndotnet test");
-        var checkedResult = await Runner(repository, checker, new CommitsThatCannotWrite(repository.Commits))
-            .RunAsync(NewRun(repository.Path), 4, Brief);
+        var checkedResult = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(checker),
+                new CommitsThatCannotWrite(repository.Commits))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 4, Brief);
 
-        Assert.False(checkedResult.Succeeded);
-        Assert.Null(checkedResult.Commit);
-        Assert.Contains(
-            "Its words could not be sealed by a commit, so no later step could read them.", checkedResult.Detail);
+        checkedResult.Succeeded.ShouldBeFalse();
+        checkedResult.Commit.ShouldBeNull();
+        checkedResult.Detail.ShouldContain("Its words could not be sealed by a commit, so no later step could read them.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -351,11 +385,14 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
-        var checkedResult = await Runner(repository, checker, new CommitsThatCannotWrite(repository.Commits))
-            .RunAsync(NewRun(repository.Path), 4, Brief);
+        var checkedResult = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(checker),
+                new CommitsThatCannotWrite(repository.Commits))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 4, Brief);
 
-        Assert.False(checkedResult.Succeeded);
-        Assert.Null(checkedResult.CheckVerdict);
+        checkedResult.Succeeded.ShouldBeFalse();
+        checkedResult.CheckVerdict.ShouldBeNull();
     }
 
     [NeedsGitFact]
@@ -369,16 +406,17 @@ public sealed partial class AgentStepRunnerTests
             repository.Path, ".kncode", "runs", "a3f21b9c", "005-check-claude.md"));
 
         var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
-        var checkedResult = await Runner(repository, checker).RunAsync(NewRun(repository.Path), 4, Brief);
+        var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 4, Brief);
 
         var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
 
-        Assert.False(checkedResult.Succeeded);
-        Assert.Null(checkedResult.CheckVerdict);
-        Assert.StartsWith("Failed check", subject);
-        Assert.Equal("failed", (await repository.TrailersOfHeadAsync())["Outcome"]);
-        Assert.Contains(
-            "Its words could not be written to its file, so no later step could read them.", checkedResult.Detail);
+        checkedResult.Succeeded.ShouldBeFalse();
+        checkedResult.CheckVerdict.ShouldBeNull();
+        subject.ShouldStartWith("Failed check", Case.Sensitive);
+        (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("failed");
+        checkedResult.Detail.ShouldContain("Its words could not be written to its file, so no later step could read them.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -388,17 +426,29 @@ public sealed partial class AgentStepRunnerTests
         // sealed leaves it nothing to go on. It fails without running, the way a fix after a
         // review that left no words does.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAReviewCheckThenEdit(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var checkedRun = (await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails."))
             .WithStep(4, step => step with { Commit = null });
 
         var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
-        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
 
-        Assert.False(fixedResult.Succeeded);
-        Assert.Empty(fixer.Prompts);
-        Assert.Contains("The check this step answers left no words", fixedResult.Detail);
+        fixedResult.Succeeded.ShouldBeFalse();
+        fixer.Prompts.ShouldBeEmpty();
+        fixedResult.Detail.ShouldContain("The check this step answers left no words", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -411,8 +461,8 @@ public sealed partial class AgentStepRunnerTests
         var passed = await Run(repository, ScriptedAgent.Saying("PASS\ndotnet test"), RunStepKind.Check);
         var failed = await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
 
-        Assert.Equal(CheckVerdict.Pass, passed.CheckVerdict);
-        Assert.Equal(CheckVerdict.Fail, failed.CheckVerdict);
+        passed.CheckVerdict.ShouldBe(CheckVerdict.Pass);
+        failed.CheckVerdict.ShouldBe(CheckVerdict.Fail);
     }
 
     [NeedsGitFact]
@@ -424,8 +474,8 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, ScriptedAgent.Saying("I ran the build."), RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Null(result.CheckVerdict);
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBeNull();
     }
 
     [NeedsGitFact]
@@ -438,13 +488,13 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.", AgentOutcome.Failed);
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Null(result.CheckVerdict);
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBeNull();
 
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.Contains("### 5. check — agent — failed", page.StandardOutput);
+        page.StandardOutput.ShouldContain("### 5. check — agent — failed", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -460,9 +510,9 @@ public sealed partial class AgentStepRunnerTests
             "Left out: nothing\nVerify: not run — the build failed");
         var result = await Run(repository, checker, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("the build broke. Recorded as", result.Detail);
-        Assert.DoesNotContain("dotnet build", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("the build broke. Recorded as", Case.Sensitive);
+        result.Detail.ShouldNotContain("dotnet build", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -477,9 +527,9 @@ public sealed partial class AgentStepRunnerTests
             "Verify: not run — the build failed");
         var result = await Run(repository, checker, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("The check step failed: FAIL.", result.Detail);
-        Assert.DoesNotContain("dotnet build", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("The check step failed: FAIL.", Case.Sensitive);
+        result.Detail.ShouldNotContain("dotnet build", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -495,9 +545,9 @@ public sealed partial class AgentStepRunnerTests
             "Left out: nothing\nVerify: not run — the build failed");
         var result = await Run(repository, checker, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("Two tests in the reader suite broke.", result.Detail);
-        Assert.DoesNotContain("FAIL", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("Two tests in the reader suite broke.", Case.Sensitive);
+        result.Detail.ShouldNotContain("FAIL", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -512,9 +562,9 @@ public sealed partial class AgentStepRunnerTests
             "Left out: nothing\nVerify: not run — the build failed");
         var result = await Run(repository, checker, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("Two tests in the reader suite broke.", result.Detail);
-        Assert.DoesNotContain("FAIL.", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("Two tests in the reader suite broke.", Case.Sensitive);
+        result.Detail.ShouldNotContain("FAIL.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -530,9 +580,9 @@ public sealed partial class AgentStepRunnerTests
             "Left out: nothing\nVerify: not run — the build failed");
         var result = await Run(repository, checker, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("The check step failed: FAIL.", result.Detail);
-        Assert.DoesNotContain("failed: .", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("The check step failed: FAIL.", Case.Sensitive);
+        result.Detail.ShouldNotContain("failed: .", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -545,9 +595,9 @@ public sealed partial class AgentStepRunnerTests
         var checker = ScriptedAgent.Saying("FAIL\n**Verify**: not run — the build failed");
         var result = await Run(repository, checker, RunStepKind.Check);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("The check step failed: FAIL.", result.Detail);
-        Assert.DoesNotContain("Verify**", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("The check step failed: FAIL.", Case.Sensitive);
+        result.Detail.ShouldNotContain("Verify**", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -556,30 +606,35 @@ public sealed partial class AgentStepRunnerTests
         // A Check was told to read, not edit. Its own commit holds only its words file and the
         // record, and anything else it wrote is committed apart under the check's name (ADR-013 §5).
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var agent = ScriptedAgent.Editing("artifacts/report.txt", "generated", "PASS\ndotnet test");
-        var result = await Runner(repository, agent).RunAsync(run, 2, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 2, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal(["artifacts/report.txt"], result.FilesCommittedApart);
+        result.Succeeded.ShouldBeTrue();
+        result.FilesCommittedApart.ShouldBe(["artifacts/report.txt"]);
 
         var own = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD^"]);
 
-        Assert.Contains(".kncode/runs/a3f21b9c.md", own.StandardOutput);
-        Assert.Contains(".kncode/runs/a3f21b9c/003-check-claude.md", own.StandardOutput);
-        Assert.DoesNotContain("artifacts/report.txt", own.StandardOutput);
+        own.StandardOutput.ShouldContain(".kncode/runs/a3f21b9c.md", Case.Sensitive);
+        own.StandardOutput.ShouldContain(".kncode/runs/a3f21b9c/003-check-claude.md", Case.Sensitive);
+        own.StandardOutput.ShouldNotContain("artifacts/report.txt", Case.Sensitive);
 
         var apart = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.Contains("artifacts/report.txt", apart.StandardOutput);
-        Assert.StartsWith("Files left by the check", (await repository.MessageOfHeadAsync()).Split('\n')[0]);
+        apart.StandardOutput.ShouldContain("artifacts/report.txt", Case.Sensitive);
+        (await repository.MessageOfHeadAsync()).Split('\n')[0].ShouldStartWith("Files left by the check", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -588,7 +643,7 @@ public sealed partial class AgentStepRunnerTests
         // The list sits in the tool's own folder, but it is not the run's bookkeeping: a Check that
         // edits it is held, as one that staged everything always was, and the commit apart carries
         // the edit its Held trailer names, so Allow keeps it and Drop restores it.
-        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+        using var repository = await TempOriginRepository.NewAsync(RunBranch);
 
         Directory.CreateDirectory(Path.Combine(repository.Directory, ".kncode"));
         await File.WriteAllTextAsync(
@@ -601,24 +656,24 @@ public sealed partial class AgentStepRunnerTests
             .WithLockedFilesGuard(new LockedFilesGuard(repository.Git))
             .Build();
 
-        var run = NewRun(repository.Directory) with
-        {
-            Branch = repository.Branch,
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Directory)
+            .OnBranch(repository.Branch)
+            .Build();
         var result = await runner.RunAsync(run, 2, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal([LockedFiles.ListPath], result.Held);
-        Assert.Equal([LockedFiles.ListPath], result.FilesCommittedApart);
+        result.Succeeded.ShouldBeTrue();
+        result.Held.ShouldBe([LockedFiles.ListPath]);
+        result.FilesCommittedApart.ShouldBe([LockedFiles.ListPath]);
 
         var apart = await repository.Git.RunAsync(
             repository.Directory, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.Contains(LockedFiles.ListPath, apart.StandardOutput);
-        Assert.False(
-            await repository.OriginHasBranchAsync(repository.Branch),
-            "a held change reached the remote before the person answered");
+        apart.StandardOutput.ShouldContain(LockedFiles.ListPath, Case.Sensitive);
+        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeFalse("a held change reached the remote before the person answered");
     }
 }

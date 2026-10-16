@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -19,11 +20,13 @@ public sealed partial class AgentStepRunnerTests
         var opencode = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(claude, opencode), repository.Commits).Build();
 
-        var result = await runner.RunAsync(NewRun(repository.Path) with { Agent = "opencode" }, 1, Brief);
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).ByAgent("opencode").Build();
 
-        Assert.True(result.Succeeded);
-        Assert.Single(opencode.Prompts);
-        Assert.Empty(claude.Prompts);
+        var result = await runner.RunAsync(run, 1, Brief);
+
+        result.Succeeded.ShouldBeTrue();
+        opencode.Prompts.ShouldHaveSingleItem();
+        claude.Prompts.ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -38,22 +41,20 @@ public sealed partial class AgentStepRunnerTests
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(claude, opencode), repository.Commits).Build();
 
         // Position 1 names opencode; position 2 names none, so it is the run's default, Claude Code.
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(
-            [
-                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Agent = "opencode" },
-                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
-                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-            ]),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan().ByAgent("opencode"),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         await runner.RunAsync(run, 1, Brief);
         await runner.RunAsync(run, 2, Brief);
 
-        Assert.Single(opencode.Prompts);
-        Assert.Single(claude.Prompts);
+        opencode.Prompts.ShouldHaveSingleItem();
+        claude.Prompts.ShouldHaveSingleItem();
     }
 
     [NeedsGitFact]
@@ -64,18 +65,16 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(
-            [
-                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Model = "opus" },
-                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-            ]),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan().UsingModel("opus"),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
-        Assert.True((await runner.RunAsync(run, 1, Brief)).Succeeded);
-        Assert.Equal("opus", Assert.Single(agent.Requests).Model);
+        (await runner.RunAsync(run, 1, Brief)).Succeeded.ShouldBeTrue();
+        agent.Requests.ShouldHaveSingleItem().Model.ShouldBe("opus");
     }
 
     [NeedsGitFact]
@@ -85,8 +84,8 @@ public sealed partial class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
 
-        Assert.True((await Run(repository, agent, RunStepKind.Plan)).Succeeded);
-        Assert.Null(Assert.Single(agent.Requests).Model);
+        (await Run(repository, agent, RunStepKind.Plan)).Succeeded.ShouldBeTrue();
+        agent.Requests.ShouldHaveSingleItem().Model.ShouldBeNull();
     }
 
     [NeedsGitFact]
@@ -107,9 +106,7 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, agent, RunStepKind.Plan);
 
-        Assert.Equal(
-            new StepRanWith { Program = "claude-code test", Model = "claude-sonnet-5", Effort = "xhigh" },
-            result.RanWith);
+        result.RanWith.ShouldBe(new StepRanWith { Program = "claude-code test", Model = "claude-sonnet-5", Effort = "xhigh" });
     }
 
     [NeedsGitFact]
@@ -128,18 +125,16 @@ public sealed partial class AgentStepRunnerTests
 
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(
-            [
-                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent, Model = "opus" },
-                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-            ]),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan().UsingModel("opus"),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var result = await runner.RunAsync(run, 1, Brief);
 
-        Assert.Equal("opus", result.RanWith?.Model);
+        (result.RanWith?.Model).ShouldBe("opus");
     }
 }

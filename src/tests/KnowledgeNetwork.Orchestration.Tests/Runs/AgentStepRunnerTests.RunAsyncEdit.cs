@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -22,7 +23,7 @@ public sealed partial class AgentStepRunnerTests
         var file = await repository.Commits.FileAsync(
             repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude.md");
 
-        Assert.Equal("The agent said nothing.", file);
+        file.ShouldBe("The agent said nothing.");
     }
 
     [NeedsGitFact]
@@ -38,9 +39,9 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan);
 
-        Assert.True(result.Succeeded);
-        Assert.NotNull(result.Commit);
-        Assert.Contains("Its words could not be written to its file.", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        result.Commit.ShouldNotBeNull();
+        result.Detail.ShouldContain("Its words could not be written to its file.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -61,10 +62,8 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, agent, RunStepKind.Plan);
 
-        Assert.Contains(
-            "1. Read the card.",
-            await repository.Commits.FileAsync(
-                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude-sonnet-5-xhigh.md"));
+        (await repository.Commits.FileAsync(
+                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude-sonnet-5-xhigh.md")).ShouldContain("1. Read the card.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -78,8 +77,7 @@ public sealed partial class AgentStepRunnerTests
 
         // A first step, so the record is on the branch and the damage below is a real modification
         // rather than an untracked file.
-        Assert.True(
-            (await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan)).Succeeded);
+        (await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan)).Succeeded.ShouldBeTrue();
 
         var meddling = ScriptedAgent.Editing(
             ".kncode/runs/a3f21b9c.md",
@@ -88,8 +86,8 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, meddling, RunStepKind.Edit);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("changed no files", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("changed no files", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -102,12 +100,12 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("I have made all the required changes.");
         var result = await Run(repository, agent, RunStepKind.Edit);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("changed no files", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("changed no files", Case.Sensitive);
 
         // Still committed, so the failure can be looked at rather than guessed at.
-        Assert.Equal(2, await repository.CommitCountAsync());
-        Assert.Equal("failed", (await repository.TrailersOfHeadAsync())["Outcome"]);
+        (await repository.CommitCountAsync()).ShouldBe(2);
+        (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("failed");
     }
 
     [NeedsGitFact]
@@ -118,13 +116,13 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\nthree\n", "Added a reader.");
         var result = await Run(repository, agent, RunStepKind.Edit);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
         // Shape and size, which is the fastest honest signal about whether a card was too big.
-        Assert.Contains("1 file", result.Detail);
-        Assert.Contains("3 lines added", result.Detail);
+        result.Detail.ShouldContain("1 file", Case.Sensitive);
+        result.Detail.ShouldContain("3 lines added", Case.Sensitive);
 
-        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -138,16 +136,22 @@ public sealed partial class AgentStepRunnerTests
 
         // An ordinary Edit straight after the edit, because a Review and a Check are both handed
         // the plan by design.
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Edit, RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
-        Assert.True(planned.Succeeded);
+        planned.Succeeded.ShouldBeTrue();
 
         // The edit step ran and succeeded, but no commit was recorded for it.
         var afterEdit = run
@@ -156,13 +160,15 @@ public sealed partial class AgentStepRunnerTests
             .Succeeded(2, "Changed 1 file, 1 line added and 0 removed in 4s.");
 
         var editor = ScriptedAgent.Editing("src/Other.cs", "one\n", "Done.");
-        var editedResult = await Runner(repository, editor).RunAsync(afterEdit, 3, Brief);
+        var editedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(afterEdit, 3, Brief);
 
-        Assert.True(editedResult.Succeeded);
+        editedResult.Succeeded.ShouldBeTrue();
 
-        var prompt = Assert.Single(editor.Prompts);
+        var prompt = editor.Prompts.ShouldHaveSingleItem();
 
-        Assert.DoesNotContain("1. Buffer the reads.", prompt);
+        prompt.ShouldNotContain("1. Buffer the reads.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -173,12 +179,15 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\nthree\n", "Added a reader.");
-        var result = await Runner(repository, editor, new CommitsThatCannotWrite(repository.Commits))
-            .RunAsync(NewRun(repository.Path), 2, Brief);
+        var result = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(editor),
+                new CommitsThatCannotWrite(repository.Commits))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 2, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.Null(result.Commit);
-        Assert.DoesNotContain("no later step could read them", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        result.Commit.ShouldBeNull();
+        result.Detail.ShouldNotContain("no later step could read them", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -189,31 +198,37 @@ public sealed partial class AgentStepRunnerTests
         // the Plan. Only an Edit a loop added is skipped; a workflow Edit is the step before this
         // one whatever its kind.
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Edit,
-                RunStepKind.Check,
-                RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
         var first = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Changed the reader once.");
-        var firstEdit = await Runner(repository, first).RunAsync(After(run, (1, planned)), 2, Brief);
+        var firstEdit = await new AgentStepRunnerBuilder(new TestAgentRegistry(first), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
 
         var second = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Changed the reader twice.");
-        await Runner(repository, second).RunAsync(After(run, (1, planned), (2, firstEdit)), 3, Brief);
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(second), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, firstEdit)), 3, Brief);
 
-        var prompt = Assert.Single(second.Prompts);
+        var prompt = second.Prompts.ShouldHaveSingleItem();
 
-        Assert.Equal(AgentPrompts.Edit(Brief, "Changed the reader once."), prompt);
-        Assert.Contains("Changed the reader once.", prompt);
-        Assert.DoesNotContain("1. Buffer the reads.", prompt);
+        prompt.ShouldBe(AgentPrompts.Edit(Brief, "Changed the reader once."));
+        prompt.ShouldContain("Changed the reader once.", Case.Sensitive);
+        prompt.ShouldNotContain("1. Buffer the reads.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -225,42 +240,48 @@ public sealed partial class AgentStepRunnerTests
         // something (#183 §4).
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
-        var run = NewRun(repository.Path) with
-        {
-            BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Edit,
-                RunStepKind.Edit,
-                RunStepKind.Check,
-                RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build();
 
         run = run.WithStep(4, step => step with { Name = "Fix" });
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
 
         var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
-        var reviewed = await Runner(repository, reviewer).RunAsync(
-            After(run, (1, planned), (2, edited)), 3, Brief);
+        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
 
         var fix = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Buffered the reader.");
-        var fixedResult = await Runner(repository, fix).RunAsync(
-            After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fix), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
 
         var idle = ScriptedAgent.Saying("Nothing to change.");
-        var result = await Runner(repository, idle).RunAsync(
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(idle), repository.Commits).Build().RunAsync(
             After(run, (1, planned), (2, edited), (3, reviewed), (4, fixedResult)), 5, Brief);
 
-        Assert.Equal(AgentPrompts.Edit(Brief, "Buffered the reader."), Assert.Single(idle.Prompts));
-        Assert.False(result.Succeeded);
-        Assert.Contains("changed no files", result.Detail);
+        idle.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Edit(Brief, "Buffered the reader."));
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("changed no files", Case.Sensitive);
     }
 }

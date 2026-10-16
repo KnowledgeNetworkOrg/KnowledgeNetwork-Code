@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -19,12 +20,12 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, ScriptedAgent.Saying("BLOCKED: no SDK"), RunStepKind.Check);
 
-        Assert.Equal(CheckVerdict.Blocked, result.CheckVerdict);
+        result.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
 
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.Contains("### 5. check — agent — fix requested", page.StandardOutput);
+        page.StandardOutput.ShouldContain("### 5. check — agent — fix requested", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -34,27 +35,37 @@ public sealed partial class AgentStepRunnerTests
         // the review it must answer, and the plan it was made against. It is not handed the diff:
         // the findings name file and line, and the working copy is the change.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAFix(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var before = await BeforeTheFixAsync(repository, run);
 
         var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "fixed 1");
-        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(before, 4, Brief);
 
-        Assert.True(fixedResult.Succeeded);
+        fixedResult.Succeeded.ShouldBeTrue();
 
-        var prompt = Assert.Single(fixer.Prompts);
+        var prompt = fixer.Prompts.ShouldHaveSingleItem();
 
         // The prompt's own lines carry whatever the source file uses, so only the file's text is
         // pinned here: the plan step's file, inside the plan tags the fix prompt asks for.
-        Assert.Contains(
-            "<plan>\n1. Buffer the reads.\nAssumptions: none\n</plan>",
-            prompt.Replace("\r\n", "\n"));
+        prompt.Replace("\r\n", "\n").ShouldContain("<plan>\n1. Buffer the reads.\nAssumptions: none\n</plan>", Case.Sensitive);
 
-        Assert.Contains("<review>", prompt);
-        Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
-        Assert.Contains("Fix every finding under \"Must fix\"", prompt);
-        Assert.DoesNotContain("<change>", prompt);
+        prompt.ShouldContain("<review>", Case.Sensitive);
+        prompt.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+        prompt.ShouldContain("Fix every finding under \"Must fix\"", Case.Sensitive);
+        prompt.ShouldNotContain("<change>", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -64,17 +75,27 @@ public sealed partial class AgentStepRunnerTests
         // its file. The Review further back is not what it answers, because the nearest agent step
         // before it is the Check.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAReviewCheckThenEdit(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.\ndotnet test");
 
         var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
-        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
 
-        Assert.True(fixedResult.Succeeded);
-        Assert.Equal(
-            AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.\ndotnet test"),
-            Assert.Single(fixer.Prompts));
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.\ndotnet test"));
     }
 
     [NeedsGitFact]
@@ -84,16 +105,28 @@ public sealed partial class AgentStepRunnerTests
         // which the card may not fix. A fix that leaves it alone and says why succeeds. In a run the
         // check loop puts a Check after it, where a real failure fails again until the loop's bound.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAReviewCheckThenEdit(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
 
         var fixer = ScriptedAgent.Saying("ReaderTests is flaky and outside this card, so I changed nothing.");
-        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
 
-        Assert.True(fixedResult.Succeeded);
-        Assert.Contains("Changed nothing in", fixedResult.Detail);
-        Assert.Contains("ReaderTests is flaky and outside this card", fixedResult.Detail);
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixedResult.Detail.ShouldContain("Changed nothing in", Case.Sensitive);
+        fixedResult.Detail.ShouldContain("ReaderTests is flaky and outside this card", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -102,14 +135,28 @@ public sealed partial class AgentStepRunnerTests
         // Changing nothing is a fix's answer only when it gives one: an agent that exits succeeded
         // with no closing words did not answer the check.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAReviewCheckThenEdit(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
 
-        var fixedResult = await Runner(repository, ScriptedAgent.Saying("")).RunAsync(checkedRun, 5, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("")),
+                repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
 
-        Assert.False(fixedResult.Succeeded);
-        Assert.Contains("said nothing", fixedResult.Detail);
+        fixedResult.Succeeded.ShouldBeFalse();
+        fixedResult.Detail.ShouldContain("said nothing", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -118,16 +165,28 @@ public sealed partial class AgentStepRunnerTests
         // The board's short "Nothing to fix." is for a fix answering a review with no findings. Over
         // a failed Check it would hide why the fixer left the failure alone, so the reason is shown.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAReviewCheckThenEdit(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
 
         var fixer = ScriptedAgent.Saying("Nothing to fix: ReaderTests is flaky and outside this card.");
-        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
 
-        Assert.True(fixedResult.Succeeded);
-        Assert.Contains("Changed nothing in", fixedResult.Detail);
-        Assert.Contains("ReaderTests is flaky and outside this card", fixedResult.Detail);
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixedResult.Detail.ShouldContain("Changed nothing in", Case.Sensitive);
+        fixedResult.Detail.ShouldContain("ReaderTests is flaky and outside this card", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -136,15 +195,27 @@ public sealed partial class AgentStepRunnerTests
         // Only a fix answering a review raises a flag. The fix after a check is asked for none, so a
         // line that happens to look like one does not pause the run.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAReviewCheckThenEdit(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
 
         var fixer = ScriptedAgent.Saying("I changed nothing.\n\nFLAG: scope: Should the flaky test be fixed here?");
-        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
 
-        Assert.True(fixedResult.Succeeded);
-        Assert.Null(fixedResult.Flag);
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixedResult.Flag.ShouldBeNull();
     }
 
     [NeedsGitFact]
@@ -156,12 +227,12 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
 
-        Assert.Equal(CheckVerdict.Fail, result.CheckVerdict);
+        result.CheckVerdict.ShouldBe(CheckVerdict.Fail);
 
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.Contains("### 5. check — agent — fix requested", page.StandardOutput);
+        page.StandardOutput.ShouldContain("### 5. check — agent — fix requested", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -171,24 +242,30 @@ public sealed partial class AgentStepRunnerTests
         // too, because the run moves past it to a Decide rather than failing.
         using var repository = await TempRepository.NewAsync();
 
-        var run = (NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
-        })
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build()
             .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, Round = LoopRules.Check.Limit!.Value });
 
         var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
 
-        var result = await Runner(repository, agent).RunAsync(run, 3, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 3, Brief);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(CheckVerdict.Fail, result.CheckVerdict);
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBe(CheckVerdict.Fail);
 
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.Contains("### 4. check — agent — fix requested", page.StandardOutput);
+        page.StandardOutput.ShouldContain("### 4. check — agent — fix requested", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -197,17 +274,29 @@ public sealed partial class AgentStepRunnerTests
         // A fix that found no Must fix finding changes nothing and says so. That is the step's own
         // behaviour, not a condition on the list: an ordinary Edit that changes nothing still fails.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAFix(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var before = await BeforeTheFixAsync(repository, run);
 
         var fixer = ScriptedAgent.Saying("Nothing to fix.\nAssumptions: none");
-        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(before, 4, Brief);
 
-        Assert.True(fixedResult.Succeeded);
-        Assert.Contains("Nothing to fix", fixedResult.Detail);
-        Assert.NotNull(fixedResult.Commit);
-        Assert.Equal("succeeded", (await repository.TrailersOfHeadAsync())["Outcome"]);
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixedResult.Detail.ShouldContain("Nothing to fix", Case.Sensitive);
+        fixedResult.Commit.ShouldNotBeNull();
+        (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("succeeded");
     }
 
     [NeedsGitFact]
@@ -217,20 +306,32 @@ public sealed partial class AgentStepRunnerTests
         // finding also changes no files. The board must not call that "nothing to fix": it says
         // the step changed nothing and repeats the fixer's own first line.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAFix(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var before = await BeforeTheFixAsync(repository, run);
 
         var fixer = ScriptedAgent.Saying("1. not fixed: I disagree.\nAssumptions: none");
-        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(before, 4, Brief);
 
-        Assert.True(fixedResult.Succeeded);
-        Assert.Contains("Changed nothing in 2s", fixedResult.Detail);
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixedResult.Detail.ShouldContain("Changed nothing in 2s", Case.Sensitive);
 
         // The agent's line already ends in a period, so the sentence carries exactly one before
         // the commit it is recorded as.
-        Assert.Contains("I disagree. Recorded as", fixedResult.Detail);
-        Assert.DoesNotContain("Nothing to fix", fixedResult.Detail);
+        fixedResult.Detail.ShouldContain("I disagree. Recorded as", Case.Sensitive);
+        fixedResult.Detail.ShouldNotContain("Nothing to fix", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -240,18 +341,30 @@ public sealed partial class AgentStepRunnerTests
         // from the reply's first line, where the prompt puts it, so the phrase inside a reason does
         // not turn a declined finding into "Nothing to fix." and drop it from the board.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAFix(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var before = await BeforeTheFixAsync(repository, run);
 
         var fixer = ScriptedAgent.Saying(
             "1. not fixed: the loop already buffers, so there is nothing to fix.\nAssumptions: none");
-        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(before, 4, Brief);
 
-        Assert.True(fixedResult.Succeeded);
-        Assert.Contains("Changed nothing in 2s", fixedResult.Detail);
-        Assert.Contains("the loop already buffers", fixedResult.Detail);
-        Assert.DoesNotContain("Nothing to fix.", fixedResult.Detail);
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixedResult.Detail.ShouldContain("Changed nothing in 2s", Case.Sensitive);
+        fixedResult.Detail.ShouldContain("the loop already buffers", Case.Sensitive);
+        fixedResult.Detail.ShouldNotContain("Nothing to fix.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -261,15 +374,27 @@ public sealed partial class AgentStepRunnerTests
         // exits succeeded with no closing words did not answer the review, and reading that as
         // "nothing to fix" is how a finding reaches a pull request unaddressed.
         using var repository = await TempRepository.NewAsync();
-        var run = RunWithAFix(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var before = await BeforeTheFixAsync(repository, run);
 
         var fixer = ScriptedAgent.Saying("");
-        var fixedResult = await Runner(repository, fixer).RunAsync(before, 4, Brief);
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(before, 4, Brief);
 
-        Assert.False(fixedResult.Succeeded);
-        Assert.Contains("said nothing", fixedResult.Detail);
+        fixedResult.Succeeded.ShouldBeFalse();
+        fixedResult.Detail.ShouldContain("said nothing", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -282,36 +407,42 @@ public sealed partial class AgentStepRunnerTests
         // nothing.
         using var repository = await TempRepository.NewAsync();
         var baseCommit = await repository.Commits.HeadAsync(repository.Path);
-        var run = NewRun(repository.Path) with
-        {
-            BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Edit,
-                RunStepKind.Approve,
-                RunStepKind.Edit,
-                RunStepKind.Check,
-                RunStepKind.Land)),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Approve(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build();
 
         run = run.WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
 
         var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
-        var reviewed = await Runner(repository, reviewer).RunAsync(
-            After(run, (1, planned), (2, edited)), 3, Brief);
+        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
 
         var flagger = ScriptedAgent.Saying("FLAG: test-contract: may I change the promised test?");
-        var flagged = await Runner(repository, flagger).RunAsync(
-            After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+        var flagged = await new AgentStepRunnerBuilder(new TestAgentRegistry(flagger), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
 
         var review = "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.";
         var answer = "Leave the test alone.";
@@ -319,10 +450,10 @@ public sealed partial class AgentStepRunnerTests
             repository, After(run, (1, planned), (2, edited), (3, reviewed), (4, flagged)), 5, answer);
 
         var fixer = ScriptedAgent.Saying("1. not fixed: the person said to leave it.\nAssumptions: none");
-        await Runner(repository, fixer).RunAsync(decided, 6, Brief);
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(decided, 6, Brief);
 
-        Assert.Equal(
-            AgentPrompts.Fix(Brief, "1. Buffer the reads.\nAssumptions: none", review, answer),
-            Assert.Single(fixer.Prompts));
+        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Fix(Brief, "1. Buffer the reads.\nAssumptions: none", review, answer));
     }
 }

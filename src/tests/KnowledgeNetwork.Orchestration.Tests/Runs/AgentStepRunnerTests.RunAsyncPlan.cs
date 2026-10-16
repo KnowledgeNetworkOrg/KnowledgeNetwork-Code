@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -20,19 +21,19 @@ public sealed partial class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
 
-        Assert.True((await Run(repository, agent, RunStepKind.Plan)).Succeeded);
+        (await Run(repository, agent, RunStepKind.Plan)).Succeeded.ShouldBeTrue();
 
         var committed = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.Contains(".kncode/runs/a3f21b9c.md", committed.StandardOutput);
+        committed.StandardOutput.ShouldContain(".kncode/runs/a3f21b9c.md", Case.Sensitive);
 
         // And the version in that commit shows the step it is committing already marked with how
         // it ended, rather than still running.
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.Contains("### 2. plan — agent — succeeded", page.StandardOutput);
+        page.StandardOutput.ShouldContain("### 2. plan — agent — succeeded", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -43,18 +44,16 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var result = await Run(repository, agent, RunStepKind.Plan);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
         var path = ".kncode/runs/a3f21b9c/002-plan-claude.md";
 
-        Assert.Contains(
-            "1. Read the card.",
-            await repository.Commits.FileAsync(repository.Path, result.Commit!, path));
+        (await repository.Commits.FileAsync(repository.Path, result.Commit!, path)).ShouldContain("1. Read the card.", Case.Sensitive);
 
         // The words are in the file now, not the message: what was the body is sealed beside it,
         // and the message keeps the subject and the trailers it is read by.
-        Assert.DoesNotContain("Read the card", await repository.MessageOfHeadAsync());
-        Assert.Equal("plan", (await repository.TrailersOfHeadAsync())["Step"]);
+        (await repository.MessageOfHeadAsync()).ShouldNotContain("Read the card", Case.Sensitive);
+        (await repository.TrailersOfHeadAsync())["Step"].ShouldBe("plan");
     }
 
     [NeedsGitFact]
@@ -65,24 +64,22 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.\nAssumptions: none");
         var result = await Run(repository, agent, RunStepKind.Plan);
 
-        Assert.True(result.Succeeded);
-        Assert.NotNull(result.Commit);
-        Assert.Equal(2, await repository.CommitCountAsync());
-        Assert.Contains("plan", result.Detail, StringComparison.OrdinalIgnoreCase);
+        result.Succeeded.ShouldBeTrue();
+        result.Commit.ShouldNotBeNull();
+        (await repository.CommitCountAsync()).ShouldBe(2);
+        result.Detail.ShouldContain("plan", Case.Insensitive);
 
         // What the next step is handed: the file this commit sealed, not the message.
-        Assert.Contains(
-            "Change the reader",
-            await repository.Commits.FileAsync(
-                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude.md"));
+        (await repository.Commits.FileAsync(
+                repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/002-plan-claude.md")).ShouldContain("Change the reader", Case.Sensitive);
 
         var trailers = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("plan", trailers["Step"]);
-        Assert.Equal("2", trailers["Step-Id"]);
-        Assert.Equal("1", trailers["Step-Position"]);
-        Assert.Equal("someone/some-repo#31", trailers["Card"]);
-        Assert.Equal("succeeded", trailers["Outcome"]);
+        trailers["Step"].ShouldBe("plan");
+        trailers["Step-Id"].ShouldBe("2");
+        trailers["Step-Position"].ShouldBe("1");
+        trailers["Card"].ShouldBe("someone/some-repo#31");
+        trailers["Outcome"].ShouldBe("succeeded");
     }
 
     [NeedsGitFact]
@@ -95,8 +92,8 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Editing("sneaky.cs", "// not asked for\n", "A plan.");
         var result = await Run(repository, agent, RunStepKind.Plan);
 
-        Assert.True(result.Succeeded);
-        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+        result.Succeeded.ShouldBeTrue();
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
     }
 
     [NeedsGitFact]
@@ -106,23 +103,26 @@ public sealed partial class AgentStepRunnerTests
         // that step's commit rather than carried in memory, so a run restarted between the two
         // still has it.
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path);
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
-        Assert.True(planned.Succeeded);
+        planned.Succeeded.ShouldBeTrue();
 
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await Runner(repository, editor).RunAsync(
-            run.Succeeded(1, planned.Detail).Recording(1, planned.Commit, planned.SessionId), 2, Brief);
+        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(run.Succeeded(1, planned.Detail).Recording(1, planned.Commit, planned.SessionId), 2, Brief);
 
-        Assert.True(edited.Succeeded);
+        edited.Succeeded.ShouldBeTrue();
 
-        var prompt = Assert.Single(editor.Prompts);
+        var prompt = editor.Prompts.ShouldHaveSingleItem();
 
-        Assert.Contains("1. Buffer the reads.", prompt);
-        Assert.Contains("Do not run git", prompt);
+        prompt.ShouldContain("1. Buffer the reads.", Case.Sensitive);
+        prompt.ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -134,21 +134,19 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        var run = NewRun(repository.Path) with
-        {
-            Steps = Workflow.NewSteps(
-            [
-                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Plan, Name = "Think it over", Performer = RunPerformer.Agent },
-                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-            ]),
-        };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan().Named("Think it over"),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
         var result = await runner.RunAsync(run, 1, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal(AgentPrompts.Plan(Brief), Assert.Single(agent.Prompts));
-        Assert.Equal("think it over", (await repository.TrailersOfHeadAsync())["Step"]);
+        result.Succeeded.ShouldBeTrue();
+        agent.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Plan(Brief));
+        (await repository.TrailersOfHeadAsync())["Step"].ShouldBe("think it over");
     }
 
     [NeedsGitFact]
@@ -159,12 +157,15 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var planner = ScriptedAgent.Saying("1. Read the card.");
-        var result = await Runner(repository, planner, new CommitsThatCannotWrite(repository.Commits))
-            .RunAsync(NewRun(repository.Path), 1, Brief);
+        var result = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(planner),
+                new CommitsThatCannotWrite(repository.Commits))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.Null(result.Commit);
-        Assert.DoesNotContain("no later step could read them", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        result.Commit.ShouldBeNull();
+        result.Detail.ShouldNotContain("no later step could read them", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -173,20 +174,22 @@ public sealed partial class AgentStepRunnerTests
         // An Edit that is not answering a review is handed the plan, exactly as before. The fix
         // prompt is chosen by what ran before, and nothing else changes for an ordinary change.
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path);
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
-        Assert.True(planned.Succeeded);
+        planned.Succeeded.ShouldBeTrue();
 
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
 
-        Assert.True(edited.Succeeded);
-        Assert.Equal(
-            AgentPrompts.Edit(Brief, "1. Buffer the reads.\nAssumptions: none"),
-            Assert.Single(editor.Prompts));
+        edited.Succeeded.ShouldBeTrue();
+        editor.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Edit(Brief, "1. Buffer the reads.\nAssumptions: none"));
     }
 
     [NeedsGitFact]
@@ -196,19 +199,27 @@ public sealed partial class AgentStepRunnerTests
         // fact computes a different name and finds nothing. The helper records what the coordinator
         // records, which is what makes the hand-over real rather than a lucky fallback.
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path).WithStep(1, step => step with { Model = "claude-sonnet-5" });
+        var run = RunBuilder.Usual()
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build()
+            .WithStep(1, step => step with { Model = "claude-sonnet-5" });
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
-        Assert.True(planned.Succeeded);
-        Assert.Equal("claude-sonnet-5", planned.RanWith?.Model);
+        planned.Succeeded.ShouldBeTrue();
+        (planned.RanWith?.Model).ShouldBe("claude-sonnet-5");
 
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await Runner(repository, editor).RunAsync(After(run, (1, planned)), 2, Brief);
+        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
 
-        Assert.True(edited.Succeeded);
-        Assert.Contains("1. Buffer the reads.", Assert.Single(editor.Prompts));
+        edited.Succeeded.ShouldBeTrue();
+        editor.Prompts.ShouldHaveSingleItem().ShouldContain("1. Buffer the reads.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -219,36 +230,30 @@ public sealed partial class AgentStepRunnerTests
         // the words is what makes the hand-over name the file by the plan's identity, not by its new
         // position or by that position plus one (#374).
         using var repository = await TempRepository.NewAsync();
-        var run = NewRun(repository.Path);
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
 
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
-        var planned = await Runner(repository, planner).RunAsync(run, 1, Brief);
+        var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
 
-        Assert.True(planned.Succeeded);
+        planned.Succeeded.ShouldBeTrue();
 
         var grown = run.InsertingAfter(
             0,
             RunStage.Plan,
             [
-                new RunStep
-                {
-                    Name = "In front",
-                    Kind = RunStepKind.Edit,
-                    Performer = RunPerformer.Agent,
-                },
-                new RunStep
-                {
-                    Name = "Also in front",
-                    Kind = RunStepKind.Edit,
-                    Performer = RunPerformer.Agent,
-                },
+                StepBuilder.Edit().Named("In front").Build(),
+                StepBuilder.Edit().Named("Also in front").Build(),
             ]);
 
         // The plan is at position 3 now, and the edit it is handed to sits at position 4.
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
-        var edited = await Runner(repository, editor).RunAsync(After(grown, (3, planned)), 4, Brief);
+        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(After(grown, (3, planned)), 4, Brief);
 
-        Assert.True(edited.Succeeded);
-        Assert.Contains("1. Buffer the reads.", Assert.Single(editor.Prompts));
+        edited.Succeeded.ShouldBeTrue();
+        editor.Prompts.ShouldHaveSingleItem().ShouldContain("1. Buffer the reads.", Case.Sensitive);
     }
 }

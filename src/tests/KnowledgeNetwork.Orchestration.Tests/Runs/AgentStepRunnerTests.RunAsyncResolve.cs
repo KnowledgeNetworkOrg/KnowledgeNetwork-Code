@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -19,14 +20,27 @@ public sealed partial class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
 
-        var result = await ResolveRunner(repository, agent).RunAsync(ResolveRunIn(repository), 1, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .Build()
+            .RunAsync(
+                RunBuilder.WithSteps(
+                        StepBuilder.Prepare(),
+                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                        StepBuilder.Land())
+                    .InDirectory(repository.Directory)
+                    .OnBranch(repository.Branch)
+                    .CutFrom("main", repository.BaseCommit)
+                    .Build(),
+                1,
+                Brief);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
-        var prompt = Assert.Single(agent.Prompts);
+        var prompt = agent.Prompts.ShouldHaveSingleItem();
 
-        Assert.Contains("README.md", prompt);
-        Assert.Contains("resolve every conflict", prompt);
+        prompt.ShouldContain("README.md", Case.Sensitive);
+        prompt.ShouldContain("resolve every conflict", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -38,19 +52,32 @@ public sealed partial class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
 
-        var result = await ResolveRunner(repository, agent).RunAsync(ResolveRunIn(repository), 1, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .Build()
+            .RunAsync(
+                RunBuilder.WithSteps(
+                        StepBuilder.Prepare(),
+                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                        StepBuilder.Land())
+                    .InDirectory(repository.Directory)
+                    .OnBranch(repository.Branch)
+                    .CutFrom("main", repository.BaseCommit)
+                    .Build(),
+                1,
+                Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.NotNull(result.Commit);
+        result.Succeeded.ShouldBeTrue();
+        result.Commit.ShouldNotBeNull();
 
         var text = await File.ReadAllTextAsync(Path.Combine(repository.Directory, "README.md"));
 
-        Assert.Equal("both\n", text.Replace("\r\n", "\n"));
+        text.Replace("\r\n", "\n").ShouldBe("both\n");
 
         var parents = await repository.Git.RunAsync(
             repository.Directory, ["rev-list", "--parents", "-n", "1", "HEAD"]);
 
-        Assert.Equal(3, parents.StandardOutput.Trim().Split(' ').Length);
+        parents.StandardOutput.Trim().Split(' ').Length.ShouldBe(3);
     }
 
     [NeedsGitFact]
@@ -63,20 +90,33 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Editing(
             "README.md", "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> origin/main\n", "Left it in.");
 
-        var result = await ResolveRunner(repository, agent).RunAsync(ResolveRunIn(repository), 1, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .Build()
+            .RunAsync(
+                RunBuilder.WithSteps(
+                        StepBuilder.Prepare(),
+                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                        StepBuilder.Land())
+                    .InDirectory(repository.Directory)
+                    .OnBranch(repository.Branch)
+                    .CutFrom("main", repository.BaseCommit)
+                    .Build(),
+                1,
+                Brief);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("conflict markers", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("conflict markers", Case.Sensitive);
 
         var merge = await repository.Git.TryRunAsync(
             repository.Directory, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
 
-        Assert.False(merge.Succeeded, "a merge was left open");
+        merge.Succeeded.ShouldBeFalse("a merge was left open");
 
         var parents = await repository.Git.RunAsync(
             repository.Directory, ["rev-list", "--parents", "-n", "1", "HEAD"]);
 
-        Assert.Equal(2, parents.StandardOutput.Trim().Split(' ').Length);
+        parents.StandardOutput.Trim().Split(' ').Length.ShouldBe(2);
     }
 
     [NeedsGitFact]
@@ -84,46 +124,41 @@ public sealed partial class AgentStepRunnerTests
     {
         // The base moved but no longer conflicts, so no agent is launched: the merge is committed as
         // it stands and says so.
-        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+        using var repository = await TempOriginRepository.NewAsync(RunBranch);
 
         await repository.CommitAsync("Change #31", "ours.txt", "ours\n");
         await repository.AdvanceBaseAsync("theirs.txt", "theirs\n");
 
         var agent = ScriptedAgent.Saying("This agent must not run.");
 
-        var result = await ResolveRunner(repository, agent).RunAsync(ResolveRunIn(repository), 1, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .Build()
+            .RunAsync(
+                RunBuilder.WithSteps(
+                        StepBuilder.Prepare(),
+                        StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1),
+                        StepBuilder.Land())
+                    .InDirectory(repository.Directory)
+                    .OnBranch(repository.Branch)
+                    .CutFrom("main", repository.BaseCommit)
+                    .Build(),
+                1,
+                Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.Contains("merged without a conflict this time", result.Detail);
-        Assert.Empty(agent.Prompts);
-        Assert.NotNull(result.Commit);
+        result.Succeeded.ShouldBeTrue();
+        result.Detail.ShouldContain("merged without a conflict this time", Case.Sensitive);
+        agent.Prompts.ShouldBeEmpty();
+        result.Commit.ShouldNotBeNull();
     }
 
     private static async Task<TempOriginRepository> ConflictingAsync(string ours, string theirs)
     {
-        var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+        var repository = await TempOriginRepository.NewAsync(RunBranch);
 
         await repository.CommitAsync("Change #31", "README.md", ours);
         await repository.AdvanceBaseAsync("README.md", theirs);
 
         return repository;
-    }
-
-    private static AgentStepRunner ResolveRunner(TempOriginRepository repository, IAgentHarness agent) =>
-        new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
-            .Build();
-
-    private static Run ResolveRunIn(TempOriginRepository repository)
-    {
-        var run = NewRun(repository.Directory) with
-        {
-            Branch = repository.Branch,
-            BaseBranch = "main",
-            BaseCommit = repository.BaseCommit,
-            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Land)),
-        };
-
-        return run.WithStep(1, step => step with { Origin = RunStepOrigin.LandLoop, Round = 1 });
     }
 }

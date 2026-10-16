@@ -64,7 +64,7 @@ public sealed partial class TestRulesTests
 
         new(
             Card: 467,
-            Converted: false,
+            Converted: true,
             Paths: ["Runs/AgentStepRunnerTests*"]),
 
         new(

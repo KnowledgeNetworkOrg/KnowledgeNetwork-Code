@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -49,19 +50,25 @@ public sealed partial class AgentStepRunnerTests
         };
 
         var runner = NewRealRunner();
-        var run = NewRealRun(repository.Path);
+        // No branch: the throwaway repository has no remote to push one to.
+        var run = RunBuilder.Usual()
+            .Identified("e2e00001")
+            .InRepository("example/greeting")
+            .ForCard(1, "Say goodbye as well as hello")
+            .InDirectory(repository.Path)
+            .Build();
 
         // 1. Plan — a plan, and nothing else.
         var understood = await runner.RunAsync(run, 1, brief);
 
-        Assert.True(understood.Succeeded, understood.Detail);
-        Assert.NotNull(understood.Commit);
+        understood.Succeeded.ShouldBeTrue(understood.Detail);
+        understood.Commit.ShouldNotBeNull();
 
         var afterPlanning = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("plan", afterPlanning["Step"]);
-        Assert.Equal("succeeded", afterPlanning["Outcome"]);
-        Assert.StartsWith("claude-code ", afterPlanning["Agent"]);
+        afterPlanning["Step"].ShouldBe("plan");
+        afterPlanning["Outcome"].ShouldBe("succeeded");
+        afterPlanning["Agent"].ShouldStartWith("claude-code ", Case.Sensitive);
 
         // 2. Change — the edits the card asked for, handed the plan step's file the way the
         // coordinator hands it on: the run carries that step's commit and what it ran with, not
@@ -72,19 +79,19 @@ public sealed partial class AgentStepRunnerTests
 
         // The plan is readable where the next step will look for it. The name carries the model
         // this agent announced, so a run handed on without it would point at nothing.
-        Assert.NotEmpty(await WordsHandedOnAsync(repository, afterPlan, 1));
+        (await WordsHandedOnAsync(repository, afterPlan, 1)).ShouldNotBeEmpty();
 
         var changed = await runner.RunAsync(afterPlan, 2, brief);
 
-        Assert.True(changed.Succeeded, changed.Detail);
-        Assert.NotNull(changed.Commit);
+        changed.Succeeded.ShouldBeTrue(changed.Detail);
+        changed.Commit.ShouldNotBeNull();
 
         // The claim that matters: the working copy really moved, and it is now clean because the
         // tool committed it. Neither of those can be read off the agent's own account of itself.
-        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
-        Assert.Contains("greeting.js", await FilesInHeadAsync(repository));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
+        (await FilesInHeadAsync(repository)).ShouldContain("greeting.js", Case.Sensitive);
 
-        Assert.Equal("edit", (await repository.TrailersOfHeadAsync())["Step"]);
+        (await repository.TrailersOfHeadAsync())["Step"].ShouldBe("edit");
 
         // 3. Review, then 4. Check, in the default list's order — both asserted loosely on purpose.
         // What the reviewer thinks of the change and whether a build passes are the agent's
@@ -97,9 +104,9 @@ public sealed partial class AgentStepRunnerTests
 
         var reviewed = await runner.RunAsync(afterEdit, 3, brief);
 
-        Assert.NotNull(reviewed.Commit);
-        Assert.NotEmpty(reviewed.Detail);
-        Assert.Equal("review", (await repository.TrailersOfHeadAsync())["Step"]);
+        reviewed.Commit.ShouldNotBeNull();
+        reviewed.Detail.ShouldNotBeEmpty();
+        (await repository.TrailersOfHeadAsync())["Step"].ShouldBe("review");
 
         var afterReview = afterEdit
             .Succeeded(3, reviewed.Detail)
@@ -108,20 +115,20 @@ public sealed partial class AgentStepRunnerTests
                 filesCommittedApart: reviewed.FilesCommittedApart);
 
         // The Check reads the Review's words the same way the Edit read the plan.
-        Assert.NotEmpty(await WordsHandedOnAsync(repository, afterReview, 3));
+        (await WordsHandedOnAsync(repository, afterReview, 3)).ShouldNotBeEmpty();
 
         var checkd = await runner.RunAsync(afterReview, 4, brief);
 
-        Assert.NotNull(checkd.Commit);
-        Assert.NotEmpty(checkd.Detail);
-        Assert.Equal("check", (await repository.TrailersOfHeadAsync())["Step"]);
+        checkd.Commit.ShouldNotBeNull();
+        checkd.Detail.ShouldNotBeEmpty();
+        (await repository.TrailersOfHeadAsync())["Step"].ShouldBe("check");
 
         // One commit for the throwaway repository, one for the greeting, one per step, and one
         // more for a Review or a Check that left files besides its words, which the tool commits
         // apart. Whether a real agent leaves a scratch file is its own affair, not this test's.
         var committedApart = new[] { reviewed, checkd }.Count(step => step.FilesCommittedApart.Count > 0);
 
-        Assert.Equal(6 + committedApart, await repository.CommitCountAsync());
+        (await repository.CommitCountAsync()).ShouldBe(6 + committedApart);
     }
 
     /// <summary>
@@ -150,21 +157,6 @@ public sealed partial class AgentStepRunnerTests
 
         return new AgentStepRunnerBuilder(new TestAgentRegistry(agent), commits).Build();
     }
-
-    /// <summary>
-    /// A run with no branch, unlike <see cref="NewRun"/>, because the throwaway repository has no
-    /// remote to push one to.
-    /// </summary>
-    private static Run NewRealRun(string directory) => new()
-    {
-        Id = "e2e00001",
-        Repository = "example/greeting",
-        CardNumber = 1,
-        CardTitle = "Say goodbye as well as hello",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-        Directory = directory,
-    };
 
     private static async Task<string> FilesInHeadAsync(TempRepository repository)
     {

@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -20,10 +21,10 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("Claude usage limit reached.", AgentOutcome.OutOfAllowance);
         var result = await Run(repository, agent, RunStepKind.Edit);
 
-        Assert.False(result.Succeeded);
-        Assert.StartsWith("Interrupted because the account's allowance ran out.", result.Detail);
-        Assert.Contains("allowance", result.Detail);
-        Assert.DoesNotContain("failed", result.Detail, StringComparison.OrdinalIgnoreCase);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldStartWith("Interrupted because the account's allowance ran out.", Case.Sensitive);
+        result.Detail.ShouldContain("allowance", Case.Sensitive);
+        result.Detail.ShouldNotContain("failed", Case.Insensitive);
     }
 
     [NeedsGitFact]
@@ -38,8 +39,8 @@ public sealed partial class AgentStepRunnerTests
 
         var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
 
-        Assert.StartsWith("Interrupted edit #31", subject);
-        Assert.Equal("interrupted", (await repository.TrailersOfHeadAsync())["Outcome"]);
+        subject.ShouldStartWith("Interrupted edit #31", Case.Sensitive);
+        (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("interrupted");
     }
 
     [NeedsGitFact]
@@ -55,7 +56,7 @@ public sealed partial class AgentStepRunnerTests
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.Contains("### 3. edit — agent — interrupted", page.StandardOutput);
+        page.StandardOutput.ShouldContain("### 3. edit — agent — interrupted", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -65,10 +66,15 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var costs = new PretendStepCosts();
-        var runner = CostRunner(repository, ScriptedAgent.Saying("1. Read the card.\nAssumptions: none"), costs, on: false);
+        var runner = new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
+                repository.Commits)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = false }))
+            .Build();
 
-        Assert.True((await runner.RunAsync(NewRun(repository.Path), 1, Brief)).Succeeded);
-        Assert.Empty(costs.Recorded);
+        (await runner.RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief)).Succeeded.ShouldBeTrue();
+        costs.Recorded.ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -88,40 +94,42 @@ public sealed partial class AgentStepRunnerTests
             Effort = "high",
         };
 
-        var run = NewRun(repository.Path).WithStep(1, step => step with
-        {
-            Id = 9,
-            Origin = RunStepOrigin.ReviewLoop,
-            Round = 2,
-            Attempt = 2,
-        });
+        var run = RunBuilder.Usual()
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build()
+            .WithStep(1, step => step with { Id = 9, Origin = RunStepOrigin.ReviewLoop, Round = 2, Attempt = 2, });
 
         var before = DateTimeOffset.UtcNow;
         var costs = new PretendStepCosts();
-        var result = await CostRunner(repository, agent, costs, on: true).RunAsync(run, 1, Brief);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
+            .Build()
+            .RunAsync(run, 1, Brief);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
-        var cost = Assert.Single(costs.Recorded);
+        var cost = costs.Recorded.ShouldHaveSingleItem();
 
-        Assert.Equal("a3f21b9c", cost.RunId);
-        Assert.Equal(1, cost.PositionWhenWritten);
-        Assert.Equal(9, cost.StepId);
-        Assert.Equal(2, cost.Attempt);
-        Assert.Equal(RunStepKind.Plan, cost.Kind);
-        Assert.Equal("Plan", cost.Name);
-        Assert.Equal(RunStepOrigin.ReviewLoop, cost.Origin);
-        Assert.Equal(2, cost.Round);
-        Assert.Equal("claude", cost.Agent);
-        Assert.Equal("claude-code test", cost.Program);
-        Assert.Equal("model-x", cost.Model);
-        Assert.Equal("high", cost.Effort);
-        Assert.Equal(AgentOutcome.Succeeded, cost.Outcome);
-        Assert.Equal(3, cost.Turns);
-        Assert.Equal(0.1m, cost.SizeInDollars);
-        Assert.Equal(usage, cost.Usage);
-        Assert.Equal(TimeSpan.FromSeconds(2), cost.Duration);
-        Assert.InRange(cost.FinishedAt, before, DateTimeOffset.UtcNow);
+        cost.RunId.ShouldBe("a3f21b9c");
+        cost.PositionWhenWritten.ShouldBe(1);
+        cost.StepId.ShouldBe(9);
+        cost.Attempt.ShouldBe(2);
+        cost.Kind.ShouldBe(RunStepKind.Plan);
+        cost.Name.ShouldBe("Plan");
+        cost.Origin.ShouldBe(RunStepOrigin.ReviewLoop);
+        cost.Round.ShouldBe(2);
+        cost.Agent.ShouldBe("claude");
+        cost.Program.ShouldBe("claude-code test");
+        cost.Model.ShouldBe("model-x");
+        cost.Effort.ShouldBe("high");
+        cost.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        cost.Turns.ShouldBe(3);
+        cost.SizeInDollars.ShouldBe(0.1m);
+        cost.Usage.ShouldBe(usage);
+        cost.Duration.ShouldBe(TimeSpan.FromSeconds(2));
+        cost.FinishedAt.ShouldBeInRange(before, DateTimeOffset.UtcNow);
     }
 
     [NeedsGitFact]
@@ -132,9 +140,13 @@ public sealed partial class AgentStepRunnerTests
 
         var costs = new PretendStepCosts();
         var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.", AgentOutcome.Failed);
-        await CostRunner(repository, agent, costs, on: true).RunAsync(NewRun(repository.Path), 1, Brief);
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
 
-        Assert.Equal(AgentOutcome.Failed, Assert.Single(costs.Recorded).Outcome);
+        costs.Recorded.ShouldHaveSingleItem().Outcome.ShouldBe(AgentOutcome.Failed);
     }
 
     [NeedsGitFact]
@@ -144,12 +156,16 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var costs = new PretendStepCosts();
-        var result = await CostRunner(
-            repository, ScriptedAgent.ThatCannotStart("not installed"), costs, on: true)
-            .RunAsync(NewRun(repository.Path), 1, Brief);
+        var result = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.ThatCannotStart("not installed")),
+                repository.Commits)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
+            .Build()
+            .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
 
-        Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
-        Assert.Empty(costs.Recorded);
+        result.Outcome.ShouldBe(AgentOutcome.CouldNotRun);
+        costs.Recorded.ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -159,36 +175,26 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var run = NewRun(repository.Path);
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
 
         var log = new RecordingLogger<AgentStepRunner>();
-        var refused = await CostRunner(repository, agent, new PretendStepCosts { Throws = true }, on: true, log)
+        var refused = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithLogger(log)
+            .WithCosts(new PretendStepCosts { Throws = true })
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
+            .Build()
             .RunAsync(run, 1, Brief);
 
         var plain = await Run(repository, agent, RunStepKind.Plan);
 
-        Assert.Equal(plain.Succeeded, refused.Succeeded);
-        Assert.Equal(plain.Outcome, refused.Outcome);
+        refused.Succeeded.ShouldBe(plain.Succeeded);
+        refused.Outcome.ShouldBe(plain.Outcome);
 
         // The sentence carries the commit, which two runs never share.
-        Assert.Equal(
-            plain.Detail.Replace(plain.Commit![..7], "C"),
-            refused.Detail.Replace(refused.Commit![..7], "C"));
+        refused.Detail.Replace(refused.Commit![..7], "C").ShouldBe(plain.Detail.Replace(plain.Commit![..7], "C"));
 
-        Assert.Single(log.Entries, entry => entry.Level == LogLevel.Warning);
+        log.Entries.Where(entry => entry.Level == LogLevel.Warning).ShouldHaveSingleItem();
     }
-
-    private static AgentStepRunner CostRunner(
-        TempRepository repository,
-        IAgentHarness agent,
-        IStepCosts costs,
-        bool on,
-        RecordingLogger<AgentStepRunner>? log = null) =>
-        new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithLogger(log as ILogger<AgentStepRunner> ?? NullLogger<AgentStepRunner>.Instance)
-            .WithCosts(costs)
-            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = on }))
-            .Build();
 
     [NeedsGitFact]
     public async Task RunAsync_AgentAnnouncesSession_ReturnsSessionId()
@@ -198,7 +204,7 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var result = await Run(repository, agent, RunStepKind.Plan);
 
-        Assert.Equal("session", result.SessionId);
+        result.SessionId.ShouldBe("session");
     }
 
     [NeedsGitFact]
@@ -210,8 +216,8 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, ScriptedAgent.ThatCannotStart("not installed"), RunStepKind.Plan);
 
-        Assert.Equal("claude-code test", result.RanWith?.Program);
-        Assert.Null(result.RanWith?.Model);
+        (result.RanWith?.Program).ShouldBe("claude-code test");
+        (result.RanWith?.Model).ShouldBeNull();
     }
 
     [NeedsGitFact]
@@ -224,7 +230,7 @@ public sealed partial class AgentStepRunnerTests
 
         var trailers = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("session", trailers["Session"]);
+        trailers["Session"].ShouldBe("session");
     }
 
     [NeedsGitFact]
@@ -237,7 +243,7 @@ public sealed partial class AgentStepRunnerTests
 
         var trailers = await repository.TrailersOfHeadAsync();
 
-        Assert.False(trailers.ContainsKey("Session"));
+        trailers.ContainsKey("Session").ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -250,8 +256,8 @@ public sealed partial class AgentStepRunnerTests
 
         var trailers = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("1", trailers["Attempt"]);
-        Assert.Equal("card", trailers["Cause"]);
+        trailers["Attempt"].ShouldBe("1");
+        trailers["Cause"].ShouldBe("card");
     }
 
     [NeedsGitFact]
@@ -260,16 +266,23 @@ public sealed partial class AgentStepRunnerTests
         // A retried step's commit says which attempt it is and that a person caused it (ADR-003 §4).
         using var repository = await TempRepository.NewAsync();
 
-        var run = NewRun(repository.Path).WithStep(1, step => step with { Attempt = 2 });
+        var run = RunBuilder.Usual()
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build()
+            .WithStep(1, step => step with { Attempt = 2 });
 
-        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")), repository.Commits).Build();
+        var runner = new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
+                repository.Commits)
+            .Build();
 
         await runner.RunAsync(run, 1, Brief);
 
         var trailers = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("2", trailers["Attempt"]);
-        Assert.Equal("person", trailers["Cause"]);
+        trailers["Attempt"].ShouldBe("2");
+        trailers["Cause"].ShouldBe("person");
     }
 
     [NeedsGitFact]
@@ -286,10 +299,10 @@ public sealed partial class AgentStepRunnerTests
                 NullLogger<StepCommits>.Instance))
             .Build();
 
-        var result = await runner.RunAsync(NewRun(directory: null), 1, Brief);
+        var result = await runner.RunAsync(RunBuilder.Usual().InDirectory(null).OnBranch(RunBranch).Build(), 1, Brief);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
+        result.Succeeded.ShouldBeFalse();
+        result.Outcome.ShouldBe(AgentOutcome.CouldNotRun);
     }
 
     [NeedsGitFact]
@@ -299,12 +312,14 @@ public sealed partial class AgentStepRunnerTests
         // success/failure check.
         using var repository = await TempRepository.NewAsync();
         var hub = new RunEventHub();
-        var runId = NewRun(repository.Path).Id;
+        var runId = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build().Id;
 
         var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.");
-        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).WithEvents(hub).Build();
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithEvents(hub)
+            .Build();
 
-        await runner.RunAsync(NewRun(repository.Path), 1, Brief);
+        await runner.RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 1, Brief);
 
         hub.Close(runId);
 
@@ -315,9 +330,9 @@ public sealed partial class AgentStepRunnerTests
             published.Add(next);
         }
 
-        var finished = Assert.Single(published, e => e.Event is AgentRunFinished);
-        Assert.Equal("Plan", finished.Step);
-        Assert.Equal(1, finished.Position);
+        var finished = published.Where(e => e.Event is AgentRunFinished).ShouldHaveSingleItem();
+        finished.Step.ShouldBe("Plan");
+        finished.Position.ShouldBe(1);
     }
 
     [NeedsGitFact]
@@ -327,13 +342,20 @@ public sealed partial class AgentStepRunnerTests
         // says the step failed, and the one place that could say why shows nothing at all.
         using var repository = await TempRepository.NewAsync();
         var hub = new RunEventHub();
-        var runId = NewRun(repository.Path).Id;
+        var runId = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build().Id;
 
-        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(ScriptedAgent.ThatCannotStart("claude was not found on PATH.")), repository.Commits).WithEvents(hub).Build();
+        var runner = new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.ThatCannotStart("claude was not found on PATH.")),
+                repository.Commits)
+            .WithEvents(hub)
+            .Build();
 
-        var result = await runner.RunAsync(NewRun(repository.Path), 2, Brief);
+        var result = await runner.RunAsync(
+            RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(),
+            2,
+            Brief);
 
-        Assert.Equal(AgentOutcome.CouldNotRun, result.Outcome);
+        result.Outcome.ShouldBe(AgentOutcome.CouldNotRun);
 
         hub.Close(runId);
 
@@ -344,10 +366,10 @@ public sealed partial class AgentStepRunnerTests
             published.Add(next);
         }
 
-        var trouble = Assert.Single(published, e => e.Event is AgentTrouble);
+        var trouble = published.Where(e => e.Event is AgentTrouble).ShouldHaveSingleItem();
 
-        Assert.Equal("Edit", trouble.Step);
-        Assert.Equal(2, trouble.Position);
-        Assert.Contains("PATH", Assert.IsType<AgentTrouble>(trouble.Event).Reason);
+        trouble.Step.ShouldBe("Edit");
+        trouble.Position.ShouldBe(2);
+        (trouble.Event.ShouldBeOfType<AgentTrouble>().Reason).ShouldContain("PATH", Case.Sensitive);
     }
 }

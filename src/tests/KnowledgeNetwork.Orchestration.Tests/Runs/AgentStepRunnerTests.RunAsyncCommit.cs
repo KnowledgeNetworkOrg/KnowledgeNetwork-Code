@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -13,34 +14,31 @@ public sealed partial class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_StepSucceeds_PushesBranch()
     {
-        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+        using var repository = await TempOriginRepository.NewAsync(RunBranch);
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        var run = NewRun(repository.Directory) with { Branch = repository.Branch };
+        var run = RunBuilder.Usual().InDirectory(repository.Directory).OnBranch(repository.Branch).Build();
         var result = await runner.RunAsync(run, 1, Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.True(
-            await repository.OriginHasBranchAsync(repository.Branch), "the branch never reached the remote");
+        result.Succeeded.ShouldBeTrue();
+        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue("the branch never reached the remote");
     }
 
     [NeedsGitFact]
     public async Task RunAsync_StepFails_PushesBranch()
     {
-        using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
+        using var repository = await TempOriginRepository.NewAsync(RunBranch);
 
         var agent = ScriptedAgent.Saying("I have made all the required changes.");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        var run = NewRun(repository.Directory) with { Branch = repository.Branch };
+        var run = RunBuilder.Usual().InDirectory(repository.Directory).OnBranch(repository.Branch).Build();
         var result = await runner.RunAsync(run, 2, Brief);
 
-        Assert.False(result.Succeeded);
-        Assert.True(
-            await repository.OriginHasBranchAsync(repository.Branch),
-            "a failed step's commit never reached the remote");
+        result.Succeeded.ShouldBeFalse();
+        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue("a failed step's commit never reached the remote");
     }
 
     [NeedsGitFact]
@@ -55,11 +53,14 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), commits).Build();
 
-        var result = await runner.RunAsync(NewRun(repository.Path), 1, Brief);
+        var result = await runner.RunAsync(
+            RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(),
+            1,
+            Brief);
 
-        Assert.True(result.Succeeded);
-        Assert.Contains("plan", result.Detail, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(pushLog.Entries, entry => entry.Level == LogLevel.Warning);
+        result.Succeeded.ShouldBeTrue();
+        result.Detail.ShouldContain("plan", Case.Insensitive);
+        pushLog.Entries.ShouldContain(entry => entry.Level == LogLevel.Warning);
     }
 
     [NeedsGitFact]
@@ -80,11 +81,17 @@ public sealed partial class AgentStepRunnerTests
             ]);
         });
 
-        var result = await Runner(repository, agent).RunAsync(NewRun(repository.Path), 1, Brief, cancel.Token);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(
+                RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(),
+                1,
+                Brief,
+                cancel.Token);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal(await repository.Commits.HeadAsync(repository.Path), result.Commit);
-        Assert.Equal("succeeded", (await repository.TrailersOfHeadAsync())["Outcome"]);
+        result.Succeeded.ShouldBeTrue();
+        result.Commit.ShouldBe(await repository.Commits.HeadAsync(repository.Path));
+        (await repository.TrailersOfHeadAsync())["Outcome"].ShouldBe("succeeded");
     }
 
     [NeedsGitFact]
@@ -95,21 +102,28 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("PASS\ndotnet test");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        var run = NewRun(repository.Path) with { Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-            RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Check, RunStepKind.Check, RunStepKind.Land)) };
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Check(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
 
-        Assert.True((await runner.RunAsync(run, 2, Brief)).Succeeded);
+        (await runner.RunAsync(run, 2, Brief)).Succeeded.ShouldBeTrue();
         var first = await repository.TrailersOfHeadAsync();
 
-        Assert.True((await runner.RunAsync(run, 3, Brief)).Succeeded);
+        (await runner.RunAsync(run, 3, Brief)).Succeeded.ShouldBeTrue();
         var second = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("check", first["Step"]);
-        Assert.Equal("3", first["Step-Id"]);
-        Assert.Equal("2", first["Step-Position"]);
-        Assert.Equal("check", second["Step"]);
-        Assert.Equal("4", second["Step-Id"]);
-        Assert.Equal("3", second["Step-Position"]);
+        first["Step"].ShouldBe("check");
+        first["Step-Id"].ShouldBe("3");
+        first["Step-Position"].ShouldBe("2");
+        second["Step"].ShouldBe("check");
+        second["Step-Id"].ShouldBe("4");
+        second["Step-Position"].ShouldBe("3");
     }
 
     [NeedsGitFact]
@@ -121,13 +135,13 @@ public sealed partial class AgentStepRunnerTests
 
         var result = await Run(repository, ScriptedAgent.Saying("1. Read the card."), RunStepKind.Plan);
 
-        Assert.True(result.Succeeded);
-        Assert.Contains("Read the card and wrote a plan", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        result.Detail.ShouldContain("Read the card and wrote a plan", Case.Sensitive);
 
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.DoesNotContain("Read the card and wrote a plan", page.StandardOutput);
+        page.StandardOutput.ShouldNotContain("Read the card and wrote a plan", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -142,7 +156,7 @@ public sealed partial class AgentStepRunnerTests
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
 
-        Assert.DoesNotContain("ReaderTests fails", page.StandardOutput);
-        Assert.DoesNotContain("The check step failed", page.StandardOutput);
+        page.StandardOutput.ShouldNotContain("ReaderTests fails", Case.Sensitive);
+        page.StandardOutput.ShouldNotContain("The check step failed", Case.Sensitive);
     }
 }
