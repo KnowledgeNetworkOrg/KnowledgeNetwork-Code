@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -27,31 +28,34 @@ public sealed partial class RunCoordinatorTests
             var person = new PretendPersonSteps();
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, person, landing, new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithLanding(landing)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback);
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
             // The words reach the Decide step at its own position.
-            var answered = Assert.Single(person.Answered);
-            Assert.Equal("Stay inside the card.", answered.Words);
+            var answered = person.Answered.ShouldHaveSingleItem();
+            answered.Words.ShouldBe("Stay inside the card.");
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             // A Fix and a Review follow the Decide, and the run ends cleanly.
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.Equal(("Fix", RunStepKind.Edit), (finished.Steps[decideAt + 1].Name, finished.Steps[decideAt + 1].Kind));
-            Assert.Equal(RunStepKind.Review, finished.Steps[decideAt + 2].Kind);
-            Assert.True(landing.WasAsked);
+            (finished.Steps[decideAt + 1].Name, finished.Steps[decideAt + 1].Kind).ShouldBe(("Fix", RunStepKind.Edit));
+            finished.Steps[decideAt + 2].Kind.ShouldBe(RunStepKind.Review);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -69,9 +73,10 @@ public sealed partial class RunCoordinatorTests
             var steps = Reviewing(ReviewVerdict.Revise);
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store, steps, person, new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithWorkflows(new ListSource(
                 [
                     new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
                     new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
@@ -79,8 +84,9 @@ public sealed partial class RunCoordinatorTests
                     new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 2 },
                     new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
                     new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-                ]),
-                runOptions: Rounds(2));
+                ]))
+                .WithRunOptions(Rounds(2))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
@@ -100,7 +106,7 @@ public sealed partial class RunCoordinatorTests
             var fixes = waiting.Steps.Skip(firstDecide + 1).Take(lastDecide - firstDecide - 1)
                 .Count(step => step.Name == "Fix");
 
-            Assert.Equal(2, fixes);
+            fixes.ShouldBe(2);
 
             await Cleared(coordinator, started.Id);
         });
@@ -117,30 +123,31 @@ public sealed partial class RunCoordinatorTests
             var steps = FlaggingOnce();
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution);
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, decide.Decision);
-            Assert.True(landing.WasAsked);
+            decide.Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+            landing.WasAsked.ShouldBeTrue();
 
             // No Fix or Review was inserted after the decision: the next step is straight to Check.
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
-            Assert.Equal(RunStepKind.Check, finished.Steps[decideAt + 1].Kind);
+            finished.Steps[decideAt + 1].Kind.ShouldBe(RunStepKind.Check);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -158,28 +165,31 @@ public sealed partial class RunCoordinatorTests
             var person = new PretendPersonSteps();
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, person, landing, new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithLanding(landing)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             var answer = await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback);
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
-            Assert.Equal("Stay inside the card.", Assert.Single(person.Answered).Words);
+            person.Answered.ShouldHaveSingleItem().Words.ShouldBe("Stay inside the card.");
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.Equal(("Fix", RunStepKind.Edit), (finished.Steps[decideAt + 1].Name, finished.Steps[decideAt + 1].Kind));
-            Assert.Equal(RunStepKind.Review, finished.Steps[decideAt + 2].Kind);
-            Assert.True(landing.WasAsked);
+            (finished.Steps[decideAt + 1].Name, finished.Steps[decideAt + 1].Kind).ShouldBe(("Fix", RunStepKind.Edit));
+            finished.Steps[decideAt + 2].Kind.ShouldBe(RunStepKind.Review);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -196,30 +206,31 @@ public sealed partial class RunCoordinatorTests
             var steps = FlaggingFixOnce();
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution);
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, decide.Decision);
+            decide.Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
 
             // The waiting Review that the fixer's flag left behind is gone: the next step is Check.
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
-            Assert.Equal(RunStepKind.Check, finished.Steps[decideAt + 1].Kind);
-            Assert.True(landing.WasAsked);
+            finished.Steps[decideAt + 1].Kind.ShouldBe(RunStepKind.Check);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -232,9 +243,9 @@ public sealed partial class RunCoordinatorTests
         // answer stays as it was, and the run keeps the dropped Review as it was when dropped.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingFixOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingFixOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
@@ -242,17 +253,17 @@ public sealed partial class RunCoordinatorTests
             var moves = store.Moves(started.Id);
             var review = waiting.Steps[waiting.Steps.ToList().FindIndex(step => step.Name == "Decide") + 1];
 
-            Assert.Equal((RunStepKind.Review, RunStepState.Waiting), (review.Kind, review.State));
+            (review.Kind, review.State).ShouldBe((RunStepKind.Review, RunStepState.Waiting));
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Equal(moves, store.Moves(started.Id).Take(moves.Count));
-            Assert.DoesNotContain(finished.Steps, step => step.Id == review.Id);
-            Assert.Equal(review, Assert.Single(finished.DroppedSteps));
+            store.Moves(started.Id).Take(moves.Count).ShouldBe(moves);
+            finished.Steps.ShouldNotContain(step => step.Id == review.Id);
+            finished.DroppedSteps.ShouldHaveSingleItem().ShouldBe(review);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -268,36 +279,38 @@ public sealed partial class RunCoordinatorTests
             var workspaces = new PretendWorkspaces();
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                workspaces, new DefaultWorkflowSource(), pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkspaces(workspaces)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause);
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
             var paused = store.Find(started.Id);
 
-            Assert.NotNull(paused);
-            Assert.Equal(RunState.Paused, paused.State);
-            Assert.Equal(RunStepState.Paused, State(paused, "Decide"));
-            Assert.Equal(RunStepState.Waiting, State(paused, "Land"));
-            Assert.Empty(workspaces.Released);
+            paused.ShouldNotBeNull();
+            paused.State.ShouldBe(RunState.Paused);
+            State(paused, "Decide").ShouldBe(RunStepState.Paused);
+            State(paused, "Land").ShouldBe(RunStepState.Waiting);
+            workspaces.Released.ShouldBeEmpty();
 
             // A person's step has no agent to end and nothing of its own to commit.
-            Assert.Empty(steps.CancelledAt);
+            steps.CancelledAt.ShouldBeEmpty();
 
-            Assert.Null(pullRequests.Closed);
+            pullRequests.Closed.ShouldBeNull();
 
             // A paused run is still live, so Discard refuses it until it is cancelled.
             var refused = await coordinator.DiscardAsync(started.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
 
             await coordinator.CancelAsync(started.Id);
             await coordinator.DiscardAsync(started.Id);
@@ -313,21 +326,23 @@ public sealed partial class RunCoordinatorTests
             var steps = FlaggingOnce();
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store, steps, person, new PretendLanding(), new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();
 
             var resumed = await coordinator.ResumeAsync(started.Id);
 
-            Assert.NotNull(resumed);
-            Assert.True(resumed.Succeeded);
-            Assert.Equal(RunStepState.Waiting, State(store.Find(started.Id)!, "Decide"));
+            resumed.ShouldNotBeNull();
+            resumed.Succeeded.ShouldBeTrue();
+            State(store.Find(started.Id)!, "Decide").ShouldBe(RunStepState.Waiting);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -341,21 +356,22 @@ public sealed partial class RunCoordinatorTests
         {
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), person, new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithPersonSteps(person)
+                .Build();
 
             var paused = await PausedAtADecide(coordinator, store);
             var before = store.Moves(paused.Id).Count;
 
             var answer = await coordinator.AnswerAsync(paused.Id, "Go on.", DecideAnswer.ContinueWithFeedback);
 
-            Assert.NotNull(answer);
-            Assert.False(answer.Succeeded);
-            Assert.Contains("not waiting for a person", answer.Detail);
-            Assert.Empty(person.Answered);
-            Assert.Equal(before, store.Moves(paused.Id).Count);
-            Assert.Equal(RunState.Paused, store.Find(paused.Id)!.State);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeFalse();
+            answer.Detail.ShouldContain("not waiting for a person", Case.Sensitive);
+            person.Answered.ShouldBeEmpty();
+            store.Moves(paused.Id).Count.ShouldBe(before);
+            store.Find(paused.Id)!.State.ShouldBe(RunState.Paused);
 
             await Cleared(coordinator, paused.Id);
         });
@@ -371,20 +387,18 @@ public sealed partial class RunCoordinatorTests
         // The retried decision is the one the person left, so each choice must work from there.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var (id, decideAt) = await PausedCancelledAndRetried(coordinator, store);
 
-            Assert.True((await coordinator.AnswerAsync(id, "Words.", answer))!.Succeeded);
+            (await coordinator.AnswerAsync(id, "Words.", answer))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitUntil(store, id, run => run.State == ends || run.State == RunState.Failed);
 
-            Assert.Equal(ends, ended.State);
-            Assert.Equal(
-                (decideAt, RunStepState.Waiting, recorded, to),
-                Tuples(store.Moves(id)).Where(move => move.PositionWhenWritten == decideAt).Last());
+            ended.State.ShouldBe(ends);
+            Tuples(store.Moves(id)).Where(move => move.PositionWhenWritten == decideAt).Last().ShouldBe((decideAt, RunStepState.Waiting, recorded, to));
 
             await Cleared(coordinator, id);
         });
@@ -403,32 +417,33 @@ public sealed partial class RunCoordinatorTests
             var person = new PretendPersonSteps();
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, person, landing, new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithLanding(landing)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Keep going.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Keep going.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var fix = finished.Steps[decideAt + 1];
             var check = finished.Steps[decideAt + 2];
             var failingCheck = waiting.Steps[decideAt - 1];
             var editBefore = waiting.Steps.Take(decideAt).Last(step => step.Kind == RunStepKind.Edit);
 
-            Assert.Equal(("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 4), (fix.Name, fix.Kind, fix.Origin, fix.Round));
-            Assert.Equal((editBefore.Agent, editBefore.Model), (fix.Agent, fix.Model));
-            Assert.Equal(
-                ("Check", RunStepKind.Check, RunStepOrigin.CheckLoop, 4),
-                (check.Name, check.Kind, check.Origin, check.Round));
-            Assert.Equal((failingCheck.Agent, failingCheck.Model), (check.Agent, check.Model));
-            Assert.Equal("Keep going.", Assert.Single(person.Answered).Words);
-            Assert.True(landing.WasAsked);
+            (fix.Name, fix.Kind, fix.Origin, fix.Round).ShouldBe(("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 4));
+            (fix.Agent, fix.Model).ShouldBe((editBefore.Agent, editBefore.Model));
+            (check.Name, check.Kind, check.Origin, check.Round).ShouldBe(("Check", RunStepKind.Check, RunStepOrigin.CheckLoop, 4));
+            (check.Agent, check.Model).ShouldBe((failingCheck.Agent, failingCheck.Model));
+            person.Answered.ShouldHaveSingleItem().Words.ShouldBe("Keep going.");
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -441,9 +456,9 @@ public sealed partial class RunCoordinatorTests
         // a Decide of round 6, rather than at the bound it had already reached.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
@@ -456,9 +471,9 @@ public sealed partial class RunCoordinatorTests
             var decideAt = waiting.Steps.ToList().FindLastIndex(step => step.Name == "Decide");
             var decide = waiting.Steps[decideAt];
 
-            Assert.Equal(RunStepOrigin.CheckLoop, decide.Origin);
-            Assert.Equal(6, decide.Round);
-            Assert.Equal(RunState.Idle, waiting.State);
+            decide.Origin.ShouldBe(RunStepOrigin.CheckLoop);
+            decide.Round.ShouldBe(6);
+            waiting.State.ShouldBe(RunState.Idle);
 
             await Cleared(coordinator, started.Id);
         });
@@ -474,24 +489,26 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Blocked, CheckVerdict.Pass), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Blocked, CheckVerdict.Pass))
+                .WithLanding(landing)
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "The machine is fixed.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
             var checks = finished.Steps.Where(step => step.Kind == RunStepKind.Check).ToList();
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(2, checks.Count);
-            Assert.Equal((RunStepOrigin.CheckLoop, 0), (checks[1].Origin, checks[1].Round));
-            Assert.DoesNotContain(finished.Steps, step => step.Name == "Fix");
-            Assert.True(landing.WasAsked);
+            finished.State.ShouldBe(RunState.Finished);
+            checks.Count.ShouldBe(2);
+            (checks[1].Origin, checks[1].Round).ShouldBe((RunStepOrigin.CheckLoop, 0));
+            finished.Steps.ShouldNotContain(step => step.Name == "Fix");
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -504,9 +521,10 @@ public sealed partial class RunCoordinatorTests
         // answer it before a second Decide, exactly as a Check that failed at round zero would.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Blocked, CheckVerdict.Fail), new PretendPersonSteps(),
-                new PretendLanding(), new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Blocked, CheckVerdict.Fail))
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
@@ -515,8 +533,8 @@ public sealed partial class RunCoordinatorTests
             var waiting = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
 
-            Assert.Equal(3, waiting.Steps.Count(step => step.Name == "Fix"));
-            Assert.Equal(RunState.Idle, waiting.State);
+            waiting.Steps.Count(step => step.Name == "Fix").ShouldBe(3);
+            waiting.State.ShouldBe(RunState.Idle);
 
             await Cleared(coordinator, started.Id);
         });
@@ -531,21 +549,23 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Blocked), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Blocked))
+                .WithLanding(landing)
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, finished.Steps[decideAt].Decision);
-            Assert.True(landing.WasAsked);
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps[decideAt].Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -560,23 +580,24 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Fail), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .WithLanding(landing)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
             var count = waiting.Steps.Count;
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, finished.Steps[decideAt].Decision);
-            Assert.Equal(count, finished.Steps.Count);
-            Assert.True(landing.WasAsked);
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps[decideAt].Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+            finished.Steps.Count.ShouldBe(count);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -593,32 +614,35 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
-                workspaces, new DefaultWorkflowSource(),
-                reporter: reporter, events: events, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .WithWorkspaces(workspaces)
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             var toldBefore = reporter.Told.ToList();
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();
 
             var paused = store.Find(started.Id)!;
 
-            Assert.Equal(RunState.Paused, paused.State);
-            Assert.Equal(RunStepState.Paused, State(paused, "Decide"));
-            Assert.Null(pullRequests.Closed);
-            Assert.DoesNotContain(started.Id, events.Closed);
+            paused.State.ShouldBe(RunState.Paused);
+            State(paused, "Decide").ShouldBe(RunStepState.Paused);
+            pullRequests.Closed.ShouldBeNull();
+            events.Closed.ShouldNotContain(started.Id);
             // The reporter is not called by a pause at all: it moves no card.
-            Assert.Equal(toldBefore, reporter.Told);
+            reporter.Told.ShouldBe(toldBefore);
 
             // A paused run is still live, so Discard refuses it until it is cancelled.
             var refused = await coordinator.DiscardAsync(started.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
 
             await coordinator.CancelAsync(started.Id);
             await coordinator.DiscardAsync(started.Id);
@@ -631,20 +655,21 @@ public sealed partial class RunCoordinatorTests
         // The rounds go on counting across a decision; only the bound counts from the decision.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, Reviewing(ReviewVerdict.Revise), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), OneReview(maxFixes: 2), runOptions: Rounds(2));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise))
+                .WithWorkflows(OneReview(maxFixes: 2))
+                .WithRunOptions(Rounds(2))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var waiting = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
 
-            Assert.Equal(
-                [
+            Marks(waiting).ShouldBe([
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Review", RL, 1),
                     ("Fix", RL, 2), ("Review", RL, 2),
@@ -653,8 +678,7 @@ public sealed partial class RunCoordinatorTests
                     ("Fix", RL, 4), ("Review", RL, 4),
                     ("Decide", RL, 4),
                     ("Check", W, null), ("Land", W, null),
-                ],
-                Marks(waiting));
+                ]);
 
             await Cleared(coordinator, started.Id);
         });
@@ -667,34 +691,30 @@ public sealed partial class RunCoordinatorTests
         // before it; left at round 1 it would repeat the decision's round.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingFixOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingFixOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Assert.Equal(
-                [
+            Marks(waiting).ShouldBe([
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Decide", RL, 1), ("Review", RL, 1),
                     ("Check", W, null), ("Land", W, null),
-                ],
-                Marks(waiting));
+                ]);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(
-                [
+            finished.State.ShouldBe(RunState.Finished);
+            Marks(finished).ShouldBe([
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Decide", RL, 1),
                     ("Fix", RL, 2), ("Review", RL, 2),
                     ("Check", W, null), ("Land", W, null),
-                ],
-                Marks(finished));
+                ]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -707,22 +727,22 @@ public sealed partial class RunCoordinatorTests
         // Continue with feedback outlives the process as Continue without resolution does.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Assert.Null(Step(waiting, "Decide").Decision);
+            Step(waiting, "Decide").Decision.ShouldBeNull();
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Equal(DecideAnswer.ContinueWithFeedback, Step(finished, "Decide").Decision);
+            Step(finished, "Decide").Decision.ShouldBe(DecideAnswer.ContinueWithFeedback);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -735,26 +755,24 @@ public sealed partial class RunCoordinatorTests
         // so the card, the pull request and the branch all keep why it paused.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Equal(
-                "scope: Is this too broad? — Continued with feedback.",
-                Step(finished, "Decide").Detail);
+            Step(finished, "Decide").Detail.ShouldBe("scope: Is this too broad? — Continued with feedback.");
 
-            var pause = Assert.Single(finished.Pauses);
-            Assert.Equal("scope: Is this too broad?", pause.Reason);
-            Assert.Equal(DecideAnswer.ContinueWithFeedback, pause.Answer);
+            var pause = finished.Pauses.ShouldHaveSingleItem();
+            pause.Reason.ShouldBe("scope: Is this too broad?");
+            pause.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -766,26 +784,24 @@ public sealed partial class RunCoordinatorTests
         // Each choice has its own ending; neither replaces the reason.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Equal(
-                "scope: Is this too broad? — Continued without resolution.",
-                Step(finished, "Decide").Detail);
+            Step(finished, "Decide").Detail.ShouldBe("scope: Is this too broad? — Continued without resolution.");
 
-            var pause = Assert.Single(finished.Pauses);
-            Assert.Equal("scope: Is this too broad?", pause.Reason);
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, pause.Answer);
+            var pause = finished.Pauses.ShouldHaveSingleItem();
+            pause.Reason.ShouldBe("scope: Is this too broad?");
+            pause.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -799,20 +815,22 @@ public sealed partial class RunCoordinatorTests
         {
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), person, new PretendLanding(),
-                new PretendWorkspaces(), ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(person)
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForApprove(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Looks good."))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Looks good."))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Equal(PretendPersonSteps.Detail, Step(finished, "Approve").Detail);
+            Step(finished, "Approve").Detail.ShouldBe(PretendPersonSteps.Detail);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -828,23 +846,22 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = FlaggingOnce();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), TwoWorkflowReviews());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(TwoWorkflowReviews())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(
-                [("Review", W, null), ("Decide", RL, 0), ("Review", W, null), ("Check", W, null), ("Land", W, null)],
-                Marks(finished));
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, Step(finished, "Decide").Decision);
-            Assert.Equal(["Plan", "Edit", "Review", "Review", "Check"], steps.Ran.ToArray());
+            finished.State.ShouldBe(RunState.Finished);
+            Marks(finished).ShouldBe([("Review", W, null), ("Decide", RL, 0), ("Review", W, null), ("Check", W, null), ("Land", W, null)]);
+            Step(finished, "Decide").Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Review", "Check"]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -860,25 +877,26 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), TwoWorkflowReviews());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithLanding(landing)
+                .WithWorkflows(TwoWorkflowReviews())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
             // The loop's round 1 sits between the decision and the workflow's own second Review, which
             // is still there and still a workflow step.
-            Assert.Equal(
-                [
+            finished.Steps.Select(step => (step.Name, step.Origin, step.Round)).ShouldBe([
                     ("Prepare", RunStepOrigin.Workflow, (int?)null),
                     ("Plan", RunStepOrigin.Workflow, (int?)null),
                     ("Edit", RunStepOrigin.Workflow, (int?)null),
@@ -889,9 +907,8 @@ public sealed partial class RunCoordinatorTests
                     ("Review", RunStepOrigin.Workflow, (int?)null),
                     ("Check", RunStepOrigin.Workflow, (int?)null),
                     ("Land", RunStepOrigin.Workflow, (int?)null),
-                ],
-                finished.Steps.Select(step => (step.Name, step.Origin, step.Round)));
-            Assert.True(landing.WasAsked);
+                ]);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -907,31 +924,30 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, FlaggingFixOnce(), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), TwoWorkflowReviews());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingFixOnce())
+                .WithLanding(landing)
+                .WithWorkflows(TwoWorkflowReviews())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
             // The queued loop Review is gone; the workflow's own Review is next and is kept.
-            Assert.Equal(
-                (RunStepKind.Review, RunStepOrigin.Workflow),
-                (finished.Steps[decideAt + 1].Kind, finished.Steps[decideAt + 1].Origin));
-            Assert.True(landing.WasAsked);
+            (finished.Steps[decideAt + 1].Kind, finished.Steps[decideAt + 1].Origin).ShouldBe((RunStepKind.Review, RunStepOrigin.Workflow));
+            landing.WasAsked.ShouldBeTrue();
 
             // Only the loop's own queued Review is dropped; the workflow's second Review keeps its
             // Workflow origin and no round.
-            Assert.Equal(
-                [
+            finished.Steps.Select(step => (step.Name, step.Origin, step.Round)).ShouldBe([
                     ("Prepare", RunStepOrigin.Workflow, (int?)null),
                     ("Plan", RunStepOrigin.Workflow, (int?)null),
                     ("Edit", RunStepOrigin.Workflow, (int?)null),
@@ -941,8 +957,7 @@ public sealed partial class RunCoordinatorTests
                     ("Review", RunStepOrigin.Workflow, (int?)null),
                     ("Check", RunStepOrigin.Workflow, (int?)null),
                     ("Land", RunStepOrigin.Workflow, (int?)null),
-                ],
-                finished.Steps.Select(step => (step.Name, step.Origin, step.Round)));
+                ]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -964,22 +979,23 @@ public sealed partial class RunCoordinatorTests
         // must not rest the run.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), PlanThenApprove("Decide"));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(PlanThenApprove("Decide"))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => Step(run, "Decide").StartedAt is not null);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Looks good.", choice))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Looks good.", choice))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitUntil(
                 store, started.Id, run => run.State is RunState.Finished or RunState.Failed or RunState.Cancelled);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(StepEvent.Answer, store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event);
-            Assert.Null(Step(finished, "Decide").Decision);
-            Assert.Equal(6, finished.Steps.Count);
+            finished.State.ShouldBe(RunState.Finished);
+            store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event.ShouldBe(StepEvent.Answer);
+            Step(finished, "Decide").Decision.ShouldBeNull();
+            finished.Steps.Count.ShouldBe(6);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -995,24 +1011,26 @@ public sealed partial class RunCoordinatorTests
         {
             var logger = new RecordingLogger<RunCoordinator>();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), PlanThenApprove("Approve"), logger: logger);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(PlanThenApprove("Approve"))
+                .WithLogger(logger)
+                .Build();
 
             var started = AtADecisionByHand(store, "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(6, finished.Steps.Count);
-            Assert.Contains("no review", Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning).Message);
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.Count.ShouldBe(6);
+            logger.Entries.Where(entry => entry.Level == LogLevel.Warning).ShouldHaveSingleItem().Message.ShouldContain("no review", Case.Sensitive);
 
             // The loop took no change, so only the answer's own move recorded the choice.
-            var pause = Assert.Single(finished.Pauses);
-            Assert.Equal(DecideAnswer.ContinueWithFeedback, pause.Answer);
-            Assert.DoesNotContain(LoopRules.ContinueWithFeedbackEnding, pause.Reason);
+            var pause = finished.Pauses.ShouldHaveSingleItem();
+            pause.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
+            pause.Reason.ShouldNotContain(LoopRules.ContinueWithFeedbackEnding, Case.Sensitive);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1024,20 +1042,21 @@ public sealed partial class RunCoordinatorTests
         // A decision is recognised by its origin and never by its name.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), PlanThenApprove("Approve"));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(PlanThenApprove("Approve"))
+                .Build();
 
             var started = AtADecisionByHand(store, "Wait here");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Take it as it is.", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Take it as it is.", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Equal(StepEvent.ContinueWithoutResolution, store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event);
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, Step(finished, "Wait here").Decision);
+            store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event.ShouldBe(StepEvent.ContinueWithoutResolution);
+            Step(finished, "Wait here").Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1053,8 +1072,13 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = Coordinated(
-                store, steps, person, landing, workspaces, ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithLanding(landing)
+                .WithWorkspaces(workspaces)
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -1062,25 +1086,25 @@ public sealed partial class RunCoordinatorTests
 
             var answer = await coordinator.AnswerAsync(started.Id, "Looks good.");
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
             // The words reach the step that waits for them, at its own position.
-            Assert.Equal((2, "Looks good."), Assert.Single(person.Answered));
+            person.Answered.ShouldHaveSingleItem().ShouldBe((2, "Looks good."));
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var approve = Step(finished, "Approve");
 
-            Assert.Equal(RunStepState.Succeeded, approve.State);
-            Assert.Equal(PretendPersonSteps.Commit, approve.Commit);
-            Assert.Equal(PretendPersonSteps.Detail, approve.Detail);
+            approve.State.ShouldBe(RunStepState.Succeeded);
+            approve.Commit.ShouldBe(PretendPersonSteps.Commit);
+            approve.Detail.ShouldBe(PretendPersonSteps.Detail);
 
             // The run carries on from the answer, through the steps after it, to landing.
-            Assert.Equal(["Plan", "Edit", "Check"], steps.Ran.ToArray());
-            Assert.True(landing.WasAsked);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check"]);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1093,28 +1117,25 @@ public sealed partial class RunCoordinatorTests
         {
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                person,
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(person)
+                .Build();
 
             // The default list sits at prepare, and prepare is the tool's own step.
-            var run = NewStoredRun();
+            var run = RunBuilder.Usual().Build();
 
             store.Add(run);
 
             var answer = await coordinator.AnswerAsync(run.Id, "Go ahead.");
 
-            Assert.NotNull(answer);
-            Assert.False(answer.Succeeded);
-            Assert.Contains("not waiting", answer.Detail);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeFalse();
+            answer.Detail.ShouldContain("not waiting", Case.Sensitive);
 
             // Nothing was written and the run is exactly where it was.
-            Assert.Empty(person.Answered);
-            Assert.Equal(RunStepState.Running, store.Find(run.Id)!.Steps[0].State);
+            person.Answered.ShouldBeEmpty();
+            store.Find(run.Id)!.Steps[0].State.ShouldBe(RunStepState.Running);
         });
     }
 
@@ -1130,28 +1151,28 @@ public sealed partial class RunCoordinatorTests
             var person = new PretendPersonSteps();
             var list = ApproveList();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), person, new PretendLanding(),
-                new PretendWorkspaces(), list);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(person)
+                .WithWorkflows(list)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var reached = await WaitForApprove(store, started.Id);
             var approve = reached.Steps.Select(step => step.Name).ToList().IndexOf("Approve");
 
-            Assert.True((await coordinator.CancelAsync(started.Id))!.Succeeded);
-            Assert.IsType<MoveResult.Moved>(store.Move(started.Id, approve, StepEvent.Retry));
+            (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
+            store.Move(started.Id, approve, StepEvent.Retry).ShouldBeOfType<MoveResult.Moved>();
 
             var answer = await coordinator.AnswerAsync(started.Id, "Go ahead.");
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
-            Assert.Equal(
-                [
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == approve).ShouldBe([
                     (approve, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
                     (approve, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Waiting),
                     (approve, RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded),
-                ],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == approve));
+                ]);
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
             await coordinator.DiscardAsync(started.Id);
@@ -1163,9 +1184,10 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.Null(await coordinator.AnswerAsync("nope", "Go ahead."));
+            (await coordinator.AnswerAsync("nope", "Go ahead.")).ShouldBeNull();
         });
     }
 
@@ -1182,43 +1204,49 @@ public sealed partial class RunCoordinatorTests
             var list = ApproveList();
             var beforeSteps = new PretendSteps(PretendSteps.Fine);
 
-            using (var before = Coordinated(
-                store, beforeSteps, person, new PretendLanding(),
-                new PretendWorkspaces(), list))
+            using (var before = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(beforeSteps)
+                .WithPersonSteps(person)
+                .WithWorkflows(list)
+                .Build())
             {
                 var started = await before.StartAsync(Request());
 
                 await WaitForApprove(store, started.Id);
 
-                Assert.Equal(["Plan"], beforeSteps.Ran.ToArray());
+                beforeSteps.Ran.ToArray().ShouldBe(["Plan"]);
 
                 // What the tool does as it starts: the waiting step is left alone.
                 await before.EndInterruptedRunsAsync();
 
                 var stillWaiting = store.Find(started.Id)!;
 
-                Assert.Equal(RunState.Idle, stillWaiting.State);
-                Assert.Equal(RunStepState.Waiting, State(stillWaiting, "Approve"));
+                stillWaiting.State.ShouldBe(RunState.Idle);
+                State(stillWaiting, "Approve").ShouldBe(RunStepState.Waiting);
             }
 
             // A second coordinator on the same store is what the tool looks like after a restart.
             var steps = new PretendSteps(PretendSteps.Fine);
             var landing = new PretendLanding();
 
-            using var after = Coordinated(
-                store, steps, person, landing, new PretendWorkspaces(), list);
+            using var after = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithLanding(landing)
+                .WithWorkflows(list)
+                .Build();
 
-            var waiting = Assert.Single(store.All());
+            var waiting = store.All().ShouldHaveSingleItem();
             var answer = await after.AnswerAsync(waiting.Id, "Go ahead.");
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, waiting.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(["Edit", "Check"], steps.Ran.ToArray());
-            Assert.True(landing.WasAsked);
+            finished.State.ShouldBe(RunState.Finished);
+            steps.Ran.ToArray().ShouldBe(["Edit", "Check"]);
+            landing.WasAsked.ShouldBeTrue();
 
             await after.DiscardAsync(waiting.Id);
         });
@@ -1236,15 +1264,13 @@ public sealed partial class RunCoordinatorTests
         {
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                person,
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(person)
+                .WithWorkflows(ApproveList())
+                .Build();
 
-            var run = NewStoredRun() with
+            var run = RunBuilder.Usual().Build() with
             {
                 Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
@@ -1264,13 +1290,13 @@ public sealed partial class RunCoordinatorTests
 
             var answer = await coordinator.AnswerAsync(answeredFirstGate.Id, "Go ahead.");
 
-            Assert.NotNull(answer);
-            Assert.False(answer.Succeeded);
-            Assert.Contains("not waiting", answer.Detail);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeFalse();
+            answer.Detail.ShouldContain("not waiting", Case.Sensitive);
 
             // Nothing was taken, and the second gate is exactly as the walk left it: never reached.
-            Assert.Empty(person.Answered);
-            Assert.Null(store.Find(answeredFirstGate.Id)!.Steps[3].StartedAt);
+            person.Answered.ShouldBeEmpty();
+            store.Find(answeredFirstGate.Id)!.Steps[3].StartedAt.ShouldBeNull();
         });
     }
 
@@ -1284,13 +1310,11 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new ExplodingPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(new ExplodingPersonSteps())
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -1298,21 +1322,21 @@ public sealed partial class RunCoordinatorTests
 
             var answer = await coordinator.AnswerAsync(started.Id, "Go ahead.");
 
-            Assert.NotNull(answer);
-            Assert.False(answer.Succeeded);
-            Assert.Contains("still waiting", answer.Detail);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeFalse();
+            answer.Detail.ShouldContain("still waiting", Case.Sensitive);
 
             var waiting = store.Find(started.Id)!;
 
-            Assert.Equal(RunState.Idle, waiting.State);
-            Assert.Equal(RunStepState.Waiting, State(waiting, "Approve"));
+            waiting.State.ShouldBe(RunState.Idle);
+            State(waiting, "Approve").ShouldBe(RunStepState.Waiting);
 
             // The one-writer lock was released, so the gate can be tried again rather than staying
             // shut for good.
             var again = await coordinator.AnswerAsync(started.Id, "Go ahead.");
 
-            Assert.NotNull(again);
-            Assert.False(again.Succeeded);
+            again.ShouldNotBeNull();
+            again.Succeeded.ShouldBeFalse();
 
             await Cleared(coordinator, started.Id);
         });
@@ -1360,7 +1384,7 @@ public sealed partial class RunCoordinatorTests
             : step)
         .ToList();
 
-        var run = NewStoredRun() with
+        var run = RunBuilder.Usual().Build() with
         {
             Directory = @"C:\work\a3f21b9c",
             Branch = "run/31-the-agent-steps-aaaaaaaa",
@@ -1385,14 +1409,12 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                person,
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList(),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(person)
+                .WithWorkflows(ApproveList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -1400,20 +1422,20 @@ public sealed partial class RunCoordinatorTests
 
             var answer = await coordinator.AnswerAsync(started.Id, "Looks good.");
 
-            Assert.True(answer!.Succeeded);
+            answer!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             // The answer is a step that wrote a commit, so the draft's account is rebuilt from it,
             // then from each step the run carried on with — the edit and the check — and once more
             // after landing, from the finished run.
             await Eventually(() => pullRequests.Updated.Count >= 4);
 
-            Assert.Equal(4, pullRequests.Updated.Count);
+            pullRequests.Updated.Count.ShouldBe(4);
 
-            Assert.Contains("The person answered", pullRequests.Updated[0].Body);
+            pullRequests.Updated[0].Body.ShouldContain("The person answered", Case.Sensitive);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1429,14 +1451,12 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests { WhenUpdated = () => slow.Task };
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                person,
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList(),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(person)
+                .WithWorkflows(ApproveList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -1447,7 +1467,7 @@ public sealed partial class RunCoordinatorTests
             var answer = await coordinator.AnswerAsync(started.Id, "Looks good.")
                 .WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.True(answer!.Succeeded);
+            answer!.Succeeded.ShouldBeTrue();
 
             // Once GitHub answers, the run carries on, and the answer's own rebuild is the first
             // thing the description is asked for.
@@ -1455,8 +1475,8 @@ public sealed partial class RunCoordinatorTests
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Contains("The person answered", pullRequests.Updated[0].Body);
+            finished.State.ShouldBe(RunState.Finished);
+            pullRequests.Updated[0].Body.ShouldContain("The person answered", Case.Sensitive);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1472,37 +1492,33 @@ public sealed partial class RunCoordinatorTests
             var built = 0;
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Approve,
-                    RunStepKind.Edit, RunStepKind.Land)),
-                events: events,
-                briefs: new ThrowingBriefs(() =>
+                    RunStepKind.Edit, RunStepKind.Land)))
+                .WithEvents(events)
+                .WithBriefs(new ThrowingBriefs(() =>
                 {
                     if (Interlocked.Increment(ref built) > 1)
                     {
                         throw new InvalidOperationException("The brief went wrong.");
                     }
-                }));
+                }))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps[2].StartedAt is not null);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go ahead."))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go ahead."))!.Succeeded.ShouldBeTrue();
 
             var failed = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Failed, failed.State);
-            Assert.Equal(RunStepState.Failed, failed.Steps[3].State);
-            Assert.Equal(
-                "The card could not be read: The brief went wrong. The draft pull request was closed.",
-                failed.Steps[3].Detail);
-            Assert.Equal(
-                [(3, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten > 3);
+            failed.State.ShouldBe(RunState.Failed);
+            failed.Steps[3].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[3].Detail.ShouldBe("The card could not be read: The brief went wrong. The draft pull request was closed.");
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3).ShouldBe([(3, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)]);
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten > 3);
         });
     }
 
@@ -1543,9 +1559,10 @@ public sealed partial class RunCoordinatorTests
                 return PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass };
             });
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), events: hub);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(hub)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
@@ -1553,18 +1570,18 @@ public sealed partial class RunCoordinatorTests
             // What the tool does as it starts: every transcript is closed, this run's included.
             await coordinator.EndInterruptedRunsAsync();
 
-            Assert.Contains(started.Id, hub.Closed);
-            Assert.DoesNotContain(started.Id, hub.Reopened);
+            hub.Closed.ShouldContain(started.Id);
+            hub.Reopened.ShouldNotContain(started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Contains(started.Id, hub.Reopened);
+            finished.State.ShouldBe(RunState.Finished);
+            hub.Reopened.ShouldContain(started.Id);
 
             // Reopened before the Fix the answer asked for ran, not after it.
-            Assert.Equal(1, reopenedWhenTheFixRan);
+            reopenedWhenTheFixRan.ShouldBe(1);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1575,23 +1592,24 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForApprove(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Looks good."))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Looks good."))!.Succeeded.ShouldBeTrue();
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
 
             var move = store.Moves(started.Id).Single(move => move.PositionWhenWritten == 2);
 
-            Assert.Equal((RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded), (move.FromState, move.Event, move.ToState));
+            (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded));
 
             // The answer's own commit is where it ended.
-            Assert.Equal(PretendPersonSteps.Commit, move.BranchCommit);
+            move.BranchCommit.ShouldBe(PretendPersonSteps.Commit);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1606,21 +1624,19 @@ public sealed partial class RunCoordinatorTests
         // A decision's move names the answer, so the choice outlives the process (ADR-009 §5).
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Words.", answer))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Words.", answer))!.Succeeded.ShouldBeTrue();
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Finished or RunState.Cancelled or RunState.Paused);
 
-            Assert.Equal(
-                [(decideAt, RunStepState.Waiting, recorded, to)],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == decideAt));
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == decideAt).ShouldBe([(decideAt, RunStepState.Waiting, recorded, to)]);
 
             await coordinator.CancelAsync(started.Id);
             await coordinator.DiscardAsync(started.Id);
@@ -1636,9 +1652,10 @@ public sealed partial class RunCoordinatorTests
         {
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), person, new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithPersonSteps(person)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
@@ -1646,13 +1663,13 @@ public sealed partial class RunCoordinatorTests
 
             var answer = await coordinator.AnswerAsync(started.Id, "Words.");
 
-            Assert.NotNull(answer);
-            Assert.False(answer.Succeeded);
-            Assert.Contains("This run is at a decision: choose continue with feedback, continue without resolution or pause.", answer.Detail);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeFalse();
+            answer.Detail.ShouldContain("This run is at a decision: choose continue with feedback, continue without resolution or pause.", Case.Sensitive);
 
-            Assert.Empty(person.Answered);
-            Assert.Equal(RunStepState.Waiting, store.Find(started.Id)!.Steps[decideAt].State);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten == decideAt);
+            person.Answered.ShouldBeEmpty();
+            store.Find(started.Id)!.Steps[decideAt].State.ShouldBe(RunStepState.Waiting);
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten == decideAt);
 
             await Cleared(coordinator, started.Id);
         });
@@ -1667,7 +1684,11 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new HeldSteps("Edit");
 
-            using var coordinator = Limited(store, steps, Limit(1), workflows: ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await WaitForApprove(store, first.Id);
@@ -1678,20 +1699,20 @@ public sealed partial class RunCoordinatorTests
             // The first run carries on into Edit, where the test holds it, and takes the only slot.
             var firstAnswer = await coordinator.AnswerAsync(first.Id, "Go ahead.");
 
-            Assert.NotNull(firstAnswer);
-            Assert.True(firstAnswer.Succeeded);
+            firstAnswer.ShouldNotBeNull();
+            firstAnswer.Succeeded.ShouldBeTrue();
 
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
 
             var secondAnswer = await coordinator.AnswerAsync(second.Id, "Go ahead.");
 
-            Assert.NotNull(secondAnswer);
-            Assert.True(secondAnswer.Succeeded);
+            secondAnswer.ShouldNotBeNull();
+            secondAnswer.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, second.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(RunState.Working, store.Find(first.Id)!.State);
+            finished.State.ShouldBe(RunState.Finished);
+            store.Find(first.Id)!.State.ShouldBe(RunState.Working);
 
             steps.Release();
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
@@ -1710,29 +1731,31 @@ public sealed partial class RunCoordinatorTests
                 store, run => run.Steps.Any(step => step.Kind == RunStepKind.Approve && step.StartedAt is not null));
             var steps = new HeldSteps("Edit");
 
-            using var coordinator = Coordinated(
-                pausing, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                ApproveList(), runOptions: Limit(1));
+            using var coordinator = new RunCoordinatorBuilder(pausing)
+                .WithAgentSteps(steps)
+                .WithWorkflows(ApproveList())
+                .WithRunOptions(Limit(1))
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await pausing.Paused.WaitAsync(TimeSpan.FromSeconds(10));
 
             var second = await coordinator.StartAsync(Request());
 
-            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
 
             var answer = await coordinator.AnswerAsync(first.Id, "Go ahead.");
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
 
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
 
             pausing.Carry();
             await Task.Delay(200);
 
-            Assert.Equal(1, coordinator.Queue().Working);
-            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+            coordinator.Queue().Working.ShouldBe(1);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
 
             steps.Release();
             await WaitForEnd(store, first.Id);
@@ -1753,15 +1776,17 @@ public sealed partial class RunCoordinatorTests
             var baseMerge = new PretendBaseMerge(["README.md"]);
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), person, new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPersonSteps(person)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var continued = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
@@ -1769,10 +1794,8 @@ public sealed partial class RunCoordinatorTests
             var firstDecideAt = continued.Steps.ToList().FindIndex(step => step.Name == "Decide");
             var resolve = continued.Steps[firstDecideAt + 1];
 
-            Assert.Equal(
-                ("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 4),
-                (resolve.Name, resolve.Kind, resolve.Origin, resolve.Round));
-            Assert.Equal("Go again.", Assert.Single(person.Answered).Words);
+            (resolve.Name, resolve.Kind, resolve.Origin, resolve.Round).ShouldBe(("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 4));
+            person.Answered.ShouldHaveSingleItem().Words.ShouldBe("Go again.");
 
             await Cleared(coordinator, started.Id);
         });
@@ -1788,25 +1811,27 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var baseMerge = new PretendBaseMerge(["README.md"]);
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
             var trials = baseMerge.Trials;
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.True(landing.WasAsked);
-            Assert.Equal(trials, baseMerge.Trials);
+            finished.State.ShouldBe(RunState.Finished);
+            landing.WasAsked.ShouldBeTrue();
+            baseMerge.Trials.ShouldBe(trials);
 
             var decide = finished.Steps.Single(step => step.Name == "Decide");
 
-            Assert.Equal(DecideAnswer.ContinueWithoutResolution, decide.Decision);
+            decide.Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
 
             await coordinator.DiscardAsync(started.Id);
         });

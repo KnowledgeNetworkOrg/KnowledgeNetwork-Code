@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -35,11 +36,9 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, power: power);
 
-        Assert.Equal(
-            "The Plan step went fine. The machine slept for 6h 36m during this step.",
-            Step(run, "Plan").Detail);
+        Step(run, "Plan").Detail.ShouldBe("The Plan step went fine. The machine slept for 6h 36m during this step.");
         // Each step is measured from its own start, so the steps after the sleep say nothing.
-        Assert.DoesNotContain("slept", Step(run, "Edit").Detail);
+        (Step(run, "Edit").Detail ?? "").ShouldNotContain("slept", Case.Sensitive);
     }
 
     [Fact]
@@ -59,7 +58,7 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, power: power);
 
-        Assert.EndsWith(" The machine slept for 45m during this step.", Step(run, "Plan").Detail);
+        Step(run, "Plan").Detail.ShouldEndWith(" The machine slept for 45m during this step.", Case.Sensitive);
     }
 
     [Fact]
@@ -80,7 +79,7 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, power: power);
 
-        Assert.DoesNotContain("slept", Step(run, "Plan").Detail);
+        (Step(run, "Plan").Detail ?? "").ShouldNotContain("slept", Case.Sensitive);
     }
 
     [Fact]
@@ -108,9 +107,8 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, power: power);
 
-        Assert.Equal(RunStepState.Failed, State(run, "Plan"));
-        Assert.EndsWith(
-            "The machine slept for 6h 36m during this step.", Step(run, "Plan").Detail);
+        State(run, "Plan").ShouldBe(RunStepState.Failed);
+        Step(run, "Plan").Detail.ShouldEndWith("The machine slept for 6h 36m during this step.", Case.Sensitive);
     }
 
     [Fact]
@@ -132,8 +130,8 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, power: power);
 
-        Assert.Equal(RunState.Finished, run.State);
-        Assert.Equal(["Plan", "Edit", "Review", "Check"], steps.Ran.ToArray());
+        run.State.ShouldBe(RunState.Finished);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
     }
 
     [Fact]
@@ -146,10 +144,13 @@ public sealed partial class RunCoordinatorTests
             var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 2), time: clock);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .WithRunOptions(Silence(note: 1, stop: 2))
+                .WithPower(power)
+                .WithTime(clock)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -162,8 +163,8 @@ public sealed partial class RunCoordinatorTests
 
             var running = store.Find(started.Id)!;
 
-            Assert.Equal(RunState.Working, running.State);
-            Assert.NotEqual("No word from the agent for 1 minute.", Step(running, "Plan").Detail);
+            running.State.ShouldBe(RunState.Working);
+            Step(running, "Plan").Detail.ShouldNotBe("No word from the agent for 1 minute.");
 
             await Cleared(coordinator, started.Id);
         });

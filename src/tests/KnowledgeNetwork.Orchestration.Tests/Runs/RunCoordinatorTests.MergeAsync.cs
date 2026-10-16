@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -30,20 +31,24 @@ public sealed partial class RunCoordinatorTests
             var board = new PretendBoardWriter();
             var reporter = new PretendReporter();
 
-            using var coordinator = NewCoordinator(
-                store, reporter: reporter, pullRequests: pullRequests, branches: branches, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build();
 
             var run = FinishedRunWithCard();
 
             StoredRuns.AddWithMoves(store, run);
 
-            Assert.True((await coordinator.MergeAsync(run.Id))!.Succeeded);
+            (await coordinator.MergeAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Equal(["merge"], pullRequests.Calls);
-            Assert.Contains(RunMoment.PullRequestMerged, reporter.Told);
-            Assert.Empty(branches.Deleted);
-            Assert.Empty(board.Moves);
-            Assert.Null(store.Find(run.Id));
+            pullRequests.Calls.ShouldBe(["merge"]);
+            reporter.Told.ShouldContain(RunMoment.PullRequestMerged);
+            branches.Deleted.ShouldBeEmpty();
+            board.Moves.ShouldBeEmpty();
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -68,7 +73,9 @@ public sealed partial class RunCoordinatorTests
                 },
             };
 
-            using var coordinator = NewCoordinator(store, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var run = FinishedRunWithCard();
 
@@ -80,13 +87,13 @@ public sealed partial class RunCoordinatorTests
 
             var refused = await coordinator.MergeAsync(run.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Null(pullRequests.Merged);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            pullRequests.Merged.ShouldBeNull();
 
             release.SetResult();
 
-            Assert.True((await discarding)!.Succeeded);
+            (await discarding)!.Succeeded.ShouldBeTrue();
         });
     }
 
@@ -119,28 +126,30 @@ public sealed partial class RunCoordinatorTests
 
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Assert.Equal(RunState.Finished, store.Find(started.Id)!.State);
+            store.Find(started.Id)!.State.ShouldBe(RunState.Finished);
 
             var merging = coordinator.MergeAsync(started.Id);
 
             await Task.Delay(200);
 
-            Assert.False(merging.IsCompleted);
-            Assert.Null(pullRequests.Merged);
+            merging.IsCompleted.ShouldBeFalse();
+            pullRequests.Merged.ShouldBeNull();
 
             release.SetResult();
 
-            Assert.True((await merging)!.Succeeded);
-            Assert.NotNull(pullRequests.Merged);
-            Assert.Null(store.Find(started.Id));
+            (await merging)!.Succeeded.ShouldBeTrue();
+            pullRequests.Merged.ShouldNotBeNull();
+            store.Find(started.Id).ShouldBeNull();
         });
     }
 
@@ -171,10 +180,12 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var clock = new FakeTimeProvider();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter, pullRequests: pullRequests,
-                time: clock);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .WithTime(clock)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -188,10 +199,10 @@ public sealed partial class RunCoordinatorTests
             // Bounded, so a longer wait in the coordinator fails this test instead of hanging it.
             var refused = await merging.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("still stopping", refused.Detail);
-            Assert.Null(pullRequests.Merged);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("still stopping", Case.Sensitive);
+            pullRequests.Merged.ShouldBeNull();
 
             release.SetResult();
 
@@ -225,9 +236,11 @@ public sealed partial class RunCoordinatorTests
 
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -237,10 +250,10 @@ public sealed partial class RunCoordinatorTests
 
             var refused = await coordinator.MergeAsync(started.Id, givingUp.Token).WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("still stopping", refused.Detail);
-            Assert.Null(pullRequests.Merged);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("still stopping", Case.Sensitive);
+            pullRequests.Merged.ShouldBeNull();
 
             release.SetResult();
 
@@ -260,24 +273,27 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var reporter = new PretendReporter();
 
-            using var coordinator = NewCoordinator(store, reporter, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var run = FinishedRun();
             StoredRuns.AddWithMoves(store, run);
 
             var result = await coordinator.MergeAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.True(result.Succeeded);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue();
 
             // The merge names the repository and the pull request, and nothing else.
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Merged);
+            pullRequests.Merged.ShouldBe(("someone/some-repo", 50));
 
             // The one moment the tool writes because a person chose it: the card is done.
-            Assert.Equal([RunMoment.PullRequestMerged], reporter.Told);
+            reporter.Told.ShouldBe([RunMoment.PullRequestMerged]);
 
             // Nothing is left on the run board. The pull request it was waiting on is merged.
-            Assert.Null(store.Find(run.Id));
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -288,20 +304,22 @@ public sealed partial class RunCoordinatorTests
         {
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = NewCoordinator(store, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
 
-            var run = NewStoredRun();
+            var run = RunBuilder.Usual().Build();
             store.Add(run);
 
             var result = await coordinator.MergeAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("no pull request", result.Detail);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("no pull request", Case.Sensitive);
 
             // GitHub was never asked, and the run is still there.
-            Assert.Null(pullRequests.Merged);
-            Assert.NotNull(store.Find(run.Id));
+            pullRequests.Merged.ShouldBeNull();
+            store.Find(run.Id).ShouldNotBeNull();
         });
     }
 
@@ -312,11 +330,13 @@ public sealed partial class RunCoordinatorTests
         {
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = NewCoordinator(store, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             // What a run that failed after its draft opened looks like: the number stays on it, so
             // the board keeps linking to the draft it closed, and the state is Failed.
-            var run = NewStoredRun()
+            var run = RunBuilder.Usual().Build()
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Failed(2, "The edit step failed.") with
@@ -329,13 +349,13 @@ public sealed partial class RunCoordinatorTests
 
             var result = await coordinator.MergeAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("did not finish", result.Detail);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("did not finish", Case.Sensitive);
 
             // GitHub was never asked, and the run is still there.
-            Assert.Null(pullRequests.Merged);
-            Assert.NotNull(store.Find(run.Id));
+            pullRequests.Merged.ShouldBeNull();
+            store.Find(run.Id).ShouldNotBeNull();
         });
     }
 
@@ -347,17 +367,20 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests { RefuseMerge = "Pull request is not mergeable." };
             var reporter = new PretendReporter();
 
-            using var coordinator = NewCoordinator(store, reporter, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var run = FinishedRun();
             StoredRuns.AddWithMoves(store, run);
 
-            await Assert.ThrowsAsync<GitHubCliException>(() => coordinator.MergeAsync(run.Id));
+            (await Should.ThrowAsync<GitHubCliException>(() => coordinator.MergeAsync(run.Id))).ShouldBeOfType<GitHubCliException>();
 
             // A refused merge changes nothing: the card is not moved and the run is not forgotten,
             // so the person can see why and try again.
-            Assert.Empty(reporter.Told);
-            Assert.NotNull(store.Find(run.Id));
+            reporter.Told.ShouldBeEmpty();
+            store.Find(run.Id).ShouldNotBeNull();
         });
     }
 
@@ -366,9 +389,10 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.Null(await coordinator.MergeAsync("nope"));
+            (await coordinator.MergeAsync("nope")).ShouldBeNull();
         });
     }
 
@@ -386,9 +410,10 @@ public sealed partial class RunCoordinatorTests
                     + "mergeable: the merge commit cannot be cleanly created.",
             };
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var run = FinishedRun() with { BaseBranch = "main" };
 
@@ -396,9 +421,9 @@ public sealed partial class RunCoordinatorTests
 
             var result = await coordinator.MergeAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("conflicts with main", result.Detail);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("conflicts with main", Case.Sensitive);
         });
     }
 
@@ -417,16 +442,17 @@ public sealed partial class RunCoordinatorTests
                     + $"mergeable: {reason}.",
             };
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var run = FinishedRun() with { BaseBranch = "main" };
 
             StoredRuns.AddWithMoves(store, run);
 
-            await Assert.ThrowsAsync<GitHubCliException>(() => coordinator.MergeAsync(run.Id));
-            Assert.NotNull(store.Find(run.Id));
+            (await Should.ThrowAsync<GitHubCliException>(() => coordinator.MergeAsync(run.Id))).ShouldBeOfType<GitHubCliException>();
+            store.Find(run.Id).ShouldNotBeNull();
         });
     }
 }

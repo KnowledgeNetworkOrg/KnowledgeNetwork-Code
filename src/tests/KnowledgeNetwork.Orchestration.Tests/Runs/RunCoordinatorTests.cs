@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -98,7 +99,7 @@ public sealed partial class RunCoordinatorTests
         var started = await coordinator.StartAsync(Request());
         await WaitForDecide(store, started.Id);
 
-        Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
+        (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();
 
         return store.Find(started.Id)!;
     }
@@ -116,11 +117,11 @@ public sealed partial class RunCoordinatorTests
         // The pass that reached the decision has to come to rest before a cancel and a retry follow it.
         await WaitUntilNoneWorking(coordinator);
 
-        Assert.True((await coordinator.CancelAsync(paused.Id))!.Succeeded);
+        (await coordinator.CancelAsync(paused.Id))!.Succeeded.ShouldBeTrue();
 
         var retried = await coordinator.RetryAsync(paused.Id);
 
-        Assert.True(retried!.Succeeded, retried.Detail);
+        retried!.Succeeded.ShouldBeTrue(retried.Detail);
 
         return (paused.Id, decideAt);
     }
@@ -153,21 +154,62 @@ public sealed partial class RunCoordinatorTests
         {
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = Coordinated(
-                store,
-                steps,
-                new PretendPersonSteps(),
-                landing ?? new PretendLanding(),
-                workspaces,
-                workflows ?? new DefaultWorkflowSource(),
-                reporter,
-                events,
-                commits,
-                pullRequests,
-                agents: agents,
-                agentModels: agentModels,
-                baseMerge: baseMerge,
-                power: power);
+            var builder = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkspaces(workspaces);
+
+            // Only what the test gave; the builder's quiet stand-in fills the rest.
+            if (landing is not null)
+            {
+                builder.WithLanding(landing);
+            }
+
+            if (workflows is not null)
+            {
+                builder.WithWorkflows(workflows);
+            }
+
+            if (reporter is not null)
+            {
+                builder.WithReporter(reporter);
+            }
+
+            if (events is not null)
+            {
+                builder.WithEvents(events);
+            }
+
+            if (commits is not null)
+            {
+                builder.WithCommits(commits);
+            }
+
+            if (pullRequests is not null)
+            {
+                builder.WithPullRequests(pullRequests);
+            }
+
+            if (agents is not null)
+            {
+                builder.WithAgents(agents);
+            }
+
+            if (agentModels is not null)
+            {
+                builder.WithAgentModels(agentModels);
+            }
+
+            if (baseMerge is not null)
+            {
+                builder.WithBaseMerge(baseMerge);
+            }
+
+            if (power is not null)
+            {
+                builder.WithPower(power);
+            }
+
+            using var coordinator = builder.Build();
 
             var started = await coordinator.StartAsync(request ?? Request());
 
@@ -183,7 +225,7 @@ public sealed partial class RunCoordinatorTests
             {
                 await Discarded(coordinator, started.Id);
 
-                Assert.Single(workspaces.Released);
+                workspaces.Released.ShouldHaveSingleItem();
             }
 
             return current;
@@ -222,19 +264,8 @@ public sealed partial class RunCoordinatorTests
         }
     }
 
-    private static Run NewStoredRun(string id = "aaaaaaaa") => new()
-    {
-        Id = id,
-        Repository = "someone/some-repo",
-        CardNumber = 31,
-        CardTitle = "The agent steps",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-        NextStepId = Workflow.Default.Steps.Count + 1,
-    };
-
     /// <summary>A run that walked every step and opened a pull request — what Merge acts on.</summary>
-    private static Run FinishedRun() => NewStoredRun()
+    private static Run FinishedRun() => RunBuilder.Usual().Build()
         .Succeeded(0, "Copied the repository and cut a branch.")
         .Succeeded(1, "Wrote a plan.")
         .Succeeded(2, "Made the change.")
@@ -261,200 +292,6 @@ public sealed partial class RunCoordinatorTests
             ItemId = "PVTI_abc123",
             StartedFromStatus = "In progress",
         };
-
-    /// <summary>A coordinator whose only interesting dependency is the store it is given — for
-    /// tests of <see cref="RunCoordinator.EndInterruptedRunsAsync"/>, which never launches a step.</summary>
-    private static RunCoordinator NewCoordinator(
-        IRunStore store,
-        IRunStatusReporter? reporter = null,
-        IRunEventHub? events = null,
-        IWorkspaceProvider? workspaces = null,
-        IWorkflowSource? workflows = null,
-        IStepCommits? commits = null,
-        IPullRequestClient? pullRequests = null,
-        IAgentHarnessRegistry? agents = null,
-        IAgentModels? agentModels = null,
-        IOptionsMonitor<RunOptions>? runOptions = null,
-        IBranchClient? branches = null,
-        IBoardStatusWriter? board = null,
-        IMachinePower? power = null,
-        TimeProvider? time = null)
-    {
-        var builder = new RunCoordinatorBuilder(store);
-
-        if (reporter is not null)
-        {
-            builder.WithReporter(reporter);
-        }
-
-        if (events is not null)
-        {
-            builder.WithEvents(events);
-        }
-
-        if (workspaces is not null)
-        {
-            builder.WithWorkspaces(workspaces);
-        }
-
-        if (workflows is not null)
-        {
-            builder.WithWorkflows(workflows);
-        }
-
-        if (commits is not null)
-        {
-            builder.WithCommits(commits);
-        }
-
-        if (pullRequests is not null)
-        {
-            builder.WithPullRequests(pullRequests);
-        }
-
-        if (agents is not null)
-        {
-            builder.WithAgents(agents);
-        }
-
-        if (agentModels is not null)
-        {
-            builder.WithAgentModels(agentModels);
-        }
-
-        if (runOptions is not null)
-        {
-            builder.WithRunOptions(runOptions);
-        }
-
-        if (branches is not null)
-        {
-            builder.WithBranches(branches);
-        }
-
-        if (board is not null)
-        {
-            builder.WithBoard(board);
-        }
-
-        if (power is not null)
-        {
-            builder.WithPower(power);
-        }
-
-        if (time is not null)
-        {
-            builder.WithTime(time);
-        }
-
-        return builder.Build();
-    }
-
-    /// <summary>
-    /// A coordinator with every collaborator supplied, so a test states only the ones it cares
-    /// about and the rest are the quiet stand-ins.
-    /// </summary>
-    private static RunCoordinator Coordinated(
-        IRunStore store,
-        IAgentStepRunner steps,
-        IPersonStepRunner personSteps,
-        ILandingStep landing,
-        IWorkspaceProvider workspaces,
-        IWorkflowSource workflows,
-        IRunStatusReporter? reporter = null,
-        IRunEventHub? events = null,
-        IStepCommits? commits = null,
-        IPullRequestClient? pullRequests = null,
-        ILogger<RunCoordinator>? logger = null,
-        IAgentHarnessRegistry? agents = null,
-        IAgentModels? agentModels = null,
-        ITaskBriefBuilder? briefs = null,
-        IOptionsMonitor<RunOptions>? runOptions = null,
-        IBaseMerge? baseMerge = null,
-        IBranchClient? branches = null,
-        IBoardStatusWriter? board = null,
-        IMachinePower? power = null,
-        TimeProvider? time = null)
-    {
-        var builder = new RunCoordinatorBuilder(store)
-            .WithAgentSteps(steps)
-            .WithPersonSteps(personSteps)
-            .WithLanding(landing)
-            .WithWorkspaces(workspaces)
-            .WithWorkflows(workflows);
-
-        if (reporter is not null)
-        {
-            builder.WithReporter(reporter);
-        }
-
-        if (events is not null)
-        {
-            builder.WithEvents(events);
-        }
-
-        if (commits is not null)
-        {
-            builder.WithCommits(commits);
-        }
-
-        if (pullRequests is not null)
-        {
-            builder.WithPullRequests(pullRequests);
-        }
-
-        if (logger is not null)
-        {
-            builder.WithLogger(logger);
-        }
-
-        if (agents is not null)
-        {
-            builder.WithAgents(agents);
-        }
-
-        if (agentModels is not null)
-        {
-            builder.WithAgentModels(agentModels);
-        }
-
-        if (briefs is not null)
-        {
-            builder.WithBriefs(briefs);
-        }
-
-        if (runOptions is not null)
-        {
-            builder.WithRunOptions(runOptions);
-        }
-
-        if (baseMerge is not null)
-        {
-            builder.WithBaseMerge(baseMerge);
-        }
-
-        if (branches is not null)
-        {
-            builder.WithBranches(branches);
-        }
-
-        if (board is not null)
-        {
-            builder.WithBoard(board);
-        }
-
-        if (power is not null)
-        {
-            builder.WithPower(power);
-        }
-
-        if (time is not null)
-        {
-            builder.WithTime(time);
-        }
-
-        return builder.Build();
-    }
 
     /// <summary>
     /// Steps that all go fine, with each Review in turn giving the next verdict scripted, and the
@@ -637,18 +474,6 @@ public sealed partial class RunCoordinatorTests
             SilenceStopMinutes = stop,
         });
 
-    /// <summary>A coordinator for the queue's tests: its own steps, and the limit of runs the test chose.</summary>
-    private static RunCoordinator Limited(
-        SqliteRunStore store,
-        IAgentStepRunner steps,
-        IOptionsMonitor<RunOptions> runOptions,
-        IRunStatusReporter? reporter = null,
-        IRunEventHub? events = null,
-        IWorkflowSource? workflows = null) =>
-        Coordinated(
-            store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-            workflows ?? new DefaultWorkflowSource(), reporter, events, runOptions: runOptions);
-
     /// <summary>
     /// Waits for each run to end, then discards it, which also releases its pretend working copy.
     /// </summary>
@@ -685,7 +510,7 @@ public sealed partial class RunCoordinatorTests
             await Task.Delay(50);
         }
 
-        Assert.Fail($"Run {id} was never discarded.");
+        throw new ShouldAssertException($"Run {id} was never discarded.");
     }
 
     /// <summary>Clears away a run a test is done with, cancelling it first if it has not ended.</summary>
@@ -719,10 +544,9 @@ public sealed partial class RunCoordinatorTests
     /// </summary>
     private static Run HoldingRun(SqliteRunStore store, string id = "aaaaaaaa")
     {
-        StoredRuns.AddWithMoves(store, NewStoredRun(id).Succeeded(0, "Copied the repository and cut a branch.").Starting(1));
+        StoredRuns.AddWithMoves(store, RunBuilder.Usual().Identified(id).Build().Succeeded(0, "Copied the repository and cut a branch.").Starting(1));
 
-        Assert.IsType<MoveResult.Moved>(
-            store.Move(id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out."));
+        store.Move(id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out.").ShouldBeOfType<MoveResult.Moved>();
 
         return store.Find(id)!;
     }

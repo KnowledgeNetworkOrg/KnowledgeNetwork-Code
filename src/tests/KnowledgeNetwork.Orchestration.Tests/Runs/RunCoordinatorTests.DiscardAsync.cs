@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -23,7 +24,7 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), events: hub);
 
-        Assert.Contains(run.Id, hub.Forgotten);
+        hub.Forgotten.ShouldContain(run.Id);
     }
 
     /// <summary>
@@ -38,7 +39,7 @@ public sealed partial class RunCoordinatorTests
 
         try
         {
-            var run = NewStoredRun()
+            var run = RunBuilder.Usual().Build()
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Failed(1, "The plan step failed.")
                 with
@@ -51,7 +52,8 @@ public sealed partial class RunCoordinatorTests
 
             var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
 
-            using (NewCoordinator(first))
+            using (new RunCoordinatorBuilder(first)
+                .Build())
             {
                 StoredRuns.AddWithMoves(first, run);
             }
@@ -61,16 +63,18 @@ public sealed partial class RunCoordinatorTests
             var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
             var workspaces = new PretendWorkspaces();
 
-            using var after = NewCoordinator(store, workspaces: workspaces);
+            using var after = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .Build();
 
-            Assert.True((await after.DiscardAsync(run.Id))!.Succeeded);
+            (await after.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            var released = Assert.Single(workspaces.Released);
+            var released = workspaces.Released.ShouldHaveSingleItem();
 
-            Assert.Equal(run.Directory, released.Directory);
-            Assert.Equal(run.Branch, released.Branch);
-            Assert.Equal(run.BaseCommit, released.BaseCommit);
-            Assert.Null(store.Find(run.Id));
+            released.Directory.ShouldBe(run.Directory);
+            released.Branch.ShouldBe(run.Branch);
+            released.BaseCommit.ShouldBe(run.BaseCommit);
+            store.Find(run.Id).ShouldBeNull();
         }
         finally
         {
@@ -87,16 +91,18 @@ public sealed partial class RunCoordinatorTests
         {
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = NewCoordinator(store, workspaces: workspaces);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .Build();
 
-            var run = NewStoredRun().Failed(0, "The repository could not be copied.");
+            var run = RunBuilder.Usual().Build().Failed(0, "The repository could not be copied.");
 
             StoredRuns.AddWithMoves(store, run);
 
-            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Empty(workspaces.Released);
-            Assert.Null(store.Find(run.Id));
+            workspaces.Released.ShouldBeEmpty();
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -112,9 +118,10 @@ public sealed partial class RunCoordinatorTests
             var steps = new HeldSteps("Check");
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), workspaces,
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkspaces(workspaces)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -122,25 +129,25 @@ public sealed partial class RunCoordinatorTests
 
             var refused = await coordinator.DiscardAsync(started.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("has not ended", refused.Detail);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("has not ended", Case.Sensitive);
 
             var running = store.Find(started.Id);
 
-            Assert.NotNull(running);
-            Assert.Equal(RunState.Working, running.State);
-            Assert.True(Directory.Exists(running.Directory!));
-            Assert.Empty(workspaces.Released);
-            Assert.True(steps.IsHolding);
+            running.ShouldNotBeNull();
+            running.State.ShouldBe(RunState.Working);
+            Directory.Exists(running.Directory!).ShouldBeTrue();
+            workspaces.Released.ShouldBeEmpty();
+            steps.IsHolding.ShouldBeTrue();
 
-            Assert.True((await coordinator.CancelAsync(started.Id))!.Succeeded);
+            (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Cancelled);
 
             await Discarded(coordinator, started.Id);
 
-            Assert.Null(store.Find(started.Id));
+            store.Find(started.Id).ShouldBeNull();
         });
     }
 
@@ -150,22 +157,22 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             await WaitForDecide(store, started.Id);
 
-            Assert.Equal(RunState.Idle, store.Find(started.Id)!.State);
+            store.Find(started.Id)!.State.ShouldBe(RunState.Idle);
 
             var refused = await coordinator.DiscardAsync(started.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("has not ended", refused.Detail);
-            Assert.NotNull(store.Find(started.Id));
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("has not ended", Case.Sensitive);
+            store.Find(started.Id).ShouldNotBeNull();
 
             await Cleared(coordinator, started.Id);
         });
@@ -197,15 +204,16 @@ public sealed partial class RunCoordinatorTests
                 ? new AgentStepResult { Succeeded = false, Detail = "The review step failed." }
                 : PretendSteps.Fine(step));
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Edit,
                     RunStepKind.Review,
-                    RunStepKind.Land)),
-                pullRequests: pullRequests);
+                    RunStepKind.Land)))
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -216,13 +224,13 @@ public sealed partial class RunCoordinatorTests
 
             await Task.Delay(200);
 
-            Assert.False(discarding.IsCompleted);
-            Assert.NotNull(store.Find(started.Id));
+            discarding.IsCompleted.ShouldBeFalse();
+            store.Find(started.Id).ShouldNotBeNull();
 
             release.SetResult();
 
-            Assert.True((await discarding)!.Succeeded);
-            Assert.Null(store.Find(started.Id));
+            (await discarding)!.Succeeded.ShouldBeTrue();
+            store.Find(started.Id).ShouldBeNull();
         });
     }
 
@@ -235,9 +243,10 @@ public sealed partial class RunCoordinatorTests
             var start = new TaskCompletionSource();
             var release = new TaskCompletionSource();
 
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new HoldingPersonSteps(start, release.Task), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithPersonSteps(new HoldingPersonSteps(start, release.Task))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -249,13 +258,13 @@ public sealed partial class RunCoordinatorTests
 
             var refused = await coordinator.DiscardAsync(started.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("already being answered or cancelled", refused.Detail);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
 
             release.SetResult();
 
-            Assert.True((await answering)!.Succeeded);
+            (await answering)!.Succeeded.ShouldBeTrue();
 
             await Cleared(coordinator, started.Id);
         });
@@ -283,9 +292,9 @@ public sealed partial class RunCoordinatorTests
                 },
             };
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -297,14 +306,14 @@ public sealed partial class RunCoordinatorTests
 
             var refused = await coordinator.DiscardAsync(started.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("already being answered or cancelled", refused.Detail);
-            Assert.NotNull(store.Find(started.Id));
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
+            store.Find(started.Id).ShouldNotBeNull();
 
             release.SetResult();
 
-            Assert.True((await cancelling)!.Succeeded);
+            (await cancelling)!.Succeeded.ShouldBeTrue();
 
             await Discarded(coordinator, started.Id);
         });
@@ -334,7 +343,10 @@ public sealed partial class RunCoordinatorTests
 
             var branches = new PretendBranches();
 
-            using var coordinator = NewCoordinator(store, pullRequests: pullRequests, branches: branches);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .Build();
 
             var run = FinishedRunWithCard();
 
@@ -346,15 +358,15 @@ public sealed partial class RunCoordinatorTests
 
             var refused = await coordinator.DiscardAsync(run.Id);
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
 
             release.SetResult();
 
-            Assert.True((await merge)!.Succeeded);
-            Assert.Null(pullRequests.Closed);
-            Assert.Empty(branches.Deleted);
-            Assert.Null(store.Find(run.Id));
+            (await merge)!.Succeeded.ShouldBeTrue();
+            pullRequests.Closed.ShouldBeNull();
+            branches.Deleted.ShouldBeEmpty();
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -382,7 +394,10 @@ public sealed partial class RunCoordinatorTests
 
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = NewCoordinator(store, workspaces: workspaces, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var run = FinishedRunWithCard();
 
@@ -397,11 +412,11 @@ public sealed partial class RunCoordinatorTests
 
             var refused = await discarding;
 
-            Assert.NotNull(refused);
-            Assert.False(refused.Succeeded);
-            Assert.Contains("stopping", refused.Detail);
-            Assert.NotNull(store.Find(run.Id));
-            Assert.Empty(workspaces.Released);
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("stopping", Case.Sensitive);
+            store.Find(run.Id).ShouldNotBeNull();
+            workspaces.Released.ShouldBeEmpty();
         });
     }
 
@@ -418,8 +433,11 @@ public sealed partial class RunCoordinatorTests
             var branches = new PretendBranches();
             var board = new PretendBoardWriter();
 
-            using var coordinator = NewCoordinator(
-                store, pullRequests: pullRequests, branches: branches, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build();
 
             var run = FinishedRunWithCard();
 
@@ -427,12 +445,12 @@ public sealed partial class RunCoordinatorTests
 
             var result = await coordinator.DiscardAsync(run.Id);
 
-            Assert.True(result!.Succeeded);
-            Assert.Equal(["state", "close"], pullRequests.Calls);
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-            Assert.Equal(("someone/some-repo", run.Branch!), Assert.Single(branches.Deleted));
-            Assert.Equal(("PVTI_abc123", "In progress"), Assert.Single(board.Moves));
-            Assert.Null(store.Find(run.Id));
+            result!.Succeeded.ShouldBeTrue();
+            pullRequests.Calls.ShouldBe(["state", "close"]);
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            branches.Deleted.ShouldHaveSingleItem().ShouldBe(("someone/some-repo", run.Branch!));
+            board.Moves.ShouldHaveSingleItem().ShouldBe(("PVTI_abc123", "In progress"));
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -449,19 +467,22 @@ public sealed partial class RunCoordinatorTests
             var branches = new PretendBranches();
             var board = new PretendBoardWriter();
 
-            using var coordinator = NewCoordinator(
-                store, pullRequests: pullRequests, branches: branches, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build();
 
             var run = FinishedRunWithCard();
 
             StoredRuns.AddWithMoves(store, run);
 
-            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Equal(["state"], pullRequests.Calls);
-            Assert.Single(branches.Deleted);
-            Assert.Single(board.Moves);
-            Assert.Null(store.Find(run.Id));
+            pullRequests.Calls.ShouldBe(["state"]);
+            branches.Deleted.ShouldHaveSingleItem();
+            board.Moves.ShouldHaveSingleItem();
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -477,10 +498,12 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var branches = new PretendBranches();
 
-            using var coordinator = NewCoordinator(
-                store, pullRequests: pullRequests, branches: branches);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .Build();
 
-            var run = NewStoredRun()
+            var run = RunBuilder.Usual().Build()
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Failed(1, "The plan step failed.")
                 with
@@ -493,11 +516,11 @@ public sealed partial class RunCoordinatorTests
 
             StoredRuns.AddWithMoves(store, run);
 
-            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Empty(pullRequests.Calls);
-            Assert.Equal(("someone/some-repo", run.Branch), Assert.Single(branches.Deleted));
-            Assert.Null(store.Find(run.Id));
+            pullRequests.Calls.ShouldBeEmpty();
+            branches.Deleted.ShouldHaveSingleItem().ShouldBe(("someone/some-repo", run.Branch));
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -515,20 +538,24 @@ public sealed partial class RunCoordinatorTests
             var board = new PretendBoardWriter();
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = NewCoordinator(
-                store, workspaces: workspaces, pullRequests: pullRequests, branches: branches, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build();
 
             var run = FinishedRunWithCard();
 
             StoredRuns.AddWithMoves(store, run);
 
-            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Equal(["state"], pullRequests.Calls);
-            Assert.Empty(branches.Deleted);
-            Assert.Empty(board.Moves);
-            Assert.Null(store.Find(run.Id));
-            Assert.Single(workspaces.Released);
+            pullRequests.Calls.ShouldBe(["state"]);
+            branches.Deleted.ShouldBeEmpty();
+            board.Moves.ShouldBeEmpty();
+            store.Find(run.Id).ShouldBeNull();
+            workspaces.Released.ShouldHaveSingleItem();
         });
     }
 
@@ -546,20 +573,24 @@ public sealed partial class RunCoordinatorTests
             var board = new PretendBoardWriter();
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = NewCoordinator(
-                store, workspaces: workspaces, pullRequests: pullRequests, branches: branches, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build();
 
             var run = FinishedRunWithCard();
 
             StoredRuns.AddWithMoves(store, run);
 
-            Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Null(pullRequests.Closed);
-            Assert.Empty(branches.Deleted);
-            Assert.Empty(board.Moves);
-            Assert.Null(store.Find(run.Id));
-            Assert.Single(workspaces.Released);
+            pullRequests.Closed.ShouldBeNull();
+            branches.Deleted.ShouldBeEmpty();
+            board.Moves.ShouldBeEmpty();
+            store.Find(run.Id).ShouldBeNull();
+            workspaces.Released.ShouldHaveSingleItem();
         });
     }
 
@@ -574,10 +605,12 @@ public sealed partial class RunCoordinatorTests
         {
             var board = new PretendBoardWriter();
 
-            using var coordinator = NewCoordinator(store, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithBoard(board)
+                .Build();
 
             var ended = FinishedRunWithCard("aaaaaa01");
-            var underWay = NewStoredRun("aaaaaa02").Succeeded(0, "Copied the repository and cut a branch.") with
+            var underWay = RunBuilder.Usual().Identified("aaaaaa02").Build().Succeeded(0, "Copied the repository and cut a branch.") with
             {
                 ItemId = ended.ItemId,
                 StartedFromStatus = ended.StartedFromStatus,
@@ -586,9 +619,9 @@ public sealed partial class RunCoordinatorTests
             StoredRuns.AddWithMoves(store, ended);
             StoredRuns.AddWithMoves(store, underWay);
 
-            Assert.False(store.Find(underWay.Id)!.State.IsEnded());
-            Assert.True((await coordinator.DiscardAsync(ended.Id))!.Succeeded);
-            Assert.Empty(board.Moves);
+            store.Find(underWay.Id)!.State.IsEnded().ShouldBeFalse();
+            (await coordinator.DiscardAsync(ended.Id))!.Succeeded.ShouldBeTrue();
+            board.Moves.ShouldBeEmpty();
         });
     }
 
@@ -604,7 +637,9 @@ public sealed partial class RunCoordinatorTests
         {
             var board = new PretendBoardWriter();
 
-            using var coordinator = NewCoordinator(store, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithBoard(board)
+                .Build();
 
             var first = FinishedRunWithCard("aaaaaa01");
             var second = FinishedRunWithCard("aaaaaa02");
@@ -612,8 +647,8 @@ public sealed partial class RunCoordinatorTests
             StoredRuns.AddWithMoves(store, first);
             StoredRuns.AddWithMoves(store, second);
 
-            Assert.True((await coordinator.DiscardAsync(first.Id))!.Succeeded);
-            Assert.Equal(("PVTI_abc123", "In progress"), Assert.Single(board.Moves));
+            (await coordinator.DiscardAsync(first.Id))!.Succeeded.ShouldBeTrue();
+            board.Moves.ShouldHaveSingleItem().ShouldBe(("PVTI_abc123", "In progress"));
         });
     }
 
@@ -628,7 +663,9 @@ public sealed partial class RunCoordinatorTests
         {
             var board = new PretendBoardWriter();
 
-            using var coordinator = NewCoordinator(store, board: board);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithBoard(board)
+                .Build();
 
             var noColumn = FinishedRunWithCard("aaaaaa01") with { StartedFromStatus = null };
             var noCard = FinishedRunWithCard("aaaaaa02") with { ItemId = null };
@@ -636,10 +673,10 @@ public sealed partial class RunCoordinatorTests
             StoredRuns.AddWithMoves(store, noColumn);
             StoredRuns.AddWithMoves(store, noCard);
 
-            Assert.True((await coordinator.DiscardAsync(noColumn.Id))!.Succeeded);
-            Assert.True((await coordinator.DiscardAsync(noCard.Id))!.Succeeded);
+            (await coordinator.DiscardAsync(noColumn.Id))!.Succeeded.ShouldBeTrue();
+            (await coordinator.DiscardAsync(noCard.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Empty(board.Moves);
+            board.Moves.ShouldBeEmpty();
         });
     }
 
@@ -655,44 +692,52 @@ public sealed partial class RunCoordinatorTests
             var branches = new PretendBranches();
             var board = new PretendBoardWriter();
 
-            using (var coordinator = NewCoordinator(
-                store, pullRequests: new PretendPullRequests { RefuseClose = "GitHub said no." }, branches: branches, board: board))
+            using (var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(new PretendPullRequests { RefuseClose = "GitHub said no." })
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build())
             {
                 var run = FinishedRunWithCard("aaaaaa01");
 
                 StoredRuns.AddWithMoves(store, run);
 
-                Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
-                Assert.Single(branches.Deleted);
-                Assert.Single(board.Moves);
-                Assert.Null(store.Find(run.Id));
+                (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+                branches.Deleted.ShouldHaveSingleItem();
+                board.Moves.ShouldHaveSingleItem();
+                store.Find(run.Id).ShouldBeNull();
             }
 
             board = new PretendBoardWriter();
 
-            using (var coordinator = NewCoordinator(store, branches: new PretendBranches("GitHub said no."), board: board))
+            using (var coordinator = new RunCoordinatorBuilder(store)
+                .WithBranches(new PretendBranches("GitHub said no."))
+                .WithBoard(board)
+                .Build())
             {
                 var run = FinishedRunWithCard("aaaaaa02");
 
                 StoredRuns.AddWithMoves(store, run);
 
-                Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
-                Assert.Single(board.Moves);
-                Assert.Null(store.Find(run.Id));
+                (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+                board.Moves.ShouldHaveSingleItem();
+                store.Find(run.Id).ShouldBeNull();
             }
 
             var workspaces = new PretendWorkspaces();
 
-            using (var coordinator = NewCoordinator(
-                store, workspaces: workspaces, board: new PretendBoardWriter(refuse: "GitHub said no.")))
+            using (var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .WithBoard(new PretendBoardWriter(refuse: "GitHub said no."))
+                .Build())
             {
                 var run = FinishedRunWithCard("aaaaaa03");
 
                 StoredRuns.AddWithMoves(store, run);
 
-                Assert.True((await coordinator.DiscardAsync(run.Id))!.Succeeded);
-                Assert.Single(workspaces.Released);
-                Assert.Null(store.Find(run.Id));
+                (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+                workspaces.Released.ShouldHaveSingleItem();
+                store.Find(run.Id).ShouldBeNull();
             }
         });
     }
@@ -704,18 +749,21 @@ public sealed partial class RunCoordinatorTests
         {
             var holder = HoldingRun(store);
 
-            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithRunOptions(Limit(5))
+                .Build();
 
             var queued = await coordinator.StartAsync(Request());
 
-            Assert.Equal(RunState.Queued, queued.State);
+            queued.State.ShouldBe(RunState.Queued);
 
-            Assert.True((await coordinator.DiscardAsync(holder.Id))!.Succeeded);
+            (await coordinator.DiscardAsync(holder.Id))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, queued.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.False(coordinator.Queue().Held);
+            finished.State.ShouldBe(RunState.Finished);
+            coordinator.Queue().Held.ShouldBeFalse();
 
             await EndedAndDiscarded(coordinator, store, queued.Id);
         });

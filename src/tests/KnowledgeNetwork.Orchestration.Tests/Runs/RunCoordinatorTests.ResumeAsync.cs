@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -21,9 +22,10 @@ public sealed partial class RunCoordinatorTests
         // The controller turns null into a 404.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.Null(await coordinator.ResumeAsync("nope"));
+            (await coordinator.ResumeAsync("nope")).ShouldBeNull();
         });
     }
 
@@ -33,9 +35,10 @@ public sealed partial class RunCoordinatorTests
         // Only a paused run is resting, so a run that is working has nothing to resume.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var run = NewStoredRun();
+            var run = RunBuilder.Usual().Build();
             store.Add(run);
 
             await AssertResumeRefusedAsync(coordinator, store, run.Id);
@@ -48,9 +51,10 @@ public sealed partial class RunCoordinatorTests
         // A failed run has ended: Retry brings it back, and Resume must not do it by another name.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var run = NewStoredRun().Failed(0, "Preparing the working copy failed.");
+            var run = RunBuilder.Usual().Build().Failed(0, "Preparing the working copy failed.");
             StoredRuns.AddWithMoves(store, run);
 
             await AssertResumeRefusedAsync(coordinator, store, run.Id);
@@ -64,16 +68,16 @@ public sealed partial class RunCoordinatorTests
         // put back.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             await AssertResumeRefusedAsync(coordinator, store, started.Id);
 
-            Assert.Equal(RunStepState.Waiting, State(store.Find(started.Id)!, "Decide"));
+            State(store.Find(started.Id)!, "Decide").ShouldBe(RunStepState.Waiting);
 
             await Cleared(coordinator, started.Id);
         });
@@ -85,9 +89,9 @@ public sealed partial class RunCoordinatorTests
         var before = store.Moves(id).Count;
         var result = await coordinator.ResumeAsync(id);
 
-        Assert.NotNull(result);
-        Assert.False(result.Succeeded);
-        Assert.Contains("not paused", result.Detail);
-        Assert.Equal(before, store.Moves(id).Count);
+        result.ShouldNotBeNull();
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("not paused", Case.Sensitive);
+        store.Moves(id).Count.ShouldBe(before);
     }
 }

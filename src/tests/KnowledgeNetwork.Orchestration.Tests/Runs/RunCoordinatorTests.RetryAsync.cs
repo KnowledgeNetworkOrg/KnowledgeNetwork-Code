@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -21,20 +22,20 @@ public sealed partial class RunCoordinatorTests
         // A paused run has not ended, so Retry must not reopen its draft: only Resume leaves Paused.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var paused = await PausedAtADecide(coordinator, store);
             var before = store.Moves(paused.Id).Count;
 
             var result = await coordinator.RetryAsync(paused.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("has not ended", result.Detail);
-            Assert.Equal(before, store.Moves(paused.Id).Count);
-            Assert.Equal(RunState.Paused, store.Find(paused.Id)!.State);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("has not ended", Case.Sensitive);
+            store.Moves(paused.Id).Count.ShouldBe(before);
+            store.Find(paused.Id)!.State.ShouldBe(RunState.Paused);
 
             await Cleared(coordinator, paused.Id);
         });
@@ -49,27 +50,26 @@ public sealed partial class RunCoordinatorTests
             var steps = FlaggingOnce();
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var (id, decideAt) = await PausedCancelledAndRetried(coordinator, store);
             var run = store.Find(id)!;
 
-            Assert.Equal(RunState.Idle, run.State);
-            Assert.Equal(RunStepState.Waiting, run.Steps[decideAt].State);
-            Assert.Equal(2, run.Steps[decideAt].Attempt);
-            Assert.NotNull(run.Steps[decideAt].StartedAt);
-            Assert.Equal("scope: Is this too broad?", run.Steps[decideAt].Detail);
-            Assert.Equal(
-                [
+            run.State.ShouldBe(RunState.Idle);
+            run.Steps[decideAt].State.ShouldBe(RunStepState.Waiting);
+            run.Steps[decideAt].Attempt.ShouldBe(2);
+            run.Steps[decideAt].StartedAt.ShouldNotBeNull();
+            run.Steps[decideAt].Detail.ShouldBe("scope: Is this too broad?");
+            Tuples(store.Moves(id)).Where(move => move.PositionWhenWritten == decideAt).ShouldBe([
                     (decideAt, RunStepState.Waiting, StepEvent.Pause, RunStepState.Paused),
                     (decideAt, RunStepState.Paused, StepEvent.Cancel, RunStepState.Cancelled),
                     (decideAt, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Waiting),
-                ],
-                Tuples(store.Moves(id)).Where(move => move.PositionWhenWritten == decideAt));
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Reopened);
-            Assert.Equal(["Plan", "Edit", "Review"], steps.Ran.ToArray());
+                ]);
+            pullRequests.Reopened.ShouldBe(("someone/some-repo", 50));
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review"]);
 
             await Cleared(coordinator, id);
         });
@@ -100,45 +100,42 @@ public sealed partial class RunCoordinatorTests
 
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .Build();
 
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.True(result.Succeeded);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             // Edit ran again, as its second attempt.
-            Assert.Equal(2, Step(store.Find(run.Id)!, "Edit").Attempt);
-            Assert.Contains(2, steps.RanAt);
+            Step(store.Find(run.Id)!, "Edit").Attempt.ShouldBe(2);
+            steps.RanAt.ShouldContain(2);
 
             // The branch reads starting point → failed commit → Retry commit, whose tree equals the
             // starting point's, and the old tip is an ancestor of the new one.
             var retry = await RevAsync(repository, "HEAD");
 
-            Assert.Equal(failed, await RevAsync(repository, $"{retry}^"));
-            Assert.Equal(
-                await RevAsync(repository, $"{start}^{{tree}}"),
-                await RevAsync(repository, $"{retry}^{{tree}}"));
-            Assert.True((await repository.Git.TryRunAsync(
-                repository.Path, ["merge-base", "--is-ancestor", failed, "HEAD"])).Succeeded);
+            (await RevAsync(repository, $"{retry}^")).ShouldBe(failed);
+            (await RevAsync(repository, $"{retry}^{{tree}}")).ShouldBe(await RevAsync(repository, $"{start}^{{tree}}"));
+            (await repository.Git.TryRunAsync(
+                repository.Path, ["merge-base", "--is-ancestor", failed, "HEAD"])).Succeeded.ShouldBeTrue();
 
             // The files on disk match the starting point.
-            Assert.False(File.Exists(Path.Combine(repository.Path, "src", "Reader.cs")));
-            Assert.Equal("start\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "README.md")));
+            File.Exists(Path.Combine(repository.Path, "src", "Reader.cs")).ShouldBeFalse();
+            (await File.ReadAllTextAsync(Path.Combine(repository.Path, "README.md"))).ShouldBe("start\n");
 
             // The move is Failed → Running and records the Retry commit.
             var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Retry);
 
-            Assert.Equal(
-                (2, RunStepState.Failed, StepEvent.Retry, RunStepState.Running),
-                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
-            Assert.Equal(retry, move.BranchCommit);
+            (move.PositionWhenWritten, move.FromState, move.Event, move.ToState).ShouldBe((2, RunStepState.Failed, StepEvent.Retry, RunStepState.Running));
+            move.BranchCommit.ShouldBe(retry);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -169,36 +166,35 @@ public sealed partial class RunCoordinatorTests
 
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
-            Assert.Equal("Retry edit #31 — The agent steps — attempt 2", await SubjectOfAsync(repository, "HEAD"));
+            (await SubjectOfAsync(repository, "HEAD")).ShouldBe("Retry edit #31 — The agent steps — attempt 2");
 
             var leftTrailers = await TrailersOfAsync(repository, "HEAD^");
 
-            Assert.Equal("edit", leftTrailers["Step"]);
-            Assert.Equal("3", leftTrailers["Step-Id"]);
-            Assert.Equal("interrupted", leftTrailers["Outcome"]);
-            Assert.Equal("1", leftTrailers["Attempt"]);
-            Assert.Equal("card", leftTrailers["Cause"]);
+            leftTrailers["Step"].ShouldBe("edit");
+            leftTrailers["Step-Id"].ShouldBe("3");
+            leftTrailers["Outcome"].ShouldBe("interrupted");
+            leftTrailers["Attempt"].ShouldBe("1");
+            leftTrailers["Cause"].ShouldBe("card");
 
             var retryTrailers = await TrailersOfAsync(repository, "HEAD");
 
-            Assert.Equal("2", retryTrailers["Attempt"]);
-            Assert.Equal("3", retryTrailers["Step-Id"]);
-            Assert.Equal("person", retryTrailers["Cause"]);
-            Assert.Equal(start, retryTrailers["Step-Base"]);
+            retryTrailers["Attempt"].ShouldBe("2");
+            retryTrailers["Step-Id"].ShouldBe("3");
+            retryTrailers["Cause"].ShouldBe("person");
+            retryTrailers["Step-Base"].ShouldBe(start);
 
-            Assert.Equal(
-                "Left behind by edit #31 — The agent steps — attempt 1",
-                await SubjectOfAsync(repository, "HEAD^"));
+            (await SubjectOfAsync(repository, "HEAD^")).ShouldBe("Left behind by edit #31 — The agent steps — attempt 1");
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -227,19 +223,20 @@ public sealed partial class RunCoordinatorTests
 
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
-            Assert.Contains(4, steps.RanAt);
-            Assert.DoesNotContain(2, steps.RanAt);
-            Assert.Equal(2, Step(store.Find(run.Id)!, "Check").Attempt);
+            steps.RanAt.ShouldContain(4);
+            steps.RanAt.ShouldNotContain(2);
+            Step(store.Find(run.Id)!, "Check").Attempt.ShouldBe(2);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -295,24 +292,24 @@ public sealed partial class RunCoordinatorTests
 
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             var retried = store.Find(run.Id)!;
 
-            Assert.Equal(8, retried.Steps.Count);
+            retried.Steps.Count.ShouldBe(8);
 
             var retriedFix = retried.Steps[4];
 
-            Assert.Equal(("Fix", RunStepOrigin.ReviewLoop, (int?)1, 2),
-                (retriedFix.Name, retriedFix.Origin, retriedFix.Round, retriedFix.Attempt));
+            (retriedFix.Name, retriedFix.Origin, retriedFix.Round, retriedFix.Attempt).ShouldBe(("Fix", RunStepOrigin.ReviewLoop, (int?)1, 2));
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -370,24 +367,24 @@ public sealed partial class RunCoordinatorTests
 
             var steps = Reviewing(ReviewVerdict.Revise);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var waiting = await WaitForDecide(store, run.Id);
 
-            Assert.Equal(RunState.Idle, waiting.State);
+            waiting.State.ShouldBe(RunState.Idle);
 
             // No new Fix or Review was inserted: one Decide sits directly after the retried Review.
-            Assert.Equal(11, waiting.Steps.Count);
+            waiting.Steps.Count.ShouldBe(11);
 
             var decide = waiting.Steps[8];
 
-            Assert.Equal(("Decide", RunStepOrigin.ReviewLoop, (int?)2),
-                (decide.Name, decide.Origin, decide.Round));
-            Assert.Equal(RunStepState.Waiting, decide.State);
+            (decide.Name, decide.Origin, decide.Round).ShouldBe(("Decide", RunStepOrigin.ReviewLoop, (int?)2));
+            decide.State.ShouldBe(RunStepState.Waiting);
 
             await Cleared(coordinator, run.Id);
         });
@@ -418,19 +415,21 @@ public sealed partial class RunCoordinatorTests
             var steps = new PretendSteps(PretendSteps.Fine);
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
-            Assert.True(landing.WasAsked);
-            Assert.Empty(steps.Ran);
-            Assert.Equal(2, Step(store.Find(run.Id)!, "Land").Attempt);
+            landing.WasAsked.ShouldBeTrue();
+            steps.Ran.ShouldBeEmpty();
+            Step(store.Find(run.Id)!, "Land").Attempt.ShouldBe(2);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -456,27 +455,26 @@ public sealed partial class RunCoordinatorTests
 
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             // Nothing was committed: HEAD is where it was, and the move recorded it.
-            Assert.Equal(start, await RevAsync(repository, "HEAD"));
+            (await RevAsync(repository, "HEAD")).ShouldBe(start);
 
             var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Retry);
 
-            Assert.Equal(
-                (2, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Running),
-                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
-            Assert.Equal(start, move.BranchCommit);
+            (move.PositionWhenWritten, move.FromState, move.Event, move.ToState).ShouldBe((2, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Running));
+            move.BranchCommit.ShouldBe(start);
 
-            Assert.Contains(2, steps.RanAt);
+            steps.RanAt.ShouldContain(2);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -537,28 +535,30 @@ public sealed partial class RunCoordinatorTests
             var steps = new PretendSteps(PretendSteps.Fine);
             var person = new PretendPersonSteps();
 
-            using var coordinator = Coordinated(
-                store, steps, person, new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var retried = store.Find(run.Id)!;
             var decide = Step(retried, "Decide");
 
-            Assert.Equal(RunStepState.Waiting, decide.State);
-            Assert.NotNull(decide.StartedAt);
-            Assert.Equal(2, decide.Attempt);
-            Assert.Empty(steps.Ran);
+            decide.State.ShouldBe(RunStepState.Waiting);
+            decide.StartedAt.ShouldNotBeNull();
+            decide.Attempt.ShouldBe(2);
+            steps.Ran.ShouldBeEmpty();
 
             // Continue with feedback is taken, and the loop carries on from the decision.
-            Assert.True((await coordinator.AnswerAsync(run.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(run.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
-            Assert.NotEmpty(person.Answered);
+            person.Answered.ShouldNotBeEmpty();
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -583,18 +583,19 @@ public sealed partial class RunCoordinatorTests
 
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(repository.Commits)
+                .WithPullRequests(pullRequests)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Reopened);
+            pullRequests.Reopened.ShouldBe(("someone/some-repo", 50));
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -627,19 +628,20 @@ public sealed partial class RunCoordinatorTests
 
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(repository.Commits)
+                .WithPullRequests(pullRequests)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Null(pullRequests.Reopened);
-            Assert.Null(pullRequests.Asked);
+            pullRequests.Reopened.ShouldBeNull();
+            pullRequests.Asked.ShouldBeNull();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -661,14 +663,15 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
 
             // Edit holds, so the retried walk cannot reach the draft point before the assertion.
-            using var coordinator = Coordinated(
-                store, new WaitingSteps(store, "Edit"), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new WaitingSteps(store, "Edit"))
+                .WithCommits(repository.Commits)
+                .WithPullRequests(pullRequests)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Null(pullRequests.Asked);
+            pullRequests.Asked.ShouldBeNull();
 
             await coordinator.CancelAsync(run.Id);
             await coordinator.DiscardAsync(run.Id);
@@ -691,19 +694,21 @@ public sealed partial class RunCoordinatorTests
             var reporter = new PretendReporter();
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                reporter, events, repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Contains(RunMoment.Started, reporter.Told);
-            Assert.Contains(run.Id, events.Reopened);
+            reporter.Told.ShouldContain(RunMoment.Started);
+            events.Reopened.ShouldContain(run.Id);
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -715,9 +720,10 @@ public sealed partial class RunCoordinatorTests
         // The controller turns null into a 404.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.Null(await coordinator.RetryAsync("nope"));
+            (await coordinator.RetryAsync("nope")).ShouldBeNull();
         });
     }
 
@@ -727,18 +733,19 @@ public sealed partial class RunCoordinatorTests
         // A run that is still working has nothing to retry.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var run = NewStoredRun();
+            var run = RunBuilder.Usual().Build();
             store.Add(run);
 
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("has not ended", result.Detail);
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("has not ended", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -748,9 +755,10 @@ public sealed partial class RunCoordinatorTests
         // A run waiting for a person has not ended.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var run = NewStoredRun() with
+            var run = RunBuilder.Usual().Build() with
             {
                 Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
@@ -766,10 +774,10 @@ public sealed partial class RunCoordinatorTests
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("has not ended", result.Detail);
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("has not ended", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -779,7 +787,8 @@ public sealed partial class RunCoordinatorTests
         // A finished run has nothing to go back to.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
             var run = FinishedRun();
             StoredRuns.AddWithMoves(store, run);
@@ -787,10 +796,10 @@ public sealed partial class RunCoordinatorTests
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("has finished", result.Detail);
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("has finished", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -800,18 +809,19 @@ public sealed partial class RunCoordinatorTests
         // Prepare has no working copy to go back to.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var run = NewStoredRun().Failed(0, "Preparing the working copy failed.");
+            var run = RunBuilder.Usual().Build().Failed(0, "Preparing the working copy failed.");
             StoredRuns.AddWithMoves(store, run);
 
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("run the card again", result.Detail);
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("run the card again", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -821,9 +831,10 @@ public sealed partial class RunCoordinatorTests
         // With the working copy gone, only running the card again can help.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var run = NewStoredRun() with
+            var run = RunBuilder.Usual().Build() with
             {
                 Directory = Path.Combine(Path.GetTempPath(), $"kn-gone-{Guid.NewGuid():N}"),
                 Branch = "run/31-the-agent-steps-0badcafe",
@@ -842,10 +853,10 @@ public sealed partial class RunCoordinatorTests
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("working copy is gone", result.Detail);
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("working copy is gone", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -870,18 +881,19 @@ public sealed partial class RunCoordinatorTests
 
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .Build();
 
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("starting point", result.Detail);
-            Assert.Equal(before, store.Moves(run.Id).Count);
-            Assert.Empty(steps.Ran);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("starting point", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
+            steps.Ran.ShouldBeEmpty();
         });
     }
 
@@ -913,25 +925,26 @@ public sealed partial class RunCoordinatorTests
                 FailWrite = request => request.Subject.StartsWith("Retry", StringComparison.Ordinal),
             };
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(commits)
+                .Build();
 
             var refused = await coordinator.RetryAsync(run.Id);
 
-            Assert.False(refused!.Succeeded);
-            Assert.True(File.Exists(Path.Combine(repository.Path, "src", "Reader.cs")));
-            Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.Event == StepEvent.Retry);
+            refused!.Succeeded.ShouldBeFalse();
+            File.Exists(Path.Combine(repository.Path, "src", "Reader.cs")).ShouldBeTrue();
+            (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
+            store.Moves(run.Id).ShouldNotContain(move => move.Event == StepEvent.Retry);
 
             commits.FailWrite = null;
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
-            Assert.Equal(failed, await RevAsync(repository, "HEAD^"));
+            ended.State.ShouldBe(RunState.Finished);
+            (await RevAsync(repository, "HEAD^")).ShouldBe(failed);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -952,17 +965,17 @@ public sealed partial class RunCoordinatorTests
         {
             StoredRuns.AddWithMoves(store, run);
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: new FailingCommits(new PretendCommits()) { FailHead = true });
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(new FailingCommits(new PretendCommits()) { FailHead = true })
+                .Build();
 
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -983,16 +996,17 @@ public sealed partial class RunCoordinatorTests
         {
             StoredRuns.AddWithMoves(store, run);
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), commits: repository.Commits,
-                pullRequests: new PretendPullRequests { RefuseReopen = "Pull request is already open." });
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(repository.Commits)
+                .WithPullRequests(new PretendPullRequests { RefuseReopen = "Pull request is already open." })
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -1006,9 +1020,10 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var run = (NewStoredRun() with { Directory = directory.Path, Branch = null })
+            var run = (RunBuilder.Usual().Build() with { Directory = directory.Path, Branch = null })
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Failed(2, "The change step failed.")
@@ -1019,10 +1034,10 @@ public sealed partial class RunCoordinatorTests
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.RetryAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("cannot be rebuilt", result.Detail);
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("cannot be rebuilt", Case.Sensitive);
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -1099,29 +1114,34 @@ public sealed partial class RunCoordinatorTests
             var baseMerge = new PretendBaseMerge(["README.md"], []) { RefuseFetch = true };
             string id;
 
-            using (var first = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events, baseMerge: baseMerge))
+            using (var first = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithEvents(events)
+                .WithBaseMerge(baseMerge)
+                .Build())
             {
                 var started = await first.StartAsync(Request());
                 id = started.Id;
 
                 var stopped = await WaitUntil(store, id, run => run.State is RunState.Failed);
 
-                Assert.False(landing.WasAsked);
-                Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
-                Assert.Null(Step(stopped, "Land").StartedAt);
+                landing.WasAsked.ShouldBeFalse();
+                State(stopped, "Land").ShouldBe(RunStepState.Failed);
+                Step(stopped, "Land").StartedAt.ShouldBeNull();
             }
 
             baseMerge.RefuseFetch = false;
 
-            using var second = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var second = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var result = await second.RetryAsync(id);
 
-            Assert.True(result!.Succeeded, result.Detail);
+            result!.Succeeded.ShouldBeTrue(result.Detail);
 
             // Until the run ends, not until the Resolve appears: Land runs after it, and is checked below.
             var retried = await WaitForEnd(store, id);
@@ -1130,14 +1150,12 @@ public sealed partial class RunCoordinatorTests
 
             // The Resolve and its Check are inserted before Land, and Land keeps the move it made:
             // filed by its identity, at the position it held at the time (#373).
-            Assert.Equal(Step(retried, "Land").Id, move.StepId);
-            Assert.Equal(
-                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
-                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
+            move.StepId.ShouldBe(Step(retried, "Land").Id);
+            (move.PositionWhenWritten, move.FromState, move.Event, move.ToState).ShouldBe((5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting));
 
-            Assert.Contains(retried.Steps, step => step.Name == "Resolve");
-            Assert.Equal(3, baseMerge.Trials);
-            Assert.True(landing.WasAsked);
+            retried.Steps.ShouldContain(step => step.Name == "Resolve");
+            baseMerge.Trials.ShouldBe(3);
+            landing.WasAsked.ShouldBeTrue();
 
             await Cleared(second, id);
         });
@@ -1155,42 +1173,50 @@ public sealed partial class RunCoordinatorTests
             var baseMerge = new PretendBaseMerge(["README.md"], []) { RefuseFetch = true };
             string id;
 
-            using (var first = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events, baseMerge: baseMerge))
+            using (var first = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithEvents(events)
+                .WithBaseMerge(baseMerge)
+                .Build())
             {
                 var started = await first.StartAsync(Request());
                 id = started.Id;
 
                 var stopped = await WaitUntil(store, id, run => run.State is RunState.Failed);
 
-                Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
-                Assert.Null(Step(stopped, "Land").StartedAt);
+                State(stopped, "Land").ShouldBe(RunStepState.Failed);
+                Step(stopped, "Land").StartedAt.ShouldBeNull();
             }
 
             // The fetch fails again on the first retry, and Land still never starts.
-            using (var second = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events, baseMerge: baseMerge))
+            using (var second = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithEvents(events)
+                .WithBaseMerge(baseMerge)
+                .Build())
             {
-                Assert.True((await second.RetryAsync(id))!.Succeeded);
+                (await second.RetryAsync(id))!.Succeeded.ShouldBeTrue();
 
                 var stopped = await WaitUntil(store, id, run => run.State is RunState.Failed);
 
-                Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
-                Assert.Null(Step(stopped, "Land").StartedAt);
-                Assert.False(landing.WasAsked);
+                State(stopped, "Land").ShouldBe(RunStepState.Failed);
+                Step(stopped, "Land").StartedAt.ShouldBeNull();
+                landing.WasAsked.ShouldBeFalse();
             }
 
             baseMerge.RefuseFetch = false;
 
             // The second retry has a start time to clear and no starting point: it must still go
             // back to waiting and run the trial, then insert a Resolve before Land.
-            using var third = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var third = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
-            Assert.True((await third.RetryAsync(id))!.Succeeded);
+            (await third.RetryAsync(id))!.Succeeded.ShouldBeTrue();
 
             // Until the run ends, not until the Resolve appears: Land runs after it, and is checked below.
             var retried = await WaitForEnd(store, id);
@@ -1199,15 +1225,16 @@ public sealed partial class RunCoordinatorTests
 
             // The Resolve and its Check are inserted before Land, and each retry keeps the position
             // it was made at: history is filed by identity, never renumbered (#373).
-            Assert.Equal(2, moves.Count);
-            Assert.All(moves, move => Assert.Equal(Step(retried, "Land").Id, move.StepId));
-            Assert.All(moves, move => Assert.Equal(
-                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
-                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState)));
+            moves.Count.ShouldBe(2);
+            moves.ShouldAllBe(move => move.StepId == Step(retried, "Land").Id);
+            foreach (var move in moves)
+            {
+                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState).ShouldBe((5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting));
+            }
 
-            Assert.Contains(retried.Steps, step => step.Name == "Resolve");
-            Assert.Equal(4, baseMerge.Trials);
-            Assert.True(landing.WasAsked);
+            retried.Steps.ShouldContain(step => step.Name == "Resolve");
+            baseMerge.Trials.ShouldBe(4);
+            landing.WasAsked.ShouldBeTrue();
 
             await Cleared(third, id);
         });
@@ -1230,26 +1257,26 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var baseMerge = new PretendBaseMerge();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithCommits(repository.Commits)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             // The retry put Land back to waiting before the trial ran.
             var move = store.Moves(run.Id).Single(one => one.Event == StepEvent.Retry);
 
-            Assert.Equal(
-                (5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting),
-                (move.PositionWhenWritten, move.FromState, move.Event, move.ToState));
-            Assert.Equal(1, baseMerge.Trials);
-            Assert.True(landing.WasAsked);
-            Assert.DoesNotContain(ended.Steps, step => step.Name == "Resolve");
+            (move.PositionWhenWritten, move.FromState, move.Event, move.ToState).ShouldBe((5, RunStepState.Failed, StepEvent.Retry, RunStepState.Waiting));
+            baseMerge.Trials.ShouldBe(1);
+            landing.WasAsked.ShouldBeTrue();
+            ended.Steps.ShouldNotContain(step => step.Name == "Resolve");
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -1273,23 +1300,25 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var baseMerge = new PretendBaseMerge(["README.md"], []);
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithCommits(repository.Commits)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
+            ended.State.ShouldBe(RunState.Finished);
 
             var names = ended.Steps.Select(step => step.Name).ToList();
             var resolveAt = names.IndexOf("Resolve");
 
-            Assert.True(resolveAt >= 0, "no Resolve was inserted");
-            Assert.Equal("Check", names[resolveAt + 1]);
-            Assert.Equal("Land", names[resolveAt + 2]);
+            (resolveAt >= 0).ShouldBeTrue("no Resolve was inserted");
+            names[resolveAt + 1].ShouldBe("Check");
+            names[resolveAt + 2].ShouldBe("Land");
 
             // Land's history is whole and filed under Land's identity, whatever position each move
             // was made at: the retry stays at 5 where Land stood then, never renumbered (#373).
@@ -1297,12 +1326,10 @@ public sealed partial class RunCoordinatorTests
 
             var moves = store.Moves(run.Id).Where(one => one.StepId == land.Id).ToList();
 
-            Assert.Equal(
-                [StepEvent.Start, StepEvent.Fail, StepEvent.Retry],
-                moves.Select(one => one.Event).Take(3));
-            Assert.Equal([5, 5, 5], moves.Take(3).Select(one => one.PositionWhenWritten));
-            Assert.Single(store.Moves(run.Id), one => one.Event == StepEvent.Fail);
-            Assert.True(landing.WasAsked);
+            moves.Select(one => one.Event).Take(3).ShouldBe([StepEvent.Start, StepEvent.Fail, StepEvent.Retry]);
+            moves.Take(3).Select(one => one.PositionWhenWritten).ShouldBe([5, 5, 5]);
+            store.Moves(run.Id).Where(one => one.Event == StepEvent.Fail).ShouldHaveSingleItem();
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -1330,19 +1357,21 @@ public sealed partial class RunCoordinatorTests
             var landing = new RecordingLanding();
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithCommits(repository.Commits)
+                .WithPullRequests(pullRequests)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             var ended = await WaitForEnd(store, run.Id);
 
-            Assert.Equal(RunState.Finished, ended.State);
-            Assert.Equal(50, landing.Handed!.PullRequestNumber);
-            Assert.Null(pullRequests.Asked);
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Reopened);
+            ended.State.ShouldBe(RunState.Finished);
+            landing.Handed!.PullRequestNumber.ShouldBe(50);
+            pullRequests.Asked.ShouldBeNull();
+            pullRequests.Reopened.ShouldBe(("someone/some-repo", 50));
 
             await coordinator.DiscardAsync(run.Id);
         });

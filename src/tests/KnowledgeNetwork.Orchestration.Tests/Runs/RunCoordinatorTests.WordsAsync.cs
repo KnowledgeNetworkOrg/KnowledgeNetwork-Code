@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -26,7 +27,7 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
-            var run = (NewStoredRun() with { Directory = folder.Path })
+            var run = (RunBuilder.Usual().Build() with { Directory = folder.Path })
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null)
@@ -42,25 +43,25 @@ public sealed partial class RunCoordinatorTests
                 _ => "",
             });
 
-            using var coordinator = NewCoordinator(store, commits: commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithCommits(commits)
+                .Build();
 
             var words = await coordinator.WordsAsync(run.Id);
 
-            Assert.NotNull(words);
-            Assert.Equal(2, words.Count);
+            words.ShouldNotBeNull();
+            words.Count.ShouldBe(2);
 
             // Position and name travel with the text, because the name alone identifies nothing.
-            Assert.Equal((1, "Plan", "The plan's words."), (words[0].Position, words[0].Name, words[0].Words));
-            Assert.Equal((2, "Edit", "The change's words."), (words[1].Position, words[1].Name, words[1].Words));
+            (words[0].Position, words[0].Name, words[0].Words).ShouldBe((1, "Plan", "The plan's words."));
+            (words[1].Position, words[1].Name, words[1].Words).ShouldBe((2, "Edit", "The change's words."));
 
             // Each step's own commit was asked for its own file, and the steps with no commit —
             // the ones not reached yet — were never asked at all.
-            Assert.Equal(
-                [
+            commits.Asked.ShouldBe([
                     ("c1", StepFiles.PathOf(run, run.Steps[1].Id, run.Steps[1])),
                     ("c2", StepFiles.PathOf(run, run.Steps[2].Id, run.Steps[2])),
-                ],
-                commits.Asked);
+                ]);
         });
     }
 
@@ -76,7 +77,7 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
-            var run = (NewStoredRun() with { Directory = folder.Path })
+            var run = (RunBuilder.Usual().Build() with { Directory = folder.Path })
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null);
@@ -85,15 +86,17 @@ public sealed partial class RunCoordinatorTests
 
             var commits = new WordsCommits((_, _) => "");
 
-            using var coordinator = NewCoordinator(store, commits: commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithCommits(commits)
+                .Build();
 
             var words = await coordinator.WordsAsync(run.Id);
 
-            Assert.NotNull(words);
-            Assert.Empty(words);
+            words.ShouldNotBeNull();
+            words.ShouldBeEmpty();
 
             // It was asked — the step has a commit — and answered with nothing.
-            Assert.Single(commits.Asked);
+            commits.Asked.ShouldHaveSingleItem();
         });
     }
 
@@ -103,15 +106,17 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            var run = NewStoredRun();
+            var run = RunBuilder.Usual().Build();
             store.Add(run);
 
             var commits = new WordsCommits((_, _) => "Words that must not be read.");
 
-            using var coordinator = NewCoordinator(store, commits: commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithCommits(commits)
+                .Build();
 
-            Assert.Empty(await coordinator.WordsAsync(run.Id) ?? []);
-            Assert.Empty(commits.Asked);
+            (await coordinator.WordsAsync(run.Id) ?? []).ShouldBeEmpty();
+            commits.Asked.ShouldBeEmpty();
         });
     }
 
@@ -128,16 +133,18 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
-            var run = (NewStoredRun() with { Directory = Path.Combine(repository.Path, "gone") })
+            var run = (RunBuilder.Usual().Build() with { Directory = Path.Combine(repository.Path, "gone") })
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null);
 
             StoredRuns.AddWithMoves(store, run);
 
-            using var coordinator = NewCoordinator(store, commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithCommits(repository.Commits)
+                .Build();
 
-            Assert.Empty(await coordinator.WordsAsync(run.Id) ?? []);
+            (await coordinator.WordsAsync(run.Id) ?? []).ShouldBeEmpty();
         });
     }
 
@@ -154,7 +161,7 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
-            var run = (NewStoredRun() with { Directory = folder.Path })
+            var run = (RunBuilder.Usual().Build() with { Directory = folder.Path })
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Recording(1, "c1", null)
@@ -174,14 +181,16 @@ public sealed partial class RunCoordinatorTests
                 _ => throw new GitCommandException("The working copy is gone.", GitFailure.CouldNotRunGit),
             });
 
-            using var coordinator = NewCoordinator(store, commits: commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithCommits(commits)
+                .Build();
 
             var words = await coordinator.WordsAsync(run.Id);
 
-            Assert.NotNull(words);
-            Assert.Equal(2, words.Count);
-            Assert.Equal((1, "Plan", "The plan's words."), (words[0].Position, words[0].Name, words[0].Words));
-            Assert.Equal((3, "Review", "The review's words."), (words[1].Position, words[1].Name, words[1].Words));
+            words.ShouldNotBeNull();
+            words.Count.ShouldBe(2);
+            (words[0].Position, words[0].Name, words[0].Words).ShouldBe((1, "Plan", "The plan's words."));
+            (words[1].Position, words[1].Name, words[1].Words).ShouldBe((3, "Review", "The review's words."));
         });
     }
 
@@ -190,9 +199,10 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.Null(await coordinator.WordsAsync("nope"));
+            (await coordinator.WordsAsync("nope")).ShouldBeNull();
         });
     }
 
@@ -206,7 +216,7 @@ public sealed partial class RunCoordinatorTests
     {
         using var repository = await TempRepository.NewAsync();
 
-        var run = (NewStoredRun() with { Directory = repository.Path })
+        var run = (RunBuilder.Usual().Build() with { Directory = repository.Path })
             .Succeeded(0, "Copied the repository and cut a branch.");
 
         var plan = run.Steps[1];
@@ -251,12 +261,14 @@ public sealed partial class RunCoordinatorTests
         {
             StoredRuns.AddWithMoves(store, run);
 
-            using var coordinator = NewCoordinator(store, commits: repository.Commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithCommits(repository.Commits)
+                .Build();
 
             var words = await coordinator.WordsAsync(run.Id);
 
-            Assert.NotNull(words);
-            Assert.Equal("The plan's words.", Assert.Single(words, found => found.Name == "Plan").Words);
+            words.ShouldNotBeNull();
+            words.Where(found => found.Name == "Plan").ShouldHaveSingleItem().Words.ShouldBe("The plan's words.");
         });
     }
 }

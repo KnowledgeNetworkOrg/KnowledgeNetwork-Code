@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -17,33 +18,36 @@ public sealed partial class RunCoordinatorTests
             var person = new PretendPersonSteps();
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, person, landing, new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithLanding(landing)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.Equal(RunStepOrigin.LockedFiles, waiting.Steps[decideAt].Origin);
-            Assert.Equal(RunStepKind.Edit, waiting.Steps[decideAt - 1].Kind);
-            Assert.DoesNotContain("Review", steps.Ran);
+            waiting.Steps[decideAt].Origin.ShouldBe(RunStepOrigin.LockedFiles);
+            waiting.Steps[decideAt - 1].Kind.ShouldBe(RunStepKind.Edit);
+            steps.Ran.ShouldNotContain("Review");
 
             var refused = await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback);
 
-            Assert.False(refused!.Succeeded);
+            refused!.Succeeded.ShouldBeFalse();
 
             var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Allow);
 
-            Assert.True(answer!.Succeeded);
+            answer!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(DecideAnswer.Allow, finished.Steps[decideAt].Decision);
-            Assert.EndsWith(LoopRules.AllowEnding, finished.Steps[decideAt].Detail);
-            Assert.Contains("Review", steps.Ran);
-            Assert.True(landing.WasAsked);
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps[decideAt].Decision.ShouldBe(DecideAnswer.Allow);
+            finished.Steps[decideAt].Detail.ShouldEndWith(LoopRules.AllowEnding, Case.Sensitive);
+            steps.Ran.ShouldContain("Review");
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });

@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -24,7 +25,8 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
             var now = DateTimeOffset.UtcNow;
 
@@ -48,7 +50,7 @@ public sealed partial class RunCoordinatorTests
             var again = await coordinator.StartAsync(
                 Request() with { ItemId = "PVTI_abc123", StartedFromStatus = "In review" });
 
-            Assert.Equal("Todo", again.StartedFromStatus);
+            again.StartedFromStatus.ShouldBe("Todo");
 
             await Cleared(coordinator, again.Id);
         });
@@ -64,19 +66,21 @@ public sealed partial class RunCoordinatorTests
             var commits = new CountingCommits();
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), events: events, commits: commits);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithEvents(events)
+                .WithCommits(commits)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             var moves = store.Moves(started.Id);
 
-            Assert.Equal(
-            [
+            Tuples(moves).ShouldBe([
                 (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                 (0, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
                 (1, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
@@ -87,24 +91,21 @@ public sealed partial class RunCoordinatorTests
                 (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
                 (4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                 (4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
-            ],
-            Tuples(moves));
+            ]);
 
-            Assert.Equal(Enumerable.Range(1, moves.Count), moves.Select(move => move.Number));
+            moves.Select(move => move.Number).ShouldBe(Enumerable.Range(1, moves.Count));
 
             // Prepare has no working copy to start from. Each later start reads the copy once, in
             // order, so the heads it was handed are the ones recorded.
             var starts = moves.Where(move => move.Event == StepEvent.Start).ToList();
 
-            Assert.Null(starts[0].BranchCommit);
-            Assert.Equal(["head-1", "head-2", "head-3", "head-4"], starts.Skip(1).Select(move => move.BranchCommit));
-            Assert.Equal(
-                ["head-1", "head-2", "head-3", "head-4"],
-                finished.Steps.Skip(1).Select(step => step.StartCommit));
+            starts[0].BranchCommit.ShouldBeNull();
+            starts.Skip(1).Select(move => move.BranchCommit).ShouldBe(["head-1", "head-2", "head-3", "head-4"]);
+            finished.Steps.Skip(1).Select(step => step.StartCommit).ShouldBe(["head-1", "head-2", "head-3", "head-4"]);
 
             // A step's ending carries the commit it ended on; Land's is read after it published.
-            Assert.Equal("abcdef1234567890", moves[3].BranchCommit);
-            Assert.Equal("head-5", moves[^1].BranchCommit);
+            moves[3].BranchCommit.ShouldBe("abcdef1234567890");
+            moves[^1].BranchCommit.ShouldBe("head-5");
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -123,22 +124,20 @@ public sealed partial class RunCoordinatorTests
 
             var run = await RunAndKeep(store, steps, NoReviewList());
 
-            Assert.Equal(
-                [(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2));
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2).ShouldBe([(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
 
-            Assert.Equal("The edit step failed: the agent finished but changed no files.", Step(run, "Edit").Detail);
-            Assert.Equal(RunStepState.Succeeded, State(run, "Plan"));
-            Assert.Equal(RunState.Failed, run.State);
+            Step(run, "Edit").Detail.ShouldBe("The edit step failed: the agent finished but changed no files.");
+            State(run, "Plan").ShouldBe(RunStepState.Succeeded);
+            run.State.ShouldBe(RunState.Failed);
 
             // The steps after it stay waiting, and nothing moved them; the page draws a waiting step
             // of an ended run as skipped, so a run that failed at step three does not leave two steps
             // looking like they are coming.
-            Assert.All(run.Steps.Skip(3), step => Assert.Equal(RunStepState.Waiting, step.State));
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 2);
+            run.Steps.Skip(3).ShouldAllBe(step => step.State == RunStepState.Waiting);
+            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > 2);
 
             // Check never ran, rather than running and being ignored.
-            Assert.DoesNotContain("Check", steps.Ran);
+            steps.Ran.ShouldNotContain("Check");
         });
     }
 
@@ -154,12 +153,10 @@ public sealed partial class RunCoordinatorTests
 
             var run = await RunAndKeep(store, steps, NoReviewList());
 
-            Assert.Equal(
-                [(1, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (1, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 1));
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 1).ShouldBe([(1, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (1, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
 
-            Assert.Equal("The plan step could not be run: Something nobody expected.", Step(run, "Plan").Detail);
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 1);
+            Step(run, "Plan").Detail.ShouldBe("The plan step could not be run: Something nobody expected.");
+            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > 1);
         });
     }
 
@@ -175,12 +172,10 @@ public sealed partial class RunCoordinatorTests
                 new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Prepare, RunStepKind.Land)));
 
-            Assert.Equal(
-                [(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2));
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 2).ShouldBe([(2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
 
-            Assert.Equal("This tool cannot run a step of kind Prepare yet.", run.Steps[2].Detail);
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 2);
+            run.Steps[2].Detail.ShouldBe("This tool cannot run a step of kind Prepare yet.");
+            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > 2);
         });
     }
 
@@ -198,11 +193,9 @@ public sealed partial class RunCoordinatorTests
 
             var run = await RunAndKeep(store, new PretendSteps(PretendSteps.Fine), NoReviewList(), landing);
 
-            Assert.Equal(
-                [(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4));
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4).ShouldBe([(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
 
-            Assert.Equal("The branch could not be pushed to GitHub, so nothing was published.", Step(run, "Land").Detail);
+            Step(run, "Land").Detail.ShouldBe("The branch could not be pushed to GitHub, so nothing was published.");
         });
     }
 
@@ -215,11 +208,9 @@ public sealed partial class RunCoordinatorTests
             var run = await RunAndKeep(
                 store, new PretendSteps(PretendSteps.Fine), NoReviewList(), new ThrowingLanding("GitHub is down."));
 
-            Assert.Equal(
-                [(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4));
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4).ShouldBe([(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
 
-            Assert.Equal("The work could not be published: GitHub is down.", Step(run, "Land").Detail);
+            Step(run, "Land").Detail.ShouldBe("The work could not be published: GitHub is down.");
         });
     }
 
@@ -235,14 +226,12 @@ public sealed partial class RunCoordinatorTests
                 NoReviewList(),
                 workspaces: new RefusingWorkspaces("The repository name is not owner/name."));
 
-            Assert.Equal(
-            [
+            Tuples(store.Moves(run.Id)).ShouldBe([
                 (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                 (0, RunStepState.Running, StepEvent.Fail, RunStepState.Failed),
-            ],
-            Tuples(store.Moves(run.Id)));
+            ]);
 
-            Assert.Equal("The repository name is not owner/name.", Step(run, "Prepare").Detail);
+            Step(run, "Prepare").Detail.ShouldBe("The repository name is not owner/name.");
         });
     }
 
@@ -258,12 +247,10 @@ public sealed partial class RunCoordinatorTests
                 NoReviewList(),
                 briefs: new ThrowingBriefs(() => throw new InvalidOperationException("The brief went wrong.")));
 
-            Assert.Equal(
-                [(1, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)],
-                Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 1));
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 1).ShouldBe([(1, RunStepState.Waiting, StepEvent.Fail, RunStepState.Failed)]);
 
-            Assert.Equal("The card could not be read: The brief went wrong.", Step(run, "Plan").Detail);
-            Assert.DoesNotContain(store.Moves(run.Id), move => move.PositionWhenWritten > 1);
+            Step(run, "Plan").Detail.ShouldBe("The card could not be read: The brief went wrong.");
+            store.Moves(run.Id).ShouldNotContain(move => move.PositionWhenWritten > 1);
         });
     }
 
@@ -275,18 +262,18 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Fail, CheckVerdict.Pass), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), events: events);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail, CheckVerdict.Pass))
+                .WithWorkflows(NoReviewList())
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(RunStepState.FixRequested, finished.Steps[3].State);
-            Assert.Contains(
-                (3, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested),
-                Tuples(store.Moves(started.Id)));
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps[3].State.ShouldBe(RunStepState.FixRequested);
+            Tuples(store.Moves(started.Id)).ShouldContain((3, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested));
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -299,9 +286,10 @@ public sealed partial class RunCoordinatorTests
         // follows it; every Check before it asked for a fix too.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
@@ -309,23 +297,23 @@ public sealed partial class RunCoordinatorTests
             var last = waiting.Steps.Count - 3;
             var moves = store.Moves(started.Id);
 
-            Assert.Equal(RunStepKind.Check, waiting.Steps[last].Kind);
-            Assert.Equal(RunStepState.FixRequested, waiting.Steps[last].State);
-            Assert.Equal(
-                [
+            waiting.Steps[last].Kind.ShouldBe(RunStepKind.Check);
+            waiting.Steps[last].State.ShouldBe(RunStepState.FixRequested);
+            Tuples(moves).Where(move => move.PositionWhenWritten == last).ShouldBe([
                     (last, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (last, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested),
-                ],
-                Tuples(moves).Where(move => move.PositionWhenWritten == last));
+                ]);
 
             var earlierChecks = Enumerable.Range(0, last).Where(position => waiting.Steps[position].Kind == RunStepKind.Check).ToList();
 
-            Assert.Equal(3, earlierChecks.Count);
-            Assert.All(earlierChecks, position => Assert.Contains(
-                (position, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested), Tuples(moves)));
+            earlierChecks.Count.ShouldBe(3);
+            foreach (var position in earlierChecks)
+            {
+                Tuples(moves).ShouldContain((position, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested));
+            }
 
-            Assert.DoesNotContain(moves, move => move.Event == StepEvent.Fail);
-            Assert.Equal(RunState.Idle, waiting.State);
+            moves.ShouldNotContain(move => move.Event == StepEvent.Fail);
+            waiting.State.ShouldBe(RunState.Idle);
 
             await Cleared(coordinator, started.Id);
         });
@@ -339,22 +327,21 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass), new PretendPersonSteps(),
-                new PretendLanding(), new PretendWorkspaces(), new DefaultWorkflowSource(), events: events);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(RunStepKind.Review, finished.Steps[3].Kind);
-            Assert.Equal(RunStepState.Succeeded, finished.Steps[3].State);
-            Assert.Equal(
-                [(3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded)],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3));
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps[3].Kind.ShouldBe(RunStepKind.Review);
+            finished.Steps[3].State.ShouldBe(RunStepState.Succeeded);
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3).ShouldBe([(3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded)]);
 
             // What it asked for came next: a Fix, then a new Review.
-            Assert.Equal(["Fix", "Review"], finished.Steps.Skip(4).Take(2).Select(step => step.Name));
+            finished.Steps.Skip(4).Take(2).Select(step => step.Name).ShouldBe(["Fix", "Review"]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -368,20 +355,23 @@ public sealed partial class RunCoordinatorTests
             var events = new PretendEventHub();
             var logger = new RecordingLogger<RunCoordinator>();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), new PretendReporter(), events, logger: logger,
-                commits: new HeadsThatStop(5, () => throw new InvalidOperationException("git could not be run.")));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithReporter(new PretendReporter())
+                .WithEvents(events)
+                .WithCommits(new HeadsThatStop(5, () => throw new InvalidOperationException("git could not be run.")))
+                .WithLogger(logger)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var landed = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Finished, landed.State);
-            Assert.Equal(50, landed.PullRequestNumber);
-            Assert.Null(Step(landed, "Land").Commit);
-            Assert.Equal(
-                (4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded), Tuples(store.Moves(started.Id))[^1]);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("could not read the commit it landed at"));
+            landed.State.ShouldBe(RunState.Finished);
+            landed.PullRequestNumber.ShouldBe(50);
+            Step(landed, "Land").Commit.ShouldBeNull();
+            Tuples(store.Moves(started.Id))[^1].ShouldBe((4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
+            logger.Entries.ShouldContain(entry => entry.Message.Contains("could not read the commit it landed at"));
         });
     }
 
@@ -395,9 +385,28 @@ public sealed partial class RunCoordinatorTests
     {
         var events = new PretendEventHub();
 
-        using var coordinator = Coordinated(
-            store, steps, new PretendPersonSteps(), landing ?? new PretendLanding(),
-            workspaces ?? new PretendWorkspaces(), workflows, events: events, briefs: briefs);
+        var builder = new RunCoordinatorBuilder(store)
+            .WithAgentSteps(steps)
+            .WithWorkflows(workflows)
+            .WithEvents(events);
+
+        // Only what the test gave; the builder's quiet stand-in fills the rest.
+        if (landing is not null)
+        {
+            builder.WithLanding(landing);
+        }
+
+        if (workspaces is not null)
+        {
+            builder.WithWorkspaces(workspaces);
+        }
+
+        if (briefs is not null)
+        {
+            builder.WithBriefs(briefs);
+        }
+
+        using var coordinator = builder.Build();
 
         var started = await coordinator.StartAsync(Request());
 

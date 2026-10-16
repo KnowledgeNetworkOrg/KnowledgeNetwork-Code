@@ -59,7 +59,7 @@ public sealed partial class TestRulesTests
 
         new(
             Card: 460,
-            Converted: false,
+            Converted: true,
             Paths: ["Runs/RunCoordinatorTests*"]),
 
         new(
@@ -250,6 +250,22 @@ public sealed partial class TestRulesTests
             .Select(file => file.Relative);
 
         AssertNone(offenders, "These files make a step runner by hand, not with its builder in Support/Builders/:");
+    }
+
+    [Fact]
+    public void Coordinators_Always_MadeByTheirBuilder()
+    {
+        // Built from two pieces so this file does not hold the text it searches for. A target-typed
+        // new( is not seen here and is left to review.
+        var handMade = "new " + nameof(RunCoordinator) + "(";
+
+        var offenders = SourceFiles()
+            .Select(path => (Full: path, Relative: RelativePath(path)))
+            .Where(file => !file.Relative.StartsWith("Support/Builders/", StringComparison.Ordinal))
+            .Where(file => File.ReadAllText(file.Full).Contains(handMade, StringComparison.Ordinal))
+            .Select(file => file.Relative);
+
+        AssertNone(offenders, "These files make a coordinator by hand, not with its builder in Support/Builders/:");
     }
 
     private static IEnumerable<MethodInfo> TestMethods() =>

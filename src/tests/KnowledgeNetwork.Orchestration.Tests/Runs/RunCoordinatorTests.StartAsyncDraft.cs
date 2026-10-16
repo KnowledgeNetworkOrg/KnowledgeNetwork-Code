@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -26,24 +27,21 @@ public sealed partial class RunCoordinatorTests
         {
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList(),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(ApproveList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForApprove(store, started.Id);
 
             // Opened as a draft once the plan was pushed, which is before the gate the person is
             // at — and stored on the run, so the board shows it while the run is under way.
-            Assert.NotNull(pullRequests.Asked);
-            Assert.True(pullRequests.Asked.Draft);
-            Assert.Equal(50, waiting.PullRequestNumber);
-            Assert.Equal("https://github.com/someone/some-repo/pull/50", waiting.PullRequestUrl);
+            pullRequests.Asked.ShouldNotBeNull();
+            pullRequests.Asked.Draft.ShouldBeTrue();
+            waiting.PullRequestNumber.ShouldBe(50);
+            waiting.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
 
             await Cleared(coordinator, started.Id);
         });
@@ -61,27 +59,24 @@ public sealed partial class RunCoordinatorTests
                 Found = new PullRequest(50, "https://github.com/someone/some-repo/pull/50"),
             };
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList(),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(ApproveList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForApprove(store, started.Id);
 
-            Assert.Null(pullRequests.Asked);
-            Assert.DoesNotContain("open", pullRequests.Calls);
-            Assert.Contains("find", pullRequests.Calls);
-            Assert.Equal(50, waiting.PullRequestNumber);
-            Assert.Equal("https://github.com/someone/some-repo/pull/50", waiting.PullRequestUrl);
+            pullRequests.Asked.ShouldBeNull();
+            pullRequests.Calls.ShouldNotContain("open");
+            pullRequests.Calls.ShouldContain("find");
+            waiting.PullRequestNumber.ShouldBe(50);
+            waiting.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
 
             // An adopted draft keeps the account it was opened with until the next step rebuilds it,
             // so the adoption itself refreshes its body (#194).
-            Assert.NotEmpty(pullRequests.Updated);
+            pullRequests.Updated.ShouldNotBeEmpty();
 
             await Cleared(coordinator, started.Id);
         });
@@ -100,22 +95,19 @@ public sealed partial class RunCoordinatorTests
                 RefuseUpdate = "GitHub said no.",
             };
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList(),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(ApproveList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForApprove(store, started.Id);
 
-            Assert.Equal(["find", "update"], pullRequests.Calls.Take(2));
-            Assert.Empty(pullRequests.Updated);
-            Assert.Equal(50, waiting.PullRequestNumber);
-            Assert.Equal("https://github.com/someone/some-repo/pull/50", waiting.PullRequestUrl);
+            pullRequests.Calls.Take(2).ShouldBe(["find", "update"]);
+            pullRequests.Updated.ShouldBeEmpty();
+            waiting.PullRequestNumber.ShouldBe(50);
+            waiting.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
 
             await Cleared(coordinator, started.Id);
         });
@@ -130,22 +122,19 @@ public sealed partial class RunCoordinatorTests
         {
             var pullRequests = new PretendPullRequests { RefuseFind = "GitHub said no." };
 
-            using var coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                ApproveList(),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(ApproveList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForApprove(store, started.Id);
 
-            Assert.Null(pullRequests.Asked);
-            Assert.DoesNotContain("open", pullRequests.Calls);
-            Assert.Null(waiting.PullRequestNumber);
-            Assert.Equal(RunState.Idle, waiting.State);
+            pullRequests.Asked.ShouldBeNull();
+            pullRequests.Calls.ShouldNotContain("open");
+            waiting.PullRequestNumber.ShouldBeNull();
+            waiting.State.ShouldBe(RunState.Idle);
 
             await Cleared(coordinator, started.Id);
         });
@@ -188,9 +177,9 @@ public sealed partial class RunCoordinatorTests
 
         // The review reads the diff on GitHub as well as in the working copy, so the draft has to
         // be there before the step begins, not after it ends.
-        Assert.True(openBeforeReview, "the draft opened after the review step had run");
-        Assert.True(pullRequests.Asked!.Draft);
-        Assert.Equal(RunState.Finished, run.State);
+        openBeforeReview.ShouldBeTrue("the draft opened after the review step had run");
+        pullRequests.Asked!.Draft.ShouldBeTrue();
+        run.State.ShouldBe(RunState.Finished);
     }
 
     [Fact]
@@ -216,12 +205,12 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Review,
                 RunStepKind.Land)));
 
-        Assert.Equal(RunState.Failed, run.State);
+        run.State.ShouldBe(RunState.Failed);
 
         // The step before the boundary never pushed anything, so there was never a branch for a
         // draft to point at — and a run that failed early leaves no abandoned draft behind.
-        Assert.Null(pullRequests.Asked);
-        Assert.Null(pullRequests.Closed);
+        pullRequests.Asked.ShouldBeNull();
+        pullRequests.Closed.ShouldBeNull();
     }
 
     [Fact]
@@ -244,11 +233,11 @@ public sealed partial class RunCoordinatorTests
         // and the step after the boundary tries the draft again. Each attempt finds first, then
         // opens (#194). The last write is the rebuild of the run block after landing, against the
         // pull request landing reported.
-        Assert.Equal(RunState.Finished, run.State);
+        run.State.ShouldBe(RunState.Finished);
 
         await Eventually(() => pullRequests.Calls.Count >= 5);
 
-        Assert.Equal(["find", "open", "find", "open", "update"], pullRequests.Calls);
+        pullRequests.Calls.ShouldBe(["find", "open", "find", "open", "update"]);
     }
 
     [Fact]
@@ -268,13 +257,13 @@ public sealed partial class RunCoordinatorTests
 
         // The draft opened after the edit; the review's own commit is the one step after it, so
         // one rebuild carries it — and landing rebuilds once more, from the finished run.
-        Assert.Equal(2, pullRequests.Updated.Count);
+        pullRequests.Updated.Count.ShouldBe(2);
 
         var updated = pullRequests.Updated[0];
 
-        Assert.Equal(("someone/some-repo", 50), (updated.Repository, updated.Number));
-        Assert.Contains("## What the run did", updated.Body);
-        Assert.Contains("## What the reviewer found", updated.Body);
+        (updated.Repository, updated.Number).ShouldBe(("someone/some-repo", 50));
+        updated.Body.ShouldContain("## What the run did", Case.Sensitive);
+        updated.Body.ShouldContain("## What the reviewer found", Case.Sensitive);
     }
 
     [Fact]
@@ -300,13 +289,13 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Edit,
                 RunStepKind.Land)));
 
-        Assert.Equal(RunState.Failed, run.State);
+        run.State.ShouldBe(RunState.Failed);
 
         // A draft nobody will finish must not be left asking to be reviewed. Closed by the failure,
         // before the cleanup's Discard asked for its state, which would close it otherwise.
-        Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-        Assert.Equal("close", pullRequests.Calls.First(call => call is "close" or "state"));
-        Assert.Contains("The draft pull request was closed.", Step(run, "Edit").Detail);
+        pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+        pullRequests.Calls.First(call => call is "close" or "state").ShouldBe("close");
+        Step(run, "Edit").Detail.ShouldNotBeNull().ShouldContain("The draft pull request was closed.", Case.Sensitive);
     }
 
     [Fact]
@@ -339,17 +328,17 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Review,
                 RunStepKind.Land)));
 
-        Assert.Equal(RunState.Failed, run.State);
+        run.State.ShouldBe(RunState.Failed);
 
         // The draft nobody will finish is closed, and its account is rebuilt first or alongside.
-        Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-        Assert.Equal("close", pullRequests.Calls.First(call => call is "close" or "state"));
-        Assert.NotEmpty(pullRequests.Updated);
+        pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+        pullRequests.Calls.First(call => call is "close" or "state").ShouldBe("close");
+        pullRequests.Updated.ShouldNotBeEmpty();
 
         var reviewerSection = ReviewerSectionOf(pullRequests.Updated[^1].Body);
 
-        Assert.Contains(sentence, reviewerSection);
-        Assert.DoesNotContain("The review step did not run.", reviewerSection);
+        reviewerSection.ShouldContain(sentence, Case.Sensitive);
+        reviewerSection.ShouldNotContain("The review step did not run.", Case.Sensitive);
     }
 
     [Fact]
@@ -372,10 +361,10 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Review,
                 RunStepKind.Land)));
 
-        Assert.Equal(RunState.Failed, run.State);
-        Assert.Null(pullRequests.Closed);
-        Assert.NotEmpty(pullRequests.Updated);
-        Assert.Contains(sentence, ReviewerSectionOf(pullRequests.Updated[^1].Body));
+        run.State.ShouldBe(RunState.Failed);
+        pullRequests.Closed.ShouldBeNull();
+        pullRequests.Updated.ShouldNotBeEmpty();
+        ReviewerSectionOf(pullRequests.Updated[^1].Body).ShouldContain(sentence, Case.Sensitive);
     }
 
     [Fact]
@@ -394,11 +383,10 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, pullRequests: pullRequests);
 
-        Assert.Equal(RunState.Failed, run.State);
-        Assert.Equal(RunStepState.Waiting, run.Steps.Last(step => step.Name == "Review").State);
-        Assert.NotEmpty(pullRequests.Updated);
-        Assert.DoesNotContain(
-            "The review step did not run.", ReviewerSectionOf(pullRequests.Updated[^1].Body));
+        run.State.ShouldBe(RunState.Failed);
+        run.Steps.Last(step => step.Name == "Review").State.ShouldBe(RunStepState.Waiting);
+        pullRequests.Updated.ShouldNotBeEmpty();
+        ReviewerSectionOf(pullRequests.Updated[^1].Body).ShouldNotContain("The review step did not run.", Case.Sensitive);
     }
 
     [Fact]
@@ -430,9 +418,9 @@ public sealed partial class RunCoordinatorTests
             workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)));
 
-        Assert.Equal(RunState.Failed, run.State);
-        Assert.NotEmpty(pullRequests.Updated);
-        Assert.False(updatedAfterLanding);
+        run.State.ShouldBe(RunState.Failed);
+        pullRequests.Updated.ShouldNotBeEmpty();
+        updatedAfterLanding.ShouldBeFalse();
     }
 
     [Fact]
@@ -468,26 +456,23 @@ public sealed partial class RunCoordinatorTests
                 return PretendSteps.Fine(step);
             });
 
-            coordinator = Coordinated(
-                store,
-                steps,
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,
                     RunStepKind.Edit,
-                    RunStepKind.Land)),
-                pullRequests: pullRequests);
+                    RunStepKind.Land)))
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
 
-            Assert.NotEmpty(pullRequests.Updated);
-            Assert.False(updatedWhileStopping);
+            pullRequests.Updated.ShouldNotBeEmpty();
+            updatedWhileStopping.ShouldBeFalse();
         });
     }
 
@@ -514,19 +499,16 @@ public sealed partial class RunCoordinatorTests
                 return PretendSteps.Fine(step);
             });
 
-            coordinator = Coordinated(
-                store,
-                steps,
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,
                     RunStepKind.Edit,
-                    RunStepKind.Land)),
-                pullRequests: pullRequests);
+                    RunStepKind.Land)))
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -534,12 +516,12 @@ public sealed partial class RunCoordinatorTests
 
             // A close attempted now could only be cancelled on the way to GitHub and recorded as a
             // close that failed, so the run says the draft was left open instead.
-            Assert.Contains("The application stopped before the step finished.", Step(stopped, "Edit").Detail);
-            Assert.Contains("Its draft pull request was left open.", Step(stopped, "Edit").Detail);
+            Step(stopped, "Edit").Detail.ShouldNotBeNull().ShouldContain("The application stopped before the step finished.", Case.Sensitive);
+            Step(stopped, "Edit").Detail.ShouldNotBeNull().ShouldContain("Its draft pull request was left open.", Case.Sensitive);
 
             // GitHub was never asked to close it.
-            Assert.DoesNotContain("close", pullRequests.Calls);
-            Assert.Null(pullRequests.Closed);
+            pullRequests.Calls.ShouldNotContain("close");
+            pullRequests.Closed.ShouldBeNull();
         });
     }
 
@@ -562,12 +544,12 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
             discard: false);
 
-        Assert.Equal(RunState.Failed, run.State);
+        run.State.ShouldBe(RunState.Failed);
 
         // The one exception to closing a failed run's draft: landing's own sentence already says
         // what is and is not published, and the draft is where the run's work can be looked at. It
         // is Discard, not the failure, that later closes it.
-        Assert.Null(pullRequests.Closed);
+        pullRequests.Closed.ShouldBeNull();
     }
 
     [Fact]
@@ -580,14 +562,14 @@ public sealed partial class RunCoordinatorTests
         // A run whose list has neither kind asks for its pull request at landing, exactly as it
         // did before #144: the coordinator opens nothing on its own. Its one body write is the
         // rebuild after landing, against the pull request landing reported.
-        Assert.Null(pullRequests.Asked);
-        Assert.Single(pullRequests.Updated);
+        pullRequests.Asked.ShouldBeNull();
+        pullRequests.Updated.ShouldHaveSingleItem();
     }
 
     /// <summary>A pull request's body from its reviewer section on.</summary>
     private static string ReviewerSectionOf(string body)
     {
-        Assert.Contains("## What the reviewer found", body);
+        body.ShouldContain("## What the reviewer found", Case.Sensitive);
 
         return body[body.IndexOf("## What the reviewer found", StringComparison.Ordinal)..];
     }

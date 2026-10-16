@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -22,36 +23,34 @@ public sealed partial class RunCoordinatorTests
         var landing = new PretendLanding();
         var run = await RunToCompletion(steps, landing);
 
-        Assert.Equal(
-            ["Plan", "Edit", "Review", "Check"],
-            steps.Ran.ToArray());
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
 
         // Everything between prepare, the first step, and land, the last.
-        Assert.Equal([1, 2, 3, 4], steps.RanAt.ToArray());
+        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4]);
 
         foreach (var step in run.Steps)
         {
-            Assert.Equal(RunStepState.Succeeded, step.State);
+            step.State.ShouldBe(RunStepState.Succeeded);
         }
 
-        Assert.True(landing.WasAsked);
-        Assert.Equal(RunState.Finished, run.State);
-        Assert.Null(run.CurrentStep);
+        landing.WasAsked.ShouldBeTrue();
+        run.State.ShouldBe(RunState.Finished);
+        run.CurrentStep.ShouldBeNull();
 
         // The pull request is kept on the run rather than only in a sentence, because a link is
         // the one thing a person wants from a finished run and reading it out of prose is silly.
-        Assert.Equal(50, run.PullRequestNumber);
-        Assert.Equal("https://github.com/someone/some-repo/pull/50", run.PullRequestUrl);
+        run.PullRequestNumber.ShouldBe(50);
+        run.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
 
-        Assert.Equal("run/31-the-agent-steps-0badcafe", run.Branch);
+        run.Branch.ShouldBe("run/31-the-agent-steps-0badcafe");
 
         // Landing has to know which branch to ask GitHub to merge into, so prepare records it.
-        Assert.Equal("main", run.BaseBranch);
+        run.BaseBranch.ShouldBe("main");
 
         // Land records the commit the branch ended at, asked of the working copy rather than
         // taken from anything landing said, and no session id because it is the tool's own step.
-        Assert.Equal(PretendCommits.Head, Step(run, "Land").Commit);
-        Assert.Null(Step(run, "Land").SessionId);
+        Step(run, "Land").Commit.ShouldBe(PretendCommits.Head);
+        Step(run, "Land").SessionId.ShouldBeNull();
     }
 
     [Fact]
@@ -75,15 +74,16 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), reporter: reporter);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithReporter(reporter)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var failed = await WaitUntil(store, started.Id, run => run.State == RunState.Failed);
 
-            Assert.Equal(RunStepState.Failed, failed.Steps[0].State);
-            Assert.Contains("The run failed between its steps", failed.Steps[0].Detail ?? "");
+            failed.Steps[0].State.ShouldBe(RunStepState.Failed);
+            (failed.Steps[0].Detail ?? "").ShouldContain("The run failed between its steps", Case.Sensitive);
 
             await Discarded(coordinator, started.Id);
         });
@@ -100,24 +100,25 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), logger: logger);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLogger(logger)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var failed = await WaitUntil(store, started.Id, run => run.State == RunState.Failed);
 
             var stoppedAt = failed.CurrentPosition!.Value;
 
-            Assert.Equal(("Fix", RunStepState.Failed), (failed.Steps[stoppedAt].Name, failed.Steps[stoppedAt].State));
-            Assert.Contains("The run failed between its steps", failed.Steps[stoppedAt].Detail ?? "");
+            (failed.Steps[stoppedAt].Name, failed.Steps[stoppedAt].State).ShouldBe(("Fix", RunStepState.Failed));
+            (failed.Steps[stoppedAt].Detail ?? "").ShouldContain("The run failed between its steps", Case.Sensitive);
 
-            Assert.True((await coordinator.RetryAsync(started.Id))!.Succeeded);
+            (await coordinator.RetryAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(["Plan", "Edit", "Review", "Fix", "Review", "Check"], steps.Ran.ToArray());
+            finished.State.ShouldBe(RunState.Finished);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Fix", "Review", "Check"]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -162,10 +163,10 @@ public sealed partial class RunCoordinatorTests
         // could only have come from landing.
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, workflows: NoReviewList());
 
-        Assert.Equal(RunStepState.Failed, State(run, "Land"));
-        Assert.Equal(RunState.Failed, run.State);
-        Assert.Null(run.PullRequestUrl);
-        Assert.Contains("could not be pushed", Step(run, "Land").Detail);
+        State(run, "Land").ShouldBe(RunStepState.Failed);
+        run.State.ShouldBe(RunState.Failed);
+        run.PullRequestUrl.ShouldBeNull();
+        Step(run, "Land").Detail.ShouldNotBeNull().ShouldContain("could not be pushed", Case.Sensitive);
     }
 
     [Fact]
@@ -175,8 +176,8 @@ public sealed partial class RunCoordinatorTests
 
         var understand = Step(run, "Plan");
 
-        Assert.Equal("abcdef1234567890", understand.Commit);
-        Assert.Equal("sess-Plan", understand.SessionId);
+        understand.Commit.ShouldBe("abcdef1234567890");
+        understand.SessionId.ShouldBe("sess-Plan");
     }
 
     [Fact]
@@ -196,8 +197,8 @@ public sealed partial class RunCoordinatorTests
 
         var change = Step(run, "Edit");
 
-        Assert.Equal("1234567890abcdef", change.Commit);
-        Assert.Equal("sess-failed", change.SessionId);
+        change.Commit.ShouldBe("1234567890abcdef");
+        change.SessionId.ShouldBe("sess-failed");
     }
 
     [Fact]
@@ -210,8 +211,8 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps);
 
-        Assert.Equal(RunStepState.Failed, State(run, "Plan"));
-        Assert.Contains("something unexpected", Step(run, "Plan").Detail);
+        State(run, "Plan").ShouldBe(RunStepState.Failed);
+        Step(run, "Plan").Detail.ShouldNotBeNull().ShouldContain("something unexpected", Case.Sensitive);
     }
 
     [Fact]
@@ -223,7 +224,7 @@ public sealed partial class RunCoordinatorTests
 
         // The two moments a person reading the project board cares about. Nothing says Done:
         // merging the pull request closes the issue and GitHub's own automation moves it.
-        Assert.Equal([RunMoment.Started, RunMoment.PullRequestOpened], reporter.Told);
+        reporter.Told.ShouldBe([RunMoment.Started, RunMoment.PullRequestOpened]);
     }
 
     [Fact]
@@ -237,7 +238,7 @@ public sealed partial class RunCoordinatorTests
 
         await RunToCompletion(steps, new PretendLanding(), reporter);
 
-        Assert.Equal([RunMoment.Started, RunMoment.Failed], reporter.Told);
+        reporter.Told.ShouldBe([RunMoment.Started, RunMoment.Failed]);
     }
 
     [Fact]
@@ -255,7 +256,7 @@ public sealed partial class RunCoordinatorTests
 
         // The run finished correctly and produced nothing to read. Moving the card to a review
         // column would be an invitation to look at something that does not exist.
-        Assert.Equal([RunMoment.Started], reporter.Told);
+        reporter.Told.ShouldBe([RunMoment.Started]);
     }
 
     [Fact]
@@ -267,7 +268,7 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), events: hub);
 
-        Assert.Contains(run.Id, hub.Closed);
+        hub.Closed.ShouldContain(run.Id);
     }
 
     [Fact]
@@ -281,7 +282,7 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, events: hub);
 
-        Assert.Contains(run.Id, hub.Closed);
+        hub.Closed.ShouldContain(run.Id);
     }
 
     [Fact]
@@ -289,9 +290,7 @@ public sealed partial class RunCoordinatorTests
     {
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine));
 
-        Assert.Equal(
-            Workflow.Default.Steps.Select(step => (step.Kind, step.Name, step.Performer)),
-            run.Steps.Select(step => (step.Kind, step.Name, step.Performer)));
+        run.Steps.Select(step => (step.Kind, step.Name, step.Performer)).ShouldBe(Workflow.Default.Steps.Select(step => (step.Kind, step.Name, step.Performer)));
     }
 
     [Fact]
@@ -311,17 +310,17 @@ public sealed partial class RunCoordinatorTests
             agents: BothAgents(),
             agentModels: BothListed());
 
-        Assert.Equal("opencode", run.Agent);
-        Assert.Equal(("claude", "opus"), AskedFor(run, "Review"));
+        run.Agent.ShouldBe("opencode");
+        AskedFor(run, "Review").ShouldBe(("claude", "opus"));
 
         foreach (var name in new[] { "Plan", "Edit", "Check" })
         {
-            Assert.Equal(("opencode", "anthropic/claude-sonnet-4-5"), AskedFor(run, name));
+            AskedFor(run, name).ShouldBe(("opencode", "anthropic/claude-sonnet-4-5"));
         }
 
         // Tool steps are not the agent's, so the choice is not written on them.
-        Assert.Equal((null, null), AskedFor(run, "Prepare"));
-        Assert.Equal((null, null), AskedFor(run, "Land"));
+        AskedFor(run, "Prepare").ShouldBe((null, null));
+        AskedFor(run, "Land").ShouldBe((null, null));
     }
 
     /// <summary>
@@ -338,21 +337,26 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var workspaces = new PretendWorkspaces();
 
-            using var coordinator = Coordinated(
-                store, steps, person, landing, workspaces, ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPersonSteps(person)
+                .WithLanding(landing)
+                .WithWorkspaces(workspaces)
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForApprove(store, started.Id);
 
-            Assert.Equal(RunState.Idle, waiting.State);
-            Assert.Equal(RunStepState.Waiting, State(waiting, "Approve"));
-            Assert.NotNull(Step(waiting, "Approve").StartedAt);
+            waiting.State.ShouldBe(RunState.Idle);
+            State(waiting, "Approve").ShouldBe(RunStepState.Waiting);
+            Step(waiting, "Approve").StartedAt.ShouldNotBeNull();
 
             // Nothing after the gate has run, and the machine never answers it itself.
-            Assert.Equal(["Plan"], steps.Ran.ToArray());
-            Assert.False(landing.WasAsked);
-            Assert.Empty(person.Answered);
-            Assert.Equal(RunStepState.Waiting, State(waiting, "Edit"));
+            steps.Ran.ToArray().ShouldBe(["Plan"]);
+            landing.WasAsked.ShouldBeFalse();
+            person.Answered.ShouldBeEmpty();
+            State(waiting, "Edit").ShouldBe(RunStepState.Waiting);
 
             await Cleared(coordinator, started.Id);
         });
@@ -369,13 +373,13 @@ public sealed partial class RunCoordinatorTests
             new PretendSteps(PretendSteps.Fine),
             request: Request() with { StartedFromStatus = "In progress" });
 
-        Assert.Equal("In progress", run.StartedFromStatus);
+        run.StartedFromStatus.ShouldBe("In progress");
 
         await WithFreshStore(store =>
         {
-            var stored = StoredRuns.AddWithMoves(store, NewStoredRun().Failed(0, "The repository could not be copied."));
+            var stored = StoredRuns.AddWithMoves(store, RunBuilder.Usual().Build().Failed(0, "The repository could not be copied."));
 
-            Assert.Null(store.Find(stored.Id)!.StartedFromStatus);
+            store.Find(stored.Id)!.StartedFromStatus.ShouldBeNull();
 
             return Task.CompletedTask;
         });

@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -28,8 +29,8 @@ public sealed partial class RunCoordinatorTests
 
         // The step that makes work public is never even reached. Landing refuses on its own
         // account as well, but a run that failed should not get as far as asking.
-        Assert.False(landing.WasAsked);
-        Assert.Equal(RunStepState.Waiting, State(run, "Land"));
+        landing.WasAsked.ShouldBeFalse();
+        State(run, "Land").ShouldBe(RunStepState.Waiting);
     }
 
     [Fact]
@@ -42,9 +43,9 @@ public sealed partial class RunCoordinatorTests
             workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Check, RunStepKind.Check, RunStepKind.Land)));
 
-        Assert.Equal(["Plan", "Check", "Check"], steps.Ran.ToArray());
-        Assert.Equal([1, 2, 3], steps.RanAt.ToArray());
-        Assert.Equal(RunState.Finished, run.State);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Check", "Check"]);
+        steps.RanAt.ToArray().ShouldBe([1, 2, 3]);
+        run.State.ShouldBe(RunState.Finished);
     }
 
     [Fact]
@@ -56,9 +57,11 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Blocked), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Blocked))
+                .WithLanding(landing)
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
@@ -66,24 +69,20 @@ public sealed partial class RunCoordinatorTests
             var checkAt = waiting.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.Equal(RunStepState.FixRequested, waiting.Steps[checkAt].State);
-            Assert.Equal(CheckVerdict.Blocked, waiting.Steps[checkAt].CheckVerdict);
-            Assert.Equal(
-                [
+            waiting.Steps[checkAt].State.ShouldBe(RunStepState.FixRequested);
+            waiting.Steps[checkAt].CheckVerdict.ShouldBe(CheckVerdict.Blocked);
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == checkAt).ShouldBe([
                     (checkAt, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (checkAt, RunStepState.Running, StepEvent.RequestFix, RunStepState.FixRequested),
-                ],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == checkAt));
+                ]);
 
             // The Decide sits directly after the Check: no Fix was inserted between them.
-            Assert.Equal(checkAt + 1, decideAt);
-            Assert.Equal(RunStepOrigin.CheckLoop, waiting.Steps[decideAt].Origin);
-            Assert.Equal(0, waiting.Steps[decideAt].Round);
-            Assert.Equal(
-                "The check was blocked by something outside the change, so no fix was tried.",
-                waiting.Steps[decideAt].Detail);
-            Assert.Equal(RunState.Idle, waiting.State);
-            Assert.False(landing.WasAsked);
+            decideAt.ShouldBe(checkAt + 1);
+            waiting.Steps[decideAt].Origin.ShouldBe(RunStepOrigin.CheckLoop);
+            waiting.Steps[decideAt].Round.ShouldBe(0);
+            waiting.Steps[decideAt].Detail.ShouldBe("The check was blocked by something outside the change, so no fix was tried.");
+            waiting.State.ShouldBe(RunState.Idle);
+            landing.WasAsked.ShouldBeFalse();
 
             await Cleared(coordinator, started.Id);
         });
@@ -96,17 +95,18 @@ public sealed partial class RunCoordinatorTests
         // blocked Check from one raised by a failed one without reading the Check's words back.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Fail, CheckVerdict.Pass), new PretendPersonSteps(),
-                new PretendLanding(), new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail, CheckVerdict.Pass))
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var finished = await WaitForEnd(store, started.Id);
 
             var checks = finished.Steps.Where(step => step.Kind == RunStepKind.Check).ToList();
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal([CheckVerdict.Fail, CheckVerdict.Pass], checks.Select(step => step.CheckVerdict));
+            finished.State.ShouldBe(RunState.Finished);
+            checks.Select(step => step.CheckVerdict).ShouldBe([CheckVerdict.Fail, CheckVerdict.Pass]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -123,32 +123,22 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, landing);
 
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Check", "Fix", "Check", "Land"],
-            run.Steps.Select(step => step.Name));
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Check", "Fix", "Check", "Land"]);
 
-        Assert.Equal(
-            [RunStepKind.Check, RunStepKind.Edit, RunStepKind.Check],
-            run.Steps.Skip(4).Take(3).Select(step => step.Kind));
+        run.Steps.Skip(4).Take(3).Select(step => step.Kind).ShouldBe([RunStepKind.Check, RunStepKind.Edit, RunStepKind.Check]);
 
-        Assert.Equal(
-            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery],
-            run.Steps.Skip(4).Select(step => step.Stage));
+        run.Steps.Skip(4).Select(step => step.Stage).ShouldBe([RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery]);
 
-        Assert.Equal(["Plan", "Edit", "Review", "Check", "Fix", "Check"], steps.Ran.ToArray());
-        Assert.Equal([1, 2, 3, 4, 5, 6], steps.RanAt.ToArray());
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check", "Fix", "Check"]);
+        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5, 6]);
 
-        Assert.Equal(
-            "The check step failed: check 1 fails. A fix and another check follow.",
-            run.Steps[4].Detail);
+        run.Steps[4].Detail.ShouldBe("The check step failed: check 1 fails. A fix and another check follow.");
 
-        Assert.Equal(RunStepState.FixRequested, run.Steps[4].State);
-        Assert.All(
-            run.Steps.Where((_, position) => position != 4),
-            step => Assert.Equal(RunStepState.Succeeded, step.State));
-        Assert.Equal(RunState.Finished, run.State);
-        Assert.Null(run.CurrentPosition);
-        Assert.True(landing.WasAsked);
+        run.Steps[4].State.ShouldBe(RunStepState.FixRequested);
+        run.Steps.Where((_, position) => position != 4).ShouldAllBe(step => step.State == RunStepState.Succeeded);
+        run.State.ShouldBe(RunState.Finished);
+        run.CurrentPosition.ShouldBeNull();
+        landing.WasAsked.ShouldBeTrue();
     }
 
     [Fact]
@@ -164,38 +154,36 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                events: events, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .WithEvents(events)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Assert.Equal(
-                ["Plan", "Edit", "Review", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"],
-                steps.Ran.ToArray());
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"]);
 
-            Assert.All(
-                waiting.Steps.Where(step => step.Kind == RunStepKind.Check),
-                check => Assert.Equal(RunStepState.FixRequested, check.State));
+            waiting.Steps.Where(step => step.Kind == RunStepKind.Check).ShouldAllBe(check => check.State == RunStepState.FixRequested);
 
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
             var decide = waiting.Steps[decideAt];
 
-            Assert.Equal(RunStepKind.Approve, decide.Kind);
-            Assert.Equal(RunPerformer.Person, decide.Performer);
-            Assert.Equal(RunStepOrigin.CheckLoop, decide.Origin);
-            Assert.Equal(3, decide.Round);
-            Assert.Equal(waiting.Steps[decideAt - 1].Stage, decide.Stage);
-            Assert.Equal(RunStepState.Waiting, decide.State);
-            Assert.NotNull(decide.StartedAt);
-            Assert.Equal("Three rounds of fixes did not make the check pass.", decide.Detail);
+            decide.Kind.ShouldBe(RunStepKind.Approve);
+            decide.Performer.ShouldBe(RunPerformer.Person);
+            decide.Origin.ShouldBe(RunStepOrigin.CheckLoop);
+            decide.Round.ShouldBe(3);
+            decide.Stage.ShouldBe(waiting.Steps[decideAt - 1].Stage);
+            decide.State.ShouldBe(RunStepState.Waiting);
+            decide.StartedAt.ShouldNotBeNull();
+            decide.Detail.ShouldBe("Three rounds of fixes did not make the check pass.");
 
-            Assert.Equal(RunState.Idle, waiting.State);
-            Assert.False(landing.WasAsked);
-            Assert.Null(pullRequests.Closed);
-            Assert.DoesNotContain(started.Id, events.Closed);
+            waiting.State.ShouldBe(RunState.Idle);
+            landing.WasAsked.ShouldBeFalse();
+            pullRequests.Closed.ShouldBeNull();
+            events.Closed.ShouldNotContain(started.Id);
 
             await Cleared(coordinator, started.Id);
         });
@@ -211,14 +199,12 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, landing);
 
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Check", "Land"],
-            run.Steps.Select(step => step.Name));
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Check", "Land"]);
 
-        Assert.Equal(["Plan", "Edit", "Review", "Check"], steps.Ran.ToArray());
-        Assert.Equal(RunStepState.Failed, State(run, "Check"));
-        Assert.Equal(RunStepState.Waiting, State(run, "Land"));
-        Assert.False(landing.WasAsked);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
+        State(run, "Check").ShouldBe(RunStepState.Failed);
+        State(run, "Land").ShouldBe(RunStepState.Waiting);
+        landing.WasAsked.ShouldBeFalse();
     }
 
     [Fact]
@@ -226,15 +212,13 @@ public sealed partial class RunCoordinatorTests
     {
         var run = await RunToCompletion(Checking(CheckVerdict.Fail, CheckVerdict.Fail, CheckVerdict.Pass));
 
-        Assert.Equal(RunState.Finished, run.State);
-        Assert.Equal(
-            [
+        run.State.ShouldBe(RunState.Finished);
+        Marks(run, 4).ShouldBe([
                 ("Check", W, null),
                 ("Fix", CL, 1), ("Check", CL, 1),
                 ("Fix", CL, 2), ("Check", CL, 2),
                 ("Land", W, null),
-            ],
-            Marks(run, 4));
+            ]);
     }
 
     [Fact]
@@ -247,17 +231,19 @@ public sealed partial class RunCoordinatorTests
         {
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .WithWorkflows(NoReviewList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Assert.NotNull(pullRequests.Asked);
-            Assert.True(pullRequests.Asked.Draft);
-            Assert.Equal(50, waiting.PullRequestNumber);
-            Assert.Contains("Three rounds of fixes did not make the check pass.", pullRequests.Asked.Body);
+            pullRequests.Asked.ShouldNotBeNull();
+            pullRequests.Asked.Draft.ShouldBeTrue();
+            waiting.PullRequestNumber.ShouldBe(50);
+            pullRequests.Asked.Body.ShouldContain("Three rounds of fixes did not make the check pass.", Case.Sensitive);
 
             await Cleared(coordinator, started.Id);
         });
@@ -273,24 +259,24 @@ public sealed partial class RunCoordinatorTests
             var steps = Checking(CheckVerdict.Pass, CheckVerdict.Fail);
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), landing, new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Check,
                     RunStepKind.Edit,
                     RunStepKind.Check,
-                    RunStepKind.Land)));
+                    RunStepKind.Land)))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            Assert.Equal(
-                ["Plan", "Check", "Edit", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"],
-                steps.Ran.ToArray());
-            Assert.Equal(RunState.Idle, waiting.State);
-            Assert.False(landing.WasAsked);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Check", "Edit", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"]);
+            waiting.State.ShouldBe(RunState.Idle);
+            landing.WasAsked.ShouldBeFalse();
 
             await Cleared(coordinator, started.Id);
         });
@@ -312,18 +298,20 @@ public sealed partial class RunCoordinatorTests
                     }
                     : PretendSteps.Fine(run.Steps[position].Name));
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(["notes.md"], finished.Steps.Single(step => step.Kind == RunStepKind.Check).FilesCommittedApart);
-            Assert.All(
-                finished.Steps.Where(step => step.Kind != RunStepKind.Check),
-                step => Assert.Empty(step.FilesCommittedApart));
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.Single(step => step.Kind == RunStepKind.Check).FilesCommittedApart.ShouldBe(["notes.md"]);
+            foreach (var step in finished.Steps.Where(step => step.Kind != RunStepKind.Check))
+            {
+                step.FilesCommittedApart.ShouldBeEmpty();
+            }
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -346,17 +334,18 @@ public sealed partial class RunCoordinatorTests
                     }
                     : PretendSteps.Fine(run.Steps[position].Name));
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitForEnd(store, started.Id);
 
             var plan = stopped.Steps.Single(step => step.Kind == RunStepKind.Plan);
 
-            Assert.Equal(RunStepState.Failed, plan.State);
-            Assert.Equal(["notes.md"], plan.FilesCommittedApart);
+            plan.State.ShouldBe(RunStepState.Failed);
+            plan.FilesCommittedApart.ShouldBe(["notes.md"]);
 
             await coordinator.DiscardAsync(started.Id);
         });

@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -21,7 +22,10 @@ public sealed partial class RunCoordinatorTests
         // A paused run rests, so under the run limit it must not keep another run waiting (#200).
         await WithFreshStore(async store =>
         {
-            using var coordinator = Limited(store, FlaggingOnce(), Limit(1));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithRunOptions(Limit(1))
+                .Build();
 
             var first = await PausedAtADecide(coordinator, store);
 
@@ -29,15 +33,15 @@ public sealed partial class RunCoordinatorTests
 
             var queue = coordinator.Queue();
 
-            Assert.Equal(0, queue.Working);
-            Assert.Empty(queue.Waiting);
+            queue.Working.ShouldBe(0);
+            queue.Waiting.ShouldBeEmpty();
 
             // With the one slot free, a second run starts at once and walks to its end.
             var second = await coordinator.StartAsync(Request());
             var finished = await WaitForEnd(store, second.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(RunState.Paused, store.Find(first.Id)!.State);
+            finished.State.ShouldBe(RunState.Finished);
+            store.Find(first.Id)!.State.ShouldBe(RunState.Paused);
 
             await Cleared(coordinator, first.Id);
             await Discarded(coordinator, second.Id);
@@ -51,20 +55,23 @@ public sealed partial class RunCoordinatorTests
         {
             var holder = HoldingRun(store);
 
-            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithRunOptions(Limit(5))
+                .Build();
 
             var queued = await coordinator.StartAsync(Request());
 
-            Assert.True(coordinator.ReleaseQueue());
+            coordinator.ReleaseQueue().ShouldBeTrue();
 
             var finished = await WaitForEnd(store, queued.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             // The mark sits on the step that held the queue, so the same run running out again after
             // a retry holds it again.
-            Assert.NotNull(store.Find(holder.Id)!.Steps[1].QueueReleasedAt);
-            Assert.False(coordinator.Queue().Held);
+            store.Find(holder.Id)!.Steps[1].QueueReleasedAt.ShouldNotBeNull();
+            coordinator.Queue().Held.ShouldBeFalse();
 
             await EndedAndDiscarded(coordinator, store, holder.Id, queued.Id);
         });
@@ -74,18 +81,19 @@ public sealed partial class RunCoordinatorTests
     public Task ReleaseQueue_NothingHeld_ReturnsFalse() =>
         WithFreshStore(store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.False(coordinator.ReleaseQueue());
+            coordinator.ReleaseQueue().ShouldBeFalse();
 
             // A run the tool stopping interrupted holds nothing: only the allowance event does.
             StoredRuns.AddWithMoves(
                 store,
-                NewStoredRun()
+                RunBuilder.Usual().Build()
                     .Succeeded(0, "Copied the repository and cut a branch.")
                     .Interrupted(1, "The tool was stopped before this step finished."));
 
-            Assert.False(coordinator.ReleaseQueue());
+            coordinator.ReleaseQueue().ShouldBeFalse();
 
             return Task.CompletedTask;
         });
@@ -97,7 +105,10 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new HeldSteps("Plan");
 
-            using var coordinator = Limited(store, steps, Limit(1));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
@@ -107,10 +118,10 @@ public sealed partial class RunCoordinatorTests
 
             var queue = coordinator.Queue();
 
-            Assert.Equal(1, queue.RunsAtOnce);
-            Assert.Equal(1, queue.Working);
-            Assert.False(queue.Held);
-            Assert.Equal([second.Id, third.Id], queue.Waiting.ToArray());
+            queue.RunsAtOnce.ShouldBe(1);
+            queue.Working.ShouldBe(1);
+            queue.Held.ShouldBeFalse();
+            queue.Waiting.ToArray().ShouldBe([second.Id, third.Id]);
 
             steps.Release();
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id, third.Id);
@@ -126,17 +137,17 @@ public sealed partial class RunCoordinatorTests
         {
             var holder = HoldingRun(store);
 
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.True(coordinator.Queue().Held);
-            Assert.True(coordinator.ReleaseQueue());
-            Assert.False(coordinator.Queue().Held);
+            coordinator.Queue().Held.ShouldBeTrue();
+            coordinator.ReleaseQueue().ShouldBeTrue();
+            coordinator.Queue().Held.ShouldBeFalse();
 
-            Assert.IsType<MoveResult.Moved>(store.Move(holder.Id, 1, StepEvent.Retry));
-            Assert.IsType<MoveResult.Moved>(
-                store.Move(holder.Id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out."));
+            store.Move(holder.Id, 1, StepEvent.Retry).ShouldBeOfType<MoveResult.Moved>();
+            store.Move(holder.Id, 1, StepEvent.RunOutOfAllowance, "The account's allowance ran out.").ShouldBeOfType<MoveResult.Moved>();
 
-            Assert.True(coordinator.Queue().Held);
+            coordinator.Queue().Held.ShouldBeTrue();
 
             return Task.CompletedTask;
         });
@@ -150,9 +161,12 @@ public sealed partial class RunCoordinatorTests
             var holder = HoldingRun(store);
             var steps = new HeldSteps("Plan", RanOutOfAllowance());
 
-            using var coordinator = Limited(store, steps, Limit(5));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(5))
+                .Build();
 
-            Assert.True(coordinator.ReleaseQueue());
+            coordinator.ReleaseQueue().ShouldBeTrue();
 
             var second = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
@@ -160,11 +174,11 @@ public sealed partial class RunCoordinatorTests
             steps.Release();
             await WaitUntil(store, second.Id, run => run.State == RunState.Interrupted);
 
-            Assert.True(coordinator.Queue().Held);
+            coordinator.Queue().Held.ShouldBeTrue();
 
             var third = await coordinator.StartAsync(Request());
 
-            Assert.Equal(RunState.Queued, third.State);
+            third.State.ShouldBe(RunState.Queued);
 
             await Cleared(coordinator, third.Id);
             await Cleared(coordinator, second.Id);
@@ -181,16 +195,16 @@ public sealed partial class RunCoordinatorTests
             var holder = HoldingRun(store);
             var counting = new CountingStore(store);
 
-            using var coordinator = Coordinated(
-                counting, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(counting)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .Build();
 
             for (var ask = 0; ask < 5; ask++)
             {
-                Assert.True(coordinator.Queue().Held);
+                coordinator.Queue().Held.ShouldBeTrue();
             }
 
-            Assert.Equal(1, counting.MovesReadFor(holder.Id));
+            counting.MovesReadFor(holder.Id).ShouldBe(1);
 
             return Task.CompletedTask;
         });

@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -33,16 +34,17 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(
-                store, workflows: new ListSource(WorkflowStepsBuilder.OfKinds(kinds)));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(kinds)))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }))).ShouldBeOfType<ArgumentException>();
 
             // A sentence a person can read, not a parameter name.
-            Assert.EndsWith(".", refused.Message);
-            Assert.Null(refused.ParamName);
-            Assert.Empty(store.All());
+            refused.Message.ShouldEndWith(".", Case.Sensitive);
+            refused.ParamName.ShouldBeNull();
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -53,17 +55,17 @@ public sealed partial class RunCoordinatorTests
         // before any run exists rather than failing later at a step that cannot do its job.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(
-                store,
-                workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Approve, RunStepKind.Land)));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Approve, RunStepKind.Land)))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Contains("nothing has been pushed", refused.Message);
-            Assert.EndsWith(".", refused.Message);
-            Assert.Empty(store.All());
+            refused.Message.ShouldContain("nothing has been pushed", Case.Sensitive);
+            refused.Message.ShouldEndWith(".", Case.Sensitive);
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -72,16 +74,17 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo", Agent = "codex" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo", Agent = "codex" }))).ShouldBeOfType<ArgumentException>();
 
             // A sentence a person can read, naming what they asked for and what there is.
-            Assert.Contains("codex", refused.Message);
-            Assert.Contains("claude", refused.Message);
-            Assert.Null(refused.ParamName);
-            Assert.Empty(store.All());
+            refused.Message.ShouldContain("codex", Case.Sensitive);
+            refused.Message.ShouldContain("claude", Case.Sensitive);
+            refused.ParamName.ShouldBeNull();
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -99,15 +102,17 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             };
 
-            using var coordinator = NewCoordinator(store, workflows: new ListSource(list));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(list))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Contains("codex", refused.Message);
-            Assert.Contains("claude", refused.Message);
-            Assert.Null(refused.ParamName);
-            Assert.Empty(store.All());
+            refused.Message.ShouldContain("codex", Case.Sensitive);
+            refused.Message.ShouldContain("claude", Case.Sensitive);
+            refused.ParamName.ShouldBeNull();
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -120,14 +125,17 @@ public sealed partial class RunCoordinatorTests
         {
             var listed = BothListed();
 
-            using var coordinator = NewCoordinator(store, agents: BothAgents(), agentModels: listed);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(listed)
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(Request() with { Reviewer = "codex" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Reviewer = "codex" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Equal("Unknown agent 'codex'. Known agents: claude, opencode.", refused.Message);
-            Assert.Equal(0, listed.Asked);
-            Assert.Empty(store.All());
+            refused.Message.ShouldBe("Unknown agent 'codex'. Known agents: claude, opencode.");
+            listed.Asked.ShouldBe(0);
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -136,22 +144,20 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(
-                store,
-                agents: BothAgents(),
-                agentModels: new PretendAgentModels(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(new PretendAgentModels(
                     PretendAgentModels.Claude,
-                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
+                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(Request() with { Agent = "opencode" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Agent = "opencode" }))).ShouldBeOfType<ArgumentException>();
 
             // Named, with the listing's own reason, so the person knows what to fix.
-            Assert.Equal(
-                "Agent 'opencode' is not available. 'opencode models' printed no models.",
-                refused.Message);
-            Assert.Null(refused.ParamName);
-            Assert.Empty(store.All());
+            refused.Message.ShouldBe("Agent 'opencode' is not available. 'opencode models' printed no models.");
+            refused.ParamName.ShouldBeNull();
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -160,15 +166,16 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store, agents: BothAgents(), agentModels: BothListed());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(Request() with { Model = "gpt-5" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Model = "gpt-5" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Equal(
-                "Agent 'claude' does not offer the model 'gpt-5'. Its models: fable, opus, sonnet, haiku.",
-                refused.Message);
-            Assert.Empty(store.All());
+            refused.Message.ShouldBe("Agent 'claude' does not offer the model 'gpt-5'. Its models: fable, opus, sonnet, haiku.");
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -178,13 +185,16 @@ public sealed partial class RunCoordinatorTests
         // The defaulted reviewer is judged like a named one: opencode here, which has no opus.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store, agents: BothAgents(), agentModels: BothListed());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(Request() with { ReviewerModel = "opus" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { ReviewerModel = "opus" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.StartsWith("Agent 'opencode' does not offer the model 'opus'.", refused.Message);
-            Assert.Empty(store.All());
+            refused.Message.ShouldStartWith("Agent 'opencode' does not offer the model 'opus'.", Case.Sensitive);
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -199,14 +209,16 @@ public sealed partial class RunCoordinatorTests
                 Models = Enumerable.Range(1, 20).Select(number => $"provider/model-{number}").ToList(),
             };
 
-            using var coordinator = NewCoordinator(
-                store, agents: BothAgents(), agentModels: new PretendAgentModels(PretendAgentModels.Claude, many));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(new PretendAgentModels(PretendAgentModels.Claude, many))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(Request() with { Agent = "opencode", Model = "provider/other" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Agent = "opencode", Model = "provider/other" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.EndsWith("provider/model-8 and 12 more.", refused.Message);
-            Assert.DoesNotContain("provider/model-9", refused.Message);
+            refused.Message.ShouldEndWith("provider/model-8 and 12 more.", Case.Sensitive);
+            refused.Message.ShouldNotContain("provider/model-9", Case.Sensitive);
         });
     }
 
@@ -224,18 +236,18 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             };
 
-            using var coordinator = NewCoordinator(
-                store,
-                workflows: new ListSource(list),
-                agents: BothAgents(),
-                agentModels: new PretendAgentModels(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(list))
+                .WithAgents(BothAgents())
+                .WithAgentModels(new PretendAgentModels(
                     PretendAgentModels.Claude,
-                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
+                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request()))).ShouldBeOfType<ArgumentException>();
 
-            Assert.StartsWith("Agent 'opencode' is not available.", refused.Message);
-            Assert.Empty(store.All());
+            refused.Message.ShouldStartWith("Agent 'opencode' is not available.", Case.Sensitive);
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -253,18 +265,19 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             };
 
-            using var coordinator = NewCoordinator(
-                store, workflows: new ListSource(list), agents: BothAgents(), agentModels: BothListed());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(list))
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(Request() with { Agent = "opencode" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Agent = "opencode" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Equal(
-                "Step 'Edit' names the model 'opus' but no agent, so it would run under 'opencode', "
-                + "which does not offer that model. Its models: opencode/big-pickle, anthropic/claude-sonnet-4-5.",
-                refused.Message);
-            Assert.Null(refused.ParamName);
-            Assert.Empty(store.All());
+            refused.Message.ShouldBe("Step 'Edit' names the model 'opus' but no agent, so it would run under 'opencode', "
+                + "which does not offer that model. Its models: opencode/big-pickle, anthropic/claude-sonnet-4-5.");
+            refused.ParamName.ShouldBeNull();
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -283,19 +296,20 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             };
 
-            using var coordinator = NewCoordinator(
-                store, workflows: new ListSource(list), agents: BothAgents(), agentModels: BothListed());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(list))
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request()))).ShouldBeOfType<ArgumentException>();
 
             // The person never chose opencode, so the sentence says where it came from.
-            Assert.Equal(
-                "Step 'Review' names the model 'opus' but no agent, so it would run under the reviewer, "
+            refused.Message.ShouldBe("Step 'Review' names the model 'opus' but no agent, so it would run under the reviewer, "
                 + "'opencode', which does not offer that model. Its models: opencode/big-pickle, "
                 + "anthropic/claude-sonnet-4-5. No reviewer was chosen, so the review goes to the agent "
-                + "that is not writing the change.",
-                refused.Message);
-            Assert.Empty(store.All());
+                + "that is not writing the change.");
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -314,18 +328,19 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             };
 
-            using var coordinator = NewCoordinator(
-                store, workflows: new ListSource(list), agents: BothAgents(), agentModels: BothListed());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(list))
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(Request() with { Reviewer = "opencode" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Reviewer = "opencode" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Equal(
-                "Step 'Review' names the model 'opus' but no agent, so it would run under the reviewer, "
+            refused.Message.ShouldBe("Step 'Review' names the model 'opus' but no agent, so it would run under the reviewer, "
                 + "'opencode', which does not offer that model. Its models: opencode/big-pickle, "
-                + "anthropic/claude-sonnet-4-5.",
-                refused.Message);
-            Assert.Empty(store.All());
+                + "anthropic/claude-sonnet-4-5.");
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -344,23 +359,21 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             };
 
-            using var coordinator = NewCoordinator(
-                store,
-                workflows: new ListSource(list),
-                agents: BothAgents(),
-                agentModels: new PretendAgentModels(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(list))
+                .WithAgents(BothAgents())
+                .WithAgentModels(new PretendAgentModels(
                     PretendAgentModels.Claude,
-                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
+                    PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request()))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Equal(
-                "Step 'Review' names the model 'anthropic/claude-sonnet-4-5' but no agent, so it would run "
+            refused.Message.ShouldBe("Step 'Review' names the model 'anthropic/claude-sonnet-4-5' but no agent, so it would run "
                 + "under the reviewer, 'claude', which does not offer that model. Its models: fable, opus, "
                 + "sonnet, haiku. No reviewer was chosen and no other agent is available, so the writing "
-                + "agent reviews too. Agent 'opencode' is not available. 'opencode models' printed no models.",
-                refused.Message);
-            Assert.Empty(store.All());
+                + "agent reviews too. Agent 'opencode' is not available. 'opencode models' printed no models.");
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -381,13 +394,15 @@ public sealed partial class RunCoordinatorTests
                 })
                 .ToList();
 
-            using var coordinator = NewCoordinator(store, workflows: new ListSource(backwards));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(backwards))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.EndsWith(".", refused.Message);
-            Assert.Empty(store.All());
+            refused.Message.ShouldEndWith(".", Case.Sensitive);
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -403,13 +418,15 @@ public sealed partial class RunCoordinatorTests
                 .Select((step, index) => index == 4 ? step with { Stage = RunStage.Review } : step)
                 .ToList();
 
-            using var coordinator = NewCoordinator(store, workflows: new ListSource(landOutOfStage));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(landOutOfStage))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
-                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }))).ShouldBeOfType<ArgumentException>();
 
-            Assert.EndsWith(".", refused.Message);
-            Assert.Empty(store.All());
+            refused.Message.ShouldEndWith(".", Case.Sensitive);
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -423,17 +440,19 @@ public sealed partial class RunCoordinatorTests
             var events = new PretendEventHub();
             var logger = new RecordingLogger<RunCoordinator>();
 
-            using var coordinator = Coordinated(
-                new RefusingStore(store, position: 2, StepEvent.Start), new PretendSteps(PretendSteps.Fine),
-                new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(), NoReviewList(),
-                events: events, logger: logger);
+            using var coordinator = new RunCoordinatorBuilder(new RefusingStore(store, position: 2, StepEvent.Start))
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithEvents(events)
+                .WithLogger(logger)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stuck = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunStepState.Waiting, State(stuck, "Edit"));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten >= 2);
-            Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Error && entry.Message.Contains("could not move step 2"));
+            State(stuck, "Edit").ShouldBe(RunStepState.Waiting);
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten >= 2);
+            logger.Entries.ShouldContain(entry => entry.Level == LogLevel.Error && entry.Message.Contains("could not move step 2"));
 
             await Cleared(coordinator, started.Id);
         });

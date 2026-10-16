@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -40,9 +41,7 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        Assert.Equal(
-            new (string?, string?)[] { ("claude", "haiku"), ("claude", "reviewer") },
-            run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)));
+        run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)).ShouldBe(new (string?, string?)[] { ("claude", "haiku"), ("claude", "reviewer") });
     }
 
     [Fact]
@@ -53,12 +52,12 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             new PretendSteps(PretendSteps.Fine), agents: BothAgents(), agentModels: BothListed());
 
-        Assert.Equal("claude", run.Agent);
-        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Review"));
+        run.Agent.ShouldBe("claude");
+        AskedFor(run, "Review").ShouldBe(("opencode", "opencode/big-pickle"));
 
         foreach (var name in new[] { "Plan", "Edit", "Check" })
         {
-            Assert.Equal(("claude", "sonnet"), AskedFor(run, name));
+            AskedFor(run, name).ShouldBe(("claude", "sonnet"));
         }
     }
 
@@ -73,8 +72,8 @@ public sealed partial class RunCoordinatorTests
                 PretendAgentModels.Claude,
                 PretendAgentModels.Unavailable(PretendAgentModels.Opencode, "'opencode models' printed no models.")));
 
-        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Review"));
-        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Edit"));
+        AskedFor(run, "Review").ShouldBe(("claude", "sonnet"));
+        AskedFor(run, "Edit").ShouldBe(("claude", "sonnet"));
     }
 
     [Fact]
@@ -87,9 +86,9 @@ public sealed partial class RunCoordinatorTests
             agents: BothAgents(),
             agentModels: BothListed());
 
-        Assert.Equal("opencode", run.Agent);
-        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Edit"));
-        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Review"));
+        run.Agent.ShouldBe("opencode");
+        AskedFor(run, "Edit").ShouldBe(("opencode", "opencode/big-pickle"));
+        AskedFor(run, "Review").ShouldBe(("claude", "sonnet"));
     }
 
     [Fact]
@@ -106,11 +105,11 @@ public sealed partial class RunCoordinatorTests
                     PretendAgentModels.Claude, "Could not start 'claude'. Is it installed and on PATH?"),
                 PretendAgentModels.Opencode));
 
-        Assert.Equal("opencode", run.Agent);
+        run.Agent.ShouldBe("opencode");
 
         foreach (var name in new[] { "Plan", "Edit", "Review", "Check" })
         {
-            Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, name));
+            AskedFor(run, name).ShouldBe(("opencode", "opencode/big-pickle"));
         }
     }
 
@@ -120,20 +119,18 @@ public sealed partial class RunCoordinatorTests
         // Claude Code is the default agent, so a start that names none is refused while it is missing.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(
-                store,
-                agents: BothAgents(),
-                agentModels: new PretendAgentModels(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(new PretendAgentModels(
                     PretendAgentModels.Unavailable(
                         PretendAgentModels.Claude, "Could not start 'claude'. Is it installed and on PATH?"),
-                    PretendAgentModels.Opencode));
+                    PretendAgentModels.Opencode))
+                .Build();
 
-            var refused = await Assert.ThrowsAsync<ArgumentException>(() => coordinator.StartAsync(Request()));
+            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request()))).ShouldBeOfType<ArgumentException>();
 
-            Assert.Equal(
-                "Agent 'claude' is not available. Could not start 'claude'. Is it installed and on PATH?",
-                refused.Message);
-            Assert.Empty(store.All());
+            refused.Message.ShouldBe("Agent 'claude' is not available. Could not start 'claude'. Is it installed and on PATH?");
+            store.All().ShouldBeEmpty();
         });
     }
 
@@ -146,7 +143,7 @@ public sealed partial class RunCoordinatorTests
             agents: BothAgents(),
             agentModels: BothListed());
 
-        Assert.Equal(("claude", "opus"), AskedFor(run, "Edit"));
+        AskedFor(run, "Edit").ShouldBe(("claude", "opus"));
     }
 
     [Fact]
@@ -168,9 +165,9 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Plan"));
-        Assert.Equal(("claude", "haiku"), AskedFor(run, "Edit"));
-        Assert.Equal(("claude", null), AskedFor(run, "Review"));
+        AskedFor(run, "Plan").ShouldBe(("opencode", "opencode/big-pickle"));
+        AskedFor(run, "Edit").ShouldBe(("claude", "haiku"));
+        AskedFor(run, "Review").ShouldBe(("claude", null));
     }
 
     [Fact]
@@ -187,7 +184,7 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        Assert.Equal(("claude", "haiku"), AskedFor(run, "Edit"));
+        AskedFor(run, "Edit").ShouldBe(("claude", "haiku"));
     }
 
     [Fact]
@@ -209,8 +206,8 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        Assert.Equal(("opencode", "opencode/big-pickle"), AskedFor(run, "Edit"));
-        Assert.Equal(("claude", "sonnet"), AskedFor(run, "Review"));
+        AskedFor(run, "Edit").ShouldBe(("opencode", "opencode/big-pickle"));
+        AskedFor(run, "Review").ShouldBe(("claude", "sonnet"));
     }
 
     [Fact]
@@ -229,7 +226,7 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        Assert.Equal(("opencode", "opus"), AskedFor(run, "Edit"));
+        AskedFor(run, "Edit").ShouldBe(("opencode", "opus"));
     }
 
     [Fact]
@@ -257,15 +254,11 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        Assert.Equal(
-            new (string?, string?)[] { ("claude", "haiku"), ("claude", "checker") },
-            run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)));
+        run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)).ShouldBe(new (string?, string?)[] { ("claude", "haiku"), ("claude", "checker") });
 
         // The Check sat in Implementation, with no review before it, and its loop stays there.
-        Assert.Equal(
-            [RunStage.Implementation, RunStage.Implementation, RunStage.Implementation],
-            run.Steps.Skip(2).Take(3).Select(step => step.Stage));
+        run.Steps.Skip(2).Take(3).Select(step => step.Stage).ShouldBe([RunStage.Implementation, RunStage.Implementation, RunStage.Implementation]);
 
-        Assert.Equal(RunState.Finished, run.State);
+        run.State.ShouldBe(RunState.Finished);
     }
 }

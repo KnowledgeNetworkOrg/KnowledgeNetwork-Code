@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -26,10 +27,13 @@ public sealed partial class RunCoordinatorTests
             var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 5), time: clock);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .WithRunOptions(Silence(note: 1, stop: 5))
+                .WithPower(power)
+                .WithTime(clock)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -42,7 +46,7 @@ public sealed partial class RunCoordinatorTests
                 run => Step(run, "Plan").Detail == "No word from the agent for 1 minute.",
                 clock);
 
-            Assert.Equal(RunStepState.Running, Step(said, "Plan").State);
+            Step(said, "Plan").State.ShouldBe(RunStepState.Running);
 
             await Cleared(coordinator, started.Id);
         });
@@ -58,10 +62,13 @@ public sealed partial class RunCoordinatorTests
             var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 5), time: clock);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .WithRunOptions(Silence(note: 1, stop: 5))
+                .WithPower(power)
+                .WithTime(clock)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -74,7 +81,7 @@ public sealed partial class RunCoordinatorTests
 
             var cleared = await WaitUntil(store, started.Id, run => Step(run, "Plan").Detail is null, clock);
 
-            Assert.Equal(RunStepState.Running, Step(cleared, "Plan").State);
+            Step(cleared, "Plan").State.ShouldBe(RunStepState.Running);
 
             await Cleared(coordinator, started.Id);
         });
@@ -92,16 +99,21 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var steps = new SilentSteps(events, silent: "Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,
                     RunStepKind.Edit,
-                    RunStepKind.Land)),
-                reporter, events, pullRequests: pullRequests, power: power,
-                runOptions: Silence(note: 1, stop: 2), time: clock);
+                    RunStepKind.Land)))
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithPullRequests(pullRequests)
+                .WithRunOptions(Silence(note: 1, stop: 2))
+                .WithPower(power)
+                .WithTime(clock)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -110,20 +122,16 @@ public sealed partial class RunCoordinatorTests
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id), clock);
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal(
-                [
+            stopped.State.ShouldBe(RunState.Interrupted);
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3).ShouldBe([
                     (3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (3, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
-                ],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3));
+                ]);
 
-            Assert.StartsWith(
-                "No word from the agent for 2 minutes, so this step was stopped.",
-                Step(stopped, "Edit").Detail);
-            Assert.Equal(new[] { RunMoment.Started }, reporter.Told);
-            Assert.NotNull(pullRequests.Asked);
-            Assert.Null(pullRequests.Closed);
+            Step(stopped, "Edit").Detail.ShouldStartWith("No word from the agent for 2 minutes, so this step was stopped.", Case.Sensitive);
+            reporter.Told.ShouldBe(new[] { RunMoment.Started });
+            pullRequests.Asked.ShouldNotBeNull();
+            pullRequests.Closed.ShouldBeNull();
 
             await Discarded(coordinator, started.Id);
         });
@@ -154,10 +162,14 @@ public sealed partial class RunCoordinatorTests
                 },
             };
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), reporter, events, power: power,
-                runOptions: Silence(note: 1, stop: 5), time: clock);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithRunOptions(Silence(note: 1, stop: 5))
+                .WithPower(power)
+                .WithTime(clock)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -174,7 +186,7 @@ public sealed partial class RunCoordinatorTests
 
             var failed = await WaitUntil(store, started.Id, run => run.State == RunState.Failed);
 
-            Assert.Equal("The plan step could not be run: boom", Step(failed, "Plan").Detail);
+            Step(failed, "Plan").Detail.ShouldBe("The plan step could not be run: boom");
 
             await Discarded(coordinator, started.Id);
         });
@@ -190,10 +202,13 @@ public sealed partial class RunCoordinatorTests
             var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 0, stop: 0), time: clock);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .WithRunOptions(Silence(note: 0, stop: 0))
+                .WithPower(power)
+                .WithTime(clock)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -204,7 +219,7 @@ public sealed partial class RunCoordinatorTests
             // A wrong stop would land on the watch's own thread after the move returns.
             await Task.Delay(200);
 
-            Assert.Equal(RunState.Working, store.Find(started.Id)!.State);
+            store.Find(started.Id)!.State.ShouldBe(RunState.Working);
 
             await Cleared(coordinator, started.Id);
         });
@@ -220,16 +235,19 @@ public sealed partial class RunCoordinatorTests
             var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 2, runsAtOnce: 1), time: clock);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .WithRunOptions(Silence(note: 1, stop: 2, runsAtOnce: 1))
+                .WithPower(power)
+                .WithTime(clock)
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
 
             var second = await coordinator.StartAsync(Request());
-            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
 
             power.Pass(TimeSpan.FromMinutes(2));
 
@@ -237,8 +255,8 @@ public sealed partial class RunCoordinatorTests
 
             var started = await WaitUntil(store, second.Id, run => run.State == RunState.Working);
 
-            Assert.True(started.State == RunState.Working);
-            Assert.False(coordinator.Queue().Held);
+            (started.State == RunState.Working).ShouldBeTrue();
+            coordinator.Queue().Held.ShouldBeFalse();
 
             await Discarded(coordinator, first.Id);
             await Cleared(coordinator, second.Id);

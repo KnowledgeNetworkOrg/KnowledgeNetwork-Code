@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -24,26 +25,25 @@ public sealed partial class RunCoordinatorTests
             var steps = FlaggingOnce();
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded);
-            Assert.Equal(RunState.Paused, store.Find(started.Id)!.State);
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();
+            store.Find(started.Id)!.State.ShouldBe(RunState.Paused);
 
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.Equal(RunState.Cancelled, run.State);
-            Assert.Equal(
-                (decideAt, RunStepState.Paused, StepEvent.Cancel, RunStepState.Cancelled),
-                Tuples(store.Moves(run.Id))[^1]);
-            Assert.NotNull(pullRequests.Closed);
+            result!.Succeeded.ShouldBeTrue();
+            run.State.ShouldBe(RunState.Cancelled);
+            Tuples(store.Moves(run.Id))[^1].ShouldBe((decideAt, RunStepState.Paused, StepEvent.Cancel, RunStepState.Cancelled));
+            pullRequests.Closed.ShouldNotBeNull();
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -61,32 +61,35 @@ public sealed partial class RunCoordinatorTests
             var pullRequests = new PretendPullRequests();
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                workspaces, new DefaultWorkflowSource(), events: events, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkspaces(workspaces)
+                .WithEvents(events)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
             var result = await coordinator.CancelAsync(started.Id);
 
-            Assert.NotNull(result);
-            Assert.True(result.Succeeded);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue();
 
             var cancelled = store.Find(started.Id)!;
 
-            Assert.Equal(RunState.Cancelled, cancelled.State);
-            Assert.Equal(RunStepState.Cancelled, State(cancelled, "Decide"));
-            Assert.Empty(steps.CancelledAt);
-            Assert.Empty(workspaces.Released);
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-            Assert.Contains(started.Id, events.Closed);
+            cancelled.State.ShouldBe(RunState.Cancelled);
+            State(cancelled, "Decide").ShouldBe(RunStepState.Cancelled);
+            steps.CancelledAt.ShouldBeEmpty();
+            workspaces.Released.ShouldBeEmpty();
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            events.Closed.ShouldContain(started.Id);
 
             // Nothing answers a cancelled decision afterwards.
             var answer = await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback);
 
-            Assert.NotNull(answer);
-            Assert.False(answer.Succeeded);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeFalse();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -105,33 +108,34 @@ public sealed partial class RunCoordinatorTests
             var workspaces = new PretendWorkspaces();
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), landing, workspaces,
-                new DefaultWorkflowSource(), events: events);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .WithWorkspaces(workspaces)
+                .WithEvents(events)
+                .Build();
 
             var (run, result) = await CancelDuringEdit(store, coordinator, steps);
 
-            Assert.NotNull(result);
-            Assert.True(result.Succeeded);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue();
 
-            Assert.Equal(RunState.Cancelled, run.State);
-            Assert.NotNull(run.FinishedAt);
-            Assert.Equal(RunStepState.Succeeded, State(run, "Plan"));
-            Assert.Equal(RunStepState.Cancelled, State(run, "Edit"));
-            Assert.Equal(RunEdits.CancelledByAPerson, Step(run, "Edit").Detail);
-            Assert.Equal(RunStepState.Waiting, State(run, "Review"));
-            Assert.Equal(RunStepState.Waiting, State(run, "Check"));
-            Assert.Equal(RunStepState.Waiting, State(run, "Land"));
+            run.State.ShouldBe(RunState.Cancelled);
+            run.FinishedAt.ShouldNotBeNull();
+            State(run, "Plan").ShouldBe(RunStepState.Succeeded);
+            State(run, "Edit").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Edit").Detail.ShouldBe(RunEdits.CancelledByAPerson);
+            State(run, "Review").ShouldBe(RunStepState.Waiting);
+            State(run, "Check").ShouldBe(RunStepState.Waiting);
+            State(run, "Land").ShouldBe(RunStepState.Waiting);
 
-            Assert.False(landing.WasAsked);
-            Assert.Empty(workspaces.Released);
-            Assert.Contains(run.Id, events.Closed);
+            landing.WasAsked.ShouldBeFalse();
+            workspaces.Released.ShouldBeEmpty();
+            events.Closed.ShouldContain(run.Id);
 
             // D1: the cancel is the last move, and its commit is where the attempt ended.
-            Assert.Equal(
-                (2, RunStepState.Running, StepEvent.Cancel, RunStepState.Cancelled),
-                Tuples(store.Moves(run.Id))[^1]);
-            Assert.Equal(WaitingSteps.CancelCommit, store.Moves(run.Id)[^1].BranchCommit);
+            Tuples(store.Moves(run.Id))[^1].ShouldBe((2, RunStepState.Running, StepEvent.Cancel, RunStepState.Cancelled));
+            store.Moves(run.Id)[^1].BranchCommit.ShouldBe(WaitingSteps.CancelCommit);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -146,14 +150,14 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new WaitingSteps(store, "Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .Build();
 
             var (run, _) = await CancelDuringEdit(store, coordinator, steps);
 
-            Assert.True(steps.Handed.IsCancellationRequested);
-            Assert.True(steps.Rested);
+            steps.Handed.IsCancellationRequested.ShouldBeTrue();
+            steps.Rested.ShouldBeTrue();
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -168,15 +172,15 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new WaitingSteps(store, "Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .Build();
 
             var (run, _) = await CancelDuringEdit(store, coordinator, steps);
 
-            Assert.Equal(RunStepState.Running, steps.StoredWhileUnwinding);
-            Assert.True(steps.RestedWhenAskedToRecord);
-            Assert.Equal(RunStepState.Cancelled, State(run, "Edit"));
+            steps.StoredWhileUnwinding.ShouldBe(RunStepState.Running);
+            steps.RestedWhenAskedToRecord.ShouldBeTrue();
+            State(run, "Edit").ShouldBe(RunStepState.Cancelled);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -191,15 +195,15 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new WaitingSteps(store, "Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .Build();
 
             var (run, _) = await CancelDuringEdit(store, coordinator, steps);
 
-            Assert.Equal([2], steps.CancelledAt.ToArray());
-            Assert.Equal(RunStepState.Running, steps.StoredWhenAskedToRecord);
-            Assert.Equal(WaitingSteps.CancelCommit, Step(run, "Edit").Commit);
+            steps.CancelledAt.ToArray().ShouldBe([2]);
+            steps.StoredWhenAskedToRecord.ShouldBe(RunStepState.Running);
+            Step(run, "Edit").Commit.ShouldBe(WaitingSteps.CancelCommit);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -214,13 +218,14 @@ public sealed partial class RunCoordinatorTests
             var steps = new WaitingSteps(store, "Edit");
             var reporter = new PretendReporter();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), reporter);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .Build();
 
             var (run, _) = await CancelDuringEdit(store, coordinator, steps);
 
-            Assert.Equal([RunMoment.Started], reporter.Told);
+            reporter.Told.ShouldBe([RunMoment.Started]);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -236,18 +241,19 @@ public sealed partial class RunCoordinatorTests
             var steps = new WaitingSteps(store, "Edit");
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)))
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var (run, _) = await CancelDuringEdit(store, coordinator, steps);
 
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-            Assert.DoesNotContain("ready", pullRequests.Calls);
-            Assert.Equal(RunStepState.Cancelled, State(run, "Edit"));
-            Assert.Contains("The draft pull request was closed.", Step(run, "Edit").Detail);
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            pullRequests.Calls.ShouldNotContain("ready");
+            State(run, "Edit").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Edit").Detail.ShouldNotBeNull().ShouldContain("The draft pull request was closed.", Case.Sensitive);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -272,11 +278,12 @@ public sealed partial class RunCoordinatorTests
                 },
             };
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)))
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -285,20 +292,20 @@ public sealed partial class RunCoordinatorTests
             // Cancels the run's token before it returns, then waits for the work.
             var cancelling = coordinator.CancelAsync(started.Id);
 
-            Assert.False(pullRequests.OpenedWith.IsCancellationRequested);
+            pullRequests.OpenedWith.IsCancellationRequested.ShouldBeFalse();
 
             release.SetResult();
 
             var result = await cancelling;
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.Equal(50, run.PullRequestNumber);
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-            Assert.Equal(RunStepState.Succeeded, State(run, "Plan"));
-            Assert.Equal(RunStepState.Cancelled, State(run, "Review"));
-            Assert.StartsWith(RunEdits.CancelledBeforeItStarted, Step(run, "Review").Detail);
-            Assert.Empty(steps.CancelledAt);
+            result!.Succeeded.ShouldBeTrue();
+            run.PullRequestNumber.ShouldBe(50);
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            State(run, "Plan").ShouldBe(RunStepState.Succeeded);
+            State(run, "Review").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Review").Detail.ShouldStartWith(RunEdits.CancelledBeforeItStarted, Case.Sensitive);
+            steps.CancelledAt.ShouldBeEmpty();
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -311,10 +318,11 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new FinishingSteps("Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
-                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -323,15 +331,15 @@ public sealed partial class RunCoordinatorTests
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.False(steps.StoppingCancelled);
-            Assert.Equal(RunState.Cancelled, run.State);
-            Assert.Equal(RunStepState.Succeeded, State(run, "Edit"));
-            Assert.Equal(PretendSteps.Fine("Edit").Detail, Step(run, "Edit").Detail);
-            Assert.Equal(RunStepState.Cancelled, State(run, "Check"));
-            Assert.Equal(RunEdits.CancelledBeforeItStarted, Step(run, "Check").Detail);
-            Assert.Equal(RunStepState.Waiting, State(run, "Land"));
-            Assert.Empty(steps.CancelledAt);
+            result!.Succeeded.ShouldBeTrue();
+            steps.StoppingCancelled.ShouldBeFalse();
+            run.State.ShouldBe(RunState.Cancelled);
+            State(run, "Edit").ShouldBe(RunStepState.Succeeded);
+            Step(run, "Edit").Detail.ShouldBe(PretendSteps.Fine("Edit").Detail);
+            State(run, "Check").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Check").Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
+            State(run, "Land").ShouldBe(RunStepState.Waiting);
+            steps.CancelledAt.ShouldBeEmpty();
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -345,9 +353,11 @@ public sealed partial class RunCoordinatorTests
             var steps = new PretendSteps(PretendSteps.Fine);
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                ApproveList(), pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(ApproveList())
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForApprove(store, started.Id);
@@ -355,13 +365,13 @@ public sealed partial class RunCoordinatorTests
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.Equal(RunState.Cancelled, run.State);
-            Assert.Equal(RunStepState.Cancelled, State(run, "Approve"));
-            Assert.StartsWith(RunEdits.CancelledByAPerson, Step(run, "Approve").Detail);
-            Assert.Equal(RunStepState.Waiting, State(run, "Edit"));
-            Assert.Empty(steps.CancelledAt);
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
+            result!.Succeeded.ShouldBeTrue();
+            run.State.ShouldBe(RunState.Cancelled);
+            State(run, "Approve").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Approve").Detail.ShouldStartWith(RunEdits.CancelledByAPerson, Case.Sensitive);
+            State(run, "Edit").ShouldBe(RunStepState.Waiting);
+            steps.CancelledAt.ShouldBeEmpty();
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -374,28 +384,29 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new WaitingSteps(store, "Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForApprove(store, started.Id);
 
             var answer = await coordinator.AnswerAsync(started.Id, "Go ahead.");
 
-            Assert.True(answer!.Succeeded);
+            answer!.Succeeded.ShouldBeTrue();
 
             await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
 
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.True(steps.Handed.IsCancellationRequested);
-            Assert.Equal(RunStepState.Succeeded, State(run, "Approve"));
-            Assert.Equal(RunStepState.Cancelled, State(run, "Edit"));
-            Assert.StartsWith(RunEdits.CancelledByAPerson, Step(run, "Edit").Detail);
-            Assert.Equal([3], steps.CancelledAt.ToArray());
+            result!.Succeeded.ShouldBeTrue();
+            steps.Handed.IsCancellationRequested.ShouldBeTrue();
+            State(run, "Approve").ShouldBe(RunStepState.Succeeded);
+            State(run, "Edit").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Edit").Detail.ShouldStartWith(RunEdits.CancelledByAPerson, Case.Sensitive);
+            steps.CancelledAt.ToArray().ShouldBe([3]);
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -411,9 +422,10 @@ public sealed partial class RunCoordinatorTests
             var steps = new PretendSteps(PretendSteps.Fine);
             var workspaces = new HeldWorkspaces();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), workspaces,
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkspaces(workspaces)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -421,22 +433,22 @@ public sealed partial class RunCoordinatorTests
 
             var cancelling = coordinator.CancelAsync(started.Id);
 
-            Assert.False(workspaces.Handed.IsCancellationRequested);
+            workspaces.Handed.IsCancellationRequested.ShouldBeFalse();
 
             workspaces.Release();
 
             var result = await cancelling;
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.Equal(RunState.Cancelled, run.State);
-            Assert.Equal(RunStepState.Succeeded, run.Steps[0].State);
-            Assert.Equal(RunStepState.Cancelled, State(run, "Plan"));
-            Assert.Equal(RunEdits.CancelledBeforeItStarted, Step(run, "Plan").Detail);
-            Assert.All(run.Steps.Skip(2), step => Assert.Equal(RunStepState.Waiting, step.State));
-            Assert.Empty(steps.Ran);
-            Assert.Empty(steps.CancelledAt);
-            Assert.Empty(workspaces.Released);
+            result!.Succeeded.ShouldBeTrue();
+            run.State.ShouldBe(RunState.Cancelled);
+            run.Steps[0].State.ShouldBe(RunStepState.Succeeded);
+            State(run, "Plan").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Plan").Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
+            run.Steps.Skip(2).ShouldAllBe(step => step.State == RunStepState.Waiting);
+            steps.Ran.ShouldBeEmpty();
+            steps.CancelledAt.ShouldBeEmpty();
+            workspaces.Released.ShouldBeEmpty();
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -449,9 +461,9 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new WaitingSteps(store, "Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -460,13 +472,13 @@ public sealed partial class RunCoordinatorTests
             var first = coordinator.CancelAsync(started.Id);
             var second = await coordinator.CancelAsync(started.Id);
 
-            Assert.NotNull(second);
-            Assert.False(second.Succeeded);
-            Assert.Contains("already being answered or cancelled", second.Detail);
+            second.ShouldNotBeNull();
+            second.Succeeded.ShouldBeFalse();
+            second.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
 
-            Assert.True((await first)!.Succeeded);
-            Assert.Equal([2], steps.CancelledAt.ToArray());
-            Assert.Equal(RunState.Cancelled, store.Find(started.Id)!.State);
+            (await first)!.Succeeded.ShouldBeTrue();
+            steps.CancelledAt.ToArray().ShouldBe([2]);
+            store.Find(started.Id)!.State.ShouldBe(RunState.Cancelled);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -477,9 +489,10 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            Assert.Null(await coordinator.CancelAsync("nope"));
+            (await coordinator.CancelAsync("nope")).ShouldBeNull();
         });
     }
 
@@ -488,7 +501,8 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
             var run = FinishedRun();
             StoredRuns.AddWithMoves(store, run);
@@ -496,13 +510,13 @@ public sealed partial class RunCoordinatorTests
             var before = store.Moves(run.Id).Count;
             var result = await coordinator.CancelAsync(run.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("already ended", result.Detail);
-            Assert.Equal(RunState.Finished, store.Find(run.Id)!.State);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("already ended", Case.Sensitive);
+            store.Find(run.Id)!.State.ShouldBe(RunState.Finished);
 
             // D6: refused, so no move.
-            Assert.Equal(before, store.Moves(run.Id).Count);
+            store.Moves(run.Id).Count.ShouldBe(before);
         });
     }
 
@@ -527,25 +541,26 @@ public sealed partial class RunCoordinatorTests
                 return new AgentStepResult { Succeeded = false, Detail = "The change step failed." };
             });
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), events: events);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoReviewList())
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => State(run, "Edit") == RunStepState.Running);
 
             var result = await coordinator.CancelAsync(started.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Equal("This run ended by itself before it could be cancelled.", result.Detail);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldBe("This run ended by itself before it could be cancelled.");
 
             var ended = store.Find(started.Id)!;
 
-            Assert.Equal(RunState.Failed, ended.State);
-            Assert.Equal(
-                (2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed), Tuples(store.Moves(started.Id))[^1]);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Event == StepEvent.Cancel);
+            ended.State.ShouldBe(RunState.Failed);
+            Tuples(store.Moves(started.Id))[^1].ShouldBe((2, RunStepState.Running, StepEvent.Fail, RunStepState.Failed));
+            store.Moves(started.Id).ShouldNotContain(move => move.Event == StepEvent.Cancel);
         });
     }
 
@@ -555,9 +570,10 @@ public sealed partial class RunCoordinatorTests
         // Publishing is short, and publishing half the work is worse than finishing it.
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var landing = NewStoredRun()
+            var landing = RunBuilder.Usual().Build()
                 .Succeeded(0, "Copied the repository and cut a branch.")
                 .Succeeded(1, "Wrote a plan.")
                 .Succeeded(2, "Made the change.")
@@ -570,17 +586,17 @@ public sealed partial class RunCoordinatorTests
             var before = store.Moves(landing.Id).Count;
             var result = await coordinator.CancelAsync(landing.Id);
 
-            Assert.NotNull(result);
-            Assert.False(result.Succeeded);
-            Assert.Contains("publishing", result.Detail);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("publishing", Case.Sensitive);
 
             var after = store.Find(landing.Id)!;
 
-            Assert.Equal(RunState.Working, after.State);
-            Assert.Equal(RunStepState.Running, State(after, "Land"));
+            after.State.ShouldBe(RunState.Working);
+            State(after, "Land").ShouldBe(RunStepState.Running);
 
             // D5: refused, so no move.
-            Assert.Equal(before, store.Moves(landing.Id).Count);
+            store.Moves(landing.Id).Count.ShouldBe(before);
         });
     }
 
@@ -605,16 +621,18 @@ public sealed partial class RunCoordinatorTests
             var baseMerge = new HeldBaseMerge();
             var pullRequests = new PretendPullRequests();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, baseMerge: baseMerge, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(repository.Commits)
+                .WithPullRequests(pullRequests)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             await baseMerge.Trying.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Assert.Equal(RunStepState.Waiting, State(store.Find(run.Id)!, "Land"));
+            State(store.Find(run.Id)!, "Land").ShouldBe(RunStepState.Waiting);
 
             var cancelling = coordinator.CancelAsync(run.Id);
 
@@ -622,9 +640,9 @@ public sealed partial class RunCoordinatorTests
 
             var result = await cancelling;
 
-            Assert.True(result!.Succeeded);
-            Assert.Equal(("someone/some-repo", 50), pullRequests.Closed);
-            Assert.Equal(RunStepState.Cancelled, State(store.Find(run.Id)!, "Land"));
+            result!.Succeeded.ShouldBeTrue();
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
+            State(store.Find(run.Id)!, "Land").ShouldBe(RunStepState.Cancelled);
 
             await Cleared(coordinator, run.Id);
         });
@@ -642,9 +660,9 @@ public sealed partial class RunCoordinatorTests
 
         var cancelled = await CancelledAtResumedLand(pullRequests);
 
-        Assert.Equal(("someone/some-repo", "run/31-the-agent-steps-0badcafe"), pullRequests.FindAsked);
-        Assert.Equal(("someone/some-repo", 51), pullRequests.Closed);
-        Assert.Equal(51, cancelled.PullRequestNumber);
+        pullRequests.FindAsked.ShouldBe(("someone/some-repo", "run/31-the-agent-steps-0badcafe"));
+        pullRequests.Closed.ShouldBe(("someone/some-repo", 51));
+        cancelled.PullRequestNumber.ShouldBe(51);
     }
 
     [NeedsGitFact]
@@ -655,9 +673,9 @@ public sealed partial class RunCoordinatorTests
 
         var cancelled = await CancelledAtResumedLand(pullRequests);
 
-        Assert.Null(pullRequests.Closed);
-        Assert.Equal(RunStepState.Cancelled, cancelled.Steps[^1].State);
-        Assert.Contains("could not be checked", cancelled.Steps[^1].Detail);
+        pullRequests.Closed.ShouldBeNull();
+        cancelled.Steps[^1].State.ShouldBe(RunStepState.Cancelled);
+        cancelled.Steps[^1].Detail.ShouldNotBeNull().ShouldContain("could not be checked", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -681,20 +699,21 @@ public sealed partial class RunCoordinatorTests
                 Found = new PullRequest(51, "https://github.com/someone/some-repo/pull/51"),
             };
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, baseMerge: new PretendBaseMerge(["README.md"]),
-                pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .WithPullRequests(pullRequests)
+                .WithBaseMerge(new PretendBaseMerge(["README.md"]))
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Assert.True((await coordinator.CancelAsync(run.Id))!.Succeeded);
+            (await coordinator.CancelAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            Assert.Equal(("someone/some-repo", 51), pullRequests.Closed);
-            Assert.Equal(51, store.Find(run.Id)!.PullRequestNumber);
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 51));
+            store.Find(run.Id)!.PullRequestNumber.ShouldBe(51);
 
             await Cleared(coordinator, run.Id);
         });
@@ -723,12 +742,14 @@ public sealed partial class RunCoordinatorTests
 
             var baseMerge = new HeldBaseMerge();
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(),
-                commits: repository.Commits, baseMerge: baseMerge, pullRequests: pullRequests);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(repository.Commits)
+                .WithPullRequests(pullRequests)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
-            Assert.True((await coordinator.RetryAsync(run.Id))!.Succeeded);
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
             await baseMerge.Trying.WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -736,7 +757,7 @@ public sealed partial class RunCoordinatorTests
 
             baseMerge.Release();
 
-            Assert.True((await cancelling)!.Succeeded);
+            (await cancelling)!.Succeeded.ShouldBeTrue();
 
             cancelled = store.Find(run.Id)!;
 
@@ -773,9 +794,10 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = NewCoordinator(store);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .Build();
 
-            var stuck = NewStoredRun().Succeeded(0, "Copied the repository and cut a branch.") with
+            var stuck = RunBuilder.Usual().Build().Succeeded(0, "Copied the repository and cut a branch.") with
             {
                 Branch = "run/31-the-agent-steps-aaaaaaaa",
                 Directory = Path.Combine(Path.GetTempPath(), "kn-discard-stuck"),
@@ -785,12 +807,12 @@ public sealed partial class RunCoordinatorTests
 
             StoredRuns.AddWithMoves(store, stuck);
 
-            Assert.Equal(RunState.Idle, store.Find(stuck.Id)!.State);
-            Assert.False((await coordinator.DiscardAsync(stuck.Id))!.Succeeded);
+            store.Find(stuck.Id)!.State.ShouldBe(RunState.Idle);
+            (await coordinator.DiscardAsync(stuck.Id))!.Succeeded.ShouldBeFalse();
 
-            Assert.True((await coordinator.CancelAsync(stuck.Id))!.Succeeded);
-            Assert.True((await coordinator.DiscardAsync(stuck.Id))!.Succeeded);
-            Assert.Null(store.Find(stuck.Id));
+            (await coordinator.CancelAsync(stuck.Id))!.Succeeded.ShouldBeTrue();
+            (await coordinator.DiscardAsync(stuck.Id))!.Succeeded.ShouldBeTrue();
+            store.Find(stuck.Id).ShouldBeNull();
         });
     }
 
@@ -802,8 +824,10 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new FinishingSteps("Edit");
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -812,11 +836,9 @@ public sealed partial class RunCoordinatorTests
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.Equal(RunEdits.CancelledBeforeItStarted, Step(run, "Check").Detail);
-            Assert.Equal(
-                (3, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
-                Tuples(store.Moves(run.Id))[^1]);
+            result!.Succeeded.ShouldBeTrue();
+            Step(run, "Check").Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
+            Tuples(store.Moves(run.Id))[^1].ShouldBe((3, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -828,9 +850,10 @@ public sealed partial class RunCoordinatorTests
         // D3: reaching the gate recorded a time, so the sentence says it had begun.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitForApprove(store, started.Id);
@@ -838,11 +861,9 @@ public sealed partial class RunCoordinatorTests
             var result = await coordinator.CancelAsync(started.Id);
             var run = store.Find(started.Id)!;
 
-            Assert.True(result!.Succeeded);
-            Assert.StartsWith(RunEdits.CancelledByAPerson, Step(run, "Approve").Detail);
-            Assert.Equal(
-                (2, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
-                Tuples(store.Moves(run.Id))[^1]);
+            result!.Succeeded.ShouldBeTrue();
+            Step(run, "Approve").Detail.ShouldStartWith(RunEdits.CancelledByAPerson, Case.Sensitive);
+            Tuples(store.Moves(run.Id))[^1].ShouldBe((2, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
 
             await coordinator.DiscardAsync(run.Id);
         });
@@ -856,7 +877,11 @@ public sealed partial class RunCoordinatorTests
             var steps = new HeldSteps("Plan");
             var events = new PretendEventHub();
 
-            using var coordinator = Limited(store, steps, Limit(1), events: events);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .WithEvents(events)
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
@@ -865,28 +890,26 @@ public sealed partial class RunCoordinatorTests
 
             var result = await coordinator.CancelAsync(second.Id);
 
-            Assert.NotNull(result);
-            Assert.True(result.Succeeded);
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue();
 
             var cancelled = store.Find(second.Id)!;
 
             // D7: cancelled from waiting, before Prepare began.
-            Assert.Equal(RunState.Cancelled, cancelled.State);
-            Assert.Equal(RunStepState.Cancelled, cancelled.Steps[0].State);
-            Assert.Equal(RunEdits.CancelledBeforeItStarted, cancelled.Steps[0].Detail);
-            Assert.Equal(
-                (0, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled),
-                Assert.Single(Tuples(store.Moves(second.Id))));
-            Assert.DoesNotContain(second.Id, steps.RanFor);
+            cancelled.State.ShouldBe(RunState.Cancelled);
+            cancelled.Steps[0].State.ShouldBe(RunStepState.Cancelled);
+            cancelled.Steps[0].Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
+            Tuples(store.Moves(second.Id)).ShouldHaveSingleItem().ShouldBe((0, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
+            steps.RanFor.ShouldNotContain(second.Id);
 
             steps.Release();
             await WaitForEnd(store, first.Id);
             await WaitUntilNoneWorking(coordinator);
 
             // Cancelled, not waiting: the first run ending has nobody to hand its slot to.
-            Assert.Equal(RunState.Cancelled, store.Find(second.Id)!.State);
-            Assert.DoesNotContain(store.Moves(second.Id), move => move.Event == StepEvent.Start);
-            Assert.DoesNotContain(second.Id, steps.RanFor);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Cancelled);
+            store.Moves(second.Id).ShouldNotContain(move => move.Event == StepEvent.Start);
+            steps.RanFor.ShouldNotContain(second.Id);
 
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
         });

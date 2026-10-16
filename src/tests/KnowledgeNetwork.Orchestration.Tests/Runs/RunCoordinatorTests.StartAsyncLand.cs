@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -24,10 +25,10 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, baseMerge: baseMerge);
 
-        Assert.Equal(RunState.Finished, run.State);
-        Assert.True(landing.WasAsked);
-        Assert.DoesNotContain(run.Steps, step => step.Name == "Resolve");
-        Assert.Equal(1, baseMerge.Trials);
+        run.State.ShouldBe(RunState.Finished);
+        landing.WasAsked.ShouldBeTrue();
+        run.Steps.ShouldNotContain(step => step.Name == "Resolve");
+        baseMerge.Trials.ShouldBe(1);
     }
 
     [Fact]
@@ -48,10 +49,10 @@ public sealed partial class RunCoordinatorTests
             workflows: NoReviewList(),
             discard: false);
 
-        Assert.Equal(RunState.Failed, run.State);
-        Assert.Equal(RunStepState.Failed, run.Steps[^1].State);
-        Assert.Equal(77, run.PullRequestNumber);
-        Assert.Equal("https://github.com/someone/some-repo/pull/77", run.PullRequestUrl);
+        run.State.ShouldBe(RunState.Failed);
+        run.Steps[^1].State.ShouldBe(RunStepState.Failed);
+        run.PullRequestNumber.ShouldBe(77);
+        run.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/77");
     }
 
     [Fact]
@@ -64,18 +65,18 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, baseMerge: baseMerge);
 
-        Assert.Equal(RunState.Finished, run.State);
+        run.State.ShouldBe(RunState.Finished);
 
         var names = run.Steps.Select(step => step.Name).ToList();
         var resolveAt = names.IndexOf("Resolve");
 
-        Assert.True(resolveAt >= 0, "no Resolve was inserted");
-        Assert.Equal("Check", names[resolveAt + 1]);
-        Assert.Equal("Land", names[resolveAt + 2]);
+        (resolveAt >= 0).ShouldBeTrue("no Resolve was inserted");
+        names[resolveAt + 1].ShouldBe("Check");
+        names[resolveAt + 2].ShouldBe("Land");
 
-        Assert.Equal((RunStepOrigin.LandLoop, 1), (run.Steps[resolveAt].Origin, run.Steps[resolveAt].Round));
-        Assert.Equal((RunStepOrigin.LandLoop, 1), (run.Steps[resolveAt + 1].Origin, run.Steps[resolveAt + 1].Round));
-        Assert.True(baseMerge.Trials >= 2);
+        (run.Steps[resolveAt].Origin, run.Steps[resolveAt].Round).ShouldBe((RunStepOrigin.LandLoop, 1));
+        (run.Steps[resolveAt + 1].Origin, run.Steps[resolveAt + 1].Round).ShouldBe((RunStepOrigin.LandLoop, 1));
+        (baseMerge.Trials >= 2).ShouldBeTrue();
     }
 
     [Fact]
@@ -88,25 +89,27 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var baseMerge = new PretendBaseMerge(["README.md"]);
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Assert.Equal(RunState.Idle, waiting.State);
-            Assert.Equal(3, waiting.Steps.Count(step => step.Name == "Resolve"));
+            waiting.State.ShouldBe(RunState.Idle);
+            waiting.Steps.Count(step => step.Name == "Resolve").ShouldBe(3);
 
             var decide = waiting.Steps.Single(step => step.Name == "Decide");
 
-            Assert.Equal(RunStepKind.Approve, decide.Kind);
-            Assert.Equal(RunPerformer.Person, decide.Performer);
-            Assert.Equal(RunStepOrigin.LandLoop, decide.Origin);
-            Assert.Equal(3, decide.Round);
-            Assert.Contains("README.md", decide.Detail);
-            Assert.Contains("three rounds", decide.Detail);
-            Assert.False(landing.WasAsked);
+            decide.Kind.ShouldBe(RunStepKind.Approve);
+            decide.Performer.ShouldBe(RunPerformer.Person);
+            decide.Origin.ShouldBe(RunStepOrigin.LandLoop);
+            decide.Round.ShouldBe(3);
+            decide.Detail.ShouldNotBeNull().ShouldContain("README.md", Case.Sensitive);
+            decide.Detail.ShouldContain("three rounds", Case.Sensitive);
+            landing.WasAsked.ShouldBeFalse();
 
             await Cleared(coordinator, started.Id);
         });
@@ -145,21 +148,23 @@ public sealed partial class RunCoordinatorTests
                 return PretendSteps.Fine(step.Name);
             });
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.True(landing.WasAsked);
+            finished.State.ShouldBe(RunState.Finished);
+            landing.WasAsked.ShouldBeTrue();
 
             var landCheckAt = finished.Steps.ToList().FindIndex(
                 step => step is { Kind: RunStepKind.Check, Origin: RunStepOrigin.LandLoop });
             var next = finished.Steps[landCheckAt + 1];
 
-            Assert.Equal((RunStepKind.Edit, RunStepOrigin.CheckLoop), (next.Kind, next.Origin));
+            (next.Kind, next.Origin).ShouldBe((RunStepKind.Edit, RunStepOrigin.CheckLoop));
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -181,15 +186,15 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
             discard: false);
 
-        Assert.Equal(RunState.Finished, run.State);
+        run.State.ShouldBe(RunState.Finished);
 
         // The rebuild follows the move that finishes the run, so a run already shown as finished
         // is waited past until the block it rebuilt carries the landing step done.
         var landing = await LandedBlockAsync(pullRequests);
 
-        Assert.Equal("land", landing.Name);
-        Assert.Equal("done", landing.State);
-        Assert.Equal(Step(run, "Land").Detail, landing.Sentence);
+        landing.Name.ShouldBe("land");
+        landing.State.ShouldBe("done");
+        landing.Sentence.ShouldBe(Step(run, "Land").Detail);
     }
 
     /// <summary>The landing step of the last rebuilt run block, once it has been rebuilt.</summary>
@@ -215,16 +220,18 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var baseMerge = new PretendBaseMerge { RefuseFetch = true };
 
-            using var coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
 
-            Assert.False(landing.WasAsked);
-            Assert.Equal(RunStepState.Failed, State(stopped, "Land"));
-            Assert.Contains("could not be checked", Step(stopped, "Land").Detail);
+            landing.WasAsked.ShouldBeFalse();
+            State(stopped, "Land").ShouldBe(RunStepState.Failed);
+            Step(stopped, "Land").Detail.ShouldNotBeNull().ShouldContain("could not be checked", Case.Sensitive);
 
             await coordinator.DiscardAsync(started.Id);
         });

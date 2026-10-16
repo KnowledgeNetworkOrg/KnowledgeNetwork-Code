@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -34,24 +35,24 @@ public sealed partial class RunCoordinatorTests
                 }
                 : PretendSteps.Fine(step));
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), events: events);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoReviewList())
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(
-                [
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 2).ShouldBe([
                     (2, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (2, RunStepState.Running, StepEvent.RunOutOfAllowance, RunStepState.Interrupted),
-                ],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 2));
+                ]);
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.All(stopped.Steps.Skip(3), step => Assert.Equal(RunStepState.Waiting, step.State));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten > 2);
-            Assert.DoesNotContain("Check", steps.Ran);
+            stopped.State.ShouldBe(RunState.Interrupted);
+            stopped.Steps.Skip(3).ShouldAllBe(step => step.State == RunStepState.Waiting);
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten > 2);
+            steps.Ran.ShouldNotContain("Check");
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -76,18 +77,20 @@ public sealed partial class RunCoordinatorTests
                 }
                 : PretendSteps.Fine(step));
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), reporter, events, logger: logger);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(NoReviewList())
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithLogger(logger)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
             // Started is the only thing the board was told: an allowance ending is not the card failing.
-            Assert.Equal(new[] { RunMoment.Started }, reporter.Told);
-            Assert.Contains(
-                logger.Entries,
-                entry => entry.Message.Contains("ran out of allowance at")
+            reporter.Told.ShouldBe(new[] { RunMoment.Started });
+            logger.Entries.ShouldContain(entry => entry.Message.Contains("ran out of allowance at")
                     && entry.Message.Contains("so the board was not told"));
 
             await coordinator.DiscardAsync(started.Id);
@@ -112,25 +115,25 @@ public sealed partial class RunCoordinatorTests
                 }
                 : PretendSteps.Fine(step));
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,
                     RunStepKind.Edit,
-                    RunStepKind.Land)),
-                events: events,
-                pullRequests: pullRequests);
+                    RunStepKind.Land)))
+                .WithEvents(events)
+                .WithPullRequests(pullRequests)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
             // The draft is left open for a retry to pick up, and the step's sentence says so.
-            Assert.Null(pullRequests.Closed);
-            Assert.EndsWith("Its draft pull request was left open.", Step(stopped, "Edit").Detail);
-            Assert.Contains(stopped.Id, events.Closed);
+            pullRequests.Closed.ShouldBeNull();
+            Step(stopped, "Edit").Detail.ShouldEndWith("Its draft pull request was left open.", Case.Sensitive);
+            events.Closed.ShouldContain(stopped.Id);
 
             await coordinator.DiscardAsync(started.Id);
         });

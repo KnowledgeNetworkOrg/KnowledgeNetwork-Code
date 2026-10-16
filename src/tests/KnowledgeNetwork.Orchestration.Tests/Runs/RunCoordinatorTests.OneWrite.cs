@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -19,16 +20,17 @@ public sealed partial class RunCoordinatorTests
         {
             var changes = new ListChangeStore(store);
 
-            using var coordinator = Coordinated(
-                changes, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             await WaitForDecide(store, started.Id);
 
-            Assert.Contains(StepEvent.RequestFix, changes.MovesThatChangedTheList);
-            Assert.Equal(0, changes.UpdatesThatChangedTheList);
+            changes.MovesThatChangedTheList.ShouldContain(StepEvent.RequestFix);
+            changes.UpdatesThatChangedTheList.ShouldBe(0);
 
             await Cleared(coordinator, started.Id);
         });
@@ -43,18 +45,18 @@ public sealed partial class RunCoordinatorTests
         {
             var changes = new ListChangeStore(store);
 
-            using var coordinator = Coordinated(
-                changes, Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass), new PretendPersonSteps(),
-                new PretendLanding(), new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Contains(StepEvent.Finish, changes.MovesThatChangedTheList);
-            Assert.Equal(0, changes.UpdatesThatChangedTheList);
+            changes.MovesThatChangedTheList.ShouldContain(StepEvent.Finish);
+            changes.UpdatesThatChangedTheList.ShouldBe(0);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -69,23 +71,22 @@ public sealed partial class RunCoordinatorTests
             var changes = new ListChangeStore(store);
             var baseMerge = new PretendBaseMerge(["README.md"], []);
 
-            using var coordinator = Coordinated(
-                changes, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Contains(StepEvent.Finish, changes.MovesThatChangedTheList);
-            Assert.Contains(
-                finished.Steps,
-                step => step.Kind == RunStepKind.Check && step.Origin == RunStepOrigin.LandLoop);
+            changes.MovesThatChangedTheList.ShouldContain(StepEvent.Finish);
+            finished.Steps.ShouldContain(step => step.Kind == RunStepKind.Check && step.Origin == RunStepOrigin.LandLoop);
 
             // The one update is the trial merge's own write of the Resolve: no step ended there, so
             // there is no ending for it to go with.
-            Assert.Equal(1, changes.UpdatesThatChangedTheList);
+            changes.UpdatesThatChangedTheList.ShouldBe(1);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -100,19 +101,20 @@ public sealed partial class RunCoordinatorTests
         {
             var changes = new ThrowingChangesStore(store, StepEvent.RequestFix);
 
-            using var coordinator = Coordinated(
-                changes, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var failed = await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
 
             var checkAt = failed.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
 
-            Assert.Equal(RunStepState.Failed, failed.Steps[checkAt].State);
-            Assert.Equal(CheckVerdict.Fail, failed.Steps[checkAt].CheckVerdict);
-            Assert.DoesNotContain(failed.Steps, step => step.Name == "Fix");
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Event == StepEvent.RequestFix);
+            failed.Steps[checkAt].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[checkAt].CheckVerdict.ShouldBe(CheckVerdict.Fail);
+            failed.Steps.ShouldNotContain(step => step.Name == "Fix");
+            store.Moves(started.Id).ShouldNotContain(move => move.Event == StepEvent.RequestFix);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -127,18 +129,19 @@ public sealed partial class RunCoordinatorTests
         {
             var landing = new PretendLanding();
 
-            using var coordinator = Coordinated(
-                new ListRefusingStore(store), new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(),
-                landing, new PretendWorkspaces(), new DefaultWorkflowSource(),
-                baseMerge: new PretendBaseMerge(["README.md"]));
+            using var coordinator = new RunCoordinatorBuilder(new ListRefusingStore(store))
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(new PretendBaseMerge(["README.md"]))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var failed = await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
 
-            Assert.Equal(RunStepState.Failed, failed.Steps[^1].State);
-            Assert.Contains("could not be written", failed.Steps[^1].Detail);
-            Assert.DoesNotContain(failed.Steps, step => step.Name == "Resolve");
-            Assert.False(landing.WasAsked);
+            failed.Steps[^1].State.ShouldBe(RunStepState.Failed);
+            failed.Steps[^1].Detail.ShouldNotBeNull().ShouldContain("could not be written", Case.Sensitive);
+            failed.Steps.ShouldNotContain(step => step.Name == "Resolve");
+            landing.WasAsked.ShouldBeFalse();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -153,22 +156,22 @@ public sealed partial class RunCoordinatorTests
         {
             var changes = new ListChangeStore(store);
 
-            using var coordinator = Coordinated(
-                changes, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
-            Assert.Contains(StepEvent.ContinueWithFeedback, changes.MovesThatChangedTheList);
-            Assert.Equal(0, changes.UpdatesThatChangedTheList);
+            changes.MovesThatChangedTheList.ShouldContain(StepEvent.ContinueWithFeedback);
+            changes.UpdatesThatChangedTheList.ShouldBe(0);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -183,21 +186,22 @@ public sealed partial class RunCoordinatorTests
         {
             var changes = new ListChangeStore(store);
 
-            using var coordinator = Coordinated(
-                changes, Checking(CheckVerdict.Fail), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList());
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(Checking(CheckVerdict.Fail))
+                .WithWorkflows(NoReviewList())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             await WaitForDecide(store, started.Id);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var waiting = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) >= 2);
 
-            Assert.Contains(StepEvent.ContinueWithFeedback, changes.MovesThatChangedTheList);
-            Assert.Equal(0, changes.UpdatesThatChangedTheList);
+            changes.MovesThatChangedTheList.ShouldContain(StepEvent.ContinueWithFeedback);
+            changes.UpdatesThatChangedTheList.ShouldBe(0);
 
             await Cleared(coordinator, waiting.Id);
         });
@@ -213,9 +217,10 @@ public sealed partial class RunCoordinatorTests
             var changes = new ListChangeStore(store);
             var baseMerge = new PretendBaseMerge(["README.md"]);
 
-            using var coordinator = Coordinated(
-                changes, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithBaseMerge(baseMerge)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -223,16 +228,16 @@ public sealed partial class RunCoordinatorTests
 
             var decideAt = atDecide.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var continued = await WaitUntil(
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
 
-            Assert.Contains(StepEvent.ContinueWithFeedback, changes.MovesThatChangedTheList);
-            Assert.Equal("Resolve", continued.Steps[decideAt + 1].Name);
+            changes.MovesThatChangedTheList.ShouldContain(StepEvent.ContinueWithFeedback);
+            continued.Steps[decideAt + 1].Name.ShouldBe("Resolve");
 
             // Each update is a trial merge's own write of its Decide; the answer wrote none.
-            Assert.Equal(baseMerge.Trials, changes.UpdatesThatChangedTheList);
+            changes.UpdatesThatChangedTheList.ShouldBe(baseMerge.Trials);
 
             await Cleared(coordinator, continued.Id);
         });
@@ -247,9 +252,9 @@ public sealed partial class RunCoordinatorTests
         {
             var changes = new ThrowingChangesStore(store, StepEvent.ContinueWithFeedback);
 
-            using var coordinator = Coordinated(
-                changes, FlaggingOnce(), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource());
+            using var coordinator = new RunCoordinatorBuilder(changes)
+                .WithAgentSteps(FlaggingOnce())
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -259,14 +264,14 @@ public sealed partial class RunCoordinatorTests
 
             var answer = await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback);
 
-            Assert.NotNull(answer);
-            Assert.False(answer.Succeeded);
-            Assert.Contains("still waiting", answer.Detail);
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeFalse();
+            answer.Detail.ShouldContain("still waiting", Case.Sensitive);
 
             var after = store.Find(started.Id)!;
 
-            Assert.Equal(RunStepState.Waiting, after.Steps[decideAt].State);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.Event == StepEvent.ContinueWithFeedback);
+            after.Steps[decideAt].State.ShouldBe(RunStepState.Waiting);
+            store.Moves(started.Id).ShouldNotContain(move => move.Event == StepEvent.ContinueWithFeedback);
 
             await Cleared(coordinator, started.Id);
         });

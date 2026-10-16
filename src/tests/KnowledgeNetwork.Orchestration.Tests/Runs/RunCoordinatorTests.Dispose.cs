@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -25,9 +26,10 @@ public sealed partial class RunCoordinatorTests
             var steps = new WaitingSteps(store, "Edit");
             var events = new PretendEventHub();
 
-            using var coordinator = Coordinated(
-                store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new DefaultWorkflowSource(), events: events);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -37,9 +39,9 @@ public sealed partial class RunCoordinatorTests
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal("The application stopped before the step finished.", Step(stopped, "Edit").Detail);
-            Assert.Empty(steps.CancelledAt);
+            stopped.State.ShouldBe(RunState.Interrupted);
+            Step(stopped, "Edit").Detail.ShouldBe("The application stopped before the step finished.");
+            steps.CancelledAt.ShouldBeEmpty();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -72,14 +74,10 @@ public sealed partial class RunCoordinatorTests
                 return PretendSteps.Fine(step);
             });
 
-            coordinator = Coordinated(
-                store,
-                steps,
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                new DefaultWorkflowSource(),
-                events: events);
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -87,11 +85,11 @@ public sealed partial class RunCoordinatorTests
 
             // The default list's Review follows Edit (ADR-008). The draft it opened is left open
             // while the tool stops, and the sentence says so after the stopping sentence.
-            Assert.Equal(RunStepState.Succeeded, State(stopped, "Edit"));
-            Assert.Equal(RunStepState.Interrupted, State(stopped, "Review"));
-            Assert.StartsWith("The tool stopped before this step began.", Step(stopped, "Review").Detail);
-            Assert.Null(Step(stopped, "Review").StartedAt);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten == 3 && move.Event == StepEvent.Start);
+            State(stopped, "Edit").ShouldBe(RunStepState.Succeeded);
+            State(stopped, "Review").ShouldBe(RunStepState.Interrupted);
+            Step(stopped, "Review").Detail.ShouldStartWith("The tool stopped before this step began.", Case.Sensitive);
+            Step(stopped, "Review").StartedAt.ShouldBeNull();
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten == 3 && move.Event == StepEvent.Start);
         });
     }
 
@@ -118,16 +116,12 @@ public sealed partial class RunCoordinatorTests
                 return PretendSteps.Fine(step);
             });
 
-            coordinator = Coordinated(
-                store,
-                steps,
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                new DefaultWorkflowSource(),
-                reporter,
-                events,
-                logger: logger);
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithLogger(logger)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
@@ -136,17 +130,15 @@ public sealed partial class RunCoordinatorTests
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
             // C1: the tool shutting down while a step works is an interrupt, not a failure.
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal(RunStepState.Interrupted, State(stopped, "Edit"));
-            Assert.Equal("The application stopped before the step finished.", Step(stopped, "Edit").Detail);
-            Assert.Equal(
-                (2, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
-                Tuples(store.Moves(started.Id))[^1]);
+            stopped.State.ShouldBe(RunState.Interrupted);
+            State(stopped, "Edit").ShouldBe(RunStepState.Interrupted);
+            Step(stopped, "Edit").Detail.ShouldBe("The application stopped before the step finished.");
+            Tuples(store.Moves(started.Id))[^1].ShouldBe((2, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted));
 
             // A machine stopping is not the person's run failing, and a report sent with a
             // cancelled token could only be cancelled on its way to GitHub.
-            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("so the board was not told"));
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
+            logger.Entries.ShouldContain(entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
@@ -161,30 +153,24 @@ public sealed partial class RunCoordinatorTests
 
             RunCoordinator? coordinator = null;
 
-            coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new PretendPersonSteps(),
-                new StoppingLanding(() => coordinator!.Dispose()),
-                new PretendWorkspaces(),
-                new DefaultWorkflowSource(),
-                reporter,
-                events,
-                logger: logger);
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(new StoppingLanding(() => coordinator!.Dispose()))
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithLogger(logger)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal(
-                "The application stopped before the work could be published.", Step(stopped, "Land").Detail);
-            Assert.Equal(
-                (stopped.Steps.Count - 1, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
-                Tuples(store.Moves(started.Id))[^1]);
+            stopped.State.ShouldBe(RunState.Interrupted);
+            Step(stopped, "Land").Detail.ShouldBe("The application stopped before the work could be published.");
+            Tuples(store.Moves(started.Id))[^1].ShouldBe((stopped.Steps.Count - 1, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted));
 
-            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("so the board was not told"));
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
+            logger.Entries.ShouldContain(entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
@@ -201,30 +187,24 @@ public sealed partial class RunCoordinatorTests
 
             RunCoordinator? coordinator = null;
 
-            coordinator = Coordinated(
-                store,
-                new PretendSteps(PretendSteps.Fine),
-                new PretendPersonSteps(),
-                new PretendLanding(),
-                new PretendWorkspaces(),
-                new DefaultWorkflowSource(),
-                reporter,
-                events,
-                logger: logger,
-                baseMerge: new StoppingBaseMerge(() => coordinator!.Dispose()));
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithLogger(logger)
+                .WithBaseMerge(new StoppingBaseMerge(() => coordinator!.Dispose()))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal(RunStepState.Interrupted, State(stopped, "Land"));
-            Assert.Equal(
-                (stopped.Steps.Count - 1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted),
-                Tuples(store.Moves(started.Id))[^1]);
+            stopped.State.ShouldBe(RunState.Interrupted);
+            State(stopped, "Land").ShouldBe(RunStepState.Interrupted);
+            Tuples(store.Moves(started.Id))[^1].ShouldBe((stopped.Steps.Count - 1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted));
 
-            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
-            Assert.Contains(logger.Entries, entry => entry.Message.Contains("so the board was not told"));
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
+            logger.Entries.ShouldContain(entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
@@ -240,30 +220,34 @@ public sealed partial class RunCoordinatorTests
 
             RunCoordinator? coordinator = null;
 
-            coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events,
-                baseMerge: new StoppingBaseMerge(() => coordinator!.Dispose()));
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithEvents(events)
+                .WithBaseMerge(new StoppingBaseMerge(() => coordinator!.Dispose()))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Null(stopped.Steps[^1].StartedAt);
-            Assert.False(landing.WasAsked);
+            stopped.Steps[^1].StartedAt.ShouldBeNull();
+            landing.WasAsked.ShouldBeFalse();
 
             var baseMerge = new PretendBaseMerge([]);
 
-            using var after = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), landing,
-                new PretendWorkspaces(), new DefaultWorkflowSource(), baseMerge: baseMerge);
+            using var after = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
 
-            Assert.True((await after.RetryAsync(started.Id))!.Succeeded);
+            (await after.RetryAsync(started.Id))!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.Equal(1, baseMerge.Trials);
-            Assert.True(landing.WasAsked);
+            finished.State.ShouldBe(RunState.Finished);
+            baseMerge.Trials.ShouldBe(1);
+            landing.WasAsked.ShouldBeTrue();
 
             await Cleared(after, started.Id);
         });
@@ -280,23 +264,25 @@ public sealed partial class RunCoordinatorTests
 
             RunCoordinator? coordinator = null;
 
-            coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new StoppingWorkspaces(() => coordinator!.Dispose()), NoReviewList(), reporter, events);
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkspaces(new StoppingWorkspaces(() => coordinator!.Dispose()))
+                .WithWorkflows(NoReviewList())
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal("The application stopped before the copy finished.", stopped.Steps[0].Detail);
-            Assert.Equal(
-                [
+            stopped.State.ShouldBe(RunState.Interrupted);
+            stopped.Steps[0].Detail.ShouldBe("The application stopped before the copy finished.");
+            Tuples(store.Moves(started.Id)).ShouldBe([
                     (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                     (0, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted),
-                ],
-                Tuples(store.Moves(started.Id)));
+                ]);
 
-            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
         });
     }
 
@@ -311,28 +297,29 @@ public sealed partial class RunCoordinatorTests
 
             RunCoordinator? coordinator = null;
 
-            coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), reporter, events,
-                briefs: new ThrowingBriefs(() =>
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithBriefs(new ThrowingBriefs(() =>
                 {
                     coordinator!.Dispose();
 
                     throw new OperationCanceledException();
-                }));
+                }))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal(RunStepState.Interrupted, State(stopped, "Plan"));
-            Assert.Equal("The tool stopped before this step began.", Step(stopped, "Plan").Detail);
-            Assert.Equal(
-                [(1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 1));
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten > 1);
+            stopped.State.ShouldBe(RunState.Interrupted);
+            State(stopped, "Plan").ShouldBe(RunStepState.Interrupted);
+            Step(stopped, "Plan").Detail.ShouldBe("The tool stopped before this step began.");
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 1).ShouldBe([(1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)]);
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten > 1);
 
-            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
         });
     }
 
@@ -352,23 +339,24 @@ public sealed partial class RunCoordinatorTests
 
             // Prepare reads no starting point, so the read before the step at a position is the
             // position-th one.
-            coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), reporter, events,
-                commits: new HeadsThatStop(position, () => coordinator!.Dispose()));
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithReporter(reporter)
+                .WithEvents(events)
+                .WithCommits(new HeadsThatStop(position, () => coordinator!.Dispose()))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal(RunStepState.Interrupted, State(stopped, name));
-            Assert.Equal("The tool stopped before this step began.", Step(stopped, name).Detail);
-            Assert.Null(Step(stopped, name).StartedAt);
-            Assert.Equal(
-                [(position, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)],
-                Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == position));
+            stopped.State.ShouldBe(RunState.Interrupted);
+            State(stopped, name).ShouldBe(RunStepState.Interrupted);
+            Step(stopped, name).Detail.ShouldBe("The tool stopped before this step began.");
+            Step(stopped, name).StartedAt.ShouldBeNull();
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == position).ShouldBe([(position, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted)]);
 
-            Assert.DoesNotContain(RunMoment.Failed, reporter.Told);
+            reporter.Told.ShouldNotContain(RunMoment.Failed);
         });
     }
 
@@ -385,22 +373,25 @@ public sealed partial class RunCoordinatorTests
 
             // Prepare reads no starting point, so after the four at Plan, Edit, Check and Land, the
             // fifth read is the one after landing.
-            coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(), NoReviewList(), new PretendReporter(), events,
-                commits: new HeadsThatStop(5, () => coordinator!.Dispose()));
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithReporter(new PretendReporter())
+                .WithEvents(events)
+                .WithCommits(new HeadsThatStop(5, () => coordinator!.Dispose()))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var landed = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Finished, landed.State);
-            Assert.Equal(50, landed.PullRequestNumber);
-            Assert.Equal(PretendCommits.Head, Step(landed, "Land").Commit);
+            landed.State.ShouldBe(RunState.Finished);
+            landed.PullRequestNumber.ShouldBe(50);
+            Step(landed, "Land").Commit.ShouldBe(PretendCommits.Head);
 
             var moves = store.Moves(started.Id);
 
-            Assert.Equal((4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded), Tuples(moves)[^1]);
-            Assert.Equal(PretendCommits.Head, moves[^1].BranchCommit);
+            Tuples(moves)[^1].ShouldBe((4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
+            moves[^1].BranchCommit.ShouldBe(PretendCommits.Head);
         });
     }
 
@@ -414,13 +405,12 @@ public sealed partial class RunCoordinatorTests
             RunCoordinator? coordinator = null;
             var built = 0;
 
-            coordinator = Coordinated(
-                store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
-                new PretendWorkspaces(),
-                new ListSource(WorkflowStepsBuilder.OfKinds(
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Approve,
-                    RunStepKind.Edit, RunStepKind.Land)),
-                briefs: new ThrowingBriefs(() =>
+                    RunStepKind.Edit, RunStepKind.Land)))
+                .WithBriefs(new ThrowingBriefs(() =>
                 {
                     if (Interlocked.Increment(ref built) == 1)
                     {
@@ -430,29 +420,29 @@ public sealed partial class RunCoordinatorTests
                     coordinator!.Dispose();
 
                     throw new OperationCanceledException();
-                }));
+                }))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             await WaitUntil(store, started.Id, run => run.Steps[2].StartedAt is not null);
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go ahead."))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go ahead."))!.Succeeded.ShouldBeTrue();
 
             var reached = await WaitUntil(store, started.Id, run => run.Steps[3].StartedAt is not null);
 
-            Assert.Equal(RunStepState.Waiting, reached.Steps[3].State);
-            Assert.Equal(RunState.Idle, reached.State);
-            Assert.DoesNotContain(store.Moves(started.Id), move => move.PositionWhenWritten == 3);
+            reached.Steps[3].State.ShouldBe(RunStepState.Waiting);
+            reached.State.ShouldBe(RunState.Idle);
+            store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten == 3);
 
             // A second coordinator on the same store is the tool after its restart.
-            using var after = NewCoordinator(store);
+            using var after = new RunCoordinatorBuilder(store)
+                .Build();
 
             var answer = await after.AnswerAsync(started.Id, "Carry on.");
 
-            Assert.NotNull(answer);
-            Assert.True(answer.Succeeded);
-            Assert.Contains(
-                (3, RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded),
-                Tuples(store.Moves(started.Id)));
+            answer.ShouldNotBeNull();
+            answer.Succeeded.ShouldBeTrue();
+            Tuples(store.Moves(started.Id)).ShouldContain((3, RunStepState.Waiting, StepEvent.Answer, RunStepState.Succeeded));
 
             await WaitUntil(store, started.Id, run => run.State is RunState.Finished);
             await after.DiscardAsync(started.Id);
@@ -470,27 +460,25 @@ public sealed partial class RunCoordinatorTests
 
             RunCoordinator? coordinator = null;
 
-            coordinator = Coordinated(
-                store, FlaggingOnce(), new StoppingPersonSteps(() => coordinator!.Dispose()), new PretendLanding(),
-                new PretendWorkspaces(), new DefaultWorkflowSource(), events: events);
+            coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithPersonSteps(new StoppingPersonSteps(() => coordinator!.Dispose()))
+                .WithEvents(events)
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
             var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
-            Assert.True((await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded);
+            (await coordinator.AnswerAsync(started.Id, "Go again.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            Assert.Equal(RunState.Interrupted, stopped.State);
-            Assert.Equal(RunStepState.Succeeded, stopped.Steps[decideAt].State);
-            Assert.Equal(("Fix", RunStepState.Interrupted), (stopped.Steps[decideAt + 1].Name, stopped.Steps[decideAt + 1].State));
-            Assert.Equal(
-                "The tool stopped before this step began. Its draft pull request was left open.",
-                stopped.Steps[decideAt + 1].Detail);
-            Assert.Equal(
-                (decideAt + 1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted),
-                Tuples(store.Moves(started.Id))[^1]);
+            stopped.State.ShouldBe(RunState.Interrupted);
+            stopped.Steps[decideAt].State.ShouldBe(RunStepState.Succeeded);
+            (stopped.Steps[decideAt + 1].Name, stopped.Steps[decideAt + 1].State).ShouldBe(("Fix", RunStepState.Interrupted));
+            stopped.Steps[decideAt + 1].Detail.ShouldBe("The tool stopped before this step began. Its draft pull request was left open.");
+            Tuples(store.Moves(started.Id))[^1].ShouldBe((decideAt + 1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted));
         });
     }
 }

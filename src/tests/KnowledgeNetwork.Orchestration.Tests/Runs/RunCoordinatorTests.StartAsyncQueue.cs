@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -20,15 +21,16 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithRunOptions(Limit(5))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
             // The store makes Prepare's move in the same write that saves the run, so a run with room
             // is never seen waiting to start.
-            Assert.Equal(
-                (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
-                Tuples(store.Moves(started.Id))[0]);
+            Tuples(store.Moves(started.Id))[0].ShouldBe((0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running));
 
             await EndedAndDiscarded(coordinator, store, started.Id);
         });
@@ -44,20 +46,24 @@ public sealed partial class RunCoordinatorTests
             var steps = new HeldSteps("Plan");
             var reporter = new PretendReporter();
 
-            using var coordinator = Limited(store, steps, Limit(1), reporter: reporter);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .WithReporter(reporter)
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
 
             var second = await coordinator.StartAsync(Request());
 
-            Assert.Equal(RunState.Queued, second.State);
-            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
-            Assert.Empty(store.Moves(second.Id));
-            Assert.DoesNotContain(second.Id, steps.RanFor);
+            second.State.ShouldBe(RunState.Queued);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
+            store.Moves(second.Id).ShouldBeEmpty();
+            steps.RanFor.ShouldNotContain(second.Id);
 
             // Started was told once, for the first run.
-            Assert.Equal(new[] { RunMoment.Started }, reporter.Told);
+            reporter.Told.ShouldBe(new[] { RunMoment.Started });
 
             steps.Release();
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
@@ -71,7 +77,10 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new HeldSteps("Plan");
 
-            using var coordinator = Limited(store, steps, Limit(1));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
@@ -82,12 +91,10 @@ public sealed partial class RunCoordinatorTests
 
             var finished = await WaitForEnd(store, second.Id);
 
-            Assert.Equal(RunState.Finished, finished.State);
+            finished.State.ShouldBe(RunState.Finished);
 
             // Started by the ordinary move, as any run's Prepare is.
-            Assert.Equal(
-                (0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
-                Tuples(store.Moves(second.Id))[0]);
+            Tuples(store.Moves(second.Id))[0].ShouldBe((0, RunStepState.Waiting, StepEvent.Start, RunStepState.Running));
 
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
         });
@@ -101,7 +108,10 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new HeldSteps("Plan");
 
-            using var coordinator = Limited(store, steps, Limit(1));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
@@ -113,7 +123,7 @@ public sealed partial class RunCoordinatorTests
 
             await WaitForEnd(store, third.Id);
 
-            Assert.Equal([first.Id, second.Id, third.Id], steps.RanFor.Distinct().ToArray());
+            steps.RanFor.Distinct().ToArray().ShouldBe([first.Id, second.Id, third.Id]);
 
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id, third.Id);
         });
@@ -125,8 +135,11 @@ public sealed partial class RunCoordinatorTests
         // A run waiting for a person is not working, so it must not keep another run from starting.
         await WithFreshStore(async store =>
         {
-            using var coordinator = Limited(
-                store, new PretendSteps(PretendSteps.Fine), Limit(1), workflows: ApproveList());
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithRunOptions(Limit(1))
+                .WithWorkflows(ApproveList())
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await WaitForApprove(store, first.Id);
@@ -136,8 +149,8 @@ public sealed partial class RunCoordinatorTests
             // With the first run's slot still taken, the second would wait in the queue for ever.
             var waiting = await WaitForApprove(store, second.Id);
 
-            Assert.Equal(RunState.Idle, waiting.State);
-            Assert.Equal(RunState.Idle, store.Find(first.Id)!.State);
+            waiting.State.ShouldBe(RunState.Idle);
+            store.Find(first.Id)!.State.ShouldBe(RunState.Idle);
 
             await Cleared(coordinator, first.Id);
             await Cleared(coordinator, second.Id);
@@ -152,7 +165,10 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new HeldSteps("Plan", RanOutOfAllowance());
 
-            using var coordinator = Limited(store, steps, Limit(1));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
@@ -166,10 +182,10 @@ public sealed partial class RunCoordinatorTests
 
             var queue = coordinator.Queue();
 
-            Assert.True(queue.Held);
-            Assert.Equal([second.Id], queue.Waiting.ToArray());
-            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
-            Assert.Empty(store.Moves(second.Id));
+            queue.Held.ShouldBeTrue();
+            queue.Waiting.ToArray().ShouldBe([second.Id]);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
+            store.Moves(second.Id).ShouldBeEmpty();
 
             await Cleared(coordinator, second.Id);
             await Cleared(coordinator, first.Id);
@@ -186,7 +202,10 @@ public sealed partial class RunCoordinatorTests
                 "Plan",
                 new AgentStepResult { Succeeded = false, Detail = "The plan step failed: the agent said nothing." });
 
-            using var coordinator = Limited(store, steps, Limit(1));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
@@ -197,9 +216,9 @@ public sealed partial class RunCoordinatorTests
 
             var finished = await WaitForEnd(store, second.Id);
 
-            Assert.Equal(RunState.Failed, store.Find(first.Id)!.State);
-            Assert.Equal(RunState.Finished, finished.State);
-            Assert.False(coordinator.Queue().Held);
+            store.Find(first.Id)!.State.ShouldBe(RunState.Failed);
+            finished.State.ShouldBe(RunState.Finished);
+            coordinator.Queue().Held.ShouldBeFalse();
 
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
         });
@@ -214,14 +233,17 @@ public sealed partial class RunCoordinatorTests
 
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            using var coordinator = Limited(store, steps, Limit(5));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(5))
+                .Build();
 
             var started = await coordinator.StartAsync(Request());
 
-            Assert.Equal(RunState.Queued, started.State);
-            Assert.Empty(store.Moves(started.Id));
-            Assert.Empty(steps.Ran);
-            Assert.True(coordinator.Queue().Held);
+            started.State.ShouldBe(RunState.Queued);
+            store.Moves(started.Id).ShouldBeEmpty();
+            steps.Ran.ShouldBeEmpty();
+            coordinator.Queue().Held.ShouldBeTrue();
 
             await Cleared(coordinator, started.Id);
         });
@@ -235,14 +257,17 @@ public sealed partial class RunCoordinatorTests
             var steps = new HeldSteps("Plan");
             var options = Limit(1);
 
-            using var coordinator = Limited(store, steps, options);
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(options)
+                .Build();
 
             var first = await coordinator.StartAsync(Request());
             await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
 
             var second = await coordinator.StartAsync(Request());
 
-            Assert.Equal(RunState.Queued, store.Find(second.Id)!.State);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
 
             // The settings file being rewritten, which the coordinator hears without being asked.
             options.Set(new RunOptions { RunsAtOnce = 2 });
@@ -250,7 +275,7 @@ public sealed partial class RunCoordinatorTests
             await WaitUntil(store, second.Id, run => run.State != RunState.Queued);
 
             // The first run is still held, so the second started beside it rather than after it.
-            Assert.Equal(RunState.Working, store.Find(first.Id)!.State);
+            store.Find(first.Id)!.State.ShouldBe(RunState.Working);
 
             steps.Release();
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
@@ -266,7 +291,10 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new CountingSteps();
 
-            using var coordinator = Limited(store, steps, Limit(2));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(2))
+                .Build();
 
             var started = await Task.WhenAll(
                 Enumerable.Range(0, 40).Select(_ => Task.Run(() => coordinator.StartAsync(Request()))));
@@ -275,11 +303,11 @@ public sealed partial class RunCoordinatorTests
             {
                 var ended = await WaitForEnd(store, run.Id);
 
-                Assert.Equal(RunState.Finished, ended.State);
+                ended.State.ShouldBe(RunState.Finished);
             }
 
-            Assert.InRange(steps.MostAtOnce, 1, 2);
-            Assert.Empty(coordinator.Queue().Waiting);
+            steps.MostAtOnce.ShouldBeInRange(1, 2);
+            coordinator.Queue().Waiting.ShouldBeEmpty();
 
             await EndedAndDiscarded(coordinator, store, [.. started.Select(run => run.Id)]);
         });
@@ -292,7 +320,10 @@ public sealed partial class RunCoordinatorTests
         {
             var steps = new GatedSteps("Plan");
 
-            using var coordinator = Limited(store, steps, Limit(3));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(3))
+                .Build();
 
             var started = await Task.WhenAll(
                 Enumerable.Range(0, 12).Select(_ => Task.Run(() => coordinator.StartAsync(Request()))));
@@ -302,10 +333,10 @@ public sealed partial class RunCoordinatorTests
             var queue = coordinator.Queue();
             var states = started.Select(run => store.Find(run.Id)!.State).ToList();
 
-            Assert.Equal(3, queue.Working);
-            Assert.Equal(9, queue.Waiting.Count);
-            Assert.Equal(3, states.Count(state => state == RunState.Working));
-            Assert.Equal(9, states.Count(state => state == RunState.Queued));
+            queue.Working.ShouldBe(3);
+            queue.Waiting.Count.ShouldBe(9);
+            states.Count(state => state == RunState.Working).ShouldBe(3);
+            states.Count(state => state == RunState.Queued).ShouldBe(9);
 
             steps.Release();
             await EndedAndDiscarded(coordinator, store, [.. started.Select(run => run.Id)]);
@@ -319,18 +350,17 @@ public sealed partial class RunCoordinatorTests
         // Nothing is working, so no run ending will offer the slots again: the next press must.
         await WithFreshStore(async store =>
         {
-            var stranded = store.Add(NewStoredRun(), start: false);
+            var stranded = store.Add(RunBuilder.Usual().Build(), start: false);
 
-            using var coordinator = Limited(store, new PretendSteps(PretendSteps.Fine), Limit(5));
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithRunOptions(Limit(5))
+                .Build();
 
             var pressed = await coordinator.StartAsync(Request());
 
-            Assert.Equal(
-                RunState.Finished,
-                (await WaitForEnd(store, stranded.Id)).State);
-            Assert.Equal(
-                RunState.Finished,
-                (await WaitForEnd(store, pressed.Id)).State);
+            (await WaitForEnd(store, stranded.Id)).State.ShouldBe(RunState.Finished);
+            (await WaitForEnd(store, pressed.Id)).State.ShouldBe(RunState.Finished);
 
             await EndedAndDiscarded(coordinator, store, stranded.Id, pressed.Id);
         });
