@@ -224,7 +224,7 @@ public sealed partial class RunCoordinatorTests
 
             var run = NewStoredRun() with
             {
-                Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
             };
 
@@ -293,7 +293,7 @@ public sealed partial class RunCoordinatorTests
 
             var run = NewStoredRun() with
             {
-                Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
             };
 
@@ -609,7 +609,7 @@ public sealed partial class RunCoordinatorTests
             var reporter = new PretendReporter();
             var steps = new PretendSteps(PretendSteps.Fine);
 
-            var kinds = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            var kinds = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land));
 
             RunStep decide = new()

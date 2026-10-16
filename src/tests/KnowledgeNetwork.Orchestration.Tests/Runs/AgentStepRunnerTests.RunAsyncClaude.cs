@@ -148,12 +148,7 @@ public sealed partial class AgentStepRunnerTests
                 NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
             NullLogger<StepCommits>.Instance);
 
-        return new AgentStepRunner(
-            new TestAgentRegistry(agent),
-            commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance);
+        return new AgentStepRunnerBuilder(new TestAgentRegistry(agent), commits).Build();
     }
 
     /// <summary>

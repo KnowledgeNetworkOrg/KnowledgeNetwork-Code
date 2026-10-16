@@ -235,6 +235,22 @@ public sealed partial class TestRulesTests
         AssertNone(offenders, "These files are in an area already converted to Shouldly, yet still use xUnit's plain Assert:");
     }
 
+    [Fact]
+    public void StepRunners_Always_MadeByTheirBuilder()
+    {
+        // Built from two pieces so this file does not hold the text it searches for. A target-typed
+        // new( is not seen here and is left to review.
+        var handMade = "new " + nameof(AgentStepRunner) + "(";
+
+        var offenders = SourceFiles()
+            .Select(path => (Full: path, Relative: RelativePath(path)))
+            .Where(file => !file.Relative.StartsWith("Support/Builders/", StringComparison.Ordinal))
+            .Where(file => File.ReadAllText(file.Full).Contains(handMade, StringComparison.Ordinal))
+            .Select(file => file.Relative);
+
+        AssertNone(offenders, "These files make a step runner by hand, not with its builder in Support/Builders/:");
+    }
+
     private static IEnumerable<MethodInfo> TestMethods() =>
         TestClasses()
             .SelectMany(type => type.GetMethods(

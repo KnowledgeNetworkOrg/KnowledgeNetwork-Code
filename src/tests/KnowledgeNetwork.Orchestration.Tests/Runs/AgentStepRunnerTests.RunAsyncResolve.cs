@@ -110,13 +110,9 @@ public sealed partial class AgentStepRunnerTests
     }
 
     private static AgentStepRunner ResolveRunner(TempOriginRepository repository, IAgentHarness agent) =>
-        new(
-            new TestAgentRegistry(agent),
-            repository.Commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance,
-            baseMerge: new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance));
+        new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .Build();
 
     private static Run ResolveRunIn(TempOriginRepository repository)
     {
@@ -125,7 +121,7 @@ public sealed partial class AgentStepRunnerTests
             Branch = repository.Branch,
             BaseBranch = "main",
             BaseCommit = repository.BaseCommit,
-            Steps = Workflow.NewSteps(Kinds(RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Land)),
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Land)),
         };
 
         return run.WithStep(1, step => step with { Origin = RunStepOrigin.LandLoop, Round = 1 });

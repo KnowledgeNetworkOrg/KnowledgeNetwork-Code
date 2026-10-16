@@ -34,7 +34,7 @@ public sealed partial class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             using var coordinator = NewCoordinator(
-                store, workflows: new ListSource(AgentStepRunnerTests.Kinds(kinds)));
+                store, workflows: new ListSource(WorkflowStepsBuilder.OfKinds(kinds)));
 
             var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
                 coordinator.StartAsync(new StartRunRequest { Repository = "someone/some-repo" }));
@@ -55,7 +55,7 @@ public sealed partial class RunCoordinatorTests
         {
             using var coordinator = NewCoordinator(
                 store,
-                workflows: new ListSource(AgentStepRunnerTests.Kinds(
+                workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Approve, RunStepKind.Land)));
 
             var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
@@ -369,7 +369,7 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            var kinds = AgentStepRunnerTests.Kinds(
+            var kinds = WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
 
             var backwards = kinds
@@ -396,7 +396,7 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            var kinds = AgentStepRunnerTests.Kinds(
+            var kinds = WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
 
             var landOutOfStage = kinds

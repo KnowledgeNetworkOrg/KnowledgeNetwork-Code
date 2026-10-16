@@ -417,7 +417,7 @@ public sealed partial class RunCoordinatorTests
             coordinator = Coordinated(
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Approve,
                     RunStepKind.Edit, RunStepKind.Land)),
                 briefs: new ThrowingBriefs(() =>

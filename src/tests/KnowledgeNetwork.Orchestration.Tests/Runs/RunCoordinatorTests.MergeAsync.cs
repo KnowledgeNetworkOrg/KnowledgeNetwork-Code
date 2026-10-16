@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -168,17 +169,24 @@ public sealed partial class RunCoordinatorTests
             };
 
             var pullRequests = new PretendPullRequests();
+            var clock = new FakeTimeProvider();
 
             using var coordinator = Coordinated(
                 store, new PretendSteps(PretendSteps.Fine), new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(), new DefaultWorkflowSource(), reporter, pullRequests: pullRequests,
-                time: new HurriedTime());
+                time: clock);
 
             var started = await coordinator.StartAsync(Request());
 
             await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            var refused = await coordinator.MergeAsync(started.Id);
+            var merging = coordinator.MergeAsync(started.Id);
+
+            // The merge's ten-second wait for the pass to unwind ends only when the fake clock moves past it.
+            clock.Advance(TimeSpan.FromSeconds(11));
+
+            // Bounded, so a longer wait in the coordinator fails this test instead of hanging it.
+            var refused = await merging.WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.NotNull(refused);
             Assert.False(refused.Succeeded);

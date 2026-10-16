@@ -101,7 +101,7 @@ public sealed class WorkflowTests
     [Fact]
     public void NewSteps_ReviewRound_KeepsEditAndCheckInReviewStage()
     {
-        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+        var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
             RunStepKind.Prepare,
             RunStepKind.Plan,
             RunStepKind.Review,
@@ -130,7 +130,7 @@ public sealed class WorkflowTests
     [Fact]
     public void NewSteps_GivenStageNotEarlier_KeepsIt()
     {
-        var kinds = AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
+        var kinds = WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
 
         var withGivenStage = kinds
             .Select((step, index) => index == 2 ? step with { Stage = RunStage.Review } : step)

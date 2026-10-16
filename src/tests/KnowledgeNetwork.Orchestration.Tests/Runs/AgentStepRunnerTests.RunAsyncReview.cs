@@ -434,13 +434,9 @@ public sealed partial class AgentStepRunnerTests
 
         var agent = ScriptedAgent.Editing(
             "CLAUDE.md", "rules, rewritten by the review\n", "PASS\n\nMust fix: none.");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent),
-            repository.Commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance,
-            lockedFiles: new LockedFilesGuard(repository.Git));
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithLockedFilesGuard(new LockedFilesGuard(repository.Git))
+            .Build();
 
         var run = RunWithAReview(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 3, Brief);
@@ -519,7 +515,7 @@ public sealed partial class AgentStepRunnerTests
 
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Plan,

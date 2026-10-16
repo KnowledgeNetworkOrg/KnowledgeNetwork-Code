@@ -179,7 +179,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             steps,
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -209,7 +209,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             steps,
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -232,7 +232,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             new PretendSteps(PretendSteps.Fine),
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -259,7 +259,7 @@ public sealed partial class RunCoordinatorTests
         await RunToCompletion(
             new PretendSteps(PretendSteps.Fine),
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -293,7 +293,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             steps,
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Review,
@@ -332,7 +332,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             steps,
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -365,7 +365,7 @@ public sealed partial class RunCoordinatorTests
                 ? new AgentStepResult { Succeeded = false, Detail = sentence }
                 : PretendSteps.Fine(step)),
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -427,7 +427,7 @@ public sealed partial class RunCoordinatorTests
             new PretendSteps(PretendSteps.Fine),
             landing,
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)));
 
         Assert.Equal(RunState.Failed, run.State);
@@ -474,7 +474,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendPersonSteps(),
                 new PretendLanding(),
                 new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,
@@ -520,7 +520,7 @@ public sealed partial class RunCoordinatorTests
                 new PretendPersonSteps(),
                 new PretendLanding(),
                 new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,
@@ -558,7 +558,7 @@ public sealed partial class RunCoordinatorTests
             new PretendSteps(PretendSteps.Fine),
             landing,
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
             discard: false);
 

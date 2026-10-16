@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -142,18 +143,21 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
+            var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
                 new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 2), time: new HurriedTime());
+                runOptions: Silence(note: 1, stop: 2), time: clock);
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
 
             power.Sleep(TimeSpan.FromMinutes(2));
+            clock.Advance(WellPastALook);
 
+            // A wrong stop would land on the watch's own thread after the move returns.
             await Task.Delay(200);
 
             var running = store.Find(started.Id)!;

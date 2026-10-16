@@ -37,7 +37,7 @@ public sealed partial class AgentStepRunnerTests
         IAgentHarness agent,
         RunStepKind kind)
     {
-        var runner = new AgentStepRunner(new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
         // The default list holds each kind once, so the kind is enough to find the position.
         var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == kind);
@@ -50,12 +50,7 @@ public sealed partial class AgentStepRunnerTests
         TempRepository repository,
         IAgentHarness agent,
         IStepCommits? commits = null) =>
-        new(
-            new TestAgentRegistry(agent),
-            commits ?? repository.Commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance);
+        new AgentStepRunnerBuilder(new TestAgentRegistry(agent), commits ?? repository.Commits).Build();
 
     /// <summary>
     /// A run carrying a review at position 3, as the default list does, with the commit the run
@@ -65,7 +60,7 @@ public sealed partial class AgentStepRunnerTests
         NewRun(directory) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -112,7 +107,7 @@ public sealed partial class AgentStepRunnerTests
         NewRun(directory) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -127,7 +122,7 @@ public sealed partial class AgentStepRunnerTests
         NewRun(directory) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -226,17 +221,6 @@ public sealed partial class AgentStepRunnerTests
 
         return run;
     }
-
-    /// <summary>A list of steps each named for its kind.</summary>
-    internal static IReadOnlyList<WorkflowStep> Kinds(params RunStepKind[] kinds) =>
-        kinds
-            .Select(kind => new WorkflowStep
-            {
-                Kind = kind,
-                Name = kind.ToString(),
-                Performer = Workflow.PerformerOf(kind),
-            })
-            .ToList();
 
     private static Run NewRun(string? directory) => new()
     {

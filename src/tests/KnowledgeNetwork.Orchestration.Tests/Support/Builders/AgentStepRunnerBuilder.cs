@@ -1,0 +1,84 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Runs;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace KnowledgeNetwork.Orchestration.Tests.Support.Builders;
+
+/// <summary>
+/// An <see cref="AgentStepRunner"/> over the usual stand-ins, so a test replaces only the one it is
+/// about. The agents and the commits have no usual one: every test passes its own.
+/// </summary>
+/// <remarks>
+/// The record file and the event hub are the real ones, because what ends up in a step's commit is
+/// part of what the step runner's tests check, and a pretend one would put nothing there.
+/// </remarks>
+internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStepCommits commits)
+{
+    private IRunRecordFile record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
+
+    private IRunEventHub events = new RunEventHub();
+
+    private ILogger<AgentStepRunner> logger = NullLogger<AgentStepRunner>.Instance;
+
+    private IStepCosts? costs;
+
+    private IOptions<DiagnosticsOptions>? diagnostics;
+
+    private IBaseMerge? baseMerge;
+
+    private ILockedFilesGuard? lockedFilesGuard;
+
+    public AgentStepRunnerBuilder WithRecordFile(IRunRecordFile record)
+    {
+        this.record = record;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithEvents(IRunEventHub events)
+    {
+        this.events = events;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithLogger(ILogger<AgentStepRunner> logger)
+    {
+        this.logger = logger;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithCosts(IStepCosts costs)
+    {
+        this.costs = costs;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithDiagnostics(IOptions<DiagnosticsOptions> diagnostics)
+    {
+        this.diagnostics = diagnostics;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithBaseMerge(IBaseMerge baseMerge)
+    {
+        this.baseMerge = baseMerge;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithLockedFilesGuard(ILockedFilesGuard lockedFilesGuard)
+    {
+        this.lockedFilesGuard = lockedFilesGuard;
+
+        return this;
+    }
+
+    public AgentStepRunner Build() =>
+        new(agents, commits, record, events, logger, costs, diagnostics, baseMerge, lockedFilesGuard);
+}

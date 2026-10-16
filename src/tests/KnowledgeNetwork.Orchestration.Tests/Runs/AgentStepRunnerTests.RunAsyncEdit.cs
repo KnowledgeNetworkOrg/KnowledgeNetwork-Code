@@ -140,7 +140,7 @@ public sealed partial class AgentStepRunnerTests
         // the plan by design.
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Edit, RunStepKind.Land)),
         };
 
@@ -191,7 +191,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -228,7 +228,7 @@ public sealed partial class AgentStepRunnerTests
         var run = NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,

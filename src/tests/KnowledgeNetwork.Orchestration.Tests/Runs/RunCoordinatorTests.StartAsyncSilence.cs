@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -22,12 +23,13 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
+            var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
                 new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 5), time: new HurriedTime());
+                runOptions: Silence(note: 1, stop: 5), time: clock);
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -35,7 +37,10 @@ public sealed partial class RunCoordinatorTests
             power.Pass(TimeSpan.FromMinutes(1));
 
             var said = await WaitUntil(
-                store, started.Id, run => Step(run, "Plan").Detail == "No word from the agent for 1 minute.");
+                store,
+                started.Id,
+                run => Step(run, "Plan").Detail == "No word from the agent for 1 minute.",
+                clock);
 
             Assert.Equal(RunStepState.Running, Step(said, "Plan").State);
 
@@ -50,23 +55,24 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
+            var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
                 new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 5), time: new HurriedTime());
+                runOptions: Silence(note: 1, stop: 5), time: clock);
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
 
             power.Pass(TimeSpan.FromMinutes(1));
 
-            await WaitUntil(store, started.Id, run => Step(run, "Plan").Detail is not null);
+            await WaitUntil(store, started.Id, run => Step(run, "Plan").Detail is not null, clock);
 
             steps.Speak(started.Id, 1);
 
-            var cleared = await WaitUntil(store, started.Id, run => Step(run, "Plan").Detail is null);
+            var cleared = await WaitUntil(store, started.Id, run => Step(run, "Plan").Detail is null, clock);
 
             Assert.Equal(RunStepState.Running, Step(cleared, "Plan").State);
 
@@ -82,26 +88,27 @@ public sealed partial class RunCoordinatorTests
             var reporter = new PretendReporter();
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
+            var clock = new FakeTimeProvider();
             var pullRequests = new PretendPullRequests();
             var steps = new SilentSteps(events, silent: "Edit");
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,
                     RunStepKind.Edit,
                     RunStepKind.Land)),
                 reporter, events, pullRequests: pullRequests, power: power,
-                runOptions: Silence(note: 1, stop: 2), time: new HurriedTime());
+                runOptions: Silence(note: 1, stop: 2), time: clock);
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
 
             power.Pass(TimeSpan.FromMinutes(2));
 
-            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
+            var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id), clock);
 
             Assert.Equal(RunState.Interrupted, stopped.State);
             Assert.Equal(
@@ -131,6 +138,7 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
+            var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
             var telling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -149,7 +157,7 @@ public sealed partial class RunCoordinatorTests
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
                 new DefaultWorkflowSource(), reporter, events, power: power,
-                runOptions: Silence(note: 1, stop: 5), time: new HurriedTime());
+                runOptions: Silence(note: 1, stop: 5), time: clock);
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -158,6 +166,9 @@ public sealed partial class RunCoordinatorTests
             await telling.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             power.Pass(TimeSpan.FromMinutes(1));
+            clock.Advance(WellPastALook);
+
+            // A poll that should have ended would write its note on its own thread after the move returns.
             await Task.Delay(200);
             told.SetResult();
 
@@ -176,18 +187,21 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
+            var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
                 new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 0, stop: 0), time: new HurriedTime());
+                runOptions: Silence(note: 0, stop: 0), time: clock);
 
             var started = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
 
             power.Pass(TimeSpan.FromMinutes(100));
+            clock.Advance(WellPastALook);
 
+            // A wrong stop would land on the watch's own thread after the move returns.
             await Task.Delay(200);
 
             Assert.Equal(RunState.Working, store.Find(started.Id)!.State);
@@ -203,12 +217,13 @@ public sealed partial class RunCoordinatorTests
         {
             var events = new PretendEventHub();
             var power = new PretendMachinePower();
+            var clock = new FakeTimeProvider();
             var steps = new SilentSteps(events);
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
                 new DefaultWorkflowSource(), events: events, power: power,
-                runOptions: Silence(note: 1, stop: 2, runsAtOnce: 1), time: new HurriedTime());
+                runOptions: Silence(note: 1, stop: 2, runsAtOnce: 1), time: clock);
 
             var first = await coordinator.StartAsync(Request());
             await steps.Running.WaitAsync(TimeSpan.FromSeconds(10));
@@ -218,7 +233,7 @@ public sealed partial class RunCoordinatorTests
 
             power.Pass(TimeSpan.FromMinutes(2));
 
-            await WaitUntil(store, first.Id, run => run.State == RunState.Interrupted);
+            await WaitUntil(store, first.Id, run => run.State == RunState.Interrupted, clock);
 
             var started = await WaitUntil(store, second.Id, run => run.State == RunState.Working);
 

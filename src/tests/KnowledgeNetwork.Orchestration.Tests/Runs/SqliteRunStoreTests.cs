@@ -320,7 +320,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var run = (NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Review,
@@ -769,7 +769,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
         };
 
         Assert.Throws<ArgumentException>(() => store.Add(run));
@@ -909,7 +909,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
         });
 
@@ -1111,7 +1111,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
         });
 
@@ -1382,7 +1382,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var run = store.Add(NewRun() with
         {
             Steps = Workflow.NewSteps(
-                AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
+                WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
         });
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
@@ -1428,7 +1428,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var run = store.Add(NewRun() with
         {
             Steps = Workflow.NewSteps(
-                AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
+                WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
         });
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
@@ -1470,7 +1470,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land))
                 .Select(step => step.Kind switch
                 {
@@ -1576,7 +1576,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
         });
 
@@ -1918,7 +1918,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var run = store.Add(NewRun() with
         {
             Steps = Workflow.NewSteps(
-                AgentStepRunnerTests.Kinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
+                WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Land)),
             NextStepId = 4,
         });
 
@@ -2108,7 +2108,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var run = NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Approve))
                 .Select((step, position) => step with { Origin = marks[position].Origin, Round = marks[position].Round })
                 .ToList(),
@@ -2136,7 +2136,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var run = NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Land))
                 .Select((step, position) => position == 1
                     ? step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 }
@@ -2455,7 +2455,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         var run = store.Add(NewRun() with
         {
-            Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land))
                 .Select(step => step.Kind switch
                 {

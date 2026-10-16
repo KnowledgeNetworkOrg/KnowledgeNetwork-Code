@@ -238,7 +238,7 @@ public sealed partial class RunCoordinatorTests
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)),
                 pullRequests: pullRequests);
 
@@ -274,7 +274,7 @@ public sealed partial class RunCoordinatorTests
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)),
                 pullRequests: pullRequests);
 
@@ -313,7 +313,7 @@ public sealed partial class RunCoordinatorTests
 
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(), new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)));
 
             var started = await coordinator.StartAsync(Request());

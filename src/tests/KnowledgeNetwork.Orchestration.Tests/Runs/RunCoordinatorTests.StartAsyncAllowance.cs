@@ -115,7 +115,7 @@ public sealed partial class RunCoordinatorTests
             using var coordinator = Coordinated(
                 store, steps, new PretendPersonSteps(), new PretendLanding(),
                 new PretendWorkspaces(),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare,
                     RunStepKind.Plan,
                     RunStepKind.Review,

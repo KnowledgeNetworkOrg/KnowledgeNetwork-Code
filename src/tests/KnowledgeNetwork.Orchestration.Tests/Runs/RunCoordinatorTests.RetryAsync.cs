@@ -752,7 +752,7 @@ public sealed partial class RunCoordinatorTests
 
             var run = NewStoredRun() with
             {
-                Steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
             };
 

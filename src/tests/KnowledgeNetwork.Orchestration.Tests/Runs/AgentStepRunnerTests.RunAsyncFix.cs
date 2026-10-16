@@ -121,7 +121,7 @@ public sealed partial class AgentStepRunnerTests
 
         var run = (NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         })
             .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, Round = LoopRules.Check.Limit!.Value });
@@ -233,7 +233,7 @@ public sealed partial class AgentStepRunnerTests
         var run = NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,

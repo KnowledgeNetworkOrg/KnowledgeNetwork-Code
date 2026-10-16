@@ -1,0 +1,221 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Power;
+using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Workspaces;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace KnowledgeNetwork.Orchestration.Tests.Support.Builders;
+
+/// <summary>
+/// A <see cref="RunCoordinator"/> over the quiet stand-ins, so a test replaces only the ones it is
+/// about. The run store has no usual one: every test passes its own.
+/// </summary>
+/// <remarks>
+/// The stand-ins are made when the coordinator is built, not when the builder is, so a builder
+/// builds coordinators that share nothing.
+/// </remarks>
+internal sealed class RunCoordinatorBuilder(IRunStore store)
+{
+    private IAgentStepRunner? agentSteps;
+
+    private IPersonStepRunner? personSteps;
+
+    private ILandingStep? landing;
+
+    private IWorkspaceProvider? workspaces;
+
+    private IWorkflowSource? workflows;
+
+    private IRunStatusReporter? reporter;
+
+    private IRunEventHub? events;
+
+    private IStepCommits? commits;
+
+    private IPullRequestClient? pullRequests;
+
+    private ILogger<RunCoordinator>? logger;
+
+    private IAgentHarnessRegistry? agents;
+
+    private IAgentModels? agentModels;
+
+    private ITaskBriefBuilder? briefs;
+
+    private IOptionsMonitor<RunOptions>? runOptions;
+
+    private IBaseMerge? baseMerge;
+
+    private IBranchClient? branches;
+
+    private IBoardStatusWriter? board;
+
+    private IMachinePower? power;
+
+    private TimeProvider? time;
+
+    public RunCoordinatorBuilder WithAgentSteps(IAgentStepRunner agentSteps)
+    {
+        this.agentSteps = agentSteps;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithPersonSteps(IPersonStepRunner personSteps)
+    {
+        this.personSteps = personSteps;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithLanding(ILandingStep landing)
+    {
+        this.landing = landing;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithWorkspaces(IWorkspaceProvider workspaces)
+    {
+        this.workspaces = workspaces;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithWorkflows(IWorkflowSource workflows)
+    {
+        this.workflows = workflows;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithReporter(IRunStatusReporter reporter)
+    {
+        this.reporter = reporter;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithEvents(IRunEventHub events)
+    {
+        this.events = events;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithCommits(IStepCommits commits)
+    {
+        this.commits = commits;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithPullRequests(IPullRequestClient pullRequests)
+    {
+        this.pullRequests = pullRequests;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithLogger(ILogger<RunCoordinator> logger)
+    {
+        this.logger = logger;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithAgents(IAgentHarnessRegistry agents)
+    {
+        this.agents = agents;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithAgentModels(IAgentModels agentModels)
+    {
+        this.agentModels = agentModels;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithBriefs(ITaskBriefBuilder briefs)
+    {
+        this.briefs = briefs;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithRunOptions(IOptionsMonitor<RunOptions> runOptions)
+    {
+        this.runOptions = runOptions;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithBaseMerge(IBaseMerge baseMerge)
+    {
+        this.baseMerge = baseMerge;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithBranches(IBranchClient branches)
+    {
+        this.branches = branches;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithBoard(IBoardStatusWriter board)
+    {
+        this.board = board;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithPower(IMachinePower power)
+    {
+        this.power = power;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithTime(TimeProvider time)
+    {
+        this.time = time;
+
+        return this;
+    }
+
+    public RunCoordinator Build()
+    {
+        // The words of a pull request read the same commits the coordinator does.
+        var stepCommits = commits ?? new PretendCommits();
+
+        return new(
+            store,
+            workspaces ?? new PretendWorkspaces(),
+            briefs ?? new PretendBriefs(),
+            agentSteps ?? new PretendSteps(PretendSteps.Fine),
+            personSteps ?? new PretendPersonSteps(),
+            agents ?? new TestAgentRegistry(ScriptedAgent.Saying("")),
+            agentModels ?? new PretendAgentModels(PretendAgentModels.Claude),
+            landing ?? new PretendLanding(),
+            baseMerge ?? new PretendBaseMerge(),
+            pullRequests ?? new PretendPullRequests(),
+            branches ?? new PretendBranches(),
+            stepCommits,
+            new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
+            reporter ?? new PretendReporter(),
+            board ?? new PretendBoardWriter(),
+            events ?? new PretendEventHub(),
+            workflows ?? new DefaultWorkflowSource(),
+            power ?? new PretendMachinePower(),
+            runOptions ?? new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 5 }),
+            time ?? TimeProvider.System,
+            logger ?? NullLogger<RunCoordinator>.Instance);
+    }
+}

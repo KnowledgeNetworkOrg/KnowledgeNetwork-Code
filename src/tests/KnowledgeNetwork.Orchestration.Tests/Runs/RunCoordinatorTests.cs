@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -33,8 +34,22 @@ public sealed partial class RunCoordinatorTests
 
     private const RunStepOrigin CL = RunStepOrigin.CheckLoop;
 
+    /// <summary>
+    /// How long the coordinator's silence watch waits between its looks: a copy of the
+    /// coordinator's own, which the tests cannot read.
+    /// </summary>
+    private static readonly TimeSpan SilencePoll = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// A clock move far past one look of the silence watch, for a test that moves the clock once
+    /// and then checks nothing happened. Moved by exactly <see cref="SilencePoll"/>, such a test
+    /// would see no look at all once the coordinator's poll grew, and would pass without proving
+    /// anything. A poll longer than this move would do the same, so raise it with the poll.
+    /// </summary>
+    private static readonly TimeSpan WellPastALook = TimeSpan.FromMinutes(10);
+
     /// <summary>A list with neither a review nor an approve, so no draft pull request opens.</summary>
-    private static ListSource NoReviewList() => new(AgentStepRunnerTests.Kinds(
+    private static ListSource NoReviewList() => new(WorkflowStepsBuilder.OfKinds(
         RunStepKind.Prepare,
         RunStepKind.Plan,
         RunStepKind.Edit,
@@ -42,7 +57,7 @@ public sealed partial class RunCoordinatorTests
         RunStepKind.Land));
 
     /// <summary>The list the approval tests run: a plan, the gate, then the rest.</summary>
-    private static ListSource ApproveList() => new(AgentStepRunnerTests.Kinds(
+    private static ListSource ApproveList() => new(WorkflowStepsBuilder.OfKinds(
         RunStepKind.Prepare,
         RunStepKind.Plan,
         RunStepKind.Approve,
@@ -263,25 +278,77 @@ public sealed partial class RunCoordinatorTests
         IBranchClient? branches = null,
         IBoardStatusWriter? board = null,
         IMachinePower? power = null,
-        TimeProvider? time = null) =>
-        Coordinated(
-            store,
-            new PretendSteps(PretendSteps.Fine),
-            new PretendPersonSteps(),
-            new PretendLanding(),
-            workspaces ?? new PretendWorkspaces(),
-            workflows ?? new DefaultWorkflowSource(),
-            reporter,
-            events,
-            commits,
-            pullRequests: pullRequests,
-            agents: agents,
-            agentModels: agentModels,
-            runOptions: runOptions,
-            branches: branches,
-            board: board,
-            power: power,
-            time: time);
+        TimeProvider? time = null)
+    {
+        var builder = new RunCoordinatorBuilder(store);
+
+        if (reporter is not null)
+        {
+            builder.WithReporter(reporter);
+        }
+
+        if (events is not null)
+        {
+            builder.WithEvents(events);
+        }
+
+        if (workspaces is not null)
+        {
+            builder.WithWorkspaces(workspaces);
+        }
+
+        if (workflows is not null)
+        {
+            builder.WithWorkflows(workflows);
+        }
+
+        if (commits is not null)
+        {
+            builder.WithCommits(commits);
+        }
+
+        if (pullRequests is not null)
+        {
+            builder.WithPullRequests(pullRequests);
+        }
+
+        if (agents is not null)
+        {
+            builder.WithAgents(agents);
+        }
+
+        if (agentModels is not null)
+        {
+            builder.WithAgentModels(agentModels);
+        }
+
+        if (runOptions is not null)
+        {
+            builder.WithRunOptions(runOptions);
+        }
+
+        if (branches is not null)
+        {
+            builder.WithBranches(branches);
+        }
+
+        if (board is not null)
+        {
+            builder.WithBoard(board);
+        }
+
+        if (power is not null)
+        {
+            builder.WithPower(power);
+        }
+
+        if (time is not null)
+        {
+            builder.WithTime(time);
+        }
+
+        return builder.Build();
+    }
 
     /// <summary>
     /// A coordinator with every collaborator supplied, so a test states only the ones it cares
@@ -309,30 +376,84 @@ public sealed partial class RunCoordinatorTests
         IMachinePower? power = null,
         TimeProvider? time = null)
     {
-        var stepCommits = commits ?? new PretendCommits();
+        var builder = new RunCoordinatorBuilder(store)
+            .WithAgentSteps(steps)
+            .WithPersonSteps(personSteps)
+            .WithLanding(landing)
+            .WithWorkspaces(workspaces)
+            .WithWorkflows(workflows);
 
-        return new(
-            store,
-            workspaces,
-            briefs ?? new PretendBriefs(),
-            steps,
-            personSteps,
-            agents ?? new TestAgentRegistry(ScriptedAgent.Saying("")),
-            agentModels ?? new PretendAgentModels(PretendAgentModels.Claude),
-            landing,
-            baseMerge ?? new PretendBaseMerge(),
-            pullRequests ?? new PretendPullRequests(),
-            branches ?? new PretendBranches(),
-            stepCommits,
-            new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
-            reporter ?? new PretendReporter(),
-            board ?? new PretendBoardWriter(),
-            events ?? new PretendEventHub(),
-            workflows ?? new DefaultWorkflowSource(),
-            power ?? new PretendMachinePower(),
-            runOptions ?? new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 5 }),
-            time ?? TimeProvider.System,
-            logger ?? NullLogger<RunCoordinator>.Instance);
+        if (reporter is not null)
+        {
+            builder.WithReporter(reporter);
+        }
+
+        if (events is not null)
+        {
+            builder.WithEvents(events);
+        }
+
+        if (commits is not null)
+        {
+            builder.WithCommits(commits);
+        }
+
+        if (pullRequests is not null)
+        {
+            builder.WithPullRequests(pullRequests);
+        }
+
+        if (logger is not null)
+        {
+            builder.WithLogger(logger);
+        }
+
+        if (agents is not null)
+        {
+            builder.WithAgents(agents);
+        }
+
+        if (agentModels is not null)
+        {
+            builder.WithAgentModels(agentModels);
+        }
+
+        if (briefs is not null)
+        {
+            builder.WithBriefs(briefs);
+        }
+
+        if (runOptions is not null)
+        {
+            builder.WithRunOptions(runOptions);
+        }
+
+        if (baseMerge is not null)
+        {
+            builder.WithBaseMerge(baseMerge);
+        }
+
+        if (branches is not null)
+        {
+            builder.WithBranches(branches);
+        }
+
+        if (board is not null)
+        {
+            builder.WithBoard(board);
+        }
+
+        if (power is not null)
+        {
+            builder.WithPower(power);
+        }
+
+        if (time is not null)
+        {
+            builder.WithTime(time);
+        }
+
+        return builder.Build();
     }
 
     /// <summary>
@@ -441,7 +562,12 @@ public sealed partial class RunCoordinatorTests
     /// Waits for a run to reach a state the test is waiting on, rather than assuming a background
     /// task finished. Throws on timeout, so a run that never settles fails loudly.
     /// </summary>
-    private static async Task<Run> WaitUntil(SqliteRunStore store, string id, Func<Run, bool> ready)
+    /// <param name="clock">
+    /// The fake clock the coordinator was given, when the state waited on comes of its silence watch:
+    /// a fake clock fires nothing by itself, so each wait moves it on by one poll.
+    /// </param>
+    private static async Task<Run> WaitUntil(
+        SqliteRunStore store, string id, Func<Run, bool> ready, FakeTimeProvider? clock = null)
     {
         for (var attempt = 0; attempt < 100; attempt++)
         {
@@ -451,6 +577,8 @@ public sealed partial class RunCoordinatorTests
             {
                 return current;
             }
+
+            clock?.Advance(SilencePoll);
 
             await Task.Delay(50);
         }

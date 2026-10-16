@@ -28,7 +28,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             steps,
             landing,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -64,7 +64,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             steps,
             landing,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -452,7 +452,7 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(
             steps,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Review, RunStepKind.Land)));
 
         Assert.Equal(["Plan", "Edit", "Review"], steps.Ran.ToArray());

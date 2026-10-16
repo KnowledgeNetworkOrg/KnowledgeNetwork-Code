@@ -172,7 +172,7 @@ public sealed partial class RunCoordinatorTests
             var run = await RunAndKeep(
                 store,
                 new PretendSteps(PretendSteps.Fine),
-                new ListSource(AgentStepRunnerTests.Kinds(
+                new ListSource(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Prepare, RunStepKind.Land)));
 
             Assert.Equal(

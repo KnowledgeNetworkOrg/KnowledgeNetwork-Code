@@ -124,7 +124,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         };
 
@@ -157,7 +157,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         };
 
@@ -180,7 +180,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
         var run = (NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -225,7 +225,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         };
 
@@ -262,7 +262,7 @@ public sealed partial class AgentStepRunnerTests
             using var repository = await TempRepository.NewAsync();
             var run = NewRun(repository.Path) with
             {
-                Steps = Workflow.NewSteps(Kinds(
+                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
             };
 
@@ -284,7 +284,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         };
 
@@ -313,7 +313,7 @@ public sealed partial class AgentStepRunnerTests
             using var repository = await TempRepository.NewAsync();
             var run = NewRun(repository.Path) with
             {
-                Steps = Workflow.NewSteps(Kinds(
+                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                     RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
             };
 
@@ -558,7 +558,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
         var run = NewRun(repository.Path) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         };
 
@@ -597,18 +597,14 @@ public sealed partial class AgentStepRunnerTests
         await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
 
         var agent = ScriptedAgent.Editing(LockedFiles.ListPath, "[locked]\n", "PASS\ndotnet test");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent),
-            repository.Commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance,
-            lockedFiles: new LockedFilesGuard(repository.Git));
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithLockedFilesGuard(new LockedFilesGuard(repository.Git))
+            .Build();
 
         var run = NewRun(repository.Directory) with
         {
             Branch = repository.Branch,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land)),
         };
         var result = await runner.RunAsync(run, 2, Brief);

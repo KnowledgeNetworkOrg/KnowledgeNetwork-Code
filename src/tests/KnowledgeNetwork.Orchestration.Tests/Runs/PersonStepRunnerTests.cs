@@ -343,7 +343,7 @@ public sealed class PersonStepRunnerTests
     /// <summary>Prepare, Plan, an Edit whose commit held locked files, its locked-files decision at 3, then Land.</summary>
     private static Run LockedFilesDecisionRun(string directory, string heldCommit)
     {
-        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+        var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
             RunStepKind.Prepare,
             RunStepKind.Plan,
             RunStepKind.Edit,
@@ -359,7 +359,7 @@ public sealed class PersonStepRunnerTests
     /// <summary>Prepare, Plan, a Review whose commit apart held a locked file, its decision at 3, then Land.</summary>
     private static Run ReviewDecisionRun(string directory, string heldCommit)
     {
-        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+        var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
             RunStepKind.Prepare,
             RunStepKind.Plan,
             RunStepKind.Review,
@@ -389,7 +389,7 @@ public sealed class PersonStepRunnerTests
     /// </remarks>
     private static Run WaitingRun(string? directory)
     {
-        var steps = Workflow.NewSteps(AgentStepRunnerTests.Kinds(
+        var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
             RunStepKind.Prepare,
             RunStepKind.Plan,
             RunStepKind.Approve,

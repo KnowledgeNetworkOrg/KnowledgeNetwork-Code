@@ -16,8 +16,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 1, Brief);
@@ -33,8 +32,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempOriginRepository.NewAsync("run/31-the-agent-steps-0badcafe");
 
         var agent = ScriptedAgent.Saying("I have made all the required changes.");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 2, Brief);
@@ -55,7 +53,7 @@ public sealed partial class AgentStepRunnerTests
         var commits = new StepCommits(repository.Git, pushLog);
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(new TestAgentRegistry(agent), commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), commits).Build();
 
         var result = await runner.RunAsync(NewRun(repository.Path), 1, Brief);
 
@@ -95,9 +93,9 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("PASS\ndotnet test");
-        var runner = new AgentStepRunner(new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        var run = NewRun(repository.Path) with { Steps = Workflow.NewSteps(Kinds(
+        var run = NewRun(repository.Path) with { Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
             RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Check, RunStepKind.Check, RunStepKind.Land)) };
 
         Assert.True((await runner.RunAsync(run, 2, Brief)).Succeeded);

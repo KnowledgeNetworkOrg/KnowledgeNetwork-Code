@@ -177,7 +177,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(
             new PretendSteps(PretendSteps.Fine),
             pullRequests: pullRequests,
-            workflows: new ListSource(AgentStepRunnerTests.Kinds(
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Land)),
             discard: false);
 

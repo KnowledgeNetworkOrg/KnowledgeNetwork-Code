@@ -21,7 +21,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -211,7 +211,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -269,7 +269,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -308,7 +308,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -357,7 +357,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -387,12 +387,12 @@ public sealed partial class AgentStepRunnerTests
         var log = new RecordingLogger<AgentStepRunner>();
         var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
 
-        var reviewed = await new AgentStepRunner(
+        var reviewed = await new AgentStepRunnerBuilder(
             new TestAgentRegistry(reviewer),
-            new CommitsThatLoseAFile(repository.Commits, StepFiles.PathOf(run, run.Steps[5].Id, run.Steps[5])),
-            Record,
-            new RunEventHub(),
-            log).RunAsync(run, 8, Brief);
+            new CommitsThatLoseAFile(repository.Commits, StepFiles.PathOf(run, run.Steps[5].Id, run.Steps[5])))
+            .WithLogger(log)
+            .Build()
+            .RunAsync(run, 8, Brief);
 
         Assert.True(reviewed.Succeeded);
 
@@ -418,7 +418,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -447,12 +447,12 @@ public sealed partial class AgentStepRunnerTests
         var log = new RecordingLogger<AgentStepRunner>();
         var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
 
-        var reviewed = await new AgentStepRunner(
+        var reviewed = await new AgentStepRunnerBuilder(
             new TestAgentRegistry(reviewer),
-            new CommitsThatCannotReadAnswers(repository.Commits),
-            Record,
-            new RunEventHub(),
-            log).RunAsync(run, 8, Brief);
+            new CommitsThatCannotReadAnswers(repository.Commits))
+            .WithLogger(log)
+            .Build()
+            .RunAsync(run, 8, Brief);
 
         Assert.True(reviewed.Succeeded);
 
@@ -501,7 +501,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -552,7 +552,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -591,7 +591,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -696,7 +696,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Approve,
@@ -732,7 +732,7 @@ public sealed partial class AgentStepRunnerTests
         var run = (NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Approve,
@@ -768,7 +768,7 @@ public sealed partial class AgentStepRunnerTests
         var run = NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -804,7 +804,7 @@ public sealed partial class AgentStepRunnerTests
         var run = NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -842,7 +842,7 @@ public sealed partial class AgentStepRunnerTests
         var run = NewRun(repository.Path) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Approve,
@@ -895,12 +895,11 @@ public sealed partial class AgentStepRunnerTests
         var log = new RecordingLogger<AgentStepRunner>();
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
 
-        var runner = new AgentStepRunner(
+        var runner = new AgentStepRunnerBuilder(
             new TestAgentRegistry(editor),
-            new CommitsThatCannotReadAnswers(repository.Commits),
-            Record,
-            new RunEventHub(),
-            log);
+            new CommitsThatCannotReadAnswers(repository.Commits))
+            .WithLogger(log)
+            .Build();
 
         var edited = await runner.RunAsync(approved, 3, Brief);
 
@@ -917,7 +916,7 @@ public sealed partial class AgentStepRunnerTests
     private static Run RunWithAGate(string? directory) =>
         NewRun(directory) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Approve,
@@ -932,7 +931,7 @@ public sealed partial class AgentStepRunnerTests
     private static Run RunWithTwoGates(string? directory) =>
         NewRun(directory) with
         {
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Approve,
@@ -948,7 +947,7 @@ public sealed partial class AgentStepRunnerTests
         NewRun(directory) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,
@@ -976,7 +975,7 @@ public sealed partial class AgentStepRunnerTests
         kinds.Add(RunStepKind.Check);
         kinds.Add(RunStepKind.Land);
 
-        var run = NewRun(directory) with { BaseCommit = baseCommit, Steps = Workflow.NewSteps(Kinds([.. kinds])) };
+        var run = NewRun(directory) with { BaseCommit = baseCommit, Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds([.. kinds])) };
 
         for (var index = 0; index < loop.Length; index++)
         {
@@ -1008,7 +1007,7 @@ public sealed partial class AgentStepRunnerTests
         NewRun(directory) with
         {
             BaseCommit = baseCommit,
-            Steps = Workflow.NewSteps(Kinds(
+            Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
                 RunStepKind.Prepare,
                 RunStepKind.Plan,
                 RunStepKind.Edit,

@@ -18,13 +18,9 @@ public sealed partial class AgentStepRunnerTests
         await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
 
         var agent = ScriptedAgent.Editing("CLAUDE.md", "rules, rewritten\n", "Changed the rules.\nAssumptions: none");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent),
-            repository.Commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance,
-            lockedFiles: new LockedFilesGuard(repository.Git));
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithLockedFilesGuard(new LockedFilesGuard(repository.Git))
+            .Build();
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 2, Brief);
@@ -51,13 +47,9 @@ public sealed partial class AgentStepRunnerTests
         await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
 
         var agent = ScriptedAgent.Editing("src/reader.cs", "code\n", "Changed the reader.\nAssumptions: none");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent),
-            repository.Commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance,
-            lockedFiles: new LockedFilesGuard(repository.Git));
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithLockedFilesGuard(new LockedFilesGuard(repository.Git))
+            .Build();
 
         var run = NewRun(repository.Directory) with { Branch = repository.Branch };
         var result = await runner.RunAsync(run, 2, Brief);

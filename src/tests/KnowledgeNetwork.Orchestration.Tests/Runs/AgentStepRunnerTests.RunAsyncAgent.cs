@@ -17,8 +17,7 @@ public sealed partial class AgentStepRunnerTests
 
         var claude = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var opencode = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(claude, opencode), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(claude, opencode), repository.Commits).Build();
 
         var result = await runner.RunAsync(NewRun(repository.Path) with { Agent = "opencode" }, 1, Brief);
 
@@ -36,8 +35,7 @@ public sealed partial class AgentStepRunnerTests
 
         var claude = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var opencode = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(claude, opencode), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(claude, opencode), repository.Commits).Build();
 
         // Position 1 names opencode; position 2 names none, so it is the run's default, Claude Code.
         var run = NewRun(repository.Path) with
@@ -64,8 +62,7 @@ public sealed partial class AgentStepRunnerTests
         using var repository = await TempRepository.NewAsync();
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
         var run = NewRun(repository.Path) with
         {
@@ -129,8 +126,7 @@ public sealed partial class AgentStepRunnerTests
             new AgentRunFinished(AgentOutcome.Succeeded, "1. Read the card.\nAssumptions: none", TimeSpan.FromSeconds(2), 3, 0.1m, "session"),
         ]));
 
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(agent), repository.Commits, Record, new RunEventHub(), NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
         var run = NewRun(repository.Path) with
         {

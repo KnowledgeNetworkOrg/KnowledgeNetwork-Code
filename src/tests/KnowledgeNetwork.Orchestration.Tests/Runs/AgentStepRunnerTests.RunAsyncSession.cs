@@ -184,14 +184,11 @@ public sealed partial class AgentStepRunnerTests
         IStepCosts costs,
         bool on,
         RecordingLogger<AgentStepRunner>? log = null) =>
-        new(
-            new TestAgentRegistry(agent),
-            repository.Commits,
-            Record,
-            new RunEventHub(),
-            log as ILogger<AgentStepRunner> ?? NullLogger<AgentStepRunner>.Instance,
-            costs,
-            Options.Create(new DiagnosticsOptions { RecordRunActivity = on }));
+        new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithLogger(log as ILogger<AgentStepRunner> ?? NullLogger<AgentStepRunner>.Instance)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = on }))
+            .Build();
 
     [NeedsGitFact]
     public async Task RunAsync_AgentAnnouncesSession_ReturnsSessionId()
@@ -265,12 +262,7 @@ public sealed partial class AgentStepRunnerTests
 
         var run = NewRun(repository.Path).WithStep(1, step => step with { Attempt = 2 });
 
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
-            repository.Commits,
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")), repository.Commits).Build();
 
         await runner.RunAsync(run, 1, Brief);
 
@@ -285,16 +277,14 @@ public sealed partial class AgentStepRunnerTests
     {
         // Stops rather than guessing a folder, which could have an agent working somewhere nobody
         // chose.
-        var runner = new AgentStepRunner(
+        var runner = new AgentStepRunnerBuilder(
             new TestAgentRegistry(ScriptedAgent.Saying("anything")),
             new StepCommits(
                 new KnowledgeNetwork.Orchestration.Git.GitRunner(
                     new KnowledgeNetwork.Orchestration.Processes.ProcessRunner(),
                     NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
-                NullLogger<StepCommits>.Instance),
-            Record,
-            new RunEventHub(),
-            NullLogger<AgentStepRunner>.Instance);
+                NullLogger<StepCommits>.Instance))
+            .Build();
 
         var result = await runner.RunAsync(NewRun(directory: null), 1, Brief);
 
@@ -312,7 +302,7 @@ public sealed partial class AgentStepRunnerTests
         var runId = NewRun(repository.Path).Id;
 
         var agent = ScriptedAgent.Saying("1. Read the card.\n2. Change the reader.");
-        var runner = new AgentStepRunner(new TestAgentRegistry(agent), repository.Commits, Record, hub, NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).WithEvents(hub).Build();
 
         await runner.RunAsync(NewRun(repository.Path), 1, Brief);
 
@@ -339,12 +329,7 @@ public sealed partial class AgentStepRunnerTests
         var hub = new RunEventHub();
         var runId = NewRun(repository.Path).Id;
 
-        var runner = new AgentStepRunner(
-            new TestAgentRegistry(ScriptedAgent.ThatCannotStart("claude was not found on PATH.")),
-            repository.Commits,
-            Record,
-            hub,
-            NullLogger<AgentStepRunner>.Instance);
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(ScriptedAgent.ThatCannotStart("claude was not found on PATH.")), repository.Commits).WithEvents(hub).Build();
 
         var result = await runner.RunAsync(NewRun(repository.Path), 2, Brief);
 
