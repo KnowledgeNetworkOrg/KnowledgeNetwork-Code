@@ -87,6 +87,9 @@ coverage/
 *.lcov
 .nyc_output/
 
+# Snapshot tests: what Shouldly's ShouldMatchApproved writes when a snapshot differs, never committed
+*.received.*
+
 # Backup files
 *_backup/
 *.bak

@@ -1,0 +1,41 @@
+# Shouldly compares a snapshot byte for byte, so an editor must not change one.
+[*.{approved,received}.txt]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = false
+trim_trailing_whitespace = false
+
+[*.cs]
+# NSubstitute's analyzers find a fake that does not do what the test says it does, so a finding
+# fails the build (ADR-015). Every id is named, because their default severities differ.
+dotnet_diagnostic.NS1000.severity = error
+dotnet_diagnostic.NS1001.severity = error
+dotnet_diagnostic.NS1002.severity = error
+dotnet_diagnostic.NS1003.severity = error
+dotnet_diagnostic.NS1004.severity = error
+dotnet_diagnostic.NS1005.severity = error
+dotnet_diagnostic.NS2000.severity = error
+dotnet_diagnostic.NS2001.severity = error
+dotnet_diagnostic.NS2002.severity = error
+dotnet_diagnostic.NS2003.severity = error
+dotnet_diagnostic.NS2004.severity = error
+dotnet_diagnostic.NS2005.severity = error
+dotnet_diagnostic.NS2006.severity = error
+dotnet_diagnostic.NS2007.severity = error
+dotnet_diagnostic.NS3000.severity = error
+dotnet_diagnostic.NS3001.severity = error
+dotnet_diagnostic.NS3002.severity = error
+dotnet_diagnostic.NS3003.severity = error
+dotnet_diagnostic.NS3004.severity = error
+dotnet_diagnostic.NS3005.severity = error
+dotnet_diagnostic.NS3006.severity = error
+dotnet_diagnostic.NS4000.severity = error
+dotnet_diagnostic.NS5000.severity = error
+dotnet_diagnostic.NS5001.severity = error
+dotnet_diagnostic.NS5002.severity = error
+dotnet_diagnostic.NS5003.severity = error
+dotnet_diagnostic.NS5004.severity = error
+
+# xUnit v3 asks for TestContext.Current.CancellationToken on every call that takes a token. The
+# existing tests predate it and are not changed in the move.
+dotnet_diagnostic.xUnit1051.severity = suggestion
