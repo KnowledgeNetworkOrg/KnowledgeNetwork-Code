@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using Microsoft.Extensions.Logging;
@@ -95,6 +96,14 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
     private const string StatusFieldName = "Status";
     private const string PriorityFieldName = "Priority";
     private const string SizeFieldName = "Size";
+
+    /// <summary>
+    /// The query root that answered for each owner, so only an owner's first successful read
+    /// guesses. The board is read every 30 seconds, and without this every read asked as a user
+    /// first: an organisation's board paid a failed request, and a warning in the log, each time.
+    /// Matched ignoring case, as GitHub matches logins. The client is a singleton, so reads overlap.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, string> ownerRoots = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<ProjectBoard> GetBoardAsync(
         string owner,
@@ -196,10 +205,70 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
     }
 
     /// <summary>
-    /// Asks for the first page as a user-owned project, then as an organisation-owned one. The
-    /// root that answers is reused for every later page.
+    /// Asks for the first page under the root that answered for this owner before, or guesses when
+    /// none has. The root that answers is reused for every later page, and remembered for the next
+    /// read.
     /// </summary>
     private async Task<(string OwnerRoot, JsonDocument Page)> FetchFirstPageAsync(
+        string owner,
+        int projectNumber,
+        CancellationToken cancellationToken)
+    {
+        if (ownerRoots.TryGetValue(owner, out var known))
+        {
+            JsonDocument? page = null;
+
+            try
+            {
+                page = await QueryAsync(known, owner, projectNumber, after: null, cancellationToken);
+            }
+            catch (GitHubCliException ex) when (IsMissingProject(ex))
+            {
+                throw NoSuchProject(owner, projectNumber, ex);
+            }
+            catch (GitHubCliException ex) when (IsUnknownOwner(ex))
+            {
+                // Forgotten below.
+            }
+
+            if (page is not null)
+            {
+                if (TryGetProject(page, known, out _))
+                {
+                    return (known, page);
+                }
+
+                var resolved = OwnerResolved(page, known);
+                page.Dispose();
+
+                if (resolved)
+                {
+                    throw NoSuchProject(owner, projectNumber);
+                }
+            }
+
+            // The login no longer answers where it did: renamed, deleted, or turned into the other
+            // kind of account. Forget the root, unless another read has already put a newer one in
+            // its place, and guess again, so a stale root never fails every later read too.
+            ownerRoots.TryRemove(KeyValuePair.Create(owner, known));
+        }
+
+        var first = await GuessFirstPageAsync(owner, projectNumber, cancellationToken);
+
+        // Only a root that holds the project is remembered. The guess hands back the organisation
+        // page however it answered, and an empty one would be forgotten on the next read anyway.
+        if (TryGetProject(first.Page, first.OwnerRoot, out _))
+        {
+            ownerRoots[owner] = first.OwnerRoot;
+        }
+
+        return first;
+    }
+
+    /// <summary>
+    /// Asks for the first page as a user-owned project, then as an organisation-owned one.
+    /// </summary>
+    private async Task<(string OwnerRoot, JsonDocument Page)> GuessFirstPageAsync(
         string owner,
         int projectNumber,
         CancellationToken cancellationToken)

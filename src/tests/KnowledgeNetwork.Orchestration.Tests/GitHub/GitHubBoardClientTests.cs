@@ -13,7 +13,7 @@ namespace KnowledgeNetwork.Orchestration.Tests.GitHub;
 /// being sent is a silent behaviour change. These tests hold the query to its word and check that a
 /// column with no cards is still drawn.
 /// </remarks>
-public sealed class GitHubBoardClientTests
+public sealed partial class GitHubBoardClientTests
 {
     [Fact]
     public async Task GetBoardAsync_Always_AsksForUnarchivedItemsOnly()
