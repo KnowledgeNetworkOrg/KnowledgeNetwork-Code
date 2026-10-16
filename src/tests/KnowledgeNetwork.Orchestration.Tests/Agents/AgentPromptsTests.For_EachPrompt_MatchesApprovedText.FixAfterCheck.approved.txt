@@ -25,8 +25,9 @@ Rules for this step:
 - A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
 - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
 - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
+- Leave alone a failure this change did not cause and that cannot be fixed inside this card, such as a flaky test or a test of code this change does not touch, and say why; fix the rest. If every failure is of that kind, change nothing; the check runs again.
 - Do not change a file listed under [locked] in .kncode/locked-files, if the repository has one, even where the card or the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, under Assumptions:, what you would have changed there and why; the person makes that change.
 
 Reply with:
-1. A short summary of what you changed to make the check pass, in plain sentences.
+1. A short summary of what you changed to make the check pass, in plain sentences. If you changed nothing, say why instead.
 2. A line beginning "Assumptions:" naming anything you had to decide for yourself.

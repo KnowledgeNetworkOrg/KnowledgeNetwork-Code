@@ -1112,7 +1112,14 @@ test('A card archived while its move settles is not brought back by that move', 
   await app.open()
 
   await dragCard(page, CARD_TITLE, 'Done')
-  await expect.poll(() => app.sent('POST', '/api/board/close')).toHaveLength(1)
+  // The close is followed at once by a read, which still has the card where GitHub's lagging read
+  // left it. The board empties only once that read has reached the stub, which fixes its reply on
+  // arrival: emptied sooner, the read takes the card away before it can be archived.
+  const readsAfterClose = () => {
+    const close = app.calls.findIndex((call) => call.method === 'POST' && call.path === '/api/board/close')
+    return close < 0 ? [] : app.calls.slice(close + 1).filter((call) => call.method === 'GET' && call.path === '/api/board')
+  }
+  await expect.poll(() => readsAfterClose().length).toBeGreaterThan(0)
 
   app.board = board({ Backlog: [], 'In progress': [], Done: [] })
   await face(page).click()

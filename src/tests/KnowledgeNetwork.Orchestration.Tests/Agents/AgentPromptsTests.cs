@@ -407,7 +407,8 @@ public sealed class AgentPromptsTests
     public void FixAfterCheck_Always_CarriesTheCheckReplyAndTheScopeRule()
     {
         // The fix is told what the check found: its reply carries the failing line and the
-        // commands it ran. This fix is not reviewed, so the prompt keeps it to what failed.
+        // commands it ran. This fix is not reviewed, so the prompt keeps it to what failed, and says
+        // when to leave a failure alone (#477).
         var prompt = AgentPrompts.FixAfterCheck(
             Brief,
             "FAIL\nReaderTests.Buffers fails: expected 2 reads, got 1.\ndotnet test src/Reader.Tests");
@@ -420,6 +421,8 @@ public sealed class AgentPromptsTests
         prompt.ShouldContain(
             "Fix what the build, the tests or the plan's Verify check found, and nothing else.",
             Case.Sensitive);
+        prompt.ShouldContain("such as a flaky test or a test of code this change does not touch, and say why; fix the rest. If every failure is of that kind, change nothing; the check runs again.", Case.Sensitive);
+        prompt.ShouldContain("If you changed nothing, say why instead.", Case.Sensitive);
         prompt.ShouldNotContain("<plan>", Case.Sensitive);
         prompt.ShouldContain("Assumptions:", Case.Sensitive);
         prompt.ShouldContain("Do not run git", Case.Sensitive);

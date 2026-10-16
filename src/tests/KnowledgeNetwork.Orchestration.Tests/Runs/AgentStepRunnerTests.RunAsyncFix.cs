@@ -78,21 +78,73 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_FixAfterCheckChangesNoFiles_Fails()
+    public async Task RunAsync_FixAfterCheckChangesNoFilesAndSaysWhy_Succeeds()
     {
-        // Only a fix answering a review may change nothing. A fix after a check that changes
-        // nothing would leave the next check to fail again on the same code, so it fails here as an
-        // ordinary change does, and the run stops with that step's sentence.
+        // #477: a check can fail on a flaky test, or on a test of code this change does not touch,
+        // which the card may not fix. A fix that leaves it alone and says why succeeds. In a run the
+        // check loop puts a Check after it, where a real failure fails again until the loop's bound.
         using var repository = await TempRepository.NewAsync();
         var run = RunWithAReviewCheckThenEdit(repository.Path);
 
         var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
 
-        var fixer = ScriptedAgent.Saying("The test is wrong, not the code.");
+        var fixer = ScriptedAgent.Saying("ReaderTests is flaky and outside this card, so I changed nothing.");
         var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
 
+        Assert.True(fixedResult.Succeeded);
+        Assert.Contains("Changed nothing in", fixedResult.Detail);
+        Assert.Contains("ReaderTests is flaky and outside this card", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterCheckChangesNoFilesAndSaysNothing_Fails()
+    {
+        // Changing nothing is a fix's answer only when it gives one: an agent that exits succeeded
+        // with no closing words did not answer the check.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAReviewCheckThenEdit(repository.Path);
+
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
+
+        var fixedResult = await Runner(repository, ScriptedAgent.Saying("")).RunAsync(checkedRun, 5, Brief);
+
         Assert.False(fixedResult.Succeeded);
-        Assert.Contains("changed no files", fixedResult.Detail);
+        Assert.Contains("said nothing", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterCheckOpensWithNothingToFix_ShowsItsReason()
+    {
+        // The board's short "Nothing to fix." is for a fix answering a review with no findings. Over
+        // a failed Check it would hide why the fixer left the failure alone, so the reason is shown.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAReviewCheckThenEdit(repository.Path);
+
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
+
+        var fixer = ScriptedAgent.Saying("Nothing to fix: ReaderTests is flaky and outside this card.");
+        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+        Assert.Contains("Changed nothing in", fixedResult.Detail);
+        Assert.Contains("ReaderTests is flaky and outside this card", fixedResult.Detail);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterCheckWritesAFlagLine_RaisesNoFlag()
+    {
+        // Only a fix answering a review raises a flag. The fix after a check is asked for none, so a
+        // line that happens to look like one does not pause the run.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunWithAReviewCheckThenEdit(repository.Path);
+
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
+
+        var fixer = ScriptedAgent.Saying("I changed nothing.\n\nFLAG: scope: Should the flaky test be fixed here?");
+        var fixedResult = await Runner(repository, fixer).RunAsync(checkedRun, 5, Brief);
+
+        Assert.True(fixedResult.Succeeded);
+        Assert.Null(fixedResult.Flag);
     }
 
     [NeedsGitFact]

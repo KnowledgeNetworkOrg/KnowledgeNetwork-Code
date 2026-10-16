@@ -216,13 +216,18 @@ public sealed class AgentStepRunner(
         // The nearest earlier agent step decides which prompt an Edit step gets: directly after a
         // Review it answers the review, directly after a Check it fixes what the check found, and
         // anywhere else it is an ordinary change. The same value decides the judgement below, so
-        // the prompt and the rule that judges it cannot disagree. Only a fix answering a review may
-        // change nothing: a fix after a check that changes nothing leaves the check to fail again
-        // on the same code, so it is judged as an ordinary change. See <see cref="AnsweredBy"/> for
-        // why a fix that raised a flag and was continued from is still read as answering
-        // its review rather than the flagging fix that now sits before it.
+        // the prompt and the rule that judges it cannot disagree. Only a fix answering a review
+        // raises a flag. Either fix may change nothing if it says why (#477): a review's finding
+        // may need no change, and a check may fail on a flaky test or on a failure the card may not
+        // touch. The check loop puts a Check after every fix it adds, and a real failure fails that
+        // Check again. A Resolve is an Edit too but answers a merge, never a review or a check. See
+        // <see cref="AnsweredBy"/> for why a fix that raised a flag and was continued from is still
+        // read as answering its review rather than the flagging fix that now sits before it.
         var afterAgentStep = AnsweredBy(run, position)?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
+        var mayChangeNothing = step.Kind == RunStepKind.Edit
+            && !LoopRules.IsResolve(step)
+            && afterAgentStep is RunStepKind.Review or RunStepKind.Check;
 
         // A repeat review is one the review loop inserted, so it has an earlier review in its own
         // thread to repeat. A workflow Review starts a thread of its own (ADR-008, addendum of
@@ -337,7 +342,7 @@ public sealed class AgentStepRunner(
 
         var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, stoppingToken);
 
-        var judged = Judge(step.Kind, watched, touchedFiles, usesFix);
+        var judged = Judge(step.Kind, watched, touchedFiles, mayChangeNothing);
 
         // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
         // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
@@ -389,7 +394,7 @@ public sealed class AgentStepRunner(
         // is not optional: written any earlier, the file would be a change in the working copy, and
         // the tool would believe the agent had edited something when it had not.
         var recordDetail = outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
-            ? Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false)
+            ? Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false)
                 + (wordsLost
                     ? " Its words could not be written to its file, so no later step could read them."
                     : "")
@@ -438,7 +443,7 @@ public sealed class AgentStepRunner(
             ? DiffSize.Nothing
             : await commits.MeasureAsync(directory, stepBase, commit, stoppingToken);
 
-        var detail = Explain(step, watched, judged, checkVerdict, size, commit, usesFix && !touchedFiles);
+        var detail = Explain(step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix);
 
         // The words file is the handover, so losing it is part of what happened rather than only a
         // log line: the board's sentence is the one place a person looks mid-run.
@@ -1187,12 +1192,12 @@ public sealed class AgentStepRunner(
     /// </summary>
     /// <remarks>
     /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
-    /// change only if the working copy actually differs — unless it is a fix answering a review,
-    /// which may correctly find nothing to fix. A check is a pass only if the agent said so in the
-    /// one word it was asked for. A review is a review if the reviewer gave one of its three
-    /// verdicts — and whichever it gave, the review succeeded.
+    /// change only if the working copy actually differs — unless it is a fix answering a review or
+    /// a check, which may correctly find nothing to fix. A check is a pass only if the agent said
+    /// so in the one word it was asked for. A review is a review if the reviewer gave one of its
+    /// three verdicts — and whichever it gave, the review succeeded.
     /// </remarks>
-    private static Verdict Judge(RunStepKind kind, Watched watched, bool touchedFiles, bool usesFix)
+    private static Verdict Judge(RunStepKind kind, Watched watched, bool touchedFiles, bool mayChangeNothing)
     {
         if (watched.Outcome != AgentOutcome.Succeeded)
         {
@@ -1213,11 +1218,11 @@ public sealed class AgentStepRunner(
 
             // A fix may correctly find nothing to fix, but only an agent that said something can
             // claim it: one that exits succeeded with no closing words at all did not answer the
-            // review, and reading that as "nothing to fix" is how a finding reaches a pull request
-            // unaddressed. Plan guards its own empty result the same way.
-            RunStepKind.Edit when usesFix && watched.Message.Length > 0 => new Verdict(true, true, null),
+            // review or the check, and reading that as "nothing to fix" is how a finding reaches a
+            // pull request unaddressed. Plan guards its own empty result the same way.
+            RunStepKind.Edit when mayChangeNothing && watched.Message.Length > 0 => new Verdict(true, true, null),
 
-            RunStepKind.Edit when usesFix => new Verdict(false, true, "the agent said nothing"),
+            RunStepKind.Edit when mayChangeNothing => new Verdict(false, true, "the agent said nothing"),
 
             RunStepKind.Edit => new Verdict(false, true, "the agent finished but changed no files"),
 
@@ -1807,7 +1812,8 @@ public sealed class AgentStepRunner(
         CheckVerdict? checkVerdict,
         DiffSize size,
         string? commit,
-        bool changedNothing)
+        bool changedNothing,
+        bool answersReview)
     {
         var recorded = commit is null ? "" : $" Recorded as {commit[..7]}.";
 
@@ -1850,8 +1856,9 @@ public sealed class AgentStepRunner(
             // A fix that changed no files of its own leaves a commit carrying only the run's own
             // bookkeeping, so reporting a size would describe the tool's files rather than the
             // work. The card's sentence is only printed when the fixer's own reply claimed it,
-            // because a fix may change nothing and still decline a finding.
-            RunStepKind.Edit when changedNothing && SaysNothingToFix(watched.Message) =>
+            // because a fix may change nothing and still decline a finding. Only a fix answering a
+            // review is asked for those words; after a failed Check its reason is the news (#477).
+            RunStepKind.Edit when changedNothing && answersReview && SaysNothingToFix(watched.Message) =>
                 $"Nothing to fix.{recorded}",
 
             RunStepKind.Edit when changedNothing =>

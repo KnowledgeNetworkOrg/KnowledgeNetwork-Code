@@ -262,6 +262,8 @@ public static class AgentPrompts
     /// is not handed the plan: this fix is not reviewed (ADR-008 §3), so it is kept to what failed
     /// and given nothing that invites more. The person's answer is handed on for the same reason
     /// only as context: it says what the change is for, never what else this step may change.
+    /// A failure this change did not cause and the card may not touch is left alone, and said so:
+    /// the step may then change nothing, and the Check after it runs again (#477).
     /// </remarks>
     public static string FixAfterCheck(TaskBrief brief, string check, string answer = "") =>
         $"""
@@ -281,10 +283,11 @@ public static class AgentPrompts
         - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
+        - {NotThisChangeInstruction}
         - {LockedFilesInstruction}
 
         Reply with:
-        1. A short summary of what you changed to make the check pass, in plain sentences.
+        1. A short summary of what you changed to make the check pass, in plain sentences. If you changed nothing, say why instead.
         2. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
@@ -623,6 +626,17 @@ public static class AgentPrompts
         "The one exception: after your last edit, run only the failing test the check named, once; if "
         + "it named none, run the narrowest test or build that covers your fix. Never the whole "
         + "repository, even where the card lists it; the check runs again afterwards.";
+
+    /// <summary>
+    /// For a Fix after a Check: a failure this change did not cause and the card may not touch is
+    /// left alone and said so (#477). Told to fix it anyway, a writer edits outside the card or
+    /// papers over a flaky test; the Check after it runs again, and the check loop's bound stops a
+    /// real failure that is waved away.
+    /// </summary>
+    private const string NotThisChangeInstruction =
+        "Leave alone a failure this change did not cause and that cannot be fixed inside this card, such "
+        + "as a flaky test or a test of code this change does not touch, and say why; fix the rest. If "
+        + "every failure is of that kind, change nothing; the check runs again.";
 
     private static string Header(TaskBrief brief)
     {
