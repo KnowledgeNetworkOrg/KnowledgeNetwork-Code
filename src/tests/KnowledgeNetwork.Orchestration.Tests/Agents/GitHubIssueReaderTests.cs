@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -33,30 +34,30 @@ public sealed class GitHubIssueReaderTests
 
         var card = await Reader(gh).ReadCardAsync("someone/some-repo", 262);
 
-        Assert.Equal("## What\nThe popup.", card.Body);
-        Assert.Equal("cookc", card.Author);
-        Assert.Equal(DateTimeOffset.Parse("2026-10-05T09:00:00Z"), card.CreatedAt);
-        Assert.Equal(2, card.CommentCount);
-        Assert.Equal(2, card.Comments.Count);
-        Assert.Equal("c1", card.Comments[0].Id);
-        Assert.Equal("someone", card.Comments[0].By);
-        Assert.Equal(DateTimeOffset.Parse("2026-10-05T12:00:00Z"), card.Comments[0].At);
-        Assert.Equal("earlier", card.Comments[0].Body);
-        Assert.Equal("c2", card.Comments[1].Id);
+        card.Body.ShouldBe("## What\nThe popup.");
+        card.Author.ShouldBe("cookc");
+        card.CreatedAt.ShouldBe(DateTimeOffset.Parse("2026-10-05T09:00:00Z"));
+        card.CommentCount.ShouldBe(2);
+        card.Comments.Count.ShouldBe(2);
+        card.Comments[0].Id.ShouldBe("c1");
+        card.Comments[0].By.ShouldBe("someone");
+        card.Comments[0].At.ShouldBe(DateTimeOffset.Parse("2026-10-05T12:00:00Z"));
+        card.Comments[0].Body.ShouldBe("earlier");
+        card.Comments[1].Id.ShouldBe("c2");
 
-        Assert.Equal(10, gh.Args.Count);
-        Assert.Equal(new[] { "api", "graphql" }, gh.Args.Take(2));
-        Assert.Equal(new[] { "-f", "owner=someone" }, gh.Args.Skip(2).Take(2));
-        Assert.Equal(new[] { "-f", "name=some-repo" }, gh.Args.Skip(4).Take(2));
-        Assert.Equal(new[] { "-F", "number=262" }, gh.Args.Skip(6).Take(2));
-        Assert.Equal("-f", gh.Args[8]);
-        Assert.StartsWith("query=query($owner", gh.Args[9]);
-        Assert.Contains("issueOrPullRequest", gh.Args[9]);
-        Assert.Contains("comments(last: 100)", gh.Args[9]);
+        gh.Args.Count.ShouldBe(10);
+        gh.Args.Take(2).ShouldBe(new[] { "api", "graphql" });
+        gh.Args.Skip(2).Take(2).ShouldBe(new[] { "-f", "owner=someone" });
+        gh.Args.Skip(4).Take(2).ShouldBe(new[] { "-f", "name=some-repo" });
+        gh.Args.Skip(6).Take(2).ShouldBe(new[] { "-F", "number=262" });
+        gh.Args[8].ShouldBe("-f");
+        gh.Args[9].ShouldStartWith("query=query($owner", Case.Sensitive);
+        gh.Args[9].ShouldContain("issueOrPullRequest", Case.Sensitive);
+        gh.Args[9].ShouldContain("comments(last: 100)", Case.Sensitive);
 
         // The fake answers any query alike, so only the query itself shows a pull request is asked for.
-        Assert.Contains("... on Issue", gh.Args[9]);
-        Assert.Contains("... on PullRequest", gh.Args[9]);
+        gh.Args[9].ShouldContain("... on Issue", Case.Sensitive);
+        gh.Args[9].ShouldContain("... on PullRequest", Case.Sensitive);
     }
 
     [Fact]
@@ -78,10 +79,10 @@ public sealed class GitHubIssueReaderTests
 
         var card = await Reader(gh).ReadCardAsync("someone/some-repo", 262);
 
-        Assert.Equal("## The change", card.Body);
-        Assert.Equal("cookc", card.Author);
-        Assert.Equal(1, card.CommentCount);
-        Assert.Equal("a note", Assert.Single(card.Comments).Body);
+        card.Body.ShouldBe("## The change");
+        card.Author.ShouldBe("cookc");
+        card.CommentCount.ShouldBe(1);
+        card.Comments.ShouldHaveSingleItem().Body.ShouldBe("a note");
     }
 
     [Fact]
@@ -92,8 +93,8 @@ public sealed class GitHubIssueReaderTests
                 """{"data":{"repository":{"issueOrPullRequest":{"body":"x","author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z","comments":{"totalCount":0,"nodes":[]}}}}}"""))
             .ReadCardAsync("someone/some-repo", 262);
 
-        Assert.Equal(0, card.CommentCount);
-        Assert.Empty(card.Comments);
+        card.CommentCount.ShouldBe(0);
+        card.Comments.ShouldBeEmpty();
     }
 
     [Fact]
@@ -105,7 +106,7 @@ public sealed class GitHubIssueReaderTests
                 """{"data":{"repository":{"issueOrPullRequest":{"body":null,"author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z"}}}}"""))
             .ReadCardAsync("someone/some-repo", 262);
 
-        Assert.Equal("", card.Body);
+        card.Body.ShouldBe("");
     }
 
     [Fact]
@@ -117,8 +118,8 @@ public sealed class GitHubIssueReaderTests
                 """{"data":{"repository":{"issueOrPullRequest":{"body":"x","author":{"login":"cookc"},"createdAt":"2026-10-05T09:00:00Z","comments":{"totalCount":1,"nodes":[{"id":"c1","author":null,"createdAt":"2026-10-06T10:00:00Z","body":"gone"}]}}}}}"""))
             .ReadCardAsync("someone/some-repo", 262);
 
-        var comment = Assert.Single(card.Comments);
-        Assert.Null(comment.By);
+        var comment = card.Comments.ShouldHaveSingleItem();
+        comment.By.ShouldBeNull();
     }
 
     [Fact]
@@ -128,9 +129,9 @@ public sealed class GitHubIssueReaderTests
         // is not swallowed into a null the way a run's read is.
         var reader = Reader(new RefusingGh("gh: To get started with GitHub CLI, please run: gh auth login"));
 
-        var thrown = await Assert.ThrowsAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
+        var thrown = await Should.ThrowAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
 
-        Assert.Contains("gh auth login", thrown.Message);
+        thrown.ShouldBeOfType<GitHubCliException>().Message.ShouldContain("gh auth login", Case.Sensitive);
     }
 
     [Theory]
@@ -144,7 +145,9 @@ public sealed class GitHubIssueReaderTests
         // text or thrown as something the endpoint does not catch.
         var reader = Reader(new PretendGh(reply));
 
-        await Assert.ThrowsAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
+        var thrown = await Should.ThrowAsync<GitHubCliException>(() => reader.ReadCardAsync("someone/some-repo", 262));
+
+        thrown.ShouldBeOfType<GitHubCliException>();
     }
 
     private static GitHubIssueReader Reader(IGhCliRunner gh) =>

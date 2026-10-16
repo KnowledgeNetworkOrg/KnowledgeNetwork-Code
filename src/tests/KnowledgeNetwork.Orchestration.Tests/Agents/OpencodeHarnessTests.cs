@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -26,8 +27,8 @@ public sealed class OpencodeHarnessTests
 
         var config = process.Launched!.Environment![OpencodeConfig.Variable];
 
-        Assert.Contains("\"model\":\"overridden\"", config);
-        Assert.DoesNotContain(new OpencodeOptions().Model, config);
+        config.ShouldContain("\"model\":\"overridden\"", Case.Sensitive);
+        config.ShouldNotContain(new OpencodeOptions().Model, Case.Sensitive);
     }
 
     [Fact]
@@ -44,7 +45,7 @@ public sealed class OpencodeHarnessTests
 
         var config = process.Launched!.Environment![OpencodeConfig.Variable];
 
-        Assert.Contains("\"model\":\"opencode-go/deepseek-v4.1-flash\"", config);
+        config.ShouldContain("\"model\":\"opencode-go/deepseek-v4.1-flash\"", Case.Sensitive);
     }
 
     [Fact]
@@ -64,9 +65,9 @@ public sealed class OpencodeHarnessTests
         var arguments = process.Launched!.Arguments.ToList();
         var at = arguments.IndexOf("--variant");
 
-        Assert.True(at >= 0, "--variant was not passed");
-        Assert.Equal("high", arguments[at + 1]);
-        Assert.Equal("high", ((IAgentHarness)harness).Effort);
+        at.ShouldBeGreaterThanOrEqualTo(0, "--variant was not passed");
+        arguments[at + 1].ShouldBe("high");
+        ((IAgentHarness)harness).Effort.ShouldBe("high");
     }
 
     [Fact]
@@ -83,8 +84,8 @@ public sealed class OpencodeHarnessTests
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
 
-        Assert.DoesNotContain("--variant", process.Launched!.Arguments);
-        Assert.Null(((IAgentHarness)harness).Effort);
+        process.Launched!.Arguments.ShouldNotContain("--variant");
+        ((IAgentHarness)harness).Effort.ShouldBeNull();
     }
 
     [Fact]
@@ -107,10 +108,10 @@ public sealed class OpencodeHarnessTests
         var arguments = process.Launched!.Arguments.ToList();
         var at = arguments.IndexOf("--dir");
 
-        Assert.True(at >= 0, "--dir was not passed");
-        Assert.Equal(copy, arguments[at + 1]);
-        Assert.Equal(copy, process.Launched.WorkingDirectory);
-        Assert.Equal(copy, process.Launched.Environment!["PWD"]);
+        at.ShouldBeGreaterThanOrEqualTo(0, "--dir was not passed");
+        arguments[at + 1].ShouldBe(copy);
+        process.Launched.WorkingDirectory.ShouldBe(copy);
+        process.Launched.Environment!["PWD"].ShouldBe(copy);
     }
 
     [NeedsOpencodeCliFact]
@@ -140,14 +141,12 @@ public sealed class OpencodeHarnessTests
                 events.Add(next);
             }
 
-            var finished = Assert.Single(events.OfType<AgentRunFinished>());
-            Assert.True(
-                finished.Outcome == AgentOutcome.Succeeded,
-                $"{finished.Outcome}: {finished.Text}");
+            var finished = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+            finished.Outcome.ShouldBe(AgentOutcome.Succeeded, $"{finished.Outcome}: {finished.Text}");
 
-            Assert.Contains(events, e => e is AgentRefused);
-            Assert.Contains(events, e => e is AgentToolReturned { Failed: false } r && r.Summary.Contains("OKMARKER"));
-            Assert.NotNull(finished.SizeInDollars);
+            events.ShouldContain(e => e is AgentRefused);
+            events.OfType<AgentToolReturned>().ShouldContain(r => !r.Failed && r.Summary.Contains("OKMARKER"));
+            finished.SizeInDollars.ShouldNotBeNull();
         }
         finally
         {

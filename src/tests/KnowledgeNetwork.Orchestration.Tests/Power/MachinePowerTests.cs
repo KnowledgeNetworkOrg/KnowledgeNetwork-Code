@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Power;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Power;
 
@@ -10,6 +11,6 @@ public sealed class MachinePowerTests
     {
         using var power = new MachinePower(NullLogger<MachinePower>.Instance);
 
-        Assert.Equal(TimeSpan.Zero, power.Read().Slept);
+        power.Read().Slept.ShouldBe(TimeSpan.Zero);
     }
 }

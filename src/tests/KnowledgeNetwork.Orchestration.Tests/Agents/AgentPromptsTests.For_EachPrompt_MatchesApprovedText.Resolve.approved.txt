@@ -1,0 +1,30 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+The branch this work merges into has changed since this run started, and merging it in conflicts in these files:
+
+src/Reader.cs
+
+Do this now: resolve every conflict in those files.
+
+Rules for this step:
+- Edit files. That is the only thing you do.
+- Keep the intent of both sides: what this card asked for, and what the other branch changed. Do not drop either side's change to make the conflict go away.
+- Remove every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`) from the files listed. A marker left behind fails this step.
+- Change another file only where a resolution needs it to build.
+- A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
+- Do not run git, the GitHub CLI or docker. The tool merges and commits; you never do.
+
+Reply with:
+1. One line per file saying how you resolved it.
+2. A line beginning "Assumptions:" naming anything you had to decide for yourself.

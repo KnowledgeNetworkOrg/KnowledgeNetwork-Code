@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -26,7 +27,7 @@ public sealed class AgentProcessTests
 
         var events = await CollectAsync(processes, _ => []);
 
-        Assert.Equal(AgentOutcome.TimedOut, Assert.IsType<AgentRunFinished>(Assert.Single(events)).Outcome);
+        events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>().Outcome.ShouldBe(AgentOutcome.TimedOut);
     }
 
     [Fact]
@@ -38,10 +39,10 @@ public sealed class AgentProcessTests
 
         var events = await CollectAsync(processes, _ => []);
 
-        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(events));
+        var finished = events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>();
 
-        Assert.Equal(AgentOutcome.Failed, finished.Outcome);
-        Assert.Equal("the agent crashed", finished.Text);
+        finished.Outcome.ShouldBe(AgentOutcome.Failed);
+        finished.Text.ShouldBe("the agent crashed");
     }
 
     [Fact]
@@ -53,10 +54,10 @@ public sealed class AgentProcessTests
 
         var events = await CollectAsync(processes, _ => []);
 
-        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(events));
+        var finished = events.ShouldHaveSingleItem().ShouldBeOfType<AgentRunFinished>();
 
-        Assert.Equal(AgentOutcome.Failed, finished.Outcome);
-        Assert.Equal("The agent stopped without finishing (exit code 3).", finished.Text);
+        finished.Outcome.ShouldBe(AgentOutcome.Failed);
+        finished.Text.ShouldBe("The agent stopped without finishing (exit code 3).");
     }
 
     [Fact]
@@ -69,7 +70,7 @@ public sealed class AgentProcessTests
 
         var events = await CollectAsync(processes, _ => []);
 
-        Assert.Contains("did not parse", Assert.IsType<AgentTrouble>(events[0]).Reason);
+        events[0].ShouldBeOfType<AgentTrouble>().Reason.ShouldContain("did not parse", Case.Sensitive);
     }
 
     [Fact]
@@ -82,7 +83,7 @@ public sealed class AgentProcessTests
 
         var events = await CollectAsync(processes, Finishing);
 
-        Assert.Single(events.OfType<AgentRunFinished>());
+        events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -96,7 +97,7 @@ public sealed class AgentProcessTests
 
         var events = await CollectAsync(processes, Finishing);
 
-        Assert.Equal(AgentOutcome.TimedOut, events.OfType<AgentRunFinished>().Last().Outcome);
+        events.OfType<AgentRunFinished>().Last().Outcome.ShouldBe(AgentOutcome.TimedOut);
     }
 
     [Fact]
@@ -109,7 +110,7 @@ public sealed class AgentProcessTests
 
         var events = await CollectAsync(processes, _ => []);
 
-        Assert.Equal("claude: command not found", Assert.IsType<AgentTrouble>(events[0]).Reason);
+        events[0].ShouldBeOfType<AgentTrouble>().Reason.ShouldBe("claude: command not found");
     }
 
     [Fact]
@@ -122,11 +123,11 @@ public sealed class AgentProcessTests
         var description = await AgentProcess.VersionAsync(
             processes, "claude", "claude-code", NullLogger.Instance);
 
-        Assert.Equal("claude-code 2.1.265", description);
+        description.ShouldBe("claude-code 2.1.265");
 
-        var asked = Assert.Single(processes.Requests);
-        Assert.Equal(["--version"], asked.Arguments);
-        Assert.Equal(TimeSpan.FromSeconds(30), asked.Timeout);
+        var asked = processes.Requests.ShouldHaveSingleItem();
+        asked.Arguments.ShouldBe(["--version"]);
+        asked.Timeout.ShouldBe(TimeSpan.FromSeconds(30));
     }
 
     [Fact]
@@ -138,7 +139,7 @@ public sealed class AgentProcessTests
         var description = await AgentProcess.VersionAsync(
             processes, "claude", "claude-code", NullLogger.Instance);
 
-        Assert.Equal("claude-code", description);
+        description.ShouldBe("claude-code");
     }
 
     /// <summary>Plays a script through the shared loop and collects what comes out.</summary>

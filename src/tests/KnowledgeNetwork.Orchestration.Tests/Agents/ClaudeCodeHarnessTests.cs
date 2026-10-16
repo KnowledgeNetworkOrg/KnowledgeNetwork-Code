@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -25,9 +26,9 @@ public sealed class ClaudeCodeHarnessTests
         var arguments = process.Launched!.Arguments.ToList();
         var at = arguments.IndexOf("--model");
 
-        Assert.True(at >= 0, "the command line did not carry a model");
-        Assert.Equal("overridden", arguments[at + 1]);
-        Assert.DoesNotContain("configured", arguments);
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a model");
+        arguments[at + 1].ShouldBe("overridden");
+        arguments.ShouldNotContain("configured");
     }
 
     [Fact]
@@ -45,8 +46,8 @@ public sealed class ClaudeCodeHarnessTests
         var arguments = process.Launched!.Arguments.ToList();
         var at = arguments.IndexOf("--model");
 
-        Assert.True(at >= 0, "the command line did not carry a model");
-        Assert.Equal("configured", arguments[at + 1]);
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a model");
+        arguments[at + 1].ShouldBe("configured");
     }
 
     private static async Task Drain(IAgentHarness harness, AgentRunRequest request)

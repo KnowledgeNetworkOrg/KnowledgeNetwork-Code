@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -38,10 +39,10 @@ public sealed class AgentModelsTests
 
         var entry = Named(entries, "claude");
 
-        Assert.True(entry.Available);
-        Assert.Null(entry.UnavailableReason);
-        Assert.Equal(["fable", "opus", "sonnet", "haiku"], entry.Models);
-        Assert.Equal("sonnet", entry.DefaultModel);
+        entry.Available.ShouldBeTrue();
+        entry.UnavailableReason.ShouldBeNull();
+        entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
+        entry.DefaultModel.ShouldBe("sonnet");
     }
 
     [Fact]
@@ -51,8 +52,8 @@ public sealed class AgentModelsTests
 
         var entry = Named(entries, "claude");
 
-        Assert.Equal(["fable", "opus", "sonnet", "haiku"], entry.Models);
-        Assert.Equal("opus", entry.DefaultModel);
+        entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
+        entry.DefaultModel.ShouldBe("opus");
     }
 
     [Fact]
@@ -64,8 +65,8 @@ public sealed class AgentModelsTests
 
         var entry = Named(entries, "claude");
 
-        Assert.Equal(["fable", "opus", "sonnet", "haiku", "claude-sonnet-5"], entry.Models);
-        Assert.Equal("claude-sonnet-5", entry.DefaultModel);
+        entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku", "claude-sonnet-5"]);
+        entry.DefaultModel.ShouldBe("claude-sonnet-5");
     }
 
     [Fact]
@@ -96,10 +97,10 @@ public sealed class AgentModelsTests
 
         var entry = Named(entries, "opencode");
 
-        Assert.True(entry.Available);
-        Assert.Null(entry.UnavailableReason);
-        Assert.Equal(["opencode/big-pickle", "anthropic/claude-sonnet-4-5", "openai/gpt-5"], entry.Models);
-        Assert.Equal("anthropic/claude-sonnet-4-5", entry.DefaultModel);
+        entry.Available.ShouldBeTrue();
+        entry.UnavailableReason.ShouldBeNull();
+        entry.Models.ShouldBe(["opencode/big-pickle", "anthropic/claude-sonnet-4-5", "openai/gpt-5"]);
+        entry.DefaultModel.ShouldBe("anthropic/claude-sonnet-4-5");
     }
 
     [Fact]
@@ -109,10 +110,9 @@ public sealed class AgentModelsTests
 
         var entry = Named(entries, "opencode");
 
-        Assert.Equal(
-            ["opencode/big-pickle", "anthropic/claude-sonnet-4-5", "openai/gpt-5", "local/custom-model"],
-            entry.Models);
-        Assert.Equal("local/custom-model", entry.DefaultModel);
+        entry.Models.ShouldBe(
+            ["opencode/big-pickle", "anthropic/claude-sonnet-4-5", "openai/gpt-5", "local/custom-model"]);
+        entry.DefaultModel.ShouldBe("local/custom-model");
     }
 
     [Fact]
@@ -138,8 +138,10 @@ public sealed class AgentModelsTests
         AssertUnavailable(entry, expectedDefault: "anthropic/claude-sonnet-4-5");
 
         // The exit code alone would send a person to a terminal to find out what it meant.
-        Assert.Contains("code 1", entry.UnavailableReason);
-        Assert.Contains("No providers are configured.", entry.UnavailableReason);
+        var reason = entry.UnavailableReason.ShouldNotBeNull();
+
+        reason.ShouldContain("code 1", Case.Sensitive);
+        reason.ShouldContain("No providers are configured.", Case.Sensitive);
     }
 
     [Fact]
@@ -160,8 +162,8 @@ public sealed class AgentModelsTests
 
         var entries = await Build(machine).ListAsync();
 
-        Assert.True(Named(entries, "claude").Available);
-        Assert.False(Named(entries, "opencode").Available);
+        Named(entries, "claude").Available.ShouldBeTrue();
+        Named(entries, "opencode").Available.ShouldBeFalse();
     }
 
     [Fact]
@@ -169,7 +171,7 @@ public sealed class AgentModelsTests
     {
         var entries = await Build(HealthyMachine()).ListAsync();
 
-        Assert.Equal(["claude", "opencode"], entries.Select(entry => entry.Name));
+        entries.Select(entry => entry.Name).ShouldBe(["claude", "opencode"]);
     }
 
     [Fact]
@@ -184,8 +186,8 @@ public sealed class AgentModelsTests
 
         var entries = await models.ListAsync();
 
-        Assert.Equal("claude", Assert.Single(entries).Name);
-        Assert.DoesNotContain(machine.Requests, request => request.FileName == Opencode);
+        entries.ShouldHaveSingleItem().Name.ShouldBe("claude");
+        machine.Requests.ShouldNotContain(request => request.FileName == Opencode);
     }
 
     [Fact]
@@ -199,12 +201,12 @@ public sealed class AgentModelsTests
 
         var entries = await models.ListAsync();
 
-        var entry = Assert.Single(entries);
+        var entry = entries.ShouldHaveSingleItem();
 
-        Assert.Equal("mystery", entry.Name);
-        Assert.False(entry.Available);
-        Assert.False(string.IsNullOrWhiteSpace(entry.UnavailableReason));
-        Assert.Empty(entry.Models);
+        entry.Name.ShouldBe("mystery");
+        entry.Available.ShouldBeFalse();
+        entry.UnavailableReason.ShouldNotBeNullOrWhiteSpace();
+        entry.Models.ShouldBeEmpty();
     }
 
     [Fact]
@@ -214,8 +216,11 @@ public sealed class AgentModelsTests
 
         await Build(machine).ListAsync();
 
-        Assert.Equal(2, machine.Requests.Count);
-        Assert.All(machine.Requests, request => Assert.Equal(TimeSpan.FromSeconds(10), request.Timeout));
+        machine.Requests.Count.ShouldBe(2);
+        foreach (var request in machine.Requests)
+        {
+            request.Timeout.ShouldBe(TimeSpan.FromSeconds(10));
+        }
     }
 
     [Fact]
@@ -225,12 +230,12 @@ public sealed class AgentModelsTests
 
         await Build(machine).ListAsync();
 
-        Assert.Contains(
-            machine.Requests,
-            request => request.FileName == "claude" && request.Arguments is ["--version"]);
-        Assert.Contains(
-            machine.Requests,
-            request => request.FileName == Opencode && request.Arguments is ["models"]);
+        machine.Requests
+            .Any(request => request.FileName == "claude" && request.Arguments is ["--version"])
+            .ShouldBeTrue("claude was not asked for its version");
+        machine.Requests
+            .Any(request => request.FileName == Opencode && request.Arguments is ["models"])
+            .ShouldBeTrue("opencode was not asked for its models");
     }
 
     private static PretendProcesses HealthyMachine() =>
@@ -249,7 +254,7 @@ public sealed class AgentModelsTests
             Options.Create(new OpencodeOptions { Executable = Opencode, Model = opencodeModel }));
 
     private static AgentEntry Named(IReadOnlyList<AgentEntry> entries, string name) =>
-        Assert.Single(entries, entry => entry.Name == name);
+        entries.Where(entry => entry.Name == name).ShouldHaveSingleItem();
 
     /// <summary>
     /// Nothing can be run, so nothing is offered — but the entry still says what it would have
@@ -257,10 +262,10 @@ public sealed class AgentModelsTests
     /// </summary>
     private static void AssertUnavailable(AgentEntry entry, string expectedDefault)
     {
-        Assert.False(entry.Available);
-        Assert.False(string.IsNullOrWhiteSpace(entry.UnavailableReason));
-        Assert.Empty(entry.Models);
-        Assert.Equal(expectedDefault, entry.DefaultModel);
+        entry.Available.ShouldBeFalse();
+        entry.UnavailableReason.ShouldNotBeNullOrWhiteSpace();
+        entry.Models.ShouldBeEmpty();
+        entry.DefaultModel.ShouldBe(expectedDefault);
     }
 
     /// <summary>A registry of names the service has no rule for. It is only ever asked for its names.</summary>

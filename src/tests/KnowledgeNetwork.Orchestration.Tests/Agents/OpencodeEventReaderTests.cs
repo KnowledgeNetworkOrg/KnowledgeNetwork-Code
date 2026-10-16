@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -24,13 +25,13 @@ public sealed class OpencodeEventReaderTests
     public void Translate_RealRun_StartsOnceWithModelAndSession()
     {
         // opencode opens several steps over one run, so only the first may count as the run starting.
-        var started = Assert.Single(RealRun.OfType<AgentRunStarted>());
+        var started = RealRun.OfType<AgentRunStarted>().ShouldHaveSingleItem();
 
-        Assert.Equal(Model, started.Model);
-        Assert.False(string.IsNullOrWhiteSpace(started.SessionId));
+        started.Model.ShouldBe(Model);
+        started.SessionId.ShouldNotBeNullOrWhiteSpace();
 
         // opencode does not announce its loaded tools on the wire, so this is the reader's own zero.
-        Assert.Equal(0, started.ToolCount);
+        started.ToolCount.ShouldBe(0);
     }
 
     [Fact]
@@ -38,11 +39,11 @@ public sealed class OpencodeEventReaderTests
     {
         // The central rule, arriving in opencode's own words. Anything that reported this as an
         // error would show a person a broken run when nothing is broken.
-        var refused = Assert.Single(RealRun.OfType<AgentRefused>());
+        var refused = RealRun.OfType<AgentRefused>().ShouldHaveSingleItem();
 
-        Assert.Contains("prevents", refused.Reason, StringComparison.OrdinalIgnoreCase);
+        refused.Reason.ShouldContain("prevents", Case.Insensitive);
 
-        Assert.Empty(RealRun.OfType<AgentTrouble>());
+        RealRun.OfType<AgentTrouble>().ShouldBeEmpty();
     }
 
     [Fact]
@@ -50,8 +51,8 @@ public sealed class OpencodeEventReaderTests
     {
         var used = RealRun.OfType<AgentUsedTool>().ToList();
 
-        Assert.Contains(used, u => u.Tool == "bash" && u.Summary == "git status");
-        Assert.Contains(used, u => u.Tool == "bash" && u.Summary == "echo OKMARKER");
+        used.ShouldContain(u => u.Tool == "bash" && u.Summary == "git status");
+        used.ShouldContain(u => u.Tool == "bash" && u.Summary == "echo OKMARKER");
     }
 
     [Fact]
@@ -59,45 +60,45 @@ public sealed class OpencodeEventReaderTests
     {
         // A denied call is reported as a refusal only, never also as a tool result — the refusal is
         // the whole account of it. So the only tool result here is the echo that ran.
-        var returned = Assert.Single(RealRun.OfType<AgentToolReturned>());
+        var returned = RealRun.OfType<AgentToolReturned>().ShouldHaveSingleItem();
 
-        Assert.False(returned.Failed);
-        Assert.Contains("OKMARKER", returned.Summary);
+        returned.Failed.ShouldBeFalse();
+        returned.Summary.ShouldContain("OKMARKER", Case.Sensitive);
     }
 
     [Fact]
     public void Translate_RealRun_EndsWithOneFinishedEvent()
     {
-        var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
+        var finished = RealRun.OfType<AgentRunFinished>().ShouldHaveSingleItem();
 
-        Assert.Equal(AgentOutcome.Succeeded, finished.Outcome);
-        Assert.True(finished.Duration > TimeSpan.Zero);
-        Assert.Contains("git status", finished.Text);
-        Assert.Contains("OKMARKER", finished.Text);
+        finished.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        finished.Duration.ShouldBeGreaterThan(TimeSpan.Zero);
+        finished.Text.ShouldContain("git status", Case.Sensitive);
+        finished.Text.ShouldContain("OKMARKER", Case.Sensitive);
 
         // opencode prices each step on its own, so the run's cost is the sum of both steps — the
         // last step alone came to under a fifth of it.
-        Assert.Equal(0.0016548m + 0.000374108m, finished.SizeInDollars);
+        finished.SizeInDollars.ShouldBe(0.0016548m + 0.000374108m);
 
         // Two calls to the model, one per step: a turn, in the sense Claude Code counts them.
-        Assert.Equal(2, finished.Turns);
-        Assert.False(string.IsNullOrWhiteSpace(finished.SessionId));
+        finished.Turns.ShouldBe(2);
+        finished.SessionId.ShouldNotBeNullOrWhiteSpace();
     }
 
     [Fact]
     public void Translate_RealRun_SumsTheTokensOfEveryStep()
     {
         // Each opencode step counts its own tokens, so the last step alone is a fraction (#202).
-        var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
+        var finished = RealRun.OfType<AgentRunFinished>().ShouldHaveSingleItem();
 
-        var usage = Assert.IsType<AgentUsage>(finished.Usage);
+        var usage = finished.Usage.ShouldBeOfType<AgentUsage>();
 
-        Assert.Equal(11846, usage.InputTokens);
-        Assert.Equal(130, usage.OutputTokens);
-        Assert.Equal(11621, usage.CacheReadTokens);
-        Assert.Equal(0, usage.CacheWriteTokens);
-        Assert.Equal(31, usage.ReasoningTokens);
-        Assert.Null(usage.ModelTime);
+        usage.InputTokens.ShouldBe(11846);
+        usage.OutputTokens.ShouldBe(130);
+        usage.CacheReadTokens.ShouldBe(11621);
+        usage.CacheWriteTokens.ShouldBe(0);
+        usage.ReasoningTokens.ShouldBe(31);
+        usage.ModelTime.ShouldBeNull();
     }
 
     [Fact]
@@ -112,9 +113,11 @@ public sealed class OpencodeEventReaderTests
             {"type":"step_finish","timestamp":2,"sessionID":"ses_a","part":{"type":"step-finish","reason":"stop","cost":0.01}}
             """;
 
-        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(reader.Translate(JsonNode.Parse(line))));
+        var finished = reader.Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentRunFinished>();
 
-        Assert.Null(finished.Usage);
+        finished.Usage.ShouldBeNull();
     }
 
     // The next two lines are from a second real run, captured the same day through the same agent
@@ -131,10 +134,10 @@ public sealed class OpencodeEventReaderTests
 
         var events = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line));
 
-        var returned = Assert.Single(events.OfType<AgentToolReturned>());
-        Assert.True(returned.Failed);
-        Assert.Contains("MSB1009", returned.Summary);
-        Assert.DoesNotContain(events, e => e is AgentRefused);
+        var returned = events.OfType<AgentToolReturned>().ShouldHaveSingleItem();
+        returned.Failed.ShouldBeTrue();
+        returned.Summary.ShouldContain("MSB1009", Case.Sensitive);
+        events.ShouldNotContain(e => e is AgentRefused);
     }
 
     [Fact]
@@ -146,8 +149,8 @@ public sealed class OpencodeEventReaderTests
 
         var events = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line));
 
-        Assert.Equal("cd . && git status .", Assert.IsType<AgentUsedTool>(events[0]).Summary);
-        Assert.IsType<AgentRefused>(Assert.Single(events.Skip(1)));
+        events[0].ShouldBeOfType<AgentUsedTool>().Summary.ShouldBe("cd . && git status .");
+        events.Skip(1).ShouldHaveSingleItem().ShouldBeOfType<AgentRefused>();
     }
 
     [Fact]
@@ -162,8 +165,8 @@ public sealed class OpencodeEventReaderTests
 
         var events = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line));
 
-        Assert.DoesNotContain(events, e => e is AgentRefused);
-        Assert.True(Assert.Single(events.OfType<AgentToolReturned>()).Failed);
+        events.ShouldNotContain(e => e is AgentRefused);
+        events.OfType<AgentToolReturned>().ShouldHaveSingleItem().Failed.ShouldBeTrue();
     }
 
     [Fact]
@@ -176,10 +179,10 @@ public sealed class OpencodeEventReaderTests
 
         var events = new OpencodeEventReader(Model).Translate(JsonNode.Parse(line));
 
-        Assert.Equal(2, events.Count);
-        Assert.IsType<AgentUsedTool>(events[0]);
-        Assert.True(Assert.IsType<AgentToolReturned>(events[1]).Failed);
-        Assert.DoesNotContain(events, e => e is AgentRefused);
+        events.Count.ShouldBe(2);
+        events[0].ShouldBeOfType<AgentUsedTool>();
+        events[1].ShouldBeOfType<AgentToolReturned>().Failed.ShouldBeTrue();
+        events.ShouldNotContain(e => e is AgentRefused);
     }
 
     [Theory]
@@ -189,7 +192,7 @@ public sealed class OpencodeEventReaderTests
     public void Translate_UnknownLine_ProducesNothing(string line)
     {
         // opencode adding a field, or a kind, must never stop a run.
-        Assert.Empty(new OpencodeEventReader(Model).Translate(JsonNode.Parse(line)));
+        new OpencodeEventReader(Model).Translate(JsonNode.Parse(line)).ShouldBeEmpty();
     }
 
     private static IReadOnlyList<AgentEvent> Replay(string recording)

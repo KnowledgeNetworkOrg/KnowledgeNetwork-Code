@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -37,17 +38,14 @@ public sealed class AgentPromptsTests
     {
         // One entry point, so the mapping from a step's kind to its prompt lives in one place and
         // the engine cannot send a prompt its own tests do not know about.
-        Assert.Equal(
-            AgentPrompts.Plan(Brief),
-            AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("")));
+        AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("")).ShouldBe(AgentPrompts.Plan(Brief));
     }
 
     [Fact]
     public void For_Edit_ReturnsEditPrompt()
     {
-        Assert.Equal(
-            AgentPrompts.Edit(Brief, "the plan"),
-            AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan")));
+        AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan"))
+            .ShouldBe(AgentPrompts.Edit(Brief, "the plan"));
     }
 
     [Fact]
@@ -55,23 +53,21 @@ public sealed class AgentPromptsTests
     {
         // An Edit directly after a Review answers it, so it is sent the fix prompt rather than the
         // ordinary one. What ran before decides; the step's name never does.
-        Assert.Equal(
-            AgentPrompts.Fix(Brief, "the plan", "the review"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Edit,
                 Brief,
-                new AgentPrompts.PromptInput("the review", "the plan", AfterAgentStep: RunStepKind.Review)));
+                new AgentPrompts.PromptInput("the review", "the plan", AfterAgentStep: RunStepKind.Review))
+            .ShouldBe(AgentPrompts.Fix(Brief, "the plan", "the review"));
     }
 
     [Fact]
     public void For_EditAfterPlan_ReturnsEditPrompt()
     {
-        Assert.Equal(
-            AgentPrompts.Edit(Brief, "the plan"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Edit,
                 Brief,
-                new AgentPrompts.PromptInput("the plan", "the plan", AfterAgentStep: RunStepKind.Plan)));
+                new AgentPrompts.PromptInput("the plan", "the plan", AfterAgentStep: RunStepKind.Plan))
+            .ShouldBe(AgentPrompts.Edit(Brief, "the plan"));
     }
 
     [Fact]
@@ -79,20 +75,18 @@ public sealed class AgentPromptsTests
     {
         // An Edit directly after a Check fixes what the check found (ADR-008 §3). The nearest agent
         // step decides, so a Review further back does not make it a fix of that review.
-        Assert.Equal(
-            AgentPrompts.FixAfterCheck(Brief, "the check"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Edit,
                 Brief,
-                new AgentPrompts.PromptInput("the check", "the plan", AfterAgentStep: RunStepKind.Check)));
+                new AgentPrompts.PromptInput("the check", "the plan", AfterAgentStep: RunStepKind.Check))
+            .ShouldBe(AgentPrompts.FixAfterCheck(Brief, "the check"));
     }
 
     [Fact]
     public void For_EditWithNoAgentStepBefore_ReturnsEditPrompt()
     {
-        Assert.Equal(
-            AgentPrompts.Edit(Brief, ""),
-            AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("")));
+        AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput(""))
+            .ShouldBe(AgentPrompts.Edit(Brief, ""));
     }
 
     [Fact]
@@ -100,41 +94,37 @@ public sealed class AgentPromptsTests
     {
         // A Check is handed the plan as well as the change's summary, so it can run the plan's own
         // proof rather than only the build and the suite (#219).
-        Assert.Equal(
-            AgentPrompts.Check(Brief, "the plan", "the summary"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Check,
                 Brief,
-                new AgentPrompts.PromptInput("the summary", "the plan")));
+                new AgentPrompts.PromptInput("the summary", "the plan"))
+            .ShouldBe(AgentPrompts.Check(Brief, "the plan", "the summary"));
     }
 
     [Fact]
     public void For_Review_ReturnsReviewPrompt()
     {
-        Assert.Equal(
-            AgentPrompts.Review(Brief, "the plan", "the previous", "the change"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Review,
                 Brief,
-                new AgentPrompts.PromptInput("the previous", "the plan", "the change")));
+                new AgentPrompts.PromptInput("the previous", "the plan", "the change"))
+            .ShouldBe(AgentPrompts.Review(Brief, "the plan", "the previous", "the change"));
     }
 
     [Fact]
     public void For_PlanWithAnAnswer_ReturnsPlanPromptWithIt()
     {
         // The answer reaches every later agent step (ADR-008 §4), so each kind's entry passes it on.
-        Assert.Equal(
-            AgentPrompts.Plan(Brief, "the answer"),
-            AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("", Answer: "the answer")));
+        AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("", Answer: "the answer"))
+            .ShouldBe(AgentPrompts.Plan(Brief, "the answer"));
     }
 
     [Fact]
     public void For_EditWithAnAnswer_ReturnsEditPromptWithIt()
     {
-        Assert.Equal(
-            AgentPrompts.Edit(Brief, "the plan", "the answer"),
-            AgentPrompts.For(
-                RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan", Answer: "the answer")));
+        AgentPrompts.For(
+                RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan", Answer: "the answer"))
+            .ShouldBe(AgentPrompts.Edit(Brief, "the plan", "the answer"));
     }
 
     [Fact]
@@ -142,46 +132,42 @@ public sealed class AgentPromptsTests
     {
         // A decision in the review loop sits between a Review and its Fix, and the Fix still answers
         // the review: the gate is a person's step, so the nearest agent step is still the Review.
-        Assert.Equal(
-            AgentPrompts.Fix(Brief, "the plan", "the review", "the answer"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Edit,
                 Brief,
                 new AgentPrompts.PromptInput(
-                    "the review", "the plan", AfterAgentStep: RunStepKind.Review, Answer: "the answer")));
+                    "the review", "the plan", AfterAgentStep: RunStepKind.Review, Answer: "the answer"))
+            .ShouldBe(AgentPrompts.Fix(Brief, "the plan", "the review", "the answer"));
     }
 
     [Fact]
     public void For_EditAfterCheckWithAnAnswer_ReturnsFixAfterCheckPromptWithIt()
     {
-        Assert.Equal(
-            AgentPrompts.FixAfterCheck(Brief, "the check", "the answer"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Edit,
                 Brief,
-                new AgentPrompts.PromptInput("the check", AfterAgentStep: RunStepKind.Check, Answer: "the answer")));
+                new AgentPrompts.PromptInput("the check", AfterAgentStep: RunStepKind.Check, Answer: "the answer"))
+            .ShouldBe(AgentPrompts.FixAfterCheck(Brief, "the check", "the answer"));
     }
 
     [Fact]
     public void For_CheckWithAnAnswer_ReturnsCheckPromptWithIt()
     {
-        Assert.Equal(
-            AgentPrompts.Check(Brief, "the plan", "the summary", "the answer"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Check,
                 Brief,
-                new AgentPrompts.PromptInput("the summary", "the plan", Answer: "the answer")));
+                new AgentPrompts.PromptInput("the summary", "the plan", Answer: "the answer"))
+            .ShouldBe(AgentPrompts.Check(Brief, "the plan", "the summary", "the answer"));
     }
 
     [Fact]
     public void For_ReviewWithAnAnswer_ReturnsReviewPromptWithIt()
     {
-        Assert.Equal(
-            AgentPrompts.Review(Brief, "the plan", "the previous", "the change", null, "the answer"),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Review,
                 Brief,
-                new AgentPrompts.PromptInput("the previous", "the plan", "the change", Answer: "the answer")));
+                new AgentPrompts.PromptInput("the previous", "the plan", "the change", Answer: "the answer"))
+            .ShouldBe(AgentPrompts.Review(Brief, "the plan", "the previous", "the change", null, "the answer"));
     }
 
     [Fact]
@@ -189,8 +175,24 @@ public sealed class AgentPromptsTests
     {
         // Prepare is the tool's step, not the agent's. Asking for a prompt for it is a programming
         // error, not something to send anywhere.
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => AgentPrompts.For(RunStepKind.Prepare, Brief, new AgentPrompts.PromptInput("")));
+        Should.Throw<ArgumentOutOfRangeException>(
+                () => AgentPrompts.For(RunStepKind.Prepare, Brief, new AgentPrompts.PromptInput("")))
+            .ShouldBeOfType<ArgumentOutOfRangeException>();
+    }
+
+    [Theory]
+    [InlineData("Plan")]
+    [InlineData("Edit")]
+    [InlineData("Fix")]
+    [InlineData("FixAfterCheck")]
+    [InlineData("Resolve")]
+    [InlineData("Check")]
+    [InlineData("Review")]
+    public void For_EachPrompt_MatchesApprovedText(string name)
+    {
+        // The fragment checks below pin what must stay true under any wording. This one shows every
+        // change to the wording, so a pull request carries it as a difference a person can read.
+        PromptNamed(name).ShouldMatchApproved(b => b.NoDiff().WithDiscriminator(name));
     }
 
     [Fact]
@@ -220,13 +222,13 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Plan_Always_ForbidsGit()
     {
-        Assert.Contains("Do not run git", AgentPrompts.Plan(Brief));
+        AgentPrompts.Plan(Brief).ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [Fact]
     public void Edit_Always_ForbidsGit()
     {
-        Assert.Contains("Do not run git", AgentPrompts.Edit(Brief, "1. Do the thing."));
+        AgentPrompts.Edit(Brief, "1. Do the thing.").ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [Fact]
@@ -234,14 +236,14 @@ public sealed class AgentPromptsTests
     {
         var prompt = AgentPrompts.Edit(Brief, "1. Do the thing.");
 
-        Assert.Contains(".kncode/locked-files", prompt);
-        Assert.Contains("even where the card or the plan asks you to", prompt);
+        prompt.ShouldContain(".kncode/locked-files", Case.Sensitive);
+        prompt.ShouldContain("even where the card or the plan asks you to", Case.Sensitive);
     }
 
     [Fact]
     public void Fix_Always_ForbidsLockedFiles()
     {
-        Assert.Contains(".kncode/locked-files", AgentPrompts.Fix(Brief, "the plan", "the review"));
+        AgentPrompts.Fix(Brief, "the plan", "the review").ShouldContain(".kncode/locked-files", Case.Sensitive);
     }
 
     [Fact]
@@ -249,7 +251,7 @@ public sealed class AgentPromptsTests
     {
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
-        Assert.Contains("are the person's to change", prompt);
+        prompt.ShouldContain("are the person's to change", Case.Sensitive);
     }
 
     [Fact]
@@ -257,19 +259,22 @@ public sealed class AgentPromptsTests
     {
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
-        Assert.Contains("a file listed under [named by the card] that the card names: that one is the card's like any other file", prompt);
+        prompt.ShouldContain(
+            "a file listed under [named by the card] that the card names: that one is the card's like any other file",
+            Case.Sensitive);
     }
 
     [Fact]
     public void Check_Always_ForbidsGit()
     {
-        Assert.Contains("Do not run git", AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
+        AgentPrompts.Check(Brief, "A plan.", "Did the thing.").ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [Fact]
     public void Review_Always_ForbidsGit()
     {
-        Assert.Contains("Do not run git", AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
+        AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.")
+            .ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [Fact]
@@ -277,8 +282,8 @@ public sealed class AgentPromptsTests
     {
         var prompt = AgentPrompts.Plan(Brief);
 
-        Assert.Contains("produce a plan", prompt);
-        Assert.Contains("Do NOT create, edit or delete any file", prompt);
+        prompt.ShouldContain("produce a plan", Case.Sensitive);
+        prompt.ShouldContain("Do NOT create, edit or delete any file", Case.Sensitive);
     }
 
     [Fact]
@@ -288,10 +293,10 @@ public sealed class AgentPromptsTests
         // and never changes code, so it is told that before it starts rather than by being denied.
         var prompt = AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.");
 
-        Assert.Contains("PASS, MINOR or REVISE on the first line", prompt);
-        Assert.Contains("Must fix:", prompt);
-        Assert.Contains("Optional:", prompt);
-        Assert.Contains("Do NOT create, edit or delete any file", prompt);
+        prompt.ShouldContain("PASS, MINOR or REVISE on the first line", Case.Sensitive);
+        prompt.ShouldContain("Must fix:", Case.Sensitive);
+        prompt.ShouldContain("Optional:", Case.Sensitive);
+        prompt.ShouldContain("Do NOT create, edit or delete any file", Case.Sensitive);
     }
 
     [Fact]
@@ -306,13 +311,13 @@ public sealed class AgentPromptsTests
         var previous = prompt.IndexOf("<previous-step>", StringComparison.Ordinal);
         var change = prompt.IndexOf("<change>", StringComparison.Ordinal);
 
-        Assert.True(card >= 0 && plan >= 0 && previous >= 0 && change >= 0, "a block is missing");
+        (card >= 0 && plan >= 0 && previous >= 0 && change >= 0).ShouldBeTrue("a block is missing");
 
-        Assert.True(card < plan && plan < previous && previous < change, "the blocks are out of order");
+        (card < plan && plan < previous && previous < change).ShouldBeTrue("the blocks are out of order");
 
-        Assert.Contains("the plan it made", prompt);
-        Assert.Contains("the previous words", prompt);
-        Assert.Contains("the change itself", prompt);
+        prompt.ShouldContain("the plan it made", Case.Sensitive);
+        prompt.ShouldContain("the previous words", Case.Sensitive);
+        prompt.ShouldContain("the change itself", Case.Sensitive);
     }
 
     [Fact]
@@ -323,12 +328,12 @@ public sealed class AgentPromptsTests
         // believe it has seen everything.
         var prompt = AgentPrompts.Review(Brief, "A plan.", "A summary.", new string('x', 70_000));
 
-        Assert.Contains("(...truncated — read the changed files directly)", prompt);
+        prompt.ShouldContain("(...truncated — read the changed files directly)", Case.Sensitive);
 
         // The first 60,000 characters are kept whole; the sixty-thousand-and-first is not. Pinning
         // both sides is what says the cut is at 60,000 rather than at any other number.
-        Assert.Contains(new string('x', 60_000), prompt);
-        Assert.DoesNotContain(new string('x', 60_001), prompt);
+        prompt.ShouldContain(new string('x', 60_000), Case.Sensitive);
+        prompt.ShouldNotContain(new string('x', 60_001), Case.Sensitive);
     }
 
     [Fact]
@@ -337,7 +342,7 @@ public sealed class AgentPromptsTests
         // The cheapest answer this project has to its own worst failure mode. The agent cannot ask
         // a question — the tool for it is switched off so an unattended run cannot hang — so it
         // guesses, and a guess nobody wrote down is only found by reading the diff.
-        Assert.Contains("Assumptions:", AgentPrompts.Plan(Brief));
+        AgentPrompts.Plan(Brief).ShouldContain("Assumptions:", Case.Sensitive);
     }
 
     [Fact]
@@ -345,7 +350,7 @@ public sealed class AgentPromptsTests
     {
         // The same reason as for the plan: an agent that cannot ask guesses, and a guess nobody
         // wrote down is only found by reading the diff.
-        Assert.Contains("Assumptions:", AgentPrompts.Edit(Brief, "1. Do the thing."));
+        AgentPrompts.Edit(Brief, "1. Do the thing.").ShouldContain("Assumptions:", Case.Sensitive);
     }
 
     [Fact]
@@ -359,16 +364,16 @@ public sealed class AgentPromptsTests
         var verify = prompt.IndexOf("\"Verify:\"", StringComparison.Ordinal);
         var assumptions = prompt.IndexOf("\"Assumptions:\"", StringComparison.Ordinal);
 
-        Assert.True(outOfScope >= 0, "the plan prompt asks for an Out of scope: line");
-        Assert.True(verify >= 0, "the plan prompt asks for a Verify: line");
-        Assert.True(outOfScope < assumptions && verify < assumptions,
-            "Assumptions: is asked for after Out of scope: and Verify:");
+        outOfScope.ShouldBeGreaterThanOrEqualTo(0, "the plan prompt asks for an Out of scope: line");
+        verify.ShouldBeGreaterThanOrEqualTo(0, "the plan prompt asks for a Verify: line");
+        (outOfScope < assumptions && verify < assumptions)
+            .ShouldBeTrue("Assumptions: is asked for after Out of scope: and Verify:");
     }
 
     [Fact]
     public void Edit_Always_IncludesPlanText()
     {
-        Assert.Contains("1. Do the thing.", AgentPrompts.Edit(Brief, "1. Do the thing."));
+        AgentPrompts.Edit(Brief, "1. Do the thing.").ShouldContain("1. Do the thing.", Case.Sensitive);
     }
 
     [Fact]
@@ -387,15 +392,15 @@ public sealed class AgentPromptsTests
         var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
         var review = prompt.IndexOf("<review>", StringComparison.Ordinal);
 
-        Assert.True(plan >= 0 && review >= 0, "a block is missing");
-        Assert.True(plan < review, "the review block comes after the plan");
+        (plan >= 0 && review >= 0).ShouldBeTrue("a block is missing");
+        plan.ShouldBeLessThan(review, "the review block comes after the plan");
 
-        Assert.Contains("1. Buffer the reads.", prompt);
-        Assert.Contains("src/Reader.cs:2 does not buffer.", prompt);
-        Assert.Contains("Fix every finding under \"Must fix\"", prompt);
-        Assert.Contains("Nothing to fix.", prompt);
-        Assert.Contains("Assumptions:", prompt);
-        Assert.Contains("Do not run git", prompt);
+        prompt.ShouldContain("1. Buffer the reads.", Case.Sensitive);
+        prompt.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+        prompt.ShouldContain("Fix every finding under \"Must fix\"", Case.Sensitive);
+        prompt.ShouldContain("Nothing to fix.", Case.Sensitive);
+        prompt.ShouldContain("Assumptions:", Case.Sensitive);
+        prompt.ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [Fact]
@@ -409,13 +414,15 @@ public sealed class AgentPromptsTests
 
         AssertCarriesCard(prompt);
 
-        Assert.Contains("<check>", prompt);
-        Assert.Contains("ReaderTests.Buffers fails: expected 2 reads, got 1.", prompt);
-        Assert.Contains("dotnet test src/Reader.Tests", prompt);
-        Assert.Contains("Fix what the build, the tests or the plan's Verify check found, and nothing else.", prompt);
-        Assert.DoesNotContain("<plan>", prompt);
-        Assert.Contains("Assumptions:", prompt);
-        Assert.Contains("Do not run git", prompt);
+        prompt.ShouldContain("<check>", Case.Sensitive);
+        prompt.ShouldContain("ReaderTests.Buffers fails: expected 2 reads, got 1.", Case.Sensitive);
+        prompt.ShouldContain("dotnet test src/Reader.Tests", Case.Sensitive);
+        prompt.ShouldContain(
+            "Fix what the build, the tests or the plan's Verify check found, and nothing else.",
+            Case.Sensitive);
+        prompt.ShouldNotContain("<plan>", Case.Sensitive);
+        prompt.ShouldContain("Assumptions:", Case.Sensitive);
+        prompt.ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [Fact]
@@ -433,11 +440,13 @@ public sealed class AgentPromptsTests
                 new("Fix, round 1", "1. not fixed: the files are tiny."),
             ]);
 
-        Assert.Contains("<review-thread>", prompt);
-        Assert.Contains("<entry step=\"Review, round 0 (the workflow's own)\">", prompt);
-        Assert.Contains("1. not fixed: the files are tiny.", prompt);
-        Assert.Contains("treat every finding raised in it as already raised", prompt);
-        Assert.Contains("either drop the finding or restate it with why that reason does not hold", prompt);
+        prompt.ShouldContain("<review-thread>", Case.Sensitive);
+        prompt.ShouldContain("<entry step=\"Review, round 0 (the workflow's own)\">", Case.Sensitive);
+        prompt.ShouldContain("1. not fixed: the files are tiny.", Case.Sensitive);
+        prompt.ShouldContain("treat every finding raised in it as already raised", Case.Sensitive);
+        prompt.ShouldContain(
+            "either drop the finding or restate it with why that reason does not hold",
+            Case.Sensitive);
 
         var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
         var thread = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
@@ -445,16 +454,14 @@ public sealed class AgentPromptsTests
         var second = prompt.IndexOf("the files are tiny", StringComparison.Ordinal);
         var previous = prompt.IndexOf("<previous-step>", StringComparison.Ordinal);
 
-        Assert.True(
-            plan < thread && thread < previous,
-            "the thread sits between the plan and the previous step");
-        Assert.True(first < second, "the thread runs oldest first");
+        (plan < thread && thread < previous).ShouldBeTrue("the thread sits between the plan and the previous step");
+        first.ShouldBeLessThan(second, "the thread runs oldest first");
 
         // An older decision's words in the thread never outweigh the person's latest.
-        Assert.Contains(
+        prompt.ShouldContain(
             "What the person said at a later decision, or in an answer above, outweighs what they said at"
             + " an earlier one.",
-            prompt);
+            Case.Sensitive);
     }
 
     [Fact]
@@ -464,12 +471,12 @@ public sealed class AgentPromptsTests
         // interpret. The rule is still stated, because the prompt is not conditional.
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
-        Assert.DoesNotContain("<review-thread>", prompt);
-        Assert.Contains("If there is no review thread, these sentences do not apply.", prompt);
-        Assert.Contains(
+        prompt.ShouldNotContain("<review-thread>", Case.Sensitive);
+        prompt.ShouldContain("If there is no review thread, these sentences do not apply.", Case.Sensitive);
+        prompt.Replace("\r\n", "\n").ShouldContain(
             "</plan>\n\nThis is what the agent step before this one said:",
-            prompt.Replace("\r\n", "\n"));
-        Assert.Equal(prompt, AgentPrompts.Review(Brief, "the plan", "the previous", "the change", []));
+            Case.Sensitive);
+        AgentPrompts.Review(Brief, "the plan", "the previous", "the change", []).ShouldBe(prompt);
     }
 
     [Fact]
@@ -486,15 +493,15 @@ public sealed class AgentPromptsTests
         var thread = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
         var review = prompt.IndexOf("<review>", StringComparison.Ordinal);
 
-        Assert.True(thread >= 0 && thread < review, "the thread sits before the review it answers");
-        Assert.Contains("1. not fixed: the files are tiny.", prompt);
-        Assert.Contains("say why that reason still holds", prompt);
+        (thread >= 0 && thread < review).ShouldBeTrue("the thread sits before the review it answers");
+        prompt.ShouldContain("1. not fixed: the files are tiny.", Case.Sensitive);
+        prompt.ShouldContain("say why that reason still holds", Case.Sensitive);
 
         // An older review's numbered Must fix list is in the thread too, and is not the work.
-        Assert.Contains(
+        prompt.ShouldContain(
             "The thread is background: fix only what the review below lists under \"Must fix\", and"
             + " number your reply by that review's list.",
-            prompt);
+            Case.Sensitive);
     }
 
     [Fact]
@@ -505,12 +512,12 @@ public sealed class AgentPromptsTests
         var review = "REVISE\n\nMust fix:\n1. Not buffered.";
         var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", review);
 
-        Assert.DoesNotContain("<review-thread>", prompt);
-        Assert.DoesNotContain("that reason still holds", prompt);
-        Assert.Contains(
+        prompt.ShouldNotContain("<review-thread>", Case.Sensitive);
+        prompt.ShouldNotContain("that reason still holds", Case.Sensitive);
+        prompt.Replace("\r\n", "\n").ShouldContain(
             "</plan>\n\nThis is what a fresh reviewer said about the change:",
-            prompt.Replace("\r\n", "\n"));
-        Assert.Equal(prompt, AgentPrompts.Fix(Brief, "1. Buffer the reads.", review, thread: []));
+            Case.Sensitive);
+        AgentPrompts.Fix(Brief, "1. Buffer the reads.", review, thread: []).ShouldBe(prompt);
     }
 
     [Fact]
@@ -525,14 +532,14 @@ public sealed class AgentPromptsTests
 
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change", thread);
 
-        Assert.Contains("round 12 ", prompt);
-        Assert.Contains("round 3 ", prompt);
-        Assert.DoesNotContain("round 1 ", prompt);
-        Assert.DoesNotContain("round 2 ", prompt);
-        Assert.Contains(
+        prompt.ShouldContain("round 12 ", Case.Sensitive);
+        prompt.ShouldContain("round 3 ", Case.Sensitive);
+        prompt.ShouldNotContain("round 1 ", Case.Sensitive);
+        prompt.ShouldNotContain("round 2 ", Case.Sensitive);
+        prompt.Replace("\r\n", "\n").ShouldContain(
             "(The 2 oldest entries are left out to keep this short. A later review restates any finding"
             + " in them that is still open.)\n\n<review-thread>",
-            prompt.Replace("\r\n", "\n"));
+            Case.Sensitive);
     }
 
     [Fact]
@@ -546,12 +553,12 @@ public sealed class AgentPromptsTests
 
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change", thread);
 
-        Assert.DoesNotContain("round 1 ", prompt);
-        Assert.Contains("round 2 ", prompt);
-        Assert.Contains(
+        prompt.ShouldNotContain("round 1 ", Case.Sensitive);
+        prompt.ShouldContain("round 2 ", Case.Sensitive);
+        prompt.ShouldContain(
             "(The oldest entry is left out to keep this short. A later review restates any finding in it"
             + " that is still open.)",
-            prompt);
+            Case.Sensitive);
     }
 
     [Fact]
@@ -567,13 +574,15 @@ public sealed class AgentPromptsTests
         var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
         var task = prompt.IndexOf("Do this now", StringComparison.Ordinal);
 
-        Assert.True(plan >= 0 && said >= 0, "a block is missing");
-        Assert.True(plan < said && said < task, "the answer sits after the plan and before the task");
+        (plan >= 0 && said >= 0).ShouldBeTrue("a block is missing");
+        (plan < said && said < task).ShouldBeTrue("the answer sits after the plan and before the task");
 
-        Assert.Contains("1. Buffer the reads.", prompt);
-        Assert.Contains($"<person-answer>\n{answer}\n</person-answer>", prompt.Replace("\r\n", "\n"));
-        Assert.Contains("the person running this card said at the gate", prompt);
-        Assert.Contains("follow the person's answer: it is their latest word, and the plan is older", prompt);
+        prompt.ShouldContain("1. Buffer the reads.", Case.Sensitive);
+        prompt.Replace("\r\n", "\n").ShouldContain($"<person-answer>\n{answer}\n</person-answer>", Case.Sensitive);
+        prompt.ShouldContain("the person running this card said at the gate", Case.Sensitive);
+        prompt.ShouldContain(
+            "follow the person's answer: it is their latest word, and the plan is older",
+            Case.Sensitive);
     }
 
     [Fact]
@@ -583,8 +592,8 @@ public sealed class AgentPromptsTests
         // prompt is exactly what it was before answers were handed on.
         var prompt = AgentPrompts.Edit(Brief, "1. Buffer the reads.");
 
-        Assert.DoesNotContain("<person-answer>", prompt);
-        Assert.DoesNotContain("the plan is older", prompt);
+        prompt.ShouldNotContain("<person-answer>", Case.Sensitive);
+        prompt.ShouldNotContain("the plan is older", Case.Sensitive);
     }
 
     [Fact]
@@ -594,7 +603,7 @@ public sealed class AgentPromptsTests
         // the tool deciding which of the person's words count.
         var answer = new string('y', 25_000);
 
-        Assert.Contains(answer, AgentPrompts.Edit(Brief, "1. Buffer the reads.", answer));
+        AgentPrompts.Edit(Brief, "1. Buffer the reads.", answer).ShouldContain(answer, Case.Sensitive);
     }
 
     [Fact]
@@ -609,9 +618,9 @@ public sealed class AgentPromptsTests
         var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
         var review = prompt.IndexOf("<review>", StringComparison.Ordinal);
 
-        Assert.True(plan >= 0 && said >= 0 && review >= 0, "a block is missing");
-        Assert.True(plan < said && said < review, "the answer sits between the plan and the review");
-        Assert.Contains("Leave finding 1.", prompt);
+        (plan >= 0 && said >= 0 && review >= 0).ShouldBeTrue("a block is missing");
+        (plan < said && said < review).ShouldBeTrue("the answer sits between the plan and the review");
+        prompt.ShouldContain("Leave finding 1.", Case.Sensitive);
     }
 
     [Fact]
@@ -623,18 +632,20 @@ public sealed class AgentPromptsTests
         var prompt = AgentPrompts.Fix(
             Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Fix optional 4-6.");
 
-        Assert.Contains(
+        prompt.ShouldContain(
             "Anything the person's answer asks for is fixed as if the review listed it under \"Must fix\","
             + " including findings the review lists under \"Optional\".",
-            prompt);
-        Assert.Contains("follow the person's answer: it is their latest word, and the plan is older.", prompt);
-        Assert.Contains(
+            Case.Sensitive);
+        prompt.ShouldContain(
+            "follow the person's answer: it is their latest word, and the plan is older.",
+            Case.Sensitive);
+        prompt.ShouldContain(
             "You may leave findings under \"Optional\" alone, unless the person's answer above asks for them.",
-            prompt);
-        Assert.Contains("3. If this step is stuck", prompt);
-        Assert.Contains(
+            Case.Sensitive);
+        prompt.ShouldContain("3. If this step is stuck", Case.Sensitive);
+        prompt.ShouldContain(
             "One line per thing the person asked for in their answer: \"fixed\", or \"not fixed:\" and why.",
-            prompt);
+            Case.Sensitive);
     }
 
     [Fact]
@@ -649,7 +660,7 @@ public sealed class AgentPromptsTests
             "Fix optional 4-6.",
             [new("Fix, round 1", "1. not fixed: the files are tiny.")]);
 
-        Assert.Contains("Where the person's answer names more, the answer wins.", prompt);
+        prompt.ShouldContain("Where the person's answer names more, the answer wins.", Case.Sensitive);
     }
 
     [Fact]
@@ -659,11 +670,11 @@ public sealed class AgentPromptsTests
         // for, and its reply list is exactly what it was before the answer rule existed.
         var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.");
 
-        Assert.DoesNotContain("as if the review listed it under", prompt);
-        Assert.DoesNotContain("One line per thing the person asked for", prompt);
-        Assert.Contains("You may leave findings under \"Optional\" alone. If a", prompt);
-        Assert.Contains("1. One line per Must fix finding, by its number", prompt);
-        Assert.Contains("2. If this step is stuck", prompt);
+        prompt.ShouldNotContain("as if the review listed it under", Case.Sensitive);
+        prompt.ShouldNotContain("One line per thing the person asked for", Case.Sensitive);
+        prompt.ShouldContain("You may leave findings under \"Optional\" alone. If a", Case.Sensitive);
+        prompt.ShouldContain("1. One line per Must fix finding, by its number", Case.Sensitive);
+        prompt.ShouldContain("2. If this step is stuck", Case.Sensitive);
     }
 
     [Fact]
@@ -678,13 +689,13 @@ public sealed class AgentPromptsTests
         var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
         var earlier = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
 
-        Assert.True(plan >= 0 && said >= 0 && earlier >= 0, "a block is missing");
-        Assert.True(plan < said && said < earlier, "the answer sits directly after the plan");
-        Assert.Contains("Use the old reader.", prompt);
+        (plan >= 0 && said >= 0 && earlier >= 0).ShouldBeTrue("a block is missing");
+        (plan < said && said < earlier).ShouldBeTrue("the answer sits directly after the plan");
+        prompt.ShouldContain("Use the old reader.", Case.Sensitive);
 
         // A reviewer follows nothing; it judges the change, against the answer where it wins.
-        Assert.Contains("judge the change against the person's answer", prompt);
-        Assert.DoesNotContain("follow the person's answer", prompt);
+        prompt.ShouldContain("judge the change against the person's answer", Case.Sensitive);
+        prompt.ShouldNotContain("follow the person's answer", Case.Sensitive);
     }
 
     [Fact]
@@ -694,10 +705,10 @@ public sealed class AgentPromptsTests
         // reader" reaches it as context and never as an instruction to follow.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.", "Only run the reader's tests.");
 
-        Assert.Contains("<person-answer>", prompt);
-        Assert.Contains("Only run the reader's tests.", prompt);
-        Assert.Contains("It does not widen what this step may change", prompt);
-        Assert.DoesNotContain("follow the person's answer", prompt);
+        prompt.ShouldContain("<person-answer>", Case.Sensitive);
+        prompt.ShouldContain("Only run the reader's tests.", Case.Sensitive);
+        prompt.ShouldContain("It does not widen what this step may change", Case.Sensitive);
+        prompt.ShouldNotContain("follow the person's answer", Case.Sensitive);
     }
 
     [Fact]
@@ -709,17 +720,18 @@ public sealed class AgentPromptsTests
         var said = prompt.IndexOf("<person-answer>", StringComparison.Ordinal);
         var check = prompt.IndexOf("<check>", StringComparison.Ordinal);
 
-        Assert.True(said >= 0 && check >= 0, "a block is missing");
-        Assert.True(said < check, "the answer sits before what the check said");
-        Assert.Contains("Also rename the reader.", prompt);
-        Assert.Contains("It does not widen what this step may change", prompt);
-        Assert.DoesNotContain("follow the person's answer", prompt);
+        (said >= 0 && check >= 0).ShouldBeTrue("a block is missing");
+        said.ShouldBeLessThan(check, "the answer sits before what the check said");
+        prompt.ShouldContain("Also rename the reader.", Case.Sensitive);
+        prompt.ShouldContain("It does not widen what this step may change", Case.Sensitive);
+        prompt.ShouldNotContain("follow the person's answer", Case.Sensitive);
     }
 
     [Fact]
     public void FixAfterCheck_WithoutAnAnswer_OmitsTheAnswerBlock()
     {
-        Assert.DoesNotContain("<person-answer>", AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails."));
+        AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.")
+            .ShouldNotContain("<person-answer>", Case.Sensitive);
     }
 
     [Fact]
@@ -729,10 +741,12 @@ public sealed class AgentPromptsTests
         // There is no plan yet, so the answer is read against the card.
         var prompt = AgentPrompts.Plan(Brief, "Plan for the small files only.");
 
-        Assert.Contains("<person-answer>", prompt);
-        Assert.Contains("Plan for the small files only.", prompt);
-        Assert.Contains("Where the person's answer and the card disagree, follow the person's answer", prompt);
-        Assert.DoesNotContain("the plan is older", prompt);
+        prompt.ShouldContain("<person-answer>", Case.Sensitive);
+        prompt.ShouldContain("Plan for the small files only.", Case.Sensitive);
+        prompt.ShouldContain(
+            "Where the person's answer and the card disagree, follow the person's answer",
+            Case.Sensitive);
+        prompt.ShouldNotContain("the plan is older", Case.Sensitive);
     }
 
     [Fact]
@@ -743,12 +757,12 @@ public sealed class AgentPromptsTests
         // being configured somewhere that would then be wrong for every other repository.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.Contains("PASS, FAIL or BLOCKED on the first line", prompt);
+        prompt.ShouldContain("PASS, FAIL or BLOCKED on the first line", Case.Sensitive);
 
         // Everything that ran, so a plan's Verify that ran and failed is a FAIL too (#219).
-        Assert.Contains("PASS only if everything that ran succeeded.", prompt);
-        Assert.Contains("README or CONTRIBUTING", prompt);
-        Assert.Contains("Added a reader.", prompt);
+        prompt.ShouldContain("PASS only if everything that ran succeeded.", Case.Sensitive);
+        prompt.ShouldContain("README or CONTRIBUTING", Case.Sensitive);
+        prompt.ShouldContain("Added a reader.", Case.Sensitive);
     }
 
     [Fact]
@@ -759,12 +773,14 @@ public sealed class AgentPromptsTests
         // code or settings that were never wrong.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.Contains("do not try to get around it", prompt);
-        Assert.Contains("Change no setting of the machine, skip no test, and", prompt);
-        Assert.Contains("Reply BLOCKED.", prompt);
+        prompt.ShouldContain("do not try to get around it", Case.Sensitive);
+        prompt.ShouldContain("Change no setting of the machine, skip no test, and", Case.Sensitive);
+        prompt.ShouldContain("Reply BLOCKED.", Case.Sensitive);
 
         // The reason goes on the BLOCKED line itself, the one line the tool reads it from.
-        Assert.Contains("start the line with \"BLOCKED:\" and say on that same line what stopped them", prompt);
+        prompt.ShouldContain(
+            "start the line with \"BLOCKED:\" and say on that same line what stopped them",
+            Case.Sensitive);
     }
 
     [Theory]
@@ -783,7 +799,7 @@ public sealed class AgentPromptsTests
             new AgentPrompts.PromptInput(
                 "FAIL\nReaderTests fails.", Plan: "A plan.", Change: "A diff.", AfterAgentStep: afterAgentStep));
 
-        Assert.DoesNotContain("BLOCKED", prompt);
+        prompt.ShouldNotContain("BLOCKED", Case.Sensitive);
     }
 
     [Fact]
@@ -797,10 +813,10 @@ public sealed class AgentPromptsTests
         var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
         var summary = prompt.IndexOf("<summary>", StringComparison.Ordinal);
 
-        Assert.True(plan >= 0 && summary >= 0, "a block is missing");
-        Assert.True(plan < summary, "the plan block comes before the change's summary");
-        Assert.Contains("1. Buffer the reads.", prompt);
-        Assert.Contains("Verify: node tools/parity.mjs", prompt);
+        (plan >= 0 && summary >= 0).ShouldBeTrue("a block is missing");
+        plan.ShouldBeLessThan(summary, "the plan block comes before the change's summary");
+        prompt.ShouldContain("1. Buffer the reads.", Case.Sensitive);
+        prompt.ShouldContain("Verify: node tools/parity.mjs", Case.Sensitive);
     }
 
     [Fact]
@@ -811,11 +827,11 @@ public sealed class AgentPromptsTests
         // out rather than silently skipped, and the reply has a line of its own for it.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.Contains("Build the whole repository", prompt);
-        Assert.Contains("whole test suite", prompt);
-        Assert.Contains("which you left out", prompt);
-        Assert.Contains("\"Left out:\"", prompt);
-        Assert.Contains("\"Left out: nothing\"", prompt);
+        prompt.ShouldContain("Build the whole repository", Case.Sensitive);
+        prompt.ShouldContain("whole test suite", Case.Sensitive);
+        prompt.ShouldContain("which you left out", Case.Sensitive);
+        prompt.ShouldContain("\"Left out:\"", Case.Sensitive);
+        prompt.ShouldContain("\"Left out: nothing\"", Case.Sensitive);
     }
 
     [Fact]
@@ -826,8 +842,8 @@ public sealed class AgentPromptsTests
         // repository's own flag would be a false sentence anywhere else.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.DoesNotContain("KN_RUN_AGENT_TESTS", prompt);
-        Assert.DoesNotContain("this repository's", prompt);
+        prompt.ShouldNotContain("KN_RUN_AGENT_TESTS", Case.Sensitive);
+        prompt.ShouldNotContain("this repository's", Case.Sensitive);
     }
 
     [Fact]
@@ -837,9 +853,11 @@ public sealed class AgentPromptsTests
         // install that rewrites a lockfile would land in the pull request as a change nobody made.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.Contains("Where the repository has a lockfile, install dependencies from it without changing it", prompt);
-        Assert.Contains("npm ci", prompt);
-        Assert.Contains("If a lockfile changed anyway, name it in your reply.", prompt);
+        prompt.ShouldContain(
+            "Where the repository has a lockfile, install dependencies from it without changing it",
+            Case.Sensitive);
+        prompt.ShouldContain("npm ci", Case.Sensitive);
+        prompt.ShouldContain("If a lockfile changed anyway, name it in your reply.", Case.Sensitive);
     }
 
     [Fact]
@@ -849,7 +867,7 @@ public sealed class AgentPromptsTests
         // lines, so the Check is pointed at both rather than at the Verify line alone.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.Contains("the commands on its \"Verify:\" line and on the lines under", prompt);
+        prompt.ShouldContain("the commands on its \"Verify:\" line and on the lines under", Case.Sensitive);
     }
 
     [Fact]
@@ -859,11 +877,11 @@ public sealed class AgentPromptsTests
         // check that could not be run is reported, not passed over in silence.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        Assert.Contains("\"Verify:\"", prompt);
-        Assert.Contains("\"ran — passed\"", prompt);
-        Assert.Contains("\"ran — failed: <what>\"", prompt);
-        Assert.Contains("\"not run — <why>\"", prompt);
-        Assert.Contains("does not on its own make this FAIL", prompt);
+        prompt.ShouldContain("\"Verify:\"", Case.Sensitive);
+        prompt.ShouldContain("\"ran — passed\"", Case.Sensitive);
+        prompt.ShouldContain("\"ran — failed: <what>\"", Case.Sensitive);
+        prompt.ShouldContain("\"not run — <why>\"", Case.Sensitive);
+        prompt.ShouldContain("does not on its own make this FAIL", Case.Sensitive);
     }
 
     [Fact]
@@ -877,9 +895,9 @@ public sealed class AgentPromptsTests
         var prompt = AgentPrompts.Check(Brief, NoPlan, "Added a reader.").Replace("\r\n", "\n");
         var withPlan = AgentPrompts.Check(Brief, "1. Buffer the reads.", "Added a reader.");
 
-        Assert.Contains($"<plan>\n{NoPlan}\n</plan>", prompt);
-        Assert.Contains("\"not run — no plan\"", prompt);
-        Assert.DoesNotContain(NoPlan, withPlan);
+        prompt.ShouldContain($"<plan>\n{NoPlan}\n</plan>", Case.Sensitive);
+        prompt.ShouldContain("\"not run — no plan\"", Case.Sensitive);
+        withPlan.ShouldNotContain(NoPlan, Case.Sensitive);
     }
 
     [Fact]
@@ -889,8 +907,8 @@ public sealed class AgentPromptsTests
         var thin = new TaskBrief { Repository = "someone/some-repo", Title = "Something with no body" };
         var prompt = AgentPrompts.Plan(thin);
 
-        Assert.Contains("Something with no body", prompt);
-        Assert.Contains("no description", prompt);
+        prompt.ShouldContain("Something with no body", Case.Sensitive);
+        prompt.ShouldContain("no description", Case.Sensitive);
     }
 
     [Fact]
@@ -901,8 +919,8 @@ public sealed class AgentPromptsTests
         var body = new string('x', 34_000);
         var prompt = AgentPrompts.Plan(Brief with { Body = body });
 
-        Assert.Contains(body, prompt);
-        Assert.DoesNotContain("truncated", prompt);
+        prompt.ShouldContain(body, Case.Sensitive);
+        prompt.ShouldNotContain("truncated", Case.Sensitive);
     }
 
     [Fact]
@@ -913,14 +931,14 @@ public sealed class AgentPromptsTests
         var body = new string('x', 134_512);
         var prompt = AgentPrompts.Plan(Brief with { Body = body });
 
-        Assert.Contains(
+        prompt.ShouldContain(
             "(...truncated: 100,000 of 134,512 characters shown. The rest is not available to you;"
             + " say in Assumptions: what you could not see.)",
-            prompt);
+            Case.Sensitive);
 
         // Both sides pinned: the cut is at 100,000 characters and not one more.
-        Assert.Contains(new string('x', 100_000), prompt);
-        Assert.DoesNotContain(new string('x', 100_001), prompt);
+        prompt.ShouldContain(new string('x', 100_000), Case.Sensitive);
+        prompt.ShouldNotContain(new string('x', 100_001), Case.Sensitive);
     }
 
     [Fact]
@@ -932,8 +950,8 @@ public sealed class AgentPromptsTests
         var prompt = AgentPrompts.Plan(
             Brief with { Comments = [new IssueComment("someone", DateTimeOffset.Parse("2026-09-07T10:00:00Z"), comment)] });
 
-        Assert.Contains(comment, prompt);
-        Assert.DoesNotContain("truncated", prompt);
+        prompt.ShouldContain(comment, Case.Sensitive);
+        prompt.ShouldNotContain("truncated", Case.Sensitive);
     }
 
     [Fact]
@@ -949,11 +967,11 @@ public sealed class AgentPromptsTests
 
         var prompt = AgentPrompts.Plan(Brief with { Comments = comments });
 
-        Assert.Contains("(2 earlier comments are not shown.)", prompt);
-        Assert.Contains("comment 3 of twelve", prompt);
-        Assert.Contains("comment 12 of twelve", prompt);
-        Assert.DoesNotContain("comment 1 of twelve", prompt);
-        Assert.DoesNotContain("comment 2 of twelve", prompt);
+        prompt.ShouldContain("(2 earlier comments are not shown.)", Case.Sensitive);
+        prompt.ShouldContain("comment 3 of twelve", Case.Sensitive);
+        prompt.ShouldContain("comment 12 of twelve", Case.Sensitive);
+        prompt.ShouldNotContain("comment 1 of twelve", Case.Sensitive);
+        prompt.ShouldNotContain("comment 2 of twelve", Case.Sensitive);
     }
 
     [Fact]
@@ -963,9 +981,9 @@ public sealed class AgentPromptsTests
         // category list, and the heading under which a non-blocking scope observation is written.
         var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.");
 
-        Assert.Contains("FLAG:", prompt);
-        Assert.Contains("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", prompt);
-        Assert.Contains("Noticed outside this card's scope", prompt);
+        prompt.ShouldContain("FLAG:", Case.Sensitive);
+        prompt.ShouldContain("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", Case.Sensitive);
+        prompt.ShouldContain("Noticed outside this card's scope", Case.Sensitive);
     }
 
     [Fact]
@@ -976,10 +994,10 @@ public sealed class AgentPromptsTests
         // no progress.
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
-        Assert.Contains("FLAG:", prompt);
-        Assert.Contains("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", prompt);
-        Assert.Contains("Noticed outside this card's scope", prompt);
-        Assert.Contains("(again)", prompt);
+        prompt.ShouldContain("FLAG:", Case.Sensitive);
+        prompt.ShouldContain("conflict, scope, ambiguous, test-contract, adr, risky, unverifiable", Case.Sensitive);
+        prompt.ShouldContain("Noticed outside this card's scope", Case.Sensitive);
+        prompt.ShouldContain("(again)", Case.Sensitive);
     }
 
     [Fact]
@@ -997,15 +1015,15 @@ public sealed class AgentPromptsTests
 
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change", thread);
 
-        Assert.Contains(
+        prompt.ShouldContain(
             $"mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it"
             + $" repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread",
-            prompt);
-        Assert.Contains(
+            Case.Sensitive);
+        prompt.ShouldContain(
             $"Do not mark one that was only under {StepReply.OptionalHeading} before: it is new as a"
             + $" {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's"
             + " answer in the thread named it",
-            prompt);
+            Case.Sensitive);
     }
 
     [Fact]
@@ -1015,11 +1033,11 @@ public sealed class AgentPromptsTests
         // the same constants the parsers match rather than writing them out a second time.
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
-        Assert.Contains($"{StepReply.MustFixHeading}:", prompt);
-        Assert.Contains($"{StepReply.OptionalHeading}:", prompt);
-        Assert.Contains($"{StepReply.AssumptionsHeading}:", prompt);
-        Assert.Contains(StepReply.FlagHeading, prompt);
-        Assert.Contains(StepReply.ScopeNoticeHeading, prompt);
+        prompt.ShouldContain($"{StepReply.MustFixHeading}:", Case.Sensitive);
+        prompt.ShouldContain($"{StepReply.OptionalHeading}:", Case.Sensitive);
+        prompt.ShouldContain($"{StepReply.AssumptionsHeading}:", Case.Sensitive);
+        prompt.ShouldContain(StepReply.FlagHeading, Case.Sensitive);
+        prompt.ShouldContain(StepReply.ScopeNoticeHeading, Case.Sensitive);
     }
 
     [Fact]
@@ -1057,8 +1075,7 @@ public sealed class AgentPromptsTests
     public void Plan_Always_OmitsTheNarrowTestRule()
     {
         // The Plan does not edit, so the writer's narrow-check rule does not belong in it.
-        Assert.DoesNotContain(
-            "The one exception: after your last edit", AgentPrompts.Plan(Brief));
+        AgentPrompts.Plan(Brief).ShouldNotContain("The one exception: after your last edit", Case.Sensitive);
     }
 
     [Fact]
@@ -1066,17 +1083,16 @@ public sealed class AgentPromptsTests
     {
         // The Check's job is to build and test the working copy, so it is the step the rule points
         // at rather than one that carries it.
-        Assert.DoesNotContain(
-            "The one exception: after your last edit", AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
+        AgentPrompts.Check(Brief, "A plan.", "Did the thing.")
+            .ShouldNotContain("The one exception: after your last edit", Case.Sensitive);
     }
 
     [Fact]
     public void Review_Always_OmitsTheNarrowTestRule()
     {
         // A Review reports and never edits, so it carries no rule about running tests.
-        Assert.DoesNotContain(
-            "The one exception: after your last edit",
-            AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
+        AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.")
+            .ShouldNotContain("The one exception: after your last edit", Case.Sensitive);
     }
 
     [Fact]
@@ -1113,22 +1129,22 @@ public sealed class AgentPromptsTests
     public void Plan_Always_LeavesOutTheCommentRule()
     {
         // The Plan does not write comments about code, so the writer's comment rule is not in it.
-        Assert.DoesNotContain("- " + CommentRule, AgentPrompts.Plan(Brief));
+        AgentPrompts.Plan(Brief).ShouldNotContain("- " + CommentRule, Case.Sensitive);
     }
 
     [Fact]
     public void Check_Always_LeavesOutTheCommentRule()
     {
         // The Check fixes a build or a test and is not reviewed, so it carries no comment rule.
-        Assert.DoesNotContain("- " + CommentRule, AgentPrompts.Check(Brief, "A plan.", "Did the thing."));
+        AgentPrompts.Check(Brief, "A plan.", "Did the thing.").ShouldNotContain("- " + CommentRule, Case.Sensitive);
     }
 
     [Fact]
     public void Review_Always_LeavesOutTheCommentRule()
     {
         // A Review reports and never edits, so a rule about the comments a writer adds is not for it.
-        Assert.DoesNotContain(
-            "- " + CommentRule, AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change."));
+        AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.")
+            .ShouldNotContain("- " + CommentRule, Case.Sensitive);
     }
 
     /// <summary>
@@ -1147,12 +1163,11 @@ public sealed class AgentPromptsTests
         // the agent step before it: the conflict, not the review, is what it answers.
         var conflicted = new[] { "src/Reader.cs" };
 
-        Assert.Equal(
-            AgentPrompts.Resolve(Brief, conflicted),
-            AgentPrompts.For(
+        AgentPrompts.For(
                 RunStepKind.Edit,
                 Brief,
-                new AgentPrompts.PromptInput("the step before", Conflicted: conflicted)));
+                new AgentPrompts.PromptInput("the step before", Conflicted: conflicted))
+            .ShouldBe(AgentPrompts.Resolve(Brief, conflicted));
     }
 
     [Fact]
@@ -1160,16 +1175,16 @@ public sealed class AgentPromptsTests
     {
         var prompt = AgentPrompts.Resolve(Brief, ["src/Reader.cs", "src/Writer.cs"]);
 
-        Assert.Contains("src/Reader.cs", prompt);
-        Assert.Contains("src/Writer.cs", prompt);
-        Assert.Contains("resolve every conflict", prompt);
+        prompt.ShouldContain("src/Reader.cs", Case.Sensitive);
+        prompt.ShouldContain("src/Writer.cs", Case.Sensitive);
+        prompt.ShouldContain("resolve every conflict", Case.Sensitive);
     }
 
     [Fact]
     public void Resolve_Always_ForbidsGit()
     {
         // The merge is git's work, and the tool commits it: the agent edits files and nothing else.
-        Assert.Contains("Do not run git", AgentPrompts.Resolve(Brief, ["src/Reader.cs"]));
+        AgentPrompts.Resolve(Brief, ["src/Reader.cs"]).ShouldContain("Do not run git", Case.Sensitive);
     }
 
     [Fact]
@@ -1179,17 +1194,44 @@ public sealed class AgentPromptsTests
         // is for, never a wider remit.
         var prompt = AgentPrompts.Resolve(Brief, ["src/Reader.cs"], "Keep the other branch's fix.");
 
-        Assert.Contains("<person-answer>", prompt);
-        Assert.Contains("Keep the other branch's fix.", prompt);
-        Assert.Contains("It does not widen what this step may change", prompt);
-        Assert.DoesNotContain("follow the person's answer", prompt);
+        prompt.ShouldContain("<person-answer>", Case.Sensitive);
+        prompt.ShouldContain("Keep the other branch's fix.", Case.Sensitive);
+        prompt.ShouldContain("It does not widen what this step may change", Case.Sensitive);
+        prompt.ShouldNotContain("follow the person's answer", Case.Sensitive);
     }
+
+    /// <summary>
+    /// One of the seven prompts <see cref="AgentPrompts.For"/> can send, built from the inputs of the
+    /// <c>For_</c> test that checks it. An Edit is one of four prompts, by what came before it.
+    /// </summary>
+    private static string PromptNamed(string name) => name switch
+    {
+        "Plan" => AgentPrompts.For(RunStepKind.Plan, Brief, new AgentPrompts.PromptInput("")),
+        "Edit" => AgentPrompts.For(RunStepKind.Edit, Brief, new AgentPrompts.PromptInput("the plan")),
+        "Fix" => AgentPrompts.For(
+            RunStepKind.Edit,
+            Brief,
+            new AgentPrompts.PromptInput("the review", "the plan", AfterAgentStep: RunStepKind.Review)),
+        "FixAfterCheck" => AgentPrompts.For(
+            RunStepKind.Edit,
+            Brief,
+            new AgentPrompts.PromptInput("the check", "the plan", AfterAgentStep: RunStepKind.Check)),
+        "Resolve" => AgentPrompts.For(
+            RunStepKind.Edit,
+            Brief,
+            new AgentPrompts.PromptInput("the step before", Conflicted: ["src/Reader.cs"])),
+        "Check" => AgentPrompts.For(
+            RunStepKind.Check, Brief, new AgentPrompts.PromptInput("the summary", "the plan")),
+        "Review" => AgentPrompts.For(
+            RunStepKind.Review, Brief, new AgentPrompts.PromptInput("the previous", "the plan", "the change")),
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, "Not one of the seven prompts."),
+    };
 
     private static void AssertCarriesCard(string prompt)
     {
-        Assert.Contains("someone/some-repo", prompt);
-        Assert.Contains("Make plan, edit, check and review real.", prompt);
-        Assert.Contains("Start the brief thin.", prompt);
+        prompt.ShouldContain("someone/some-repo", Case.Sensitive);
+        prompt.ShouldContain("Make plan, edit, check and review real.", Case.Sensitive);
+        prompt.ShouldContain("Start the brief thin.", Case.Sensitive);
     }
 
     /// <summary>
@@ -1206,11 +1248,10 @@ public sealed class AgentPromptsTests
         var git = Array.FindIndex(lines, line => line.StartsWith("- Do not run git", StringComparison.Ordinal));
         var reply = Array.FindIndex(lines, line => line == "Reply with:");
 
-        Assert.True(stated >= 0, "the rule is missing");
-        Assert.True(
-            rules >= 0 && editFiles >= 0 && git >= 0 && reply >= 0
-                && rules < editFiles && editFiles < stated && stated < git && git < reply,
-            "the rule is out of place");
+        stated.ShouldBeGreaterThanOrEqualTo(0, "the rule is missing");
+        (rules >= 0 && editFiles >= 0 && git >= 0 && reply >= 0
+                && rules < editFiles && editFiles < stated && stated < git && git < reply)
+            .ShouldBeTrue("the rule is out of place");
     }
 
     /// <summary>
@@ -1224,9 +1265,9 @@ public sealed class AgentPromptsTests
         var narrow = Array.FindIndex(lines, line => line == "- " + narrowTestRule);
         var stated = Array.FindIndex(lines, line => line == "- " + CommentRule);
 
-        Assert.True(narrow >= 0, "the narrow-test rule is missing");
-        Assert.True(stated >= 0, "the comment rule is missing");
-        Assert.Equal(1, lines.Count(line => line == "- " + CommentRule));
-        Assert.Equal(narrow + 1, stated);
+        narrow.ShouldBeGreaterThanOrEqualTo(0, "the narrow-test rule is missing");
+        stated.ShouldBeGreaterThanOrEqualTo(0, "the comment rule is missing");
+        lines.Count(line => line == "- " + CommentRule).ShouldBe(1);
+        stated.ShouldBe(narrow + 1);
     }
 }

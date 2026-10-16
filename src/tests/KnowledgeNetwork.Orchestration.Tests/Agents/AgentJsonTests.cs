@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -20,31 +21,31 @@ public sealed class AgentJsonTests
     public void Text_NullOrMissingKey_ReturnsNull()
     {
         // A field the vendor did not send is absent, never an empty string that reads as a value.
-        Assert.Null(AgentJson.Text(null, "type"));
-        Assert.Null(AgentJson.Text(new JsonObject(), "type"));
+        AgentJson.Text(null, "type").ShouldBeNull();
+        AgentJson.Text(new JsonObject(), "type").ShouldBeNull();
     }
 
     [Fact]
     public void Number_NullOrMissingKey_ReturnsNull()
     {
         // The same as Text: an unreported number must not read as zero.
-        Assert.Null(AgentJson.Number(null, "cost"));
-        Assert.Null(AgentJson.Number(new JsonObject(), "cost"));
+        AgentJson.Number(null, "cost").ShouldBeNull();
+        AgentJson.Number(new JsonObject(), "cost").ShouldBeNull();
     }
 
     [Fact]
     public void NotBlank_Whitespace_ReturnsNull()
     {
         // A field that is only whitespace is as absent as one never sent; otherwise it is trimmed.
-        Assert.Null(AgentJson.NotBlank("   "));
-        Assert.Equal("said", AgentJson.NotBlank("  said  "));
+        AgentJson.NotBlank("   ").ShouldBeNull();
+        AgentJson.NotBlank("  said  ").ShouldBe("said");
     }
 
     [Fact]
     public void Flatten_StringContent_ReturnsTheText()
     {
         // A tool result arrives as a plain string for some tools.
-        Assert.Equal("OKMARKER", AgentJson.Flatten(JsonNode.Parse("\"OKMARKER\"")));
+        AgentJson.Flatten(JsonNode.Parse("\"OKMARKER\"")).ShouldBe("OKMARKER");
     }
 
     [Fact]
@@ -53,14 +54,14 @@ public sealed class AgentJsonTests
         // Other tools answer with a list of blocks, whose text is what a person would read.
         var blocks = JsonNode.Parse("""[{"type":"text","text":"one"},{"type":"text","text":"two"}]""");
 
-        Assert.Equal("one two", AgentJson.Flatten(blocks));
+        AgentJson.Flatten(blocks).ShouldBe("one two");
     }
 
     [Fact]
     public void Shorten_MultiLineText_FoldsOntoOneLine()
     {
         // The board takes one line, so the newlines are folded. The cut is Shortened's, tested there.
-        Assert.Equal("a b", AgentJson.Shorten("a\r\nb"));
+        AgentJson.Shorten("a\r\nb").ShouldBe("a b");
     }
 
     [Fact]
@@ -69,7 +70,7 @@ public sealed class AgentJsonTests
         // file_path is Claude's spelling, so only its reader hands over the key that finds it.
         var input = JsonNode.Parse("""{"file_path":"src/a.ts"}""");
 
-        Assert.Equal("src/a.ts", AgentJson.DescribeInput(input, ClaudeKeys));
+        AgentJson.DescribeInput(input, ClaudeKeys).ShouldBe("src/a.ts");
     }
 
     [Fact]
@@ -78,7 +79,7 @@ public sealed class AgentJsonTests
         // filePath is opencode's spelling, so only its reader hands over the key that finds it.
         var input = JsonNode.Parse("""{"filePath":"src/a.ts"}""");
 
-        Assert.Equal("src/a.ts", AgentJson.DescribeInput(input, OpencodeKeys));
+        AgentJson.DescribeInput(input, OpencodeKeys).ShouldBe("src/a.ts");
     }
 
     [Fact]
@@ -88,6 +89,6 @@ public sealed class AgentJsonTests
         // Claude's, so the whole input is shown rather than a blank.
         var input = JsonNode.Parse("""{"filePath":"src/a.ts"}""");
 
-        Assert.Equal("""{"filePath":"src/a.ts"}""", AgentJson.DescribeInput(input, ClaudeKeys));
+        AgentJson.DescribeInput(input, ClaudeKeys).ShouldBe("""{"filePath":"src/a.ts"}""");
     }
 }

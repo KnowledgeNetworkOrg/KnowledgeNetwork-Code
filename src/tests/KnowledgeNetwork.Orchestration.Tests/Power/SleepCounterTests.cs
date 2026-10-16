@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Power;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Power;
 
@@ -13,8 +14,8 @@ public sealed class SleepCounterTests
 
         var slept = counter.Beat((long)SleepCounter.BeatInterval.TotalMilliseconds);
 
-        Assert.Equal(TimeSpan.Zero, slept);
-        Assert.Equal(TimeSpan.Zero, counter.Slept);
+        slept.ShouldBe(TimeSpan.Zero);
+        counter.Slept.ShouldBe(TimeSpan.Zero);
     }
 
     [Fact]
@@ -28,8 +29,8 @@ public sealed class SleepCounterTests
 
         var slept = counter.Beat((long)gap.TotalMilliseconds);
 
-        Assert.Equal(gap - SleepCounter.BeatInterval, slept);
-        Assert.Equal(gap - SleepCounter.BeatInterval, counter.Slept);
+        slept.ShouldBe(gap - SleepCounter.BeatInterval);
+        counter.Slept.ShouldBe(gap - SleepCounter.BeatInterval);
     }
 
     [Fact]
@@ -46,6 +47,6 @@ public sealed class SleepCounterTests
 
         var expected = (first - SleepCounter.BeatInterval) + (second - SleepCounter.BeatInterval);
 
-        Assert.Equal(expected, counter.Slept);
+        counter.Slept.ShouldBe(expected);
     }
 }

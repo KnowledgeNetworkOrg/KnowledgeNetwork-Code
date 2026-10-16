@@ -1,0 +1,34 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+This is the plan you produced for this task:
+
+<plan>
+the plan
+</plan>
+
+Do this now: make the changes.
+
+Rules for this step:
+- Edit files. That is the only thing you do.
+- The one exception: after your last edit, run the narrowest test or build that covers what you changed, once. Never the whole repository, even where the card or the plan lists it; the check step builds and tests afterwards.
+- A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
+- Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull
+  request; you never do.
+- Follow the conventions of the code you are changing.
+- Keep the change to what the card asked for. Anything else belongs on another card.
+- Do not change a file listed under [locked] in .kncode/locked-files, if the repository has one, even where the card or the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, under Assumptions:, what you would have changed there and why; the person makes that change.
+
+Reply with:
+1. A short summary of what you changed and why, in plain sentences.
+2. A line beginning "Assumptions:" naming anything you had to decide for yourself.

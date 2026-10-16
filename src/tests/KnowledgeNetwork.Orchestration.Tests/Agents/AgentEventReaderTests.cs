@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
 
@@ -23,14 +24,14 @@ public sealed class AgentEventReaderTests
     [Fact]
     public void Translate_RealRun_StartsWithModelUsed()
     {
-        var started = Assert.Single(RealRun.OfType<AgentRunStarted>());
+        var started = RealRun.OfType<AgentRunStarted>().ShouldHaveSingleItem();
 
-        Assert.Equal("claude-sonnet-5", started.Model);
-        Assert.False(string.IsNullOrWhiteSpace(started.SessionId));
+        started.Model.ShouldBe("claude-sonnet-5");
+        started.SessionId.ShouldNotBeNullOrWhiteSpace();
 
         // 28 tools and no skills is the isolated configuration working. It was 77 and 57 when the
         // agent was inheriting the machine's own settings.
-        Assert.Equal(28, started.ToolCount);
+        started.ToolCount.ShouldBe(28);
     }
 
     [Fact]
@@ -38,12 +39,12 @@ public sealed class AgentEventReaderTests
     {
         // The central rule of this project, arriving as its own kind of event. Anything that
         // reported this as an error would show a person a broken run when nothing is broken.
-        var refused = Assert.Single(RealRun.OfType<AgentRefused>());
+        var refused = RealRun.OfType<AgentRefused>().ShouldHaveSingleItem();
 
-        Assert.Contains("git status --short", refused.Reason);
-        Assert.Contains("denied", refused.Reason);
+        refused.Reason.ShouldContain("git status --short", Case.Sensitive);
+        refused.Reason.ShouldContain("denied", Case.Sensitive);
 
-        Assert.Empty(RealRun.OfType<AgentTrouble>());
+        RealRun.OfType<AgentTrouble>().ShouldBeEmpty();
     }
 
     [Fact]
@@ -53,8 +54,8 @@ public sealed class AgentEventReaderTests
         // it has to read well whether the model works through the shell or through the file tools.
         var used = RealRun.OfType<AgentUsedTool>().ToList();
 
-        Assert.Contains(used, u => u.Tool == "Bash" && u.Summary == "git status --short");
-        Assert.Contains(used, u => u.Tool == "Read" && u.Summary.Contains("NOTES.md"));
+        used.ShouldContain(u => u.Tool == "Bash" && u.Summary == "git status --short");
+        used.ShouldContain(u => u.Tool == "Read" && u.Summary.Contains("NOTES.md"));
     }
 
     [Fact]
@@ -62,8 +63,8 @@ public sealed class AgentEventReaderTests
     {
         var returned = RealRun.OfType<AgentToolReturned>().ToList();
 
-        Assert.Contains(returned, r => r.Failed && r.Summary.Contains("denied"));
-        Assert.Contains(returned, r => !r.Failed && r.Summary.Contains("alpha"));
+        returned.ShouldContain(r => r.Failed && r.Summary.Contains("denied"));
+        returned.ShouldContain(r => !r.Failed && r.Summary.Contains("alpha"));
     }
 
     [Fact]
@@ -71,40 +72,40 @@ public sealed class AgentEventReaderTests
     {
         // It arrives during the run, not at the end, which is what lets a run out of allowance be
         // seen coming rather than met as a crash.
-        var allowance = Assert.Single(RealRun.OfType<AgentAllowance>());
+        var allowance = RealRun.OfType<AgentAllowance>().ShouldHaveSingleItem();
 
-        Assert.InRange(allowance.FiveHourUsed ?? -1, 0, 1);
-        Assert.InRange(allowance.SevenDayUsed ?? -1, 0, 1);
+        (allowance.FiveHourUsed ?? -1).ShouldBeInRange(0, 1);
+        (allowance.SevenDayUsed ?? -1).ShouldBeInRange(0, 1);
     }
 
     [Fact]
     public void Translate_RealRun_EndsWithOneFinishedEvent()
     {
-        var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
+        var finished = RealRun.OfType<AgentRunFinished>().ShouldHaveSingleItem();
 
-        Assert.Equal(AgentOutcome.Succeeded, finished.Outcome);
-        Assert.Equal(3, finished.Turns);
-        Assert.True(finished.Duration > TimeSpan.Zero);
-        Assert.Contains("4 lines", finished.Text);
+        finished.Outcome.ShouldBe(AgentOutcome.Succeeded);
+        finished.Turns.ShouldBe(3);
+        finished.Duration.ShouldBeGreaterThan(TimeSpan.Zero);
+        finished.Text.ShouldContain("4 lines", Case.Sensitive);
 
         // A size measurement wearing a currency symbol: on a subscription nothing is billed.
-        Assert.NotNull(finished.SizeInDollars);
+        finished.SizeInDollars.ShouldNotBeNull();
     }
 
     [Fact]
     public void Translate_RealRun_ReadsTokensAndModelTime()
     {
         // From the top-level usage, not modelUsage, which also counts the helper model (#202).
-        var finished = Assert.Single(RealRun.OfType<AgentRunFinished>());
+        var finished = RealRun.OfType<AgentRunFinished>().ShouldHaveSingleItem();
 
-        var usage = Assert.IsType<AgentUsage>(finished.Usage);
+        var usage = finished.Usage.ShouldBeOfType<AgentUsage>();
 
-        Assert.Equal(4, usage.InputTokens);
-        Assert.Equal(485, usage.OutputTokens);
-        Assert.Equal(35127, usage.CacheReadTokens);
-        Assert.Equal(35761, usage.CacheWriteTokens);
-        Assert.Equal(94, usage.ReasoningTokens);
-        Assert.Equal(TimeSpan.FromMilliseconds(8122), usage.ModelTime);
+        usage.InputTokens.ShouldBe(4);
+        usage.OutputTokens.ShouldBe(485);
+        usage.CacheReadTokens.ShouldBe(35127);
+        usage.CacheWriteTokens.ShouldBe(35761);
+        usage.ReasoningTokens.ShouldBe(94);
+        usage.ModelTime.ShouldBe(TimeSpan.FromMilliseconds(8122));
     }
 
     [Fact]
@@ -115,9 +116,11 @@ public sealed class AgentEventReaderTests
             {"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":1,"duration_ms":10}
             """;
 
-        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(AgentEventReader.Translate(JsonNode.Parse(line))));
+        var finished = AgentEventReader.Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentRunFinished>();
 
-        Assert.Null(finished.Usage);
+        finished.Usage.ShouldBeNull();
     }
 
     [Fact]
@@ -125,7 +128,7 @@ public sealed class AgentEventReaderTests
     {
         // The real run contains two "thinking_tokens" lines and an empty thinking block. None of
         // them is something a person watching a run wants to be shown.
-        Assert.Empty(RealRun.OfType<AgentThought>());
+        RealRun.OfType<AgentThought>().ShouldBeEmpty();
     }
 
     [Theory]
@@ -137,7 +140,7 @@ public sealed class AgentEventReaderTests
     public void Translate_UnknownLine_ProducesNothing(string line)
     {
         // A vendor adding a field, or a kind, must never stop a run.
-        Assert.Empty(AgentEventReader.Translate(JsonNode.Parse(line)));
+        AgentEventReader.Translate(JsonNode.Parse(line)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -152,9 +155,11 @@ public sealed class AgentEventReaderTests
              "duration_ms":900,"num_turns":1}
             """;
 
-        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(AgentEventReader.Translate(JsonNode.Parse(line))));
+        var finished = AgentEventReader.Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentRunFinished>();
 
-        Assert.Equal(AgentOutcome.OutOfAllowance, finished.Outcome);
+        finished.Outcome.ShouldBe(AgentOutcome.OutOfAllowance);
     }
 
     [Fact]
@@ -165,9 +170,11 @@ public sealed class AgentEventReaderTests
              "result":"Ran out of turns.","duration_ms":900,"num_turns":40}
             """;
 
-        var finished = Assert.IsType<AgentRunFinished>(Assert.Single(AgentEventReader.Translate(JsonNode.Parse(line))));
+        var finished = AgentEventReader.Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentRunFinished>();
 
-        Assert.Equal(AgentOutcome.Failed, finished.Outcome);
+        finished.Outcome.ShouldBe(AgentOutcome.Failed);
     }
 
     [Fact]
@@ -185,10 +192,10 @@ public sealed class AgentEventReaderTests
 
         var events = AgentEventReader.Translate(JsonNode.Parse(line));
 
-        Assert.Equal(3, events.Count);
-        Assert.IsType<AgentSaid>(events[0]);
-        Assert.Equal("a.cs", Assert.IsType<AgentUsedTool>(events[1]).Summary);
-        Assert.Equal("b.cs", Assert.IsType<AgentUsedTool>(events[2]).Summary);
+        events.Count.ShouldBe(3);
+        events[0].ShouldBeOfType<AgentSaid>();
+        events[1].ShouldBeOfType<AgentUsedTool>().Summary.ShouldBe("a.cs");
+        events[2].ShouldBeOfType<AgentUsedTool>().Summary.ShouldBe("b.cs");
     }
 
     [Fact]
@@ -200,10 +207,12 @@ public sealed class AgentEventReaderTests
             ]}}
             """;
 
-        var used = Assert.IsType<AgentUsedTool>(Assert.Single(AgentEventReader.Translate(JsonNode.Parse(line))));
+        var used = AgentEventReader.Translate(JsonNode.Parse(line))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentUsedTool>();
 
-        Assert.Equal("SomethingNew", used.Tool);
-        Assert.Contains("the moon", used.Summary);
+        used.Tool.ShouldBe("SomethingNew");
+        used.Summary.ShouldContain("the moon", Case.Sensitive);
     }
 
     private static IReadOnlyList<AgentEvent> Replay(string recording)

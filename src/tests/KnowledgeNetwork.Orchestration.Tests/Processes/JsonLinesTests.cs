@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Processes;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Processes;
 
@@ -14,13 +15,13 @@ public sealed class JsonLinesTests
 
         var result = await Classify([new ProcessOutputLine(text)]);
 
-        var parsed = Assert.IsType<JsonOutputLine>(Assert.Single(result));
+        var parsed = result.ShouldHaveSingleItem().ShouldBeOfType<JsonOutputLine>();
 
-        Assert.Equal("assistant", (string?)parsed.Json["type"]);
+        ((string?)parsed.Json["type"]).ShouldBe("assistant");
 
         // The raw text is kept: a log that can only show what parsing made of a line cannot help
         // anyone work out why parsing made the wrong thing of it.
-        Assert.Equal(text, parsed.Text);
+        parsed.Text.ShouldBe(text);
     }
 
     [Fact]
@@ -28,10 +29,10 @@ public sealed class JsonLinesTests
     {
         var result = await Classify([new ProcessOutputLine("not json at all")]);
 
-        var malformed = Assert.IsType<MalformedOutputLine>(Assert.Single(result));
+        var malformed = result.ShouldHaveSingleItem().ShouldBeOfType<MalformedOutputLine>();
 
-        Assert.Equal("not json at all", malformed.Text);
-        Assert.NotEmpty(malformed.Reason);
+        malformed.Text.ShouldBe("not json at all");
+        malformed.Reason.ShouldNotBeEmpty();
     }
 
     [Fact]
@@ -40,7 +41,7 @@ public sealed class JsonLinesTests
         // Reported rather than guessed at: half a record is not an event anybody sent.
         var result = await Classify([new ProcessOutputLine("""{"type":"assistant","te""")]);
 
-        Assert.IsType<MalformedOutputLine>(Assert.Single(result));
+        result.ShouldHaveSingleItem().ShouldBeOfType<MalformedOutputLine>();
     }
 
     [Fact]
@@ -49,8 +50,8 @@ public sealed class JsonLinesTests
         // Valid JSON, and nothing a run could act on.
         var result = await Classify([new ProcessOutputLine("null")]);
 
-        var malformed = Assert.IsType<MalformedOutputLine>(Assert.Single(result));
-        Assert.Contains("null", malformed.Reason);
+        var malformed = result.ShouldHaveSingleItem().ShouldBeOfType<MalformedOutputLine>();
+        malformed.Reason.ShouldContain("null", Case.Sensitive);
     }
 
     [Fact]
@@ -59,7 +60,7 @@ public sealed class JsonLinesTests
         // So a caller that only knows about output lines is never silently missing one.
         var result = await Classify([new ProcessOutputLine("not json at all")]);
 
-        Assert.IsAssignableFrom<ProcessOutputLine>(Assert.Single(result));
+        result.ShouldHaveSingleItem().ShouldBeAssignableTo<ProcessOutputLine>();
     }
 
     [Fact]
@@ -75,7 +76,7 @@ public sealed class JsonLinesTests
 
         var result = await Classify(source);
 
-        Assert.Equal(source, result);
+        result.ShouldBe(source);
     }
 
     private static async Task<List<ProcessEvent>> Classify(IEnumerable<ProcessEvent> events)

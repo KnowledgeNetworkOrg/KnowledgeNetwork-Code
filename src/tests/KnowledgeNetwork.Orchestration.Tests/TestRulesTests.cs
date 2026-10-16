@@ -40,7 +40,7 @@ public sealed partial class TestRulesTests
     [
         new(
             Card: 458,
-            Converted: false,
+            Converted: true,
             Paths: ["Agents/", "Processes/", "Power/"]),
 
         new(

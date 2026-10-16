@@ -1,0 +1,59 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+This is the plan you produced for this task:
+
+<plan>
+the plan
+</plan>
+
+This is what was just changed in this working copy:
+
+<summary>
+the summary
+</summary>
+
+Do this now: work out how this repository builds and tests itself, and run it.
+
+Look for a solution or project file, a package manifest, a build script, or instructions in
+README or CONTRIBUTING. Build the whole repository and run its whole test suite, as those
+describe them, not only the part this change touched. Leave out a suite that needs an opt-in
+flag or a credential, such as an environment variable that turns on tests against a real
+service, and say in your reply which you left out.
+
+Then run the plan's check, once: the commands on its "Verify:" line and on the lines under
+it. If the end-to-end check is something a command can do, do it. If it cannot be done
+here — it needs a browser, a person or a service — say so rather than skipping it silently.
+
+Rules for this step:
+- Do not run git, the GitHub CLI or docker.
+- Where the repository has a lockfile, install dependencies from it without changing it
+  (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
+- You may fix a mistake in the change if any of these fails because of it. Do not start new
+  work, and do not change a file listed in .kncode/locked-files: if one is wrong, say so in your reply.
+- If something outside the change stops the build or the tests (the machine refuses to run a
+  file you built, a tool or SDK the repository needs is missing, the network cannot be
+  reached), do not try to get around it. Change no setting of the machine, skip no test, and
+  edit no code to dodge it. Reply BLOCKED.
+
+Reply with:
+1. PASS, FAIL or BLOCKED on the first line. PASS only if everything that ran succeeded.
+   FAIL if anything that ran failed because of the code, whether or not this change touched
+   that code. BLOCKED only if something outside the code stopped the build or the tests;
+   start the line with "BLOCKED:" and say on that same line what stopped them.
+2. If FAIL, one line naming what failed.
+3. The commands you ran, one per line, then a line beginning "Left out:" naming each suite
+   you did not run and why. Write "Left out: nothing" if you ran them all.
+4. A line beginning "Verify:" saying what happened with the plan's check: "ran — passed",
+   "ran — failed: <what>", or "not run — <why>". Write "not run — no plan" when no plan was
+   recorded for this run. A Verify that could not be run does not on its own make this FAIL.

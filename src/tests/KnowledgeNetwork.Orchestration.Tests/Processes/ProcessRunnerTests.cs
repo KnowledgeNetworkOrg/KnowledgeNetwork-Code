@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Processes;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Processes;
 
@@ -28,11 +29,10 @@ public sealed class ProcessRunnerTests
                 WorkingDirectory = directory,
             });
 
-            Assert.True(
-                result.Succeeded,
+            result.Succeeded.ShouldBeTrue(
                 $"npm did not start from {directory}.{Environment.NewLine}{result.StandardError}");
 
-            Assert.Matches(@"^\d+\.\d+\.\d+", result.StandardOutput.Trim());
+            result.StandardOutput.Trim().ShouldMatch(@"^\d+\.\d+\.\d+");
         }
         finally
         {

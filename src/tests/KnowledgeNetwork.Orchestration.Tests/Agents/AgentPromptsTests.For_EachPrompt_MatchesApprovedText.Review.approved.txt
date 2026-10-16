@@ -1,0 +1,45 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+This is the plan this run produced:
+
+<plan>
+the plan
+</plan>
+
+This is what the agent step before this one said:
+
+<previous-step>
+the previous
+</previous-step>
+
+This is everything that changed since the run started, as a diff:
+
+<change>
+the change
+</change>
+
+Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps, not style preferences. If a review thread is above, treat every finding raised in it as already raised: restate each one that is still open, and drop the ones a fixing step resolved or you judge were raised wrongly. Where a fixing step said a finding was wrong and why, either drop the finding or restate it with why that reason does not hold. If there is no review thread, these sentences do not apply.
+
+Rules for this step:
+- Read whatever you need to. Do NOT create, edit or delete any file.
+- Do not run git, the GitHub CLI or docker. They are denied to you.
+- The files listed in .kncode/locked-files, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a Must fix finding.
+
+Reply with:
+1. PASS, MINOR or REVISE on the first line, by itself. PASS: no Must fix findings. MINOR: only Optional findings worth reading. REVISE: at least one Must fix finding.
+2. A heading "Must fix:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark a Must fix finding with `(again)` at the end of that finding when it repeats a finding that was under Must fix anywhere in the thread. Do not mark one that was only under Optional before: it is new as a Must fix, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.
+3. A heading "Optional:" and a numbered list of everything else. A finding that cannot meet the Must fix rule goes here.
+4. If this step is stuck in a way more rounds will not fix — the reviewer and the fixer cannot agree, the card is ambiguous, a fix would change what a test promises, and so on — end your reply with one line on its own: `FLAG: <category>: <one question>`. The category is one of: conflict, scope, ambiguous, test-contract, adr, risky, unverifiable. When nothing is stuck, leave the line out; do not write it with "none".
+5. A change outside this card's scope, one that does not block your answer, goes under a heading "Noticed outside this card's scope" rather than beside the findings.
+6. A line beginning "Assumptions:" naming anything you had to decide for yourself.

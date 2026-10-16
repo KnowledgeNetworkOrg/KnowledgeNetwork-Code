@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Power;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Power;
 
@@ -10,7 +11,7 @@ public sealed class PowerReadingTests
         var earlier = new PowerReading(TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
         var later = new PowerReading(TimeSpan.FromMinutes(20), TimeSpan.FromMinutes(7));
 
-        Assert.Equal(TimeSpan.FromMinutes(6), later.SleptSince(earlier));
+        later.SleptSince(earlier).ShouldBe(TimeSpan.FromMinutes(6));
     }
 
     [Fact]
@@ -21,6 +22,6 @@ public sealed class PowerReadingTests
         var earlier = new PowerReading(TimeSpan.Zero, TimeSpan.Zero);
         var later = new PowerReading(TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(20));
 
-        Assert.Equal(TimeSpan.FromMinutes(10), later.AwakeSince(earlier));
+        later.AwakeSince(earlier).ShouldBe(TimeSpan.FromMinutes(10));
     }
 }

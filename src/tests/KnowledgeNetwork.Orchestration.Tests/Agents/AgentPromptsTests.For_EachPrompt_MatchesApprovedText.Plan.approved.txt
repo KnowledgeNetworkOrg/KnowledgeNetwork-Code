@@ -1,0 +1,30 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+Do this now: work out how to do the task, and produce a plan.
+
+Rules for this step:
+- Read whatever you need to. Do NOT create, edit or delete any file.
+- Do not run git, the GitHub CLI or docker. They are denied to you, and every one of
+  those actions is performed by the tool rather than by you.
+
+Reply with:
+1. A short numbered plan, one line per step.
+2. A line beginning "Files:" listing the files you expect to change.
+3. A line beginning "Out of scope:" naming what this card must not change, taken from the
+   card where it says so. Write "Out of scope: nothing stated" if it does not.
+4. A line beginning "Verify:" stating one end-to-end check that would show the change
+   works — something a person could observe, not only "tests pass" — followed by the
+   exact build and test commands on the next lines.
+5. A line beginning "Assumptions:" naming anything the card left ambiguous and
+   what you decided to assume. Write "Assumptions: none" if there were none.

@@ -1,0 +1,32 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+This is what the check of this working copy said:
+
+<check>
+the check
+</check>
+
+Do this now: a check failed, and above is what it said. Fix what the build, the tests or the plan's Verify check found, and nothing else.
+
+Rules for this step:
+- Edit files. That is the only thing you do.
+- The one exception: after your last edit, run only the failing test the check named, once; if it named none, run the narrowest test or build that covers your fix. Never the whole repository, even where the card lists it; the check runs again afterwards.
+- A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
+- Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
+- Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
+- Do not change a file listed under [locked] in .kncode/locked-files, if the repository has one, even where the card or the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, under Assumptions:, what you would have changed there and why; the person makes that change.
+
+Reply with:
+1. A short summary of what you changed to make the check pass, in plain sentences.
+2. A line beginning "Assumptions:" naming anything you had to decide for yourself.

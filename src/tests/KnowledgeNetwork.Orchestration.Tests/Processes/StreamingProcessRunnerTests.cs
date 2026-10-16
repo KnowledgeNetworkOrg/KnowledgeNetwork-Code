@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Processes;
 
@@ -15,15 +16,15 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     [NeedsNodeFact]
     public void StreamAsync_Always_StartsWithStartedEvent()
     {
-        var started = Assert.IsType<ProcessStarted>(run.Events[0]);
-        Assert.True(started.ProcessId > 0);
+        var started = run.Events[0].ShouldBeOfType<ProcessStarted>();
+        started.ProcessId.ShouldBeGreaterThan(0);
     }
 
     [NeedsNodeFact]
     public void StreamAsync_Always_EndsWithOneEndedEvent()
     {
-        Assert.IsType<ProcessEnded>(run.Events[^1]);
-        Assert.Single(run.Events.OfType<ProcessEnded>());
+        run.Events[^1].ShouldBeOfType<ProcessEnded>();
+        run.Events.OfType<ProcessEnded>().ShouldHaveSingleItem();
     }
 
     [NeedsNodeFact]
@@ -31,9 +32,9 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     {
         // The stand-in exits 3. Whether that counts as a failure is the caller's business, so it
         // arrives as a value in the same sequence as everything else.
-        Assert.Equal(ProcessOutcome.Exited, run.Ended.Outcome);
-        Assert.Equal(3, run.Ended.ExitCode);
-        Assert.False(run.Ended.Succeeded);
+        run.Ended.Outcome.ShouldBe(ProcessOutcome.Exited);
+        run.Ended.ExitCode.ShouldBe(3);
+        run.Ended.Succeeded.ShouldBeFalse();
     }
 
     [NeedsNodeFact]
@@ -41,11 +42,11 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     {
         // 40,000 characters against an 8,192-character read buffer: this record cannot arrive in
         // one read, and a reader that assumed it could would hand on a truncated event.
-        var huge = Assert.Single(run.OutputLines, line => line.Text.Length > 40_000);
+        var huge = run.OutputLines.Where(line => line.Text.Length > 40_000).ShouldHaveSingleItem();
 
-        var json = Assert.IsType<JsonOutputLine>(huge);
-        Assert.Equal("tool_result", (string?)json.Json["kind"]);
-        Assert.Equal(40_000, ((string?)json.Json["payload"])?.Length);
+        var json = huge.ShouldBeOfType<JsonOutputLine>();
+        ((string?)json.Json["kind"]).ShouldBe("tool_result");
+        (((string?)json.Json["payload"])?.Length).ShouldBe(40_000);
     }
 
     [NeedsNodeFact]
@@ -58,8 +59,8 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
             .Where(line => line.Json["half"] is not null)
             .ToList();
 
-        var reassembled = Assert.Single(halves);
-        Assert.Equal("reassembled", (string?)reassembled.Json["half"]);
+        var reassembled = halves.ShouldHaveSingleItem();
+        ((string?)reassembled.Json["half"]).ShouldBe("reassembled");
     }
 
     [NeedsNodeFact]
@@ -71,7 +72,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
             .OfType<JsonOutputLine>()
             .Where(line => (string?)line.Json["type"] == "result");
 
-        Assert.Single(closing);
+        closing.ShouldHaveSingleItem();
     }
 
     [NeedsNodeFact]
@@ -79,22 +80,20 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     {
         // Reported rather than dropped: a line nobody can parse is often the one that explains a
         // failure.
-        var malformed = Assert.Single(run.Events.OfType<MalformedOutputLine>());
+        var malformed = run.Events.OfType<MalformedOutputLine>().ShouldHaveSingleItem();
 
-        Assert.Equal("this line is not json", malformed.Text);
-        Assert.NotEmpty(malformed.Reason);
+        malformed.Text.ShouldBe("this line is not json");
+        malformed.Reason.ShouldNotBeEmpty();
 
         // Still a line, so a caller that only knows about lines is not silently missing one.
-        Assert.IsAssignableFrom<ProcessOutputLine>(malformed);
+        malformed.ShouldBeAssignableTo<ProcessOutputLine>();
     }
 
     [NeedsNodeFact]
     public void StreamAsync_BlankLines_EmitsNothing()
     {
-        Assert.DoesNotContain(run.OutputLines, line => string.IsNullOrWhiteSpace(line.Text));
-        Assert.DoesNotContain(
-            run.Events.OfType<ProcessErrorLine>(),
-            line => string.IsNullOrWhiteSpace(line.Text));
+        run.OutputLines.ShouldNotContain(line => string.IsNullOrWhiteSpace(line.Text));
+        run.Events.OfType<ProcessErrorLine>().ShouldNotContain(line => string.IsNullOrWhiteSpace(line.Text));
     }
 
     [NeedsNodeFact]
@@ -102,16 +101,16 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     {
         // For an agent these mean different things: output is the agent talking, standard error is
         // the program failing. Merging them would lose that exactly when it matters.
-        var complaint = Assert.Single(run.Events.OfType<ProcessErrorLine>());
-        Assert.Contains("complaint", complaint.Text);
+        var complaint = run.Events.OfType<ProcessErrorLine>().ShouldHaveSingleItem();
+        complaint.Text.ShouldContain("complaint", Case.Sensitive);
 
-        Assert.DoesNotContain(run.OutputLines, line => line.Text.Contains("complaint"));
+        run.OutputLines.ShouldNotContain(line => line.Text.Contains("complaint"));
     }
 
     [NeedsNodeFact]
     public void StreamAsync_StandardError_CarriedOnEndedEvent()
     {
-        Assert.Contains("complaint", run.Ended.StandardError);
+        run.Ended.StandardError.ShouldContain("complaint", Case.Sensitive);
     }
 
     [NeedsNodeFact]
@@ -122,8 +121,8 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         var lastArrival = run.Arrivals[^1];
         var arrivedEarly = run.Arrivals.Count(at => at < lastArrival - TimeSpan.FromMilliseconds(400));
 
-        Assert.True(
-            arrivedEarly >= 3,
+        arrivedEarly.ShouldBeGreaterThanOrEqualTo(
+            3,
             $"expected several events well before the run ended, saw {arrivedEarly} of {run.Arrivals.Count}");
     }
 
@@ -144,12 +143,12 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
             events.Add(next);
         }
 
-        var ended = Assert.Single(events.OfType<ProcessEnded>());
+        var ended = events.OfType<ProcessEnded>().ShouldHaveSingleItem();
 
-        Assert.Equal(ProcessOutcome.TimedOut, ended.Outcome);
-        Assert.Null(ended.ExitCode);
-        Assert.False(ended.Succeeded);
-        Assert.True(ended.Duration < TimeSpan.FromSeconds(20), "it should have been killed at the limit");
+        ended.Outcome.ShouldBe(ProcessOutcome.TimedOut);
+        ended.ExitCode.ShouldBeNull();
+        ended.Succeeded.ShouldBeFalse();
+        ended.Duration.ShouldBeLessThan(TimeSpan.FromSeconds(20), "it should have been killed at the limit");
     }
 
     [Fact]
@@ -158,7 +157,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         // There is no subscription to report into, so this is the one ending that is an exception.
         var runner = NewRunner();
 
-        await Assert.ThrowsAsync<ProcessRunException>(async () =>
+        var thrown = await Should.ThrowAsync<ProcessRunException>(async () =>
         {
             await foreach (var _ in runner.StreamAsync(new StreamingProcessRequest
             {
@@ -168,6 +167,8 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
             {
             }
         });
+
+        thrown.ShouldBeOfType<ProcessRunException>();
     }
 
     [Fact]
@@ -175,7 +176,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
     {
         var runner = NewRunner();
 
-        var thrown = await Assert.ThrowsAsync<ProcessRunException>(async () =>
+        var thrown = await Should.ThrowAsync<ProcessRunException>(async () =>
         {
             await foreach (var _ in runner.StreamAsync(new StreamingProcessRequest
             {
@@ -187,7 +188,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
             }
         });
 
-        Assert.Contains("does not exist", thrown.Message);
+        thrown.ShouldBeOfType<ProcessRunException>().Message.ShouldContain("does not exist", Case.Sensitive);
     }
 
     [NeedsNodeFact]
@@ -215,7 +216,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
             }
         }
 
-        Assert.Contains(lines, line => line.Contains("with a second line"));
+        lines.ShouldContain(line => line.Contains("with a second line"));
     }
 
     [NeedsNodeFact]
@@ -231,12 +232,12 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
             Arguments = ["-e", "setInterval(() => {}, 1000);"],
         }))
         {
-            processId = Assert.IsType<ProcessStarted>(next).ProcessId;
+            processId = next.ShouldBeOfType<ProcessStarted>().ProcessId;
             break;
         }
 
-        Assert.True(processId > 0);
-        Assert.True(await HasStopped(processId), "the abandoned program was still running");
+        processId.ShouldBeGreaterThan(0);
+        (await HasStopped(processId)).ShouldBeTrue("the abandoned program was still running");
     }
 
     [NeedsNodeFact]
@@ -246,7 +247,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         using var cancelling = new CancellationTokenSource();
         var runner = NewRunner();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
         {
             await foreach (var next in runner.StreamAsync(
                 new StreamingProcessRequest
@@ -331,26 +332,26 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
                 arrivals.Add(clock.Elapsed);
             }
 
-            var ended = Assert.Single(events.OfType<ProcessEnded>());
+            var ended = events.OfType<ProcessEnded>().ShouldHaveSingleItem();
 
-            Assert.Equal(ProcessOutcome.Exited, ended.Outcome);
-            Assert.Equal(0, ended.ExitCode);
+            ended.Outcome.ShouldBe(ProcessOutcome.Exited);
+            ended.ExitCode.ShouldBe(0);
 
             // Every line the agent wrote was a complete, parseable record. One malformed line
             // would mean the reader cut something in the wrong place.
-            Assert.Empty(events.OfType<MalformedOutputLine>());
+            events.OfType<MalformedOutputLine>().ShouldBeEmpty();
 
             var parsed = events.OfType<JsonOutputLine>().ToList();
-            Assert.True(parsed.Count > 5, $"only {parsed.Count} events arrived");
+            parsed.Count.ShouldBeGreaterThan(5, $"only {parsed.Count} events arrived");
 
             // The run announced itself and reported a result: the two ends of a real run.
-            Assert.Contains(parsed, line => (string?)line.Json["type"] == "system");
-            Assert.Contains(parsed, line => (string?)line.Json["type"] == "result");
+            parsed.ShouldContain(line => (string?)line.Json["type"] == "system");
+            parsed.ShouldContain(line => (string?)line.Json["type"] == "result");
 
             // And the whole point: output during the run, not a heap at the end.
             var earlier = arrivals.Count(at => at < ended.Duration - TimeSpan.FromSeconds(1));
-            Assert.True(
-                earlier >= 3,
+            earlier.ShouldBeGreaterThanOrEqualTo(
+                3,
                 $"expected events well before the run ended, saw {earlier} of {arrivals.Count} "
                 + $"across {ended.Duration.TotalSeconds:0.0}s");
         }
