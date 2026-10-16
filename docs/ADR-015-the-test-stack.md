@@ -1,5 +1,8 @@
 # ADR-015 — The C# tests use xUnit v3, Shouldly, NSubstitute, Verify and a fake clock
 
+*(Changed 2026-10-16 by the addendum of that date: snapshots are Shouldly's `ShouldMatchApproved`,
+and Verify is not used. The title keeps its first wording.)*
+
 Decided 2026-10-14 by the owner, who asked for the C# test suite to be refactored and chose its
 libraries; the plan that carries it out was agreed on 2026-10-15 (epic #466, card #455). Status:
 **accepted. Built card by card by #456 to #461 and #467; a dated mark beside this line says when
@@ -14,7 +17,8 @@ decides the libraries those rules use, and why.
 - **Shouldly** writes the checks, in place of xUnit's `Assert`.
 - **NSubstitute** makes the simple fakes, and its analyzers' findings are build errors.
 - **Verify** keeps a long text, such as a prompt or a pull request description, as a snapshot file
-  next to its test.
+  next to its test. *(Changed 2026-10-16 by the addendum of that date: Shouldly's
+  `ShouldMatchApproved` keeps the snapshot, not Verify.)*
 - **FakeTimeProvider** stands in for time wherever a test waits on a timer.
 - **What a test proves does not change.** Real git, real SQLite and real processes stay where a
   test is about them, and a fake that refuses calls or carries behaviour stays hand-written.
@@ -69,6 +73,10 @@ is enough to know afterwards that an NSubstitute fake received nothing else, a s
 (#457) says so in one line.
 
 ### 4. Verify keeps long texts as snapshots
+
+*(Changed 2026-10-16 by the addendum of that date: the snapshot is Shouldly's
+`ShouldMatchApproved`, its files are `.approved.txt`, and Verify is not used. What a snapshot is
+for, and how a new one is accepted, stand as written.)*
 
 A test of a long text hands the whole text to Verify, which compares it with a `.verified.txt` file
 beside the test. A change to the text then shows in a pull request as a readable difference, line
@@ -126,7 +134,8 @@ clock cannot replace it. Those stay until a card of their own deals with them.
   last stage has merged (epic #466).
 - **Snapshots must be read.** A snapshot that changes is a difference a reviewer reads, and one
   accepted without reading proves nothing.
-- **Five more packages** to keep up to date in the test project.
+- **Five more packages** to keep up to date in the test project. *(Changed 2026-10-16 by the
+  addendum of that date: four, since Verify is not used.)*
 
 ## Still open
 
@@ -148,3 +157,58 @@ the two differ.
    the Agents, Processes and Power tests, which need none of #457.
 4. **#459, #460, #467 and #461** — the remaining areas, side by side: the small folders, the
    coordinator, the step runner, and the rest of `Runs/`.
+
+## Addendum, 2026-10-16 — snapshots are Shouldly's, and Verify is not used
+
+Decided 2026-10-16 by the owner, when #456's run stopped on it.
+
+**What happened.** Every Verify release since 33.0.0 (2026-09-12) carries a build-time check for
+the Open Source Maintenance Fee: a build that references Verify fails (SC021) until the project
+declares a fee status (that it sponsors VerifyTests, has a private arrangement, is exempt, or
+opts out with a warning that it breaches the licence), and an exemption ends at most 12 months
+out, after which the build fails again until it is renewed. This project owes nothing, but
+the declaration is a statement about the owner's finances that a run may not make, and a yearly
+renewal that breaks the build when forgotten. Releases on or before 2026-09-01 carry no fee, but
+pinning one freezes the library.
+
+**The decision.**
+
+- **A snapshot is Shouldly's `ShouldMatchApproved`**, which Shouldly 4.3.0, already in this
+  stack, ships. It works as §4 says of Verify: a test hands it the whole text; it compares it with
+  `<TestClass>.<TestMethod>.approved.txt` beside the test file; a first run or a mismatch writes
+  `<TestClass>.<TestMethod>.received.txt` beside it and fails, printing the difference. A test run
+  once per input names each file with `WithDiscriminator(…)`.
+- **Every call passes `NoDiff()`,** so a failing snapshot never opens a comparison program on the
+  machine running the tests, a run's included.
+- **A snapshot taken inside a shared helper passes `UseCallerLocation()`.** Shouldly names the
+  file after the first method on the call stack that is not its own, so without it every test
+  using the helper would share one file named after the helper.
+- **Line endings.** Shouldly ignores line endings when it compares, and writes the text as the
+  code produced it, so a text built with `Environment.NewLine` is written with `\r\n` on Windows.
+  The `.gitattributes` #456 adds keeps `*.approved.txt` at `\n` in the repository, so the files
+  read the same on every machine.
+- **A received file is never committed** because #456 adds `*.received.*` to `.gitignore`: a
+  run's step commits every file it finds, and a failing snapshot writes one into the source folder.
+- **Shouldly finds the test's folder from its debug information.** It cannot when the test
+  project is built without a PDB (`DebugType` `none`), or with deterministic source paths
+  (`ContinuousIntegrationBuild` or `DeterministicSourcePaths`) unless `SHOULDLY_SOURCE_PATH_MAP`
+  is set. The repository sets none of these today; a build setup that does must allow for it.
+- **Verify is not installed,** and the test project gains four packages, not five.
+
+Tried before deciding, in a throwaway xUnit v3 project (`xunit.v3.mtp-off` 4.0.2, Shouldly 4.3.0):
+a missing approved file fails and writes a received file; accepted, the test passes; a changed text
+fails with the difference; an `async` test and a test run once per input both find their files;
+an approved file with `\r\n` still matches.
+
+**Considered, and not taken.**
+
+- **Declaring an exemption to Verify's fee.** True for this project, but renewed yearly or the
+  build fails, and only a person may declare it. Opting out instead passes the build only with
+  a warning that the project breaches Verify's licence.
+- **Verify 32.0.0, the last release before the fee.** Free, but frozen: no fixes, and built
+  against an older xUnit v3 than this stack's.
+- **Snapshooter.** Free (MIT) and reads plain text as written, but keeps its files in a folder of
+  its own rather than beside the test, adds Newtonsoft.Json, and rests on one maintaining company.
+- **A helper of our own.** About forty lines, but Shouldly already ships it.
+- **No snapshots.** The prompts and pull request descriptions would stay checked in fragments, the
+  problem this record names.

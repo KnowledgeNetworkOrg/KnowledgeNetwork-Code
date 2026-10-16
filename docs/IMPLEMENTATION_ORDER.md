@@ -179,8 +179,8 @@ another person's runs only as the forge sees them, so this needs its own decisio
 - **Code-health cards** (label `refactor`) run beside the backend cards, in the order their own
   "Run after" lines give, unless a milestone takes one: milestone 1 took #368 as its demo.
 - **"Test foundations"** (ADR-015) runs beside the milestones, as a GitHub milestone of its own.
-  - **For:** the C# tests move to one stack (xUnit v3, Shouldly, NSubstitute, Verify, a fake
-    clock), into folders that mirror the code, with shared builders, so a test states only what
+  - **For:** the C# tests move to one stack (xUnit v3, Shouldly with its snapshots, NSubstitute, a
+    fake clock), into folders that mirror the code, with shared builders, so a test states only what
     it is about and a failure says what broke. No test changes what it proves.
   - **Reached when:** epic #466's "Done when" holds; the epic holds its cards and their order.
   - **The order inside it:** the rules first (#455), then the move to v3 and to folders (#456),

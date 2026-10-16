@@ -84,8 +84,9 @@ public void Plan_CardHasNoBody_SaysNoDescription()
 
 ## How tests are written
 
-The C# tests use the stack ADR-015 decides: xUnit v3, Shouldly, NSubstitute, Verify and
-`FakeTimeProvider`. The suite moves to it area by area, in the order epic #466 gives.
+The C# tests use the stack ADR-015 decides: xUnit v3, Shouldly (with its approved-file
+snapshots), NSubstitute and `FakeTimeProvider`. The suite moves to it area by area, in the
+order epic #466 gives.
 
 Decided 2026-10-14 and built card by card: the libraries and the folders arrive with #456, the
 builders, the "no other calls" helper and #404's pass-through tests with #457. Until each has
@@ -135,10 +136,16 @@ merged, a new test is written as the tests beside it are.
     test class when only that class uses it (as "Test classes and files" allows).
   - Where it matters that an NSubstitute fake received nothing else, check that afterwards with
     the shared "no other calls" helper, an extension in `Support/Fakes/`.
-- **A long text is a snapshot** (Verify), kept beside its test as a `.verified.txt` file. A new
-  snapshot records what the code produces today: accept it as written, never edit it to what the
-  text ought to say. When the text changes on purpose, run the test and accept the new
-  `.received.txt` in its place: the difference the pull request shows is what the reviewer reads.
+- **A long text is a snapshot:** `text.ShouldMatchApproved(b => b.NoDiff())`, Shouldly's own,
+  kept beside its test as `<TestClass>.<TestMethod>.approved.txt`. Always pass `NoDiff()`, so a
+  failure never opens a comparison program; a test run once per input adds
+  `.WithDiscriminator(…)` to name each file, and a snapshot taken inside a shared helper adds
+  `.UseCallerLocation()`, so each test calling it gets its own file. A first run, or a mismatch,
+  writes a `.received.txt` beside it and fails; `.gitignore` keeps it out of every commit. A new
+  snapshot records what the code produces today: accept it as written (rename `.received.txt` to
+  `.approved.txt`), never edit it to what the text ought to say. When the text changes on
+  purpose, run the test and accept the new `.received.txt` in its place: the difference the pull
+  request shows is what the reviewer reads.
   A fragment check stays where it says why a part matters.
 - **Time is the fake clock** wherever a test waits on a timer: give the code a `FakeTimeProvider`
   and move time on with `Advance`. A short real wait that gives a background task time to act is
