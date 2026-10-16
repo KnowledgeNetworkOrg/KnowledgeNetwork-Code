@@ -46,7 +46,7 @@ internal sealed class StepBuilder
 
     /// <summary>
     /// A Review with no limit on fixes, so its REVISE starts no review loop, unlike the Review in
-    /// the tool's default list; <see cref="LimitedToFixes"/> gives it one.
+    /// the tool's default list; <see cref="AllowingFixes"/> gives it one.
     /// </summary>
     public static StepBuilder Review() => Of(RunStepKind.Review);
 
@@ -79,14 +79,19 @@ internal sealed class StepBuilder
         return this;
     }
 
-    public StepBuilder RunningModel(string model)
+    public StepBuilder UsingModel(string model)
     {
         this.model = model;
 
         return this;
     }
 
-    public StepBuilder LimitedToFixes(int maxFixes)
+    /// <summary>
+    /// How many rounds of fixes the step's loop may run before it asks the person: on a Review,
+    /// fixes after a REVISE (a Review without one starts no loop); on a Check, fixes after a FAIL;
+    /// on Land, tries at merge conflicts found before landing.
+    /// </summary>
+    public StepBuilder AllowingFixes(int maxFixes)
     {
         this.maxFixes = maxFixes;
 
