@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Startup;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -28,7 +29,7 @@ public sealed class TerminalColourTests
             $"{Escape}[32m➜{Escape}[39m  {Escape}[1mLocal{Escape}[22m:   " +
             $"{Escape}[36mhttp://localhost:5173/{Escape}[39m";
 
-        Assert.Equal("➜  Local:   http://localhost:5173/", TerminalColour.Strip(coloured));
+        TerminalColour.Strip(coloured).ShouldBe("➜  Local:   http://localhost:5173/");
     }
 
     [Fact]
@@ -36,7 +37,7 @@ public sealed class TerminalColourTests
     {
         const string plain = "8:42:11 PM [vite] page reload src/App.tsx";
 
-        Assert.Equal(plain, TerminalColour.Strip(plain));
+        TerminalColour.Strip(plain).ShouldBe(plain);
     }
 
     /// <summary>
@@ -49,8 +50,6 @@ public sealed class TerminalColourTests
     [Fact]
     public void Strip_CursorMovement_RemovesIt()
     {
-        Assert.Equal(
-            "building...",
-            TerminalColour.Strip($"{Escape}[2K{Escape}[1Gbuilding..."));
+        TerminalColour.Strip($"{Escape}[2K{Escape}[1Gbuilding...").ShouldBe("building...");
     }
 }

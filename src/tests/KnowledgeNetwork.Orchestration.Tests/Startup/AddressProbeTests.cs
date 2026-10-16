@@ -1,5 +1,6 @@
 using System.Net;
 using KnowledgeNetwork.Orchestration.Startup;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -22,7 +23,7 @@ public sealed class AddressProbeTests
     {
         var address = $"http://localhost:{LocalAddresses.FreePort()}";
 
-        Assert.False(await AddressProbe.AnswersAsync(address, TestPatience, CancellationToken.None));
+        (await AddressProbe.AnswersAsync(address, TestPatience, CancellationToken.None)).ShouldBeFalse();
     }
 
     [Fact]
@@ -31,8 +32,8 @@ public sealed class AddressProbeTests
         var port = LocalAddresses.FreePort();
         using var server = LocalAddresses.Serve(port, HttpStatusCode.OK);
 
-        Assert.True(await AddressProbe.AnswersAsync(
-            $"http://localhost:{port}", TestPatience, CancellationToken.None));
+        (await AddressProbe.AnswersAsync(
+            $"http://localhost:{port}", TestPatience, CancellationToken.None)).ShouldBeTrue();
     }
 
     [Fact]
@@ -43,8 +44,8 @@ public sealed class AddressProbeTests
 
         // The question is whether something is there, not whether it is happy. A dev server that
         // is serving a compile error is still a dev server, and still holds the address.
-        Assert.True(await AddressProbe.AnswersAsync(
-            $"http://localhost:{port}", TestPatience, CancellationToken.None));
+        (await AddressProbe.AnswersAsync(
+            $"http://localhost:{port}", TestPatience, CancellationToken.None)).ShouldBeTrue();
     }
 
     /// <summary>

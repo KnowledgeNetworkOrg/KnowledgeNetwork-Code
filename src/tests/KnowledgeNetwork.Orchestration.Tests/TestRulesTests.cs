@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
 
@@ -45,7 +46,7 @@ public sealed partial class TestRulesTests
 
         new(
             Card: 459,
-            Converted: false,
+            Converted: true,
             Paths: [
                 "Board/",
                 "GitHub/",
@@ -124,14 +125,14 @@ public sealed partial class TestRulesTests
     [Fact]
     public void TestFiles_DottedFileHoldsNonPartialType_ReportsIt()
     {
-        Assert.NotNull(Offence("Thing.Subject", [("sealed", "Thing")]));
-        Assert.Null(Offence("Thing.Subject", [("sealed partial", "Thing")]));
+        Offence("Thing.Subject", [("sealed", "Thing")]).ShouldNotBeNull();
+        Offence("Thing.Subject", [("sealed partial", "Thing")]).ShouldBeNull();
     }
 
     [Fact]
     public void TestFiles_DottedFileHoldsTypeOfAnotherName_ReportsIt()
     {
-        Assert.NotNull(Offence("Thing.Subject", [("sealed partial", "Other")]));
+        Offence("Thing.Subject", [("sealed partial", "Other")]).ShouldNotBeNull();
     }
 
     /// <summary>
@@ -403,8 +404,8 @@ public sealed partial class TestRulesTests
     {
         var listed = offenders.Order().ToList();
 
-        Assert.True(
-            listed.Count == 0,
+        listed.Count.ShouldBe(
+            0,
             $"{heading} (see CONTRIBUTING.md){Environment.NewLine}{string.Join(Environment.NewLine, listed)}");
     }
 

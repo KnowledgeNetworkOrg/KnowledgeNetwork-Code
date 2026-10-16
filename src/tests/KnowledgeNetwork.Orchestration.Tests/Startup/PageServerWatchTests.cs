@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Startup;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -22,11 +23,11 @@ public sealed class PageServerWatchTests
 
         var lines = said.ToString().Split(Environment.NewLine);
 
-        Assert.Equal(PageServerWatch.ResizeHint, lines[0]);
+        lines[0].ShouldBe(PageServerWatch.ResizeHint);
 
         // Separated from the page server's own output, so it reads as something about the window
         // rather than as the first thing the page server said.
-        Assert.Equal(string.Empty, lines[1]);
+        lines[1].ShouldBe(string.Empty);
     }
 
     [Fact]
@@ -38,7 +39,7 @@ public sealed class PageServerWatchTests
 
             PageServerWatch.WriteResizeHint(said, noTerminal);
 
-            Assert.Equal(string.Empty, said.ToString());
+            said.ToString().ShouldBe(string.Empty);
         }
     }
 
@@ -47,9 +48,9 @@ public sealed class PageServerWatchTests
     {
         // The wording is free to change; what it must never lose is the keystroke itself, which is
         // the only part a reader cannot work out for themselves.
-        Assert.Contains("Alt+Shift", PageServerWatch.ResizeHint);
-        Assert.Contains("Left", PageServerWatch.ResizeHint);
-        Assert.Contains("Right", PageServerWatch.ResizeHint);
+        PageServerWatch.ResizeHint.ShouldContain("Alt+Shift", Case.Sensitive);
+        PageServerWatch.ResizeHint.ShouldContain("Left", Case.Sensitive);
+        PageServerWatch.ResizeHint.ShouldContain("Right", Case.Sensitive);
     }
 
     [Fact]
@@ -61,8 +62,8 @@ public sealed class PageServerWatchTests
         // than the default will still wrap it, and nothing here can prevent that.
         const int PaneColumns = 48;
 
-        Assert.True(
-            PageServerWatch.ResizeHint.Length <= PaneColumns,
+        PageServerWatch.ResizeHint.Length.ShouldBeLessThanOrEqualTo(
+            PaneColumns,
             $"The hint is {PageServerWatch.ResizeHint.Length} characters, which wraps in a "
                 + $"{PaneColumns}-column pane.");
     }

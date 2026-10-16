@@ -6,6 +6,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Workspaces;
 
@@ -37,17 +38,17 @@ public sealed class WorkspaceProviderTests
             "9f3b0cbdeadbeef0000000000000000000000000",
             startedAt);
 
-        Assert.Equal(Path.Combine(root, "repos", "someone", "some-repo"), workspace.CachePath);
-        Assert.Equal("a3f21b9c", workspace.Id);
-        Assert.Equal("someone/some-repo", workspace.Repository);
-        Assert.Equal(directory, workspace.Directory);
-        Assert.Equal("run/31-the-agent-steps-a3f21b9c", workspace.Branch);
-        Assert.Equal("main", workspace.BaseBranch);
-        Assert.Equal("9f3b0cbdeadbeef0000000000000000000000000", workspace.BaseCommit);
-        Assert.Equal(startedAt, workspace.CreatedAt);
+        workspace.CachePath.ShouldBe(Path.Combine(root, "repos", "someone", "some-repo"));
+        workspace.Id.ShouldBe("a3f21b9c");
+        workspace.Repository.ShouldBe("someone/some-repo");
+        workspace.Directory.ShouldBe(directory);
+        workspace.Branch.ShouldBe("run/31-the-agent-steps-a3f21b9c");
+        workspace.BaseBranch.ShouldBe("main");
+        workspace.BaseCommit.ShouldBe("9f3b0cbdeadbeef0000000000000000000000000");
+        workspace.CreatedAt.ShouldBe(startedAt);
 
         // Rebuilding is bookkeeping only; it must never make folders appear.
-        Assert.False(Directory.Exists(root));
+        Directory.Exists(root).ShouldBeFalse();
     }
 
     [Theory]
@@ -59,13 +60,13 @@ public sealed class WorkspaceProviderTests
     {
         var provider = NewProvider(Path.Combine(Path.GetTempPath(), "kn-workspaces-not-created"));
 
-        Assert.Throws<WorkspaceException>(() => provider.Rebuild(
+        Should.Throw<WorkspaceException>(() => provider.Rebuild(
             repository,
             Path.Combine(Path.GetTempPath(), "31-a3f21b9c"),
             "run/31-a3f21b9c",
             "main",
             "9f3b0cbdeadbeef0000000000000000000000000",
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow)).ShouldBeOfType<WorkspaceException>();
     }
 
     [Fact]
@@ -79,15 +80,15 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { kept });
 
-        Assert.True(Directory.Exists(kept));
-        Assert.False(Directory.Exists(gone));
+        Directory.Exists(kept).ShouldBeTrue();
+        Directory.Exists(gone).ShouldBeFalse();
 
         var listed = await workspace.Git.RunAsync(workspace.Clone, ["worktree", "list"]);
-        Assert.Contains("33-9de10ac5", listed.StandardOutput);
-        Assert.DoesNotContain("33-df75be8e", listed.StandardOutput);
+        listed.StandardOutput.ShouldContain("33-9de10ac5", Case.Sensitive);
+        listed.StandardOutput.ShouldNotContain("33-df75be8e", Case.Sensitive);
 
         var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", "run/33-df75be8e"]);
-        Assert.Contains("run/33-df75be8e", branches.StandardOutput);
+        branches.StandardOutput.ShouldContain("run/33-df75be8e", Case.Sensitive);
     }
 
     [Fact]
@@ -103,10 +104,10 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-        Assert.False(Directory.Exists(gone));
+        Directory.Exists(gone).ShouldBeFalse();
 
         var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", "run/33-df75be8e"]);
-        Assert.Contains("run/33-df75be8e", branches.StandardOutput);
+        branches.StandardOutput.ShouldContain("run/33-df75be8e", Case.Sensitive);
     }
 
     [Fact]
@@ -120,13 +121,13 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-        Assert.False(Directory.Exists(gone));
+        Directory.Exists(gone).ShouldBeFalse();
 
         var listed = await workspace.Git.RunAsync(workspace.Clone, ["worktree", "list"]);
-        Assert.DoesNotContain("33-df75be8e", listed.StandardOutput);
+        listed.StandardOutput.ShouldNotContain("33-df75be8e", Case.Sensitive);
 
         var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", "run/33-df75be8e"]);
-        Assert.Contains("run/33-df75be8e", branches.StandardOutput);
+        branches.StandardOutput.ShouldContain("run/33-df75be8e", Case.Sensitive);
     }
 
     [Fact]
@@ -148,13 +149,13 @@ public sealed class WorkspaceProviderTests
             head.StandardOutput.Trim(),
             DateTimeOffset.UtcNow));
 
-        Assert.False(Directory.Exists(gone));
+        Directory.Exists(gone).ShouldBeFalse();
 
         var listed = await workspace.Git.RunAsync(workspace.Clone, ["worktree", "list"]);
-        Assert.DoesNotContain("33-df75be8e", listed.StandardOutput);
+        listed.StandardOutput.ShouldNotContain("33-df75be8e", Case.Sensitive);
 
         var branches = await workspace.Git.RunAsync(workspace.Clone, ["branch", "--list", "run/33-df75be8e"]);
-        Assert.DoesNotContain("run/33-df75be8e", branches.StandardOutput);
+        branches.StandardOutput.ShouldNotContain("run/33-df75be8e", Case.Sensitive);
     }
 
     [Fact]
@@ -168,7 +169,7 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { owned });
 
-        Assert.True(Directory.Exists(kept));
+        Directory.Exists(kept).ShouldBeTrue();
     }
 
     [Fact]
@@ -183,7 +184,7 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-        Assert.False(Directory.Exists(orphan));
+        Directory.Exists(orphan).ShouldBeFalse();
     }
 
     [Fact]
@@ -194,7 +195,7 @@ public sealed class WorkspaceProviderTests
         var kept = Path.Combine(workspace.Runs, "33-9de10ac5");
         var database = Path.Combine(workspace.Root, "runs.db");
         var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
-        var run = StoredRun(kept);
+        var run = RunBuilder.Usual().Identified("9de10ac5").ForCard(33, "A card").InDirectory(kept).Build();
 
         store.Add(run);
         CorruptSteps(database, run.Id);
@@ -202,7 +203,7 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(store.Directories(), StringComparer.OrdinalIgnoreCase));
 
-        Assert.True(Directory.Exists(kept));
+        Directory.Exists(kept).ShouldBeTrue();
     }
 
     [Fact]
@@ -217,8 +218,8 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, new FailingFolderGitRunner(workspace.Git, stuck)).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { kept });
 
-        Assert.True(Directory.Exists(stuck));
-        Assert.False(Directory.Exists(swept));
+        Directory.Exists(stuck).ShouldBeTrue();
+        Directory.Exists(swept).ShouldBeFalse();
     }
 
     [Fact]
@@ -228,7 +229,7 @@ public sealed class WorkspaceProviderTests
 
         await NewProvider(root).SweepAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-        Assert.False(Directory.Exists(root));
+        Directory.Exists(root).ShouldBeFalse();
     }
 
     [Fact]
@@ -239,20 +240,8 @@ public sealed class WorkspaceProviderTests
         await NewProvider(workspace.Root, workspace.Git).SweepAsync(
             new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-        Assert.Empty(Directory.GetDirectories(workspace.Runs));
+        Directory.GetDirectories(workspace.Runs).ShouldBeEmpty();
     }
-
-    private static Run StoredRun(string directory) => new()
-    {
-        Id = "9de10ac5",
-        Repository = "someone/some-repo",
-        CardNumber = 33,
-        CardTitle = "A card",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-        NextStepId = Workflow.Default.Steps.Count + 1,
-        Directory = directory,
-    };
 
     /// <summary>Makes a stored row's steps unreadable, leaving its other columns as they were.</summary>
     private static void CorruptSteps(string database, string id)

@@ -3,6 +3,7 @@ using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Settings;
 
@@ -69,7 +70,7 @@ public sealed class SettingsStoreTests
         // become an empty string that later code has to remember to test for.
         foreach (var column in Columns)
         {
-            Assert.Null(column.GetValue(stored.StatusMapping));
+            column.GetValue(stored.StatusMapping).ShouldBeNull();
         }
     }
 
@@ -95,7 +96,7 @@ public sealed class SettingsStoreTests
             Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
         });
 
-        Assert.DoesNotContain("\"Review\"", await File.ReadAllTextAsync(path));
+        (await File.ReadAllTextAsync(path)).ShouldNotContain("\"Review\"", Case.Sensitive);
     }
 
     [Fact]
@@ -117,13 +118,13 @@ public sealed class SettingsStoreTests
             Runs = new RunOptions { RunsAtOnce = 2 },
         });
 
-        Assert.Equal(2, stored.Runs.RunsAtOnce);
+        stored.Runs.RunsAtOnce.ShouldBe(2);
 
         // Reading copies it again, separately: lay the saved value over the options the way the
         // file watcher would, then read it back.
         runs.CurrentValue = stored.Runs;
 
-        Assert.Equal(2, store.Read().Runs.RunsAtOnce);
+        store.Read().Runs.RunsAtOnce.ShouldBe(2);
     }
 
     [Fact]
@@ -137,7 +138,7 @@ public sealed class SettingsStoreTests
             FileIn(folder),
             new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
 
-        Assert.Equal(5, store.Read().Runs.RunsAtOnce);
+        store.Read().Runs.RunsAtOnce.ShouldBe(5);
     }
 
     [Fact]
@@ -159,13 +160,13 @@ public sealed class SettingsStoreTests
             Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = 1, SilenceStopMinutes = 2 },
         });
 
-        Assert.Equal(1, stored.Runs.SilenceNoteMinutes);
-        Assert.Equal(2, stored.Runs.SilenceStopMinutes);
+        stored.Runs.SilenceNoteMinutes.ShouldBe(1);
+        stored.Runs.SilenceStopMinutes.ShouldBe(2);
 
         runs.CurrentValue = stored.Runs;
 
-        Assert.Equal(1, store.Read().Runs.SilenceNoteMinutes);
-        Assert.Equal(2, store.Read().Runs.SilenceStopMinutes);
+        store.Read().Runs.SilenceNoteMinutes.ShouldBe(1);
+        store.Read().Runs.SilenceStopMinutes.ShouldBe(2);
     }
 
     [Fact]
@@ -186,12 +187,12 @@ public sealed class SettingsStoreTests
             Runs = new RunOptions { RunsAtOnce = 2, ReviewRounds = 8, CheckFixes = 4, ConflictRounds = 2 },
         });
 
-        Assert.Equal((8, 4, 2), (stored.Runs.ReviewRounds, stored.Runs.CheckFixes, stored.Runs.ConflictRounds));
+        (stored.Runs.ReviewRounds, stored.Runs.CheckFixes, stored.Runs.ConflictRounds).ShouldBe((8, 4, 2));
 
         runs.CurrentValue = stored.Runs;
         var read = store.Read().Runs;
 
-        Assert.Equal((8, 4, 2), (read.ReviewRounds, read.CheckFixes, read.ConflictRounds));
+        (read.ReviewRounds, read.CheckFixes, read.ConflictRounds).ShouldBe((8, 4, 2));
     }
 
     [Fact]
@@ -205,7 +206,7 @@ public sealed class SettingsStoreTests
             new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
         var read = store.Read().Runs;
 
-        Assert.Equal((5, 3, 3), (read.ReviewRounds, read.CheckFixes, read.ConflictRounds));
+        (read.ReviewRounds, read.CheckFixes, read.ConflictRounds).ShouldBe((5, 3, 3));
     }
 
     [Fact]
@@ -217,8 +218,8 @@ public sealed class SettingsStoreTests
             FileIn(folder),
             new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
 
-        Assert.Equal(20, store.Read().Runs.SilenceNoteMinutes);
-        Assert.Equal(60, store.Read().Runs.SilenceStopMinutes);
+        store.Read().Runs.SilenceNoteMinutes.ShouldBe(20);
+        store.Read().Runs.SilenceStopMinutes.ShouldBe(60);
     }
 
     /// <summary>
@@ -263,7 +264,8 @@ public sealed class SettingsStoreTests
 
     /// <summary>Checks every moment's column survived, naming any that did not.</summary>
     private static void AssertEveryColumnSurvived(StatusMappingOptions expected, StatusMappingOptions actual) =>
-        Assert.Empty(Columns
+        Columns
             .Where(column => !Equals(column.GetValue(expected), column.GetValue(actual)))
-            .Select(column => $"{column.Name}: expected '{column.GetValue(expected)}', got '{column.GetValue(actual)}'"));
+            .Select(column => $"{column.Name}: expected '{column.GetValue(expected)}', got '{column.GetValue(actual)}'")
+            .ShouldBeEmpty();
 }

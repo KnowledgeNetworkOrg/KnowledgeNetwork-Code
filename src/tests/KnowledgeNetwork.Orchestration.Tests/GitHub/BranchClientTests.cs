@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.GitHub;
 
@@ -15,9 +16,8 @@ public sealed class BranchClientTests
         await new BranchClient(gh, NullLogger<BranchClient>.Instance)
             .DeleteAsync("someone/some-repo", "run/31-the-agent-steps-aaaaaaaa");
 
-        Assert.Equal(
-            ["api", "--method", "DELETE", "repos/someone/some-repo/git/refs/heads/run/31-the-agent-steps-aaaaaaaa"],
-            gh.Args);
+        gh.Args.ShouldBe(
+            ["api", "--method", "DELETE", "repos/someone/some-repo/git/refs/heads/run/31-the-agent-steps-aaaaaaaa"]);
     }
 
     [Theory]
@@ -38,7 +38,8 @@ public sealed class BranchClientTests
         var client = new BranchClient(
             new RefusingGh("gh: Repository rule violations found (HTTP 422)"), NullLogger<BranchClient>.Instance);
 
-        await Assert.ThrowsAsync<GitHubCliException>(
-            () => client.DeleteAsync("someone/some-repo", "run/31-the-agent-steps-aaaaaaaa"));
+        (await Should.ThrowAsync<GitHubCliException>(
+                () => client.DeleteAsync("someone/some-repo", "run/31-the-agent-steps-aaaaaaaa")))
+            .ShouldBeOfType<GitHubCliException>();
     }
 }

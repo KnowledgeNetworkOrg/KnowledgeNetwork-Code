@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Startup;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -31,16 +32,16 @@ public sealed class PageServerOutputTests
         using var stop = new CancellationTokenSource(Patience);
         var watching = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
 
-        Assert.True(await watching.MoveNextAsync());
-        Assert.Equal("VITE ready", watching.Current);
+        (await watching.MoveNextAsync()).ShouldBeTrue();
+        watching.Current.ShouldBe("VITE ready");
 
-        Assert.True(await watching.MoveNextAsync());
-        Assert.Equal("Local: http://localhost:5173/", watching.Current);
+        (await watching.MoveNextAsync()).ShouldBeTrue();
+        watching.Current.ShouldBe("Local: http://localhost:5173/");
 
         output.Publish("page reloaded");
 
-        Assert.True(await watching.MoveNextAsync());
-        Assert.Equal("page reloaded", watching.Current);
+        (await watching.MoveNextAsync()).ShouldBeTrue();
+        watching.Current.ShouldBe("page reloaded");
 
         await watching.DisposeAsync();
     }
@@ -56,15 +57,15 @@ public sealed class PageServerOutputTests
 
         // Each attaches on its first read, so both are attached before anything is said.
         output.Publish("attached");
-        Assert.True(await first.MoveNextAsync());
-        Assert.True(await second.MoveNextAsync());
+        (await first.MoveNextAsync()).ShouldBeTrue();
+        (await second.MoveNextAsync()).ShouldBeTrue();
 
         output.Publish("something happened");
 
-        Assert.True(await first.MoveNextAsync());
-        Assert.True(await second.MoveNextAsync());
-        Assert.Equal("something happened", first.Current);
-        Assert.Equal("something happened", second.Current);
+        (await first.MoveNextAsync()).ShouldBeTrue();
+        (await second.MoveNextAsync()).ShouldBeTrue();
+        first.Current.ShouldBe("something happened");
+        second.Current.ShouldBe("something happened");
 
         await first.DisposeAsync();
         await second.DisposeAsync();
@@ -90,7 +91,7 @@ public sealed class PageServerOutputTests
         using var stop = new CancellationTokenSource(Patience);
         var watching = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
 
-        Assert.True(await watching.MoveNextAsync());
+        (await watching.MoveNextAsync()).ShouldBeTrue();
 
         var caughtUp = new List<string> { watching.Current };
 
@@ -102,10 +103,10 @@ public sealed class PageServerOutputTests
             caughtUp.Add(watching.Current);
         }
 
-        Assert.Equal("line 5000", caughtUp[^1]);
-        Assert.DoesNotContain("line 1", caughtUp);
-        Assert.True(
-            caughtUp.Count < 5_000,
+        caughtUp[^1].ShouldBe("line 5000");
+        caughtUp.ShouldNotContain("line 1");
+        caughtUp.Count.ShouldBeLessThan(
+            5_000,
             $"A late watcher was given {caughtUp.Count} lines of history, which is the whole session.");
 
         await watching.DisposeAsync();
@@ -129,7 +130,7 @@ public sealed class PageServerOutputTests
         var watching = output.WatchAsync(stop.Token).GetAsyncEnumerator(stop.Token);
 
         output.Publish("attached");
-        Assert.True(await watching.MoveNextAsync());
+        (await watching.MoveNextAsync()).ShouldBeTrue();
 
         // Far more than one watcher's queue holds, with nothing reading them.
         for (var i = 1; i <= 5_000; i++)
@@ -151,10 +152,10 @@ public sealed class PageServerOutputTests
         }
 
         // Still attached and still being given lines: nothing disconnected it for being slow.
-        Assert.Contains("the newest line", seen);
+        seen.ShouldContain("the newest line");
 
         // And what it lost was the oldest of them, not the newest.
-        Assert.DoesNotContain("line 1", seen);
+        seen.ShouldNotContain("line 1");
 
         await watching.DisposeAsync();
     }
@@ -164,7 +165,7 @@ public sealed class PageServerOutputTests
     {
         // Quoted into a failure message when the page server will not start. An empty string there
         // would print a heading followed by silence, which reads as output that was lost.
-        Assert.Null(new PageServerOutput().Recent(40));
+        new PageServerOutput().Recent(40).ShouldBeNull();
     }
 
     [Fact]
@@ -176,6 +177,6 @@ public sealed class PageServerOutputTests
         output.Publish("two");
         output.Publish("three");
 
-        Assert.Equal($"two{Environment.NewLine}three", output.Recent(2));
+        output.Recent(2).ShouldBe($"two{Environment.NewLine}three");
     }
 }

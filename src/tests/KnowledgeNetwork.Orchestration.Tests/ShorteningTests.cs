@@ -1,3 +1,5 @@
+using Shouldly;
+
 namespace KnowledgeNetwork.Orchestration.Tests;
 
 /// <summary>
@@ -11,7 +13,7 @@ public sealed class ShorteningTests
         // 200 is the board's own limit, so a line that already fits must not gain an ellipsis.
         var line = new string('x', 200);
 
-        Assert.Equal(line, line.Shortened());
+        line.Shortened().ShouldBe(line);
     }
 
     [Fact]
@@ -21,6 +23,6 @@ public sealed class ShorteningTests
         // reads as a cut and never as the agent's own closing words.
         var line = new string('x', 201);
 
-        Assert.Equal(new string('x', 200) + "…", line.Shortened());
+        line.Shortened().ShouldBe(new string('x', 200) + "…");
     }
 }

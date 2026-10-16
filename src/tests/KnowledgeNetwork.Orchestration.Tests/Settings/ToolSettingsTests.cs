@@ -2,6 +2,7 @@ using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Settings;
 
@@ -24,7 +25,7 @@ public sealed class ToolSettingsTests
     {
         var settings = JsonSerializer.Deserialize<ToolSettings>(body, Web)!;
 
-        Assert.Equal(expected, settings.WhyRefused());
+        settings.WhyRefused().ShouldBe(expected);
     }
 
     [Fact]
@@ -33,7 +34,7 @@ public sealed class ToolSettingsTests
         var settings = Complete();
         settings.Runs = new RunOptions { RunsAtOnce = 0 };
 
-        Assert.Equal("Runs at once must be 1 or more.", settings.WhyRefused());
+        settings.WhyRefused().ShouldBe("Runs at once must be 1 or more.");
     }
 
     [Theory]
@@ -44,7 +45,7 @@ public sealed class ToolSettingsTests
         var settings = Complete();
         settings.Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = note, SilenceStopMinutes = stop };
 
-        Assert.Equal("Silence lengths must be 0 or more minutes.", settings.WhyRefused());
+        settings.WhyRefused().ShouldBe("Silence lengths must be 0 or more minutes.");
     }
 
     [Theory]
@@ -55,7 +56,7 @@ public sealed class ToolSettingsTests
         var settings = Complete();
         settings.Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = note, SilenceStopMinutes = stop };
 
-        Assert.Equal("The second silence must be longer than the first.", settings.WhyRefused());
+        settings.WhyRefused().ShouldBe("The second silence must be longer than the first.");
     }
 
     [Theory]
@@ -67,7 +68,7 @@ public sealed class ToolSettingsTests
         var settings = Complete();
         settings.Runs = new RunOptions { RunsAtOnce = 2, SilenceNoteMinutes = note, SilenceStopMinutes = stop };
 
-        Assert.Null(settings.WhyRefused());
+        settings.WhyRefused().ShouldBeNull();
     }
 
     [Fact]
@@ -76,7 +77,7 @@ public sealed class ToolSettingsTests
         var settings = Complete();
         settings.Board = new BoardOptions { Owner = " ", ProjectNumber = 7 };
 
-        Assert.StartsWith("A board owner is needed", settings.WhyRefused());
+        settings.WhyRefused().ShouldStartWith("A board owner is needed", Case.Sensitive);
     }
 
     [Theory]
@@ -90,13 +91,13 @@ public sealed class ToolSettingsTests
         var settings = Complete();
         settings.Runs = new RunOptions { RunsAtOnce = 2, ReviewRounds = review, CheckFixes = check, ConflictRounds = conflict };
 
-        Assert.Equal("Each loop's rounds must be 1 or more.", settings.WhyRefused());
+        settings.WhyRefused().ShouldBe("Each loop's rounds must be 1 or more.");
     }
 
     [Fact]
     public void WhyRefused_EverySectionSensible_SavesThem()
     {
-        Assert.Null(Complete().WhyRefused());
+        Complete().WhyRefused().ShouldBeNull();
     }
 
     private static ToolSettings Complete() => new()

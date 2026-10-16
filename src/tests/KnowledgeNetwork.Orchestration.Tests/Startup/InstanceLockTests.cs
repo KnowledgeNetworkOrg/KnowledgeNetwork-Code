@@ -1,5 +1,6 @@
 using System.Globalization;
 using KnowledgeNetwork.Orchestration.Startup;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -22,7 +23,7 @@ public sealed class InstanceLockTests
 
         using var held = InstanceLock.TryAcquire(path);
 
-        Assert.NotNull(held);
+        held.ShouldNotBeNull();
 
         // Read through a handle that permits the lock's own write access; File.ReadAllText does
         // not, because it shares only for reading.
@@ -32,9 +33,7 @@ public sealed class InstanceLockTests
             FileAccess.Read,
             FileShare.ReadWrite));
 
-        Assert.Equal(
-            Environment.ProcessId,
-            int.Parse(reader.ReadToEnd(), CultureInfo.InvariantCulture));
+        int.Parse(reader.ReadToEnd(), CultureInfo.InvariantCulture).ShouldBe(Environment.ProcessId);
     }
 
     [Fact]
@@ -46,9 +45,9 @@ public sealed class InstanceLockTests
         var path = Path.Combine(folder.Path, "runs.db.lock");
 
         using var held = InstanceLock.TryAcquire(path);
-        Assert.NotNull(held);
+        held.ShouldNotBeNull();
 
-        Assert.Null(InstanceLock.TryAcquire(path));
+        InstanceLock.TryAcquire(path).ShouldBeNull();
     }
 
     [Fact]
@@ -59,11 +58,11 @@ public sealed class InstanceLockTests
         var path = Path.Combine(folder.Path, "runs.db.lock");
 
         var first = InstanceLock.TryAcquire(path);
-        Assert.NotNull(first);
+        first.ShouldNotBeNull();
         first!.Dispose();
 
         using var second = InstanceLock.TryAcquire(path);
-        Assert.NotNull(second);
+        second.ShouldNotBeNull();
     }
 
     [Fact]
@@ -76,8 +75,8 @@ public sealed class InstanceLockTests
 
         using var held = InstanceLock.TryAcquire(path);
 
-        Assert.NotNull(held);
-        Assert.True(Directory.Exists(nested));
+        held.ShouldNotBeNull();
+        Directory.Exists(nested).ShouldBeTrue();
     }
 
     [Fact]
@@ -87,7 +86,7 @@ public sealed class InstanceLockTests
         using var folder = new TempFolder();
         var path = Path.Combine(folder.Path, new string('a', 256) + ".lock");
 
-        Assert.ThrowsAny<IOException>(() => InstanceLock.TryAcquire(path));
+        Should.Throw<IOException>(() => InstanceLock.TryAcquire(path));
     }
 
     [Fact]
@@ -99,7 +98,7 @@ public sealed class InstanceLockTests
 
         using var held = InstanceLock.TryAcquire(path);
 
-        Assert.Equal(Environment.ProcessId, InstanceLock.HolderOf(path));
+        InstanceLock.HolderOf(path).ShouldBe(Environment.ProcessId);
     }
 
     [Fact]
@@ -109,6 +108,6 @@ public sealed class InstanceLockTests
         using var folder = new TempFolder();
         var path = Path.Combine(folder.Path, "runs.db.lock");
 
-        Assert.Null(InstanceLock.HolderOf(path));
+        InstanceLock.HolderOf(path).ShouldBeNull();
     }
 }

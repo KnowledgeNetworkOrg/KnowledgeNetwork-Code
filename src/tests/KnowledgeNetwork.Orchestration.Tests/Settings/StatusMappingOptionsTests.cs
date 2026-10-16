@@ -1,5 +1,6 @@
 using System.Reflection;
 using KnowledgeNetwork.Orchestration.Settings;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Settings;
 
@@ -31,6 +32,6 @@ public sealed class StatusMappingOptionsTests
             .Select(entry => entry.Moment)
             .OrderBy(moment => moment);
 
-        Assert.Equal(properties, named);
+        named.ShouldBe(properties);
     }
 }

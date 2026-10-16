@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.GitHub;
 
@@ -24,7 +25,7 @@ public sealed class GitHubBoardClientTests
         await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Contains(gh.Args, argument => argument.StartsWith("query=")
+        gh.Args.ShouldContain(argument => argument.StartsWith("query=")
             && argument.Contains("items(first: 100, after: $after, archivedStates: [NOT_ARCHIVED])"));
     }
 
@@ -36,8 +37,8 @@ public sealed class GitHubBoardClientTests
         var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Equal("https://github.com/users/someone/projects/1", board.Url);
-        Assert.Equal("https://github.com/users/someone/projects/1/archive", board.ArchivedUrl);
+        board.Url.ShouldBe("https://github.com/users/someone/projects/1");
+        board.ArchivedUrl.ShouldBe("https://github.com/users/someone/projects/1/archive");
     }
 
     [Fact]
@@ -49,7 +50,7 @@ public sealed class GitHubBoardClientTests
         var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Equal(7, board.ArchivedCount);
+        board.ArchivedCount.ShouldBe(7);
     }
 
     [Fact]
@@ -60,7 +61,7 @@ public sealed class GitHubBoardClientTests
         var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Equal(0, board.ArchivedCount);
+        board.ArchivedCount.ShouldBe(0);
     }
 
     [Fact]
@@ -71,7 +72,7 @@ public sealed class GitHubBoardClientTests
         await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Contains(gh.Args, argument => argument.StartsWith("query=")
+        gh.Args.ShouldContain(argument => argument.StartsWith("query=")
             && argument.Contains("archived: items(first: 1, archivedStates: [ARCHIVED]) { totalCount }"));
     }
 
@@ -85,9 +86,9 @@ public sealed class GitHubBoardClientTests
         var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Equal(["Backlog", "Done"], board.Columns.Select(column => column.Name));
-        Assert.Equal(["First", "Second"], board.Columns[0].Cards.Select(card => card.Title));
-        Assert.Empty(board.Columns[1].Cards);
+        board.Columns.Select(column => column.Name).ShouldBe(["Backlog", "Done"]);
+        board.Columns[0].Cards.Select(card => card.Title).ShouldBe(["First", "Second"]);
+        board.Columns[1].Cards.ShouldBeEmpty();
     }
 
     [Fact]
@@ -99,7 +100,7 @@ public sealed class GitHubBoardClientTests
         await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Contains(gh.Args, argument => argument.StartsWith("query=")
+        gh.Args.ShouldContain(argument => argument.StartsWith("query=")
             && argument.Contains("__typename"));
     }
 
@@ -112,8 +113,8 @@ public sealed class GitHubBoardClientTests
         var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.False(board.Columns[0].Cards[0].IsPullRequest);
-        Assert.True(board.Columns[0].Cards[1].IsPullRequest);
+        board.Columns[0].Cards[0].IsPullRequest.ShouldBeFalse();
+        board.Columns[0].Cards[1].IsPullRequest.ShouldBeTrue();
     }
 
     [Fact]
@@ -125,7 +126,7 @@ public sealed class GitHubBoardClientTests
         await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Contains(gh.Args, argument => argument.StartsWith("query=")
+        gh.Args.ShouldContain(argument => argument.StartsWith("query=")
             && argument.Contains("labels(first: 10) { nodes { name color } }"));
     }
 
@@ -137,7 +138,7 @@ public sealed class GitHubBoardClientTests
         var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Equal([new BoardLabel("bug", "d73a4a")], board.Columns[0].Cards[0].Labels);
+        board.Columns[0].Cards[0].Labels.ShouldBe([new BoardLabel("bug", "d73a4a")]);
     }
 
     [Fact]
@@ -150,10 +151,10 @@ public sealed class GitHubBoardClientTests
         var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
             .GetBoardAsync("someone", 1);
 
-        Assert.Equal(["No Status (unset)", "no status", "Done"], board.Columns.Select(column => column.Name));
-        Assert.Equal(["First"], board.Columns[0].Cards.Select(card => card.Title));
-        Assert.Equal(["Second"], board.Columns[1].Cards.Select(card => card.Title));
-        Assert.Equal(board.UnsetColumnName, board.Columns[0].Name);
+        board.Columns.Select(column => column.Name).ShouldBe(["No Status (unset)", "no status", "Done"]);
+        board.Columns[0].Cards.Select(card => card.Title).ShouldBe(["First"]);
+        board.Columns[1].Cards.Select(card => card.Title).ShouldBe(["Second"]);
+        board.Columns[0].Name.ShouldBe(board.UnsetColumnName);
     }
 
     /// <summary>

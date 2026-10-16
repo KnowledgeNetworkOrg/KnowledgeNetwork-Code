@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Startup;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -21,6 +22,6 @@ public sealed class PageServerStartTests
 
         // Were the double release counted, the second start would be declared finished while it
         // was still going — an answer of "nothing is happening" during the thing happening.
-        Assert.True(start.UnderWay);
+        start.UnderWay.ShouldBeTrue();
     }
 }

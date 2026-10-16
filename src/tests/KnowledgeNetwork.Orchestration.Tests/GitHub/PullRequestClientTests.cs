@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.GitHub;
 
@@ -20,17 +21,17 @@ public sealed class PullRequestClientTests
         var gh = new PretendGh("https://github.com/someone/some-repo/pull/50\n");
         var opened = await Open(gh);
 
-        Assert.Equal(50, opened.Number);
-        Assert.Equal("https://github.com/someone/some-repo/pull/50", opened.Url);
+        opened.Number.ShouldBe(50);
+        opened.Url.ShouldBe("https://github.com/someone/some-repo/pull/50");
 
         // The repository, the branch and the branch it merges into are all said out loud, so the
         // local working copy is never consulted to work out where this is being sent.
-        Assert.Contains("--repo", gh.Args);
-        Assert.Contains("someone/some-repo", gh.Args);
-        Assert.Contains("--head", gh.Args);
-        Assert.Contains("run/35-land-0badcafe", gh.Args);
-        Assert.Contains("--base", gh.Args);
-        Assert.Contains("main", gh.Args);
+        gh.Args.ShouldContain("--repo");
+        gh.Args.ShouldContain("someone/some-repo");
+        gh.Args.ShouldContain("--head");
+        gh.Args.ShouldContain("run/35-land-0badcafe");
+        gh.Args.ShouldContain("--base");
+        gh.Args.ShouldContain("main");
     }
 
     [Fact]
@@ -42,8 +43,8 @@ public sealed class PullRequestClientTests
 
         // A pull request body is long, full of newlines and markdown, and partly written by an
         // agent. All three are reasons it must not travel as a command-line argument.
-        Assert.Contains("Closes #35", gh.Body);
-        Assert.DoesNotContain(gh.Args, argument => argument.Contains("Closes #35"));
+        gh.Body.ShouldContain("Closes #35", Case.Sensitive);
+        gh.Args.ShouldNotContain(argument => argument.Contains("Closes #35"));
     }
 
     [Fact]
@@ -55,7 +56,7 @@ public sealed class PullRequestClientTests
 
         // A draft asks for review later: the run opens it while it is still working, and landing
         // marks it ready when the work is done (#144).
-        Assert.Contains("--draft", gh.Args);
+        gh.Args.ShouldContain("--draft");
     }
 
     [Fact]
@@ -67,7 +68,7 @@ public sealed class PullRequestClientTests
 
         await Open(gh);
 
-        Assert.DoesNotContain("--draft", gh.Args);
+        gh.Args.ShouldNotContain("--draft");
     }
 
     [Fact]
@@ -75,10 +76,11 @@ public sealed class PullRequestClientTests
     {
         var gh = new PretendGh("Warning: something happened\n");
 
-        var thrown = await Assert.ThrowsAsync<GitHubCliException>(() => Open(gh));
+        var thrown = await Should.ThrowAsync<GitHubCliException>(() => Open(gh));
+        thrown.ShouldBeOfType<GitHubCliException>();
 
         // Better to fail loudly than to hand back a pull request number nobody can open.
-        Assert.Contains("did not say where the pull request is", thrown.Message);
+        thrown.Message.ShouldContain("did not say where the pull request is", Case.Sensitive);
     }
 
     [Fact]
@@ -92,14 +94,13 @@ public sealed class PullRequestClientTests
         var found = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
             .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe");
 
-        Assert.NotNull(found);
-        Assert.Equal(50, found!.Number);
-        Assert.Equal("https://github.com/someone/some-repo/pull/50", found.Url);
+        found.ShouldNotBeNull();
+        found!.Number.ShouldBe(50);
+        found.Url.ShouldBe("https://github.com/someone/some-repo/pull/50");
 
         // The branch is named, so the search cannot pick up another run's pull request.
-        Assert.Equal(
-            ["pr", "list", "--repo", "someone/some-repo", "--head", "run/35-land-0badcafe", "--state", "open", "--json", "number,url"],
-            gh.Args);
+        gh.Args.ShouldBe(
+            ["pr", "list", "--repo", "someone/some-repo", "--head", "run/35-land-0badcafe", "--state", "open", "--json", "number,url"]);
     }
 
     [Fact]
@@ -107,8 +108,8 @@ public sealed class PullRequestClientTests
     {
         var gh = new PretendGh("[]");
 
-        Assert.Null(await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
-            .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe"));
+        (await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+            .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe")).ShouldBeNull();
     }
 
     [Fact]
@@ -118,8 +119,9 @@ public sealed class PullRequestClientTests
         // open a second pull request.
         var gh = new PretendGh("not json");
 
-        await Assert.ThrowsAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
-            .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe"));
+        (await Should.ThrowAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+                .FindOpenAsync("someone/some-repo", "run/35-land-0badcafe")))
+            .ShouldBeOfType<GitHubCliException>();
     }
 
     private static Task<PullRequest> Open(IGhCliRunner gh, bool draft = false) =>
@@ -144,10 +146,10 @@ public sealed class PullRequestClientTests
 
         // The repository and the pull request are both said out loud, and the body travels in a
         // file rather than as an argument, for the reason opening's body does.
-        Assert.Equal(["pr", "edit", "50", "--repo", "someone/some-repo"], gh.Args.Take(5));
-        Assert.Contains("--body-file", gh.Args);
-        Assert.Contains("Closes #35", gh.Body);
-        Assert.DoesNotContain(gh.Args, argument => argument.Contains("Closes #35"));
+        gh.Args.Take(5).ShouldBe(["pr", "edit", "50", "--repo", "someone/some-repo"]);
+        gh.Args.ShouldContain("--body-file");
+        gh.Body.ShouldContain("Closes #35", Case.Sensitive);
+        gh.Args.ShouldNotContain(argument => argument.Contains("Closes #35"));
     }
 
     [Fact]
@@ -160,7 +162,7 @@ public sealed class PullRequestClientTests
 
         // Nothing is inferred: the repository and the pull request are stated, exactly as they are
         // for a merge.
-        Assert.Equal(["pr", "ready", "50", "--repo", "someone/some-repo"], gh.Args);
+        gh.Args.ShouldBe(["pr", "ready", "50", "--repo", "someone/some-repo"]);
     }
 
     [Fact]
@@ -173,7 +175,7 @@ public sealed class PullRequestClientTests
         await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
             .MarkReadyAsync("someone/some-repo", 50);
 
-        Assert.Equal(["pr", "ready", "50", "--repo", "someone/some-repo"], gh.Args);
+        gh.Args.ShouldBe(["pr", "ready", "50", "--repo", "someone/some-repo"]);
     }
 
     [Fact]
@@ -183,8 +185,9 @@ public sealed class PullRequestClientTests
         // as a closed pull request, still fails Land rather than being read as marked.
         var gh = new RefusingGh("Pull request someone/some-repo#50 is closed. Only draft pull requests can be marked as \"ready for review\"");
 
-        await Assert.ThrowsAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
-            .MarkReadyAsync("someone/some-repo", 50));
+        (await Should.ThrowAsync<GitHubCliException>(() => new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
+                .MarkReadyAsync("someone/some-repo", 50)))
+            .ShouldBeOfType<GitHubCliException>();
     }
 
     [Fact]
@@ -195,7 +198,7 @@ public sealed class PullRequestClientTests
         await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
             .CloseAsync("someone/some-repo", 50);
 
-        Assert.Equal(["pr", "close", "50", "--repo", "someone/some-repo"], gh.Args);
+        gh.Args.ShouldBe(["pr", "close", "50", "--repo", "someone/some-repo"]);
     }
 
     [Fact]
@@ -208,7 +211,7 @@ public sealed class PullRequestClientTests
 
         // A retried run's draft is reopened on the same repository and pull request, stated out
         // loud so no working copy on this machine is consulted.
-        Assert.Equal(["pr", "reopen", "50", "--repo", "someone/some-repo"], gh.Args);
+        gh.Args.ShouldBe(["pr", "reopen", "50", "--repo", "someone/some-repo"]);
     }
 
     [Fact]
@@ -221,7 +224,7 @@ public sealed class PullRequestClientTests
 
         // The repository and the pull request are both said out loud, so no working copy on this
         // machine is consulted to work out what is being merged.
-        Assert.Equal(["pr", "merge", "50", "--repo", "someone/some-repo", "--squash"], gh.Args);
+        gh.Args.ShouldBe(["pr", "merge", "50", "--repo", "someone/some-repo", "--squash"]);
     }
 
     [Fact]
@@ -234,7 +237,7 @@ public sealed class PullRequestClientTests
         await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
             .MergeAsync("someone/some-repo", 50);
 
-        Assert.Contains("--squash", gh.Args);
+        gh.Args.ShouldContain("--squash");
     }
 
     [Theory]
@@ -249,8 +252,8 @@ public sealed class PullRequestClientTests
         var state = await new PullRequestClient(gh, NullLogger<PullRequestClient>.Instance)
             .StateAsync("someone/some-repo", 50);
 
-        Assert.Equal(expected, state);
-        Assert.Equal(["pr", "view", "50", "--repo", "someone/some-repo", "--json", "state"], gh.Args);
+        state.ShouldBe(expected);
+        gh.Args.ShouldBe(["pr", "view", "50", "--repo", "someone/some-repo", "--json", "state"]);
     }
 
     [Theory]
@@ -262,6 +265,7 @@ public sealed class PullRequestClientTests
         // A state misread as open would close a merged pull request, so anything else is refused.
         var client = new PullRequestClient(new PretendGh(output), NullLogger<PullRequestClient>.Instance);
 
-        await Assert.ThrowsAsync<GitHubCliException>(() => client.StateAsync("someone/some-repo", 50));
+        (await Should.ThrowAsync<GitHubCliException>(() => client.StateAsync("someone/some-repo", 50)))
+            .ShouldBeOfType<GitHubCliException>();
     }
 }

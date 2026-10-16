@@ -1,6 +1,8 @@
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.GitHub;
 
@@ -27,19 +29,19 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        Assert.True(await writer.MoveAsync(Item, "In review"));
+        (await writer.MoveAsync(Item, "In review")).ShouldBeTrue();
 
-        var sent = Assert.Single(gh.Calls);
+        var sent = gh.Calls.ShouldHaveSingleItem();
 
-        Assert.Contains("project=PVT_board", sent);
-        Assert.Contains($"item={Item}", sent);
-        Assert.Contains("field=PVTSSF_status", sent);
+        sent.ShouldContain("project=PVT_board");
+        sent.ShouldContain($"item={Item}");
+        sent.ShouldContain("field=PVTSSF_status");
 
         // The identifier of the option called "In review" — never the name, which GitHub refuses.
-        Assert.Contains("option=df73e18b", sent);
+        sent.ShouldContain("option=df73e18b");
 
-        Assert.Contains(sent, argument => argument.Contains("updateProjectV2ItemFieldValue"));
-        Assert.Equal(1, boards.Reads);
+        sent.ShouldContain(argument => argument.Contains("updateProjectV2ItemFieldValue"));
+        BoardWasRead(boards, times: 1);
     }
 
     [Fact]
@@ -48,8 +50,8 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.MoveAsync(Item, "  in REVIEW "));
-        Assert.Contains("option=df73e18b", Assert.Single(gh.Calls));
+        (await writer.MoveAsync(Item, "  in REVIEW ")).ShouldBeTrue();
+        gh.Calls.ShouldHaveSingleItem().ShouldContain("option=df73e18b");
     }
 
     [Fact]
@@ -60,8 +62,8 @@ public sealed class BoardStatusWriterTests
 
         // A column that was renamed or never existed. This is a settings mistake, and the settings
         // page already says so; what matters here is that nothing is guessed and nothing is sent.
-        Assert.False(await writer.MoveAsync(Item, "Awaiting Triage"));
-        Assert.Empty(gh.Calls);
+        (await writer.MoveAsync(Item, "Awaiting Triage")).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -75,8 +77,8 @@ public sealed class BoardStatusWriterTests
 
         // Which column is which changes about as often as somebody redesigns their board. Paying a
         // whole board read per card would make every run slower for a fact that does not move.
-        Assert.Equal(1, boards.Reads);
-        Assert.Equal(2, gh.Calls.Count);
+        BoardWasRead(boards, times: 1);
+        gh.Calls.Count.ShouldBe(2);
     }
 
     [Fact]
@@ -89,15 +91,15 @@ public sealed class BoardStatusWriterTests
 
         // Somebody adds a column while the tool is running. A remembered answer would make a
         // correct setting silently do nothing, which is the worst way for this to be wrong.
-        boards.Board = Board([
+        BoardAnswersWith(boards, Board([
             new BoardStatusOption("47fc9ee4", "In progress"),
             new BoardStatusOption("df73e18b", "In review"),
             new BoardStatusOption("aa11bb22", "Blocked"),
-        ]);
+        ]));
 
-        Assert.True(await writer.MoveAsync(Item, "Blocked"));
-        Assert.Equal(2, boards.Reads);
-        Assert.Contains("option=aa11bb22", gh.Calls[^1]);
+        (await writer.MoveAsync(Item, "Blocked")).ShouldBeTrue();
+        BoardWasRead(boards, times: 2);
+        gh.Calls[^1].ShouldContain("option=aa11bb22");
     }
 
     [Fact]
@@ -108,16 +110,16 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        boards.Board = new ProjectBoard
+        BoardAnswersWith(boards, new ProjectBoard
         {
             ProjectId = "PVT_board",
             Title = "A project with no columns",
             Columns = [],
             FetchedAt = DateTimeOffset.UtcNow,
-        };
+        });
 
-        Assert.False(await writer.MoveAsync(Item, "In review"));
-        Assert.Empty(gh.Calls);
+        (await writer.MoveAsync(Item, "In review")).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -128,16 +130,16 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        Assert.True(await writer.ArchiveAsync(Item));
+        (await writer.ArchiveAsync(Item)).ShouldBeTrue();
 
-        var sent = Assert.Single(gh.Calls);
+        var sent = gh.Calls.ShouldHaveSingleItem();
 
-        Assert.Contains("project=PVT_board", sent);
-        Assert.Contains($"item={Item}", sent);
-        Assert.Contains(sent, argument => argument.Contains("archiveProjectV2Item"));
-        Assert.DoesNotContain(sent, argument => argument.StartsWith("field=")
+        sent.ShouldContain("project=PVT_board");
+        sent.ShouldContain($"item={Item}");
+        sent.ShouldContain(argument => argument.Contains("archiveProjectV2Item"));
+        sent.ShouldNotContain(argument => argument.StartsWith("field=")
             || argument.StartsWith("option="));
-        Assert.Equal(1, boards.Reads);
+        BoardWasRead(boards, times: 1);
     }
 
     [Theory]
@@ -149,8 +151,8 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.False(await writer.ArchiveAsync(itemId));
-        Assert.Empty(gh.Calls);
+        (await writer.ArchiveAsync(itemId)).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -161,16 +163,16 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        boards.Board = new ProjectBoard
+        BoardAnswersWith(boards, new ProjectBoard
         {
             ProjectId = "PVT_board",
             Title = "A project with no columns",
             Columns = [],
             FetchedAt = DateTimeOffset.UtcNow,
-        };
+        });
 
-        Assert.False(await writer.ArchiveAsync(Item));
-        Assert.Empty(gh.Calls);
+        (await writer.ArchiveAsync(Item)).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -179,10 +181,11 @@ public sealed class BoardStatusWriterTests
         // Archiving a card deleted on GitHub is a 404 saying so, not GitHub's failure.
         var writer = Writer(new AnsweringGh(_ => throw NotFound(Item)), out _);
 
-        var caught = await Assert.ThrowsAsync<BoardCardNotFoundException>(() => writer.ArchiveAsync(Item));
+        var caught = await Should.ThrowAsync<BoardCardNotFoundException>(() => writer.ArchiveAsync(Item));
+        caught.ShouldBeOfType<BoardCardNotFoundException>();
 
-        Assert.Equal(Item, caught.ItemId);
-        Assert.False(caught.IsAfterCard);
+        caught.ItemId.ShouldBe(Item);
+        caught.IsAfterCard.ShouldBeFalse();
     }
 
     [Fact]
@@ -195,9 +198,9 @@ public sealed class BoardStatusWriterTests
 
         await writer.MoveAsync(Item, "In review");
 
-        Assert.True(await writer.ArchiveAsync(Item));
-        Assert.Equal(2, gh.Calls.Count);
-        Assert.Equal(1, boards.Reads);
+        (await writer.ArchiveAsync(Item)).ShouldBeTrue();
+        gh.Calls.Count.ShouldBe(2);
+        BoardWasRead(boards, times: 1);
     }
 
     [Fact]
@@ -207,16 +210,16 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.MoveAsync(Item, "In review", "PVTI_prev"));
+        (await writer.MoveAsync(Item, "In review", "PVTI_prev")).ShouldBeTrue();
 
-        Assert.Equal(2, gh.Calls.Count);
+        gh.Calls.Count.ShouldBe(2);
 
         var placed = gh.Calls[0];
 
-        Assert.Contains("project=PVT_board", placed);
-        Assert.Contains($"item={Item}", placed);
-        Assert.Contains("after=PVTI_prev", placed);
-        Assert.Contains(placed, argument => argument.Contains("updateProjectV2ItemPosition"));
+        placed.ShouldContain("project=PVT_board");
+        placed.ShouldContain($"item={Item}");
+        placed.ShouldContain("after=PVTI_prev");
+        placed.ShouldContain(argument => argument.Contains("updateProjectV2ItemPosition"));
     }
 
     [Fact]
@@ -226,14 +229,14 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.MoveAsync(Item, "In review", (string?)null));
+        (await writer.MoveAsync(Item, "In review", (string?)null)).ShouldBeTrue();
 
-        Assert.Equal(2, gh.Calls.Count);
+        gh.Calls.Count.ShouldBe(2);
 
         var placed = gh.Calls[0];
 
-        Assert.DoesNotContain(placed, argument => argument.StartsWith("after="));
-        Assert.Contains(placed, argument => argument.Contains("updateProjectV2ItemPosition"));
+        placed.ShouldNotContain(argument => argument.StartsWith("after="));
+        placed.ShouldContain(argument => argument.Contains("updateProjectV2ItemPosition"));
     }
 
     [Fact]
@@ -243,12 +246,11 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.MoveAsync(Item, "In review", "PVTI_prev"));
+        (await writer.MoveAsync(Item, "In review", "PVTI_prev")).ShouldBeTrue();
 
-        Assert.Collection(
-            gh.Calls,
-            placed => Assert.Contains(placed, argument => argument.Contains("updateProjectV2ItemPosition")),
-            moved => Assert.Contains(moved, argument => argument.Contains("updateProjectV2ItemFieldValue")));
+        gh.Calls.Count.ShouldBe(2);
+        gh.Calls[0].ShouldContain(argument => argument.Contains("updateProjectV2ItemPosition"));
+        gh.Calls[1].ShouldContain(argument => argument.Contains("updateProjectV2ItemFieldValue"));
     }
 
     [Fact]
@@ -260,11 +262,12 @@ public sealed class BoardStatusWriterTests
             : "{}");
         var writer = Writer(gh, out _);
 
-        var caught = await Assert.ThrowsAsync<GitHubCliException>(
+        var caught = await Should.ThrowAsync<GitHubCliException>(
             () => writer.MoveAsync(Item, "In review", "PVTI_prev"));
+        caught.ShouldBeOfType<GitHubCliException>();
 
-        Assert.Contains("PVTI_prev", caught.Message);
-        Assert.DoesNotContain(gh.Calls, call => call.Any(argument => argument.Contains("updateProjectV2ItemFieldValue")));
+        caught.Message.ShouldContain("PVTI_prev", Case.Sensitive);
+        gh.Calls.ShouldNotContain(call => call.Any(argument => argument.Contains("updateProjectV2ItemFieldValue")));
     }
 
     [Fact]
@@ -274,12 +277,13 @@ public sealed class BoardStatusWriterTests
         var gh = PositionNotFound(Item);
         var writer = Writer(gh, out _);
 
-        var caught = await Assert.ThrowsAsync<BoardCardNotFoundException>(
+        var caught = await Should.ThrowAsync<BoardCardNotFoundException>(
             () => writer.MoveAsync(Item, "In review", "PVTI_prev"));
+        caught.ShouldBeOfType<BoardCardNotFoundException>();
 
-        Assert.Equal(Item, caught.ItemId);
-        Assert.False(caught.IsAfterCard);
-        Assert.DoesNotContain(gh.Calls, call => call.Any(argument => argument.Contains("updateProjectV2ItemFieldValue")));
+        caught.ItemId.ShouldBe(Item);
+        caught.IsAfterCard.ShouldBeFalse();
+        gh.Calls.ShouldNotContain(call => call.Any(argument => argument.Contains("updateProjectV2ItemFieldValue")));
     }
 
     [Fact]
@@ -289,12 +293,13 @@ public sealed class BoardStatusWriterTests
         var gh = PositionNotFound("PVTI_prev");
         var writer = Writer(gh, out _);
 
-        var caught = await Assert.ThrowsAsync<BoardCardNotFoundException>(
+        var caught = await Should.ThrowAsync<BoardCardNotFoundException>(
             () => writer.MoveAsync(Item, "In review", "PVTI_prev"));
+        caught.ShouldBeOfType<BoardCardNotFoundException>();
 
-        Assert.Equal("PVTI_prev", caught.ItemId);
-        Assert.True(caught.IsAfterCard);
-        Assert.DoesNotContain(gh.Calls, call => call.Any(argument => argument.Contains("updateProjectV2ItemFieldValue")));
+        caught.ItemId.ShouldBe("PVTI_prev");
+        caught.IsAfterCard.ShouldBeTrue();
+        gh.Calls.ShouldNotContain(call => call.Any(argument => argument.Contains("updateProjectV2ItemFieldValue")));
     }
 
     [Fact]
@@ -303,10 +308,11 @@ public sealed class BoardStatusWriterTests
         // The mutation names the project too, and a missing project is not a missing card.
         var writer = Writer(PositionNotFound("PVT_board"), out _);
 
-        var caught = await Assert.ThrowsAsync<GitHubCliException>(
+        var caught = await Should.ThrowAsync<GitHubCliException>(
             () => writer.MoveAsync(Item, "In review", "PVTI_prev"));
+        caught.ShouldBeOfType<GitHubCliException>();
 
-        Assert.Contains("PVT_board", caught.Message);
+        caught.Message.ShouldContain("PVT_board", Case.Sensitive);
     }
 
     [Fact]
@@ -316,11 +322,11 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.MoveAsync(Item, null, "PVTI_prev"));
+        (await writer.MoveAsync(Item, null, "PVTI_prev")).ShouldBeTrue();
 
-        var placed = Assert.Single(gh.Calls);
+        var placed = gh.Calls.ShouldHaveSingleItem();
 
-        Assert.Contains(placed, argument => argument.Contains("updateProjectV2ItemPosition"));
+        placed.ShouldContain(argument => argument.Contains("updateProjectV2ItemPosition"));
     }
 
     [Fact]
@@ -330,16 +336,16 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        Assert.True(await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null));
+        (await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null)).ShouldBeTrue();
 
-        Assert.Equal(2, gh.Calls.Count);
+        gh.Calls.Count.ShouldBe(2);
 
         var cleared = gh.Calls[1];
 
-        Assert.Contains(cleared, argument => argument.Contains("clearProjectV2ItemFieldValue"));
-        Assert.Contains("field=PVTSSF_status", cleared);
-        Assert.DoesNotContain(cleared, argument => argument.StartsWith("option="));
-        Assert.Equal(1, boards.Reads);
+        cleared.ShouldContain(argument => argument.Contains("clearProjectV2ItemFieldValue"));
+        cleared.ShouldContain("field=PVTSSF_status");
+        cleared.ShouldNotContain(argument => argument.StartsWith("option="));
+        BoardWasRead(boards, times: 1);
     }
 
     [Fact]
@@ -349,9 +355,9 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.MoveAsync(Item, "  no STATUS ", null));
+        (await writer.MoveAsync(Item, "  no STATUS ", null)).ShouldBeTrue();
 
-        Assert.Contains(gh.Calls[^1], argument => argument.Contains("clearProjectV2ItemFieldValue"));
+        gh.Calls[^1].ShouldContain(argument => argument.Contains("clearProjectV2ItemFieldValue"));
     }
 
     [Fact]
@@ -361,16 +367,16 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        boards.Board = new ProjectBoard
+        BoardAnswersWith(boards, new ProjectBoard
         {
             ProjectId = "PVT_board",
             Title = "A project with no columns",
             Columns = [],
             FetchedAt = DateTimeOffset.UtcNow,
-        };
+        });
 
-        Assert.False(await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null));
-        Assert.Empty(gh.Calls);
+        (await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null)).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -380,15 +386,15 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        boards.Board = Board([
+        BoardAnswersWith(boards, Board([
             new BoardStatusOption("f75ad846", "Backlog"),
             new BoardStatusOption("0b5e7a11", "no status"),
-        ]);
+        ]));
 
-        Assert.True(await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null));
+        (await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null)).ShouldBeTrue();
 
-        Assert.Contains("option=0b5e7a11", gh.Calls[^1]);
-        Assert.DoesNotContain(gh.Calls, call => call.Any(argument => argument.Contains("clearProjectV2ItemFieldValue")));
+        gh.Calls[^1].ShouldContain("option=0b5e7a11");
+        gh.Calls.ShouldNotContain(call => call.Any(argument => argument.Contains("clearProjectV2ItemFieldValue")));
     }
 
     [Fact]
@@ -399,22 +405,22 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        boards.Board = Board([
+        BoardAnswersWith(boards, Board([
             new BoardStatusOption("f75ad846", "Backlog"),
             new BoardStatusOption("0b5e7a11", "No Status"),
-        ]);
+        ]));
         await writer.MoveAsync(Item, "Backlog", null);
 
-        boards.Board = Board([
+        BoardAnswersWith(boards, Board([
             new BoardStatusOption("f75ad846", "Backlog"),
             new BoardStatusOption("0b5e7a11", "Waiting"),
-        ]);
+        ]));
 
-        Assert.True(await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null));
+        (await writer.MoveAsync(Item, ProjectBoard.NoStatusColumnName, null)).ShouldBeTrue();
 
-        Assert.Contains(gh.Calls[^1], argument => argument.Contains("clearProjectV2ItemFieldValue"));
-        Assert.DoesNotContain("option=0b5e7a11", gh.Calls[^1]);
-        Assert.Equal(2, boards.Reads);
+        gh.Calls[^1].ShouldContain(argument => argument.Contains("clearProjectV2ItemFieldValue"));
+        gh.Calls[^1].ShouldNotContain("option=0b5e7a11");
+        BoardWasRead(boards, times: 2);
     }
 
     [Fact]
@@ -425,19 +431,20 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        boards.Board = Board([new BoardStatusOption("f75ad846", "Backlog")]);
+        BoardAnswersWith(boards, Board([new BoardStatusOption("f75ad846", "Backlog")]));
         await writer.MoveAsync(Item, "Backlog", null);
 
-        boards.Board = Board([
+        var added = Board([
             new BoardStatusOption("f75ad846", "Backlog"),
             new BoardStatusOption("0b5e7a11", "No Status"),
         ]);
+        BoardAnswersWith(boards, added);
 
-        Assert.True(await writer.MoveAsync(Item, boards.Board.UnsetColumnName, null));
+        (await writer.MoveAsync(Item, added.UnsetColumnName, null)).ShouldBeTrue();
 
-        Assert.Contains(gh.Calls[^1], argument => argument.Contains("clearProjectV2ItemFieldValue"));
-        Assert.DoesNotContain("option=0b5e7a11", gh.Calls[^1]);
-        Assert.Equal(2, boards.Reads);
+        gh.Calls[^1].ShouldContain(argument => argument.Contains("clearProjectV2ItemFieldValue"));
+        gh.Calls[^1].ShouldNotContain("option=0b5e7a11");
+        BoardWasRead(boards, times: 2);
     }
 
     [Fact]
@@ -450,14 +457,14 @@ public sealed class BoardStatusWriterTests
 
         await writer.MoveAsync(Item, "In review", null);
 
-        boards.Board = Board([
+        BoardAnswersWith(boards, Board([
             new BoardStatusOption("df73e18b", "QA"),
             new BoardStatusOption("c0ffee00", "In review"),
-        ]);
+        ]));
 
-        Assert.True(await writer.MoveAsync(Item, "In review", null));
+        (await writer.MoveAsync(Item, "In review", null)).ShouldBeTrue();
 
-        Assert.Contains("option=c0ffee00", gh.Calls[^1]);
+        gh.Calls[^1].ShouldContain("option=c0ffee00");
     }
 
     [Fact]
@@ -468,15 +475,16 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        boards.Board = Board([
+        var board = Board([
             new BoardStatusOption("f75ad846", "Backlog"),
             new BoardStatusOption("0b5e7a11", "no status"),
         ]);
+        BoardAnswersWith(boards, board);
 
-        Assert.True(await writer.MoveAsync(Item, boards.Board.UnsetColumnName, null));
+        (await writer.MoveAsync(Item, board.UnsetColumnName, null)).ShouldBeTrue();
 
-        Assert.Contains(gh.Calls[^1], argument => argument.Contains("clearProjectV2ItemFieldValue"));
-        Assert.DoesNotContain(gh.Calls, call => call.Any(argument => argument.StartsWith("option=")));
+        gh.Calls[^1].ShouldContain(argument => argument.Contains("clearProjectV2ItemFieldValue"));
+        gh.Calls.ShouldNotContain(call => call.Any(argument => argument.StartsWith("option=")));
     }
 
     [Theory]
@@ -488,8 +496,8 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.False(await writer.MoveAsync(Item, status, "PVTI_prev"));
-        Assert.Empty(gh.Calls);
+        (await writer.MoveAsync(Item, status, "PVTI_prev")).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -499,10 +507,10 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out var boards);
 
-        Assert.True(await writer.MoveAsync(Item, "In review", "PVTI_prev"));
+        (await writer.MoveAsync(Item, "In review", "PVTI_prev")).ShouldBeTrue();
 
-        Assert.All(gh.Calls, call => Assert.Contains("project=PVT_board", call));
-        Assert.Equal(1, boards.Reads);
+        gh.Calls.ShouldAllBe(call => call.Contains("project=PVT_board"));
+        BoardWasRead(boards, times: 1);
     }
 
     [Fact]
@@ -512,8 +520,8 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.False(await writer.MoveAsync(Item, "Awaiting Triage", "PVTI_prev"));
-        Assert.Empty(gh.Calls);
+        (await writer.MoveAsync(Item, "Awaiting Triage", "PVTI_prev")).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -523,10 +531,10 @@ public sealed class BoardStatusWriterTests
         var gh = new AnsweringGh(_ => ItemAnswer("PVT_board", AnIssue));
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.CloseIssueAsync(Item));
+        (await writer.CloseIssueAsync(Item)).ShouldBeTrue();
 
-        Assert.Contains($"item={Item}", gh.Calls[0]);
-        Assert.Equal(["issue", "close", "218", "--repo", "someone/repo", "--reason", "completed"], gh.Calls[^1]);
+        gh.Calls[0].ShouldContain($"item={Item}");
+        gh.Calls[^1].ShouldBe(["issue", "close", "218", "--repo", "someone/repo", "--reason", "completed"]);
     }
 
     [Fact]
@@ -536,10 +544,10 @@ public sealed class BoardStatusWriterTests
         var gh = new AnsweringGh(_ => ItemAnswer("PVT_board", AnIssue));
         var writer = Writer(gh, out _);
 
-        Assert.True(await writer.ReopenIssueAsync(Item));
+        (await writer.ReopenIssueAsync(Item)).ShouldBeTrue();
 
-        Assert.Contains($"item={Item}", gh.Calls[0]);
-        Assert.Equal(["issue", "reopen", "218", "--repo", "someone/repo"], gh.Calls[^1]);
+        gh.Calls[0].ShouldContain($"item={Item}");
+        gh.Calls[^1].ShouldBe(["issue", "reopen", "218", "--repo", "someone/repo"]);
     }
 
     [Theory]
@@ -550,8 +558,8 @@ public sealed class BoardStatusWriterTests
         var gh = new AnsweringGh(_ => answer);
         var writer = Writer(gh, out _);
 
-        Assert.False(await writer.CloseIssueAsync(Item));
-        Assert.DoesNotContain(gh.Calls, call => call[0] == "issue");
+        (await writer.CloseIssueAsync(Item)).ShouldBeFalse();
+        gh.Calls.ShouldNotContain(call => call[0] == "issue");
     }
 
     [Theory]
@@ -562,8 +570,8 @@ public sealed class BoardStatusWriterTests
         var gh = new AnsweringGh(_ => answer);
         var writer = Writer(gh, out _);
 
-        Assert.False(await writer.ReopenIssueAsync(Item));
-        Assert.DoesNotContain(gh.Calls, call => call[0] == "issue");
+        (await writer.ReopenIssueAsync(Item)).ShouldBeFalse();
+        gh.Calls.ShouldNotContain(call => call[0] == "issue");
     }
 
     [Theory]
@@ -575,8 +583,8 @@ public sealed class BoardStatusWriterTests
         var gh = new RecordingGh();
         var writer = Writer(gh, out _);
 
-        Assert.False(await writer.CloseIssueAsync(itemId));
-        Assert.Empty(gh.Calls);
+        (await writer.CloseIssueAsync(itemId)).ShouldBeFalse();
+        gh.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -586,9 +594,10 @@ public sealed class BoardStatusWriterTests
         var gh = new AnsweringGh(_ => throw NotFound(Item));
         var writer = Writer(gh, out _);
 
-        var caught = await Assert.ThrowsAsync<BoardCardNotFoundException>(() => writer.CloseIssueAsync(Item));
-        Assert.Equal(Item, caught.ItemId);
-        Assert.DoesNotContain(gh.Calls, call => call[0] == "issue");
+        var caught = await Should.ThrowAsync<BoardCardNotFoundException>(() => writer.CloseIssueAsync(Item));
+        caught.ShouldBeOfType<BoardCardNotFoundException>();
+        caught.ItemId.ShouldBe(Item);
+        gh.Calls.ShouldNotContain(call => call[0] == "issue");
     }
 
     [Fact]
@@ -598,8 +607,9 @@ public sealed class BoardStatusWriterTests
         var gh = new AnsweringGh(_ => throw NotFound(Item));
         var writer = Writer(gh, out _);
 
-        await Assert.ThrowsAsync<BoardCardNotFoundException>(() => writer.ReopenIssueAsync(Item));
-        Assert.DoesNotContain(gh.Calls, call => call[0] == "issue");
+        (await Should.ThrowAsync<BoardCardNotFoundException>(() => writer.ReopenIssueAsync(Item)))
+            .ShouldBeOfType<BoardCardNotFoundException>();
+        gh.Calls.ShouldNotContain(call => call[0] == "issue");
     }
 
     [Fact]
@@ -608,9 +618,10 @@ public sealed class BoardStatusWriterTests
         // A refusal is an ordinary error carrying GitHub's sentence, so the caller can show it.
         var writer = Writer(new RefusingGh("Resource not accessible by integration"), out _);
 
-        var caught = await Assert.ThrowsAsync<GitHubCliException>(() => writer.CloseIssueAsync(Item));
+        var caught = await Should.ThrowAsync<GitHubCliException>(() => writer.CloseIssueAsync(Item));
+        caught.ShouldBeOfType<GitHubCliException>();
 
-        Assert.Contains("Resource not accessible by integration", caught.Message);
+        caught.Message.ShouldContain("Resource not accessible by integration", Case.Sensitive);
     }
 
     [Fact]
@@ -619,9 +630,10 @@ public sealed class BoardStatusWriterTests
         // The reopen is offered from the popup, and its refusal has to reach the same notice.
         var writer = Writer(new RefusingGh("Could not resolve to an issue"), out _);
 
-        var caught = await Assert.ThrowsAsync<GitHubCliException>(() => writer.ReopenIssueAsync(Item));
+        var caught = await Should.ThrowAsync<GitHubCliException>(() => writer.ReopenIssueAsync(Item));
+        caught.ShouldBeOfType<GitHubCliException>();
 
-        Assert.Contains("Could not resolve to an issue", caught.Message);
+        caught.Message.ShouldContain("Could not resolve to an issue", Case.Sensitive);
     }
 
     private const string AnIssue = """
@@ -671,9 +683,11 @@ public sealed class BoardStatusWriterTests
         }
     }
 
-    private static IBoardStatusWriter Writer(IGhCliRunner gh, out PretendBoards boards)
+    private static IBoardStatusWriter Writer(IGhCliRunner gh, out IGitHubBoardClient boards)
     {
-        boards = new PretendBoards(Board([
+        boards = Substitute.For<IGitHubBoardClient>();
+
+        BoardAnswersWith(boards, Board([
             new BoardStatusOption("f75ad846", "Backlog"),
             new BoardStatusOption("47fc9ee4", "In progress"),
             new BoardStatusOption("df73e18b", "In review"),
@@ -685,6 +699,15 @@ public sealed class BoardStatusWriterTests
             new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
             NullLogger<BoardStatusWriter>.Instance);
     }
+
+    /// <summary>Sets the board the stand-in answers with: the starting board, or a later change to it.</summary>
+    private static void BoardAnswersWith(IGitHubBoardClient boards, ProjectBoard board) =>
+        boards.GetBoardAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(board);
+
+    /// <summary>Checks the board was read exactly this many times; setting its answer does not count.</summary>
+    private static void BoardWasRead(IGitHubBoardClient boards, int times) =>
+        boards.Received(times).GetBoardAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
 
     private static ProjectBoard Board(IReadOnlyList<BoardStatusOption> options) => new()
     {

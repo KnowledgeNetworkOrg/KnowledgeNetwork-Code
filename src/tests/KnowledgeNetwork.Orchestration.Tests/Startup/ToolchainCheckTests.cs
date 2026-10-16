@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Startup;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -36,9 +37,9 @@ public sealed class ToolchainCheckTests
     {
         var report = await HealthyMachine().RunAsync();
 
-        Assert.True(report.CanStart);
-        Assert.Empty(report.Blockers);
-        Assert.Empty(report.Warnings);
+        report.CanStart.ShouldBeTrue();
+        report.Blockers.ShouldBeEmpty();
+        report.Warnings.ShouldBeEmpty();
     }
 
     [Fact]
@@ -49,13 +50,13 @@ public sealed class ToolchainCheckTests
 
         var report = await machine.Build().RunAsync();
 
-        var blocker = Assert.Single(report.Blockers);
-        Assert.Equal("GitHub CLI", blocker.Name);
+        var blocker = report.Blockers.ShouldHaveSingleItem();
+        blocker.Name.ShouldBe("GitHub CLI");
 
         // The distinction is the entire point: signing in again would not fix this, and being told
         // to do so would send somebody round a loop that cannot end.
-        Assert.Contains("gh auth refresh -s project", blocker.Detail);
-        Assert.DoesNotContain("gh auth login", blocker.Detail);
+        blocker.Detail.ShouldContain("gh auth refresh -s project", Case.Sensitive);
+        blocker.Detail.ShouldNotContain("gh auth login", Case.Sensitive);
     }
 
     [Fact]
@@ -66,8 +67,8 @@ public sealed class ToolchainCheckTests
 
         var report = await machine.Build().RunAsync();
 
-        var blocker = Assert.Single(report.Blockers);
-        Assert.Contains("gh auth login", blocker.Detail);
+        var blocker = report.Blockers.ShouldHaveSingleItem();
+        blocker.Detail.ShouldContain("gh auth login", Case.Sensitive);
     }
 
     [Fact]
@@ -79,9 +80,9 @@ public sealed class ToolchainCheckTests
 
         var report = await machine.Build().RunAsync();
 
-        Assert.True(report.CanStart);
-        var warning = Assert.Single(report.Warnings);
-        Assert.Equal("Claude Code", warning.Name);
+        report.CanStart.ShouldBeTrue();
+        var warning = report.Warnings.ShouldHaveSingleItem();
+        warning.Name.ShouldBe("Claude Code");
     }
 
     [Fact]
@@ -94,13 +95,12 @@ public sealed class ToolchainCheckTests
 
         var report = await machine.Build().RunAsync();
 
-        var warning = Assert.Single(report.Warnings);
-        Assert.Equal(
+        var warning = report.Warnings.ShouldHaveSingleItem();
+        warning.Detail.ShouldBe(
             "Not installed, or not on PATH. The board will still open. A run that uses Claude Code, " +
             "the default agent, cannot start until it is installed, but a run can still use opencode " +
-            "if it is set up. Install Claude Code from https://claude.com/claude-code.",
-            warning.Detail);
-        Assert.DoesNotContain("no run can be started", warning.Detail);
+            "if it is set up. Install Claude Code from https://claude.com/claude-code.");
+        warning.Detail.ShouldNotContain("no run can be started", Case.Sensitive);
     }
 
     [Fact]
@@ -109,8 +109,8 @@ public sealed class ToolchainCheckTests
         // Without Node there would be no page to open.
         var report = await HealthyMachine().Missing("node").Build().RunAsync();
 
-        Assert.False(report.CanStart);
-        Assert.Equal("Node", Assert.Single(report.Blockers).Name);
+        report.CanStart.ShouldBeFalse();
+        report.Blockers.ShouldHaveSingleItem().Name.ShouldBe("Node");
     }
 
     [Fact]
@@ -122,10 +122,10 @@ public sealed class ToolchainCheckTests
 
         var report = await machine.Build().RunAsync();
 
-        var blocker = Assert.Single(report.Blockers);
-        Assert.Equal("Node", blocker.Name);
-        Assert.Contains("v18.20.4", blocker.Detail);
-        Assert.Contains("too old", blocker.Detail);
+        var blocker = report.Blockers.ShouldHaveSingleItem();
+        blocker.Name.ShouldBe("Node");
+        blocker.Detail.ShouldContain("v18.20.4", Case.Sensitive);
+        blocker.Detail.ShouldContain("too old", Case.Sensitive);
     }
 
     [Fact]
@@ -140,9 +140,9 @@ public sealed class ToolchainCheckTests
 
         var report = await machine.Build().RunAsync();
 
-        Assert.Equal(2, report.Blockers.Count);
-        Assert.Single(report.Warnings);
-        Assert.All(report.Findings, finding => Assert.False(string.IsNullOrWhiteSpace(finding.Detail)));
+        report.Blockers.Count.ShouldBe(2);
+        report.Warnings.ShouldHaveSingleItem();
+        report.Findings.ShouldAllBe(finding => !string.IsNullOrWhiteSpace(finding.Detail));
     }
 
     private static MachineBuilder HealthyMachine() =>

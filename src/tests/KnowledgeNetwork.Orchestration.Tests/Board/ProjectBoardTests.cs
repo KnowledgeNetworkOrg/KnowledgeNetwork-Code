@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Board;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Board;
 
@@ -13,28 +14,28 @@ public sealed class ProjectBoardTests
     {
         var board = Board("https://github.com/users/someone/projects/1/");
 
-        Assert.Equal("https://github.com/users/someone/projects/1/archive", board.ArchivedUrl);
+        board.ArchivedUrl.ShouldBe("https://github.com/users/someone/projects/1/archive");
     }
 
     [Fact]
     public void ArchivedUrl_NoAddress_IsNull()
     {
-        Assert.Null(Board(null).ArchivedUrl);
-        Assert.Null(Board("").ArchivedUrl);
+        Board(null).ArchivedUrl.ShouldBeNull();
+        Board("").ArchivedUrl.ShouldBeNull();
     }
 
     [Fact]
     public void UnsetColumnName_NoOptionOfThatName_IsNoStatus()
     {
         // The usual name, which the board page also knows as the column a drop clears.
-        Assert.Equal(ProjectBoard.NoStatusColumnName, Board(null, ["Backlog", "Done"]).UnsetColumnName);
+        Board(null, ["Backlog", "Done"]).UnsetColumnName.ShouldBe(ProjectBoard.NoStatusColumnName);
     }
 
     [Fact]
     public void UnsetColumnName_OptionNamedNoStatus_NamesItApart()
     {
         // Columns are told apart by name, ignoring case, so the unset cards' column can't share one.
-        Assert.Equal("No Status (unset)", Board(null, ["NO STATUS", "Done"]).UnsetColumnName);
+        Board(null, ["NO STATUS", "Done"]).UnsetColumnName.ShouldBe("No Status (unset)");
     }
 
     private static ProjectBoard Board(string? url, IReadOnlyList<string>? options = null) => new()

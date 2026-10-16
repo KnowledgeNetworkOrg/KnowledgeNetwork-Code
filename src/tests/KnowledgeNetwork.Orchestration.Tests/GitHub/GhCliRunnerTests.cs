@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.GitHub;
 
@@ -26,10 +27,11 @@ public sealed class GhCliRunnerTests
         var runner = Runner(new ProcessResult(
             1, NotFoundAnswer, "gh: Could not resolve to a node with the global id of 'PVTI_gone'\n"));
 
-        var caught = await Assert.ThrowsAsync<GitHubCliException>(() => runner.RunAsync(["api", "graphql"]));
+        var caught = await Should.ThrowAsync<GitHubCliException>(() => runner.RunAsync(["api", "graphql"]));
+        caught.ShouldBeOfType<GitHubCliException>();
 
-        Assert.True(caught.NotFound);
-        Assert.Contains("PVTI_gone", caught.Message);
+        caught.NotFound.ShouldBeTrue();
+        caught.Message.ShouldContain("PVTI_gone", Case.Sensitive);
     }
 
     [Theory]
@@ -40,10 +42,11 @@ public sealed class GhCliRunnerTests
         // Only GitHub saying the node is missing may become a 404; anything else is still upstream.
         var runner = Runner(new ProcessResult(1, output, "gh: something went wrong\n"));
 
-        var caught = await Assert.ThrowsAsync<GitHubCliException>(() => runner.RunAsync(["api", "graphql"]));
+        var caught = await Should.ThrowAsync<GitHubCliException>(() => runner.RunAsync(["api", "graphql"]));
+        caught.ShouldBeOfType<GitHubCliException>();
 
-        Assert.False(caught.NotFound);
-        Assert.Empty(caught.NotFoundIds);
+        caught.NotFound.ShouldBeFalse();
+        caught.NotFoundIds.ShouldBeEmpty();
     }
 
     [Fact]
@@ -53,9 +56,10 @@ public sealed class GhCliRunnerTests
         var runner = Runner(new ProcessResult(
             1, MutationNotFoundAnswer, "gh: Could not resolve to a node with the global id of 'PVTI_prev'\n"));
 
-        var caught = await Assert.ThrowsAsync<GitHubCliException>(() => runner.RunAsync(["api", "graphql"]));
+        var caught = await Should.ThrowAsync<GitHubCliException>(() => runner.RunAsync(["api", "graphql"]));
+        caught.ShouldBeOfType<GitHubCliException>();
 
-        Assert.Equal(["PVTI_prev"], caught.NotFoundIds);
+        caught.NotFoundIds.ShouldBe(["PVTI_prev"]);
     }
 
     private static GhCliRunner Runner(ProcessResult result) =>

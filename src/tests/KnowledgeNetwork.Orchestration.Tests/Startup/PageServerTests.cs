@@ -2,6 +2,7 @@ using System.Net;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Startup;
 
@@ -33,8 +34,8 @@ public sealed class PageServerTests
         // The point of the whole endpoint: the address is a setting, so nothing outside the engine
         // can guess it. Reporting back something other than what it was told would be worse than
         // saying nothing.
-        Assert.Equal(configured, address.Url);
-        Assert.Equal(BoardState.Serving, address.State);
+        address.Url.ShouldBe(configured);
+        address.State.ShouldBe(BoardState.Serving);
     }
 
     [Fact]
@@ -46,8 +47,8 @@ public sealed class PageServerTests
 
         // The address is still given rather than withheld. Whoever asked wants to know that the
         // engine is up and its board is not, which gets different advice from nothing running.
-        Assert.Equal(configured, address.Url);
-        Assert.Equal(BoardState.Absent, address.State);
+        address.Url.ShouldBe(configured);
+        address.State.ShouldBe(BoardState.Absent);
     }
 
     [Fact]
@@ -62,7 +63,7 @@ public sealed class PageServerTests
 
             // Nothing answers at the address in either case, so this is the whole difference
             // between being told to wait and being told to close the window and start again.
-            Assert.Equal(BoardState.Starting, address.State);
+            address.State.ShouldBe(BoardState.Starting);
         }
     }
 
@@ -76,7 +77,7 @@ public sealed class PageServerTests
 
         var address = await PageServerWith(configured, start).AddressAsync();
 
-        Assert.Equal(BoardState.Absent, address.State);
+        address.State.ShouldBe(BoardState.Absent);
     }
 
     private static PageServer PageServerWith(string pageUrl, PageServerStart? starting = null) =>
