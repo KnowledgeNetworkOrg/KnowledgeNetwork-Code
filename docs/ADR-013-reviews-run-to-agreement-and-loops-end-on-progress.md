@@ -747,7 +747,9 @@ any more, so a line outside the changes no longer matters.)*
   wants tests without reviews has no way to say so for now ("Not now"), and a saved workflow that
   left either out gains it.
 - **Two steps running at once** is a new shape for the coordinator, built just before the engine
-  redesign (milestone 3) replaces its walk. The owner chose to build it now.
+  redesign (milestone 3) replaces its walk. The owner chose to build it now. *(Changed 2026-10-16
+  by the addendum of that date on the engine refactor: it is built on the refactored engine, where
+  walking a run's steps is a part of its own, and the redesign comes later, in stages.)*
 - **A reviewer or a Check not editing is an instruction, not a lock.** Agents run with their
   permissions bypassed, so it relies on the prompt as every review already does; the tool commits a
   stray edit apart and names it (§5), and the conflict judge records it.
@@ -994,3 +996,16 @@ The judge's paragraph, its press included, is built by whichever of #421 and the
   - that it is posted as a quote.
 - **The description's quote of the last review stays as it is;** shortening it is a later change.
 - **A Retry posts nothing of its own.**
+
+## Addendum, 2026-10-16 — the engine refactor comes first
+
+Decided by the owner on 2026-10-16. The engine redesign (milestone 3), as one piece of work, was
+too ambitious: it is delayed until after milestone 2 and will be done in stages. Before this
+record's cards that edit the run engine, an engine refactor splits the engine into parts by job,
+in folders by area, and changes no behaviour (#484; `IMPLEMENTATION_ORDER.md`, "Engine refactor").
+
+- **Nothing this record decides changes.** Only when its cards are built, and on what shape of
+  engine, changes: they are read against the refactored layout before they run.
+- **Two steps running at once** ("What it costs, honestly") is built on the refactored engine, not
+  just before a redesign replaces the walk. A mark stands beside that passage.
+- **Paths this record names** (`Runs/…`) are left as written, as at the time of the decision.

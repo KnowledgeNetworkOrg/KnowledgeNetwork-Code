@@ -10,6 +10,11 @@ reviewers follow its rules.
 
 **Amended on 2026-10-15 for ADR-015** (#455): the "Test foundations" milestone, beside the others.
 
+**Amended on 2026-10-16 for the engine refactor** (owner, 2026-10-16): the engine redesign is
+delayed, and will be done in stages rather than in one step. First an engine refactor, which
+changes no behaviour, comes after Test foundations and before the review cards that edit the run
+engine (#484).
+
 ## How this file stays true
 
 - **Nothing here changes because a card merged.** A line that would need editing when work
@@ -47,7 +52,11 @@ there. A **pause** stops a run between two steps and asks a person to choose: co
 feedback, continue without resolution, or pause the run. The **second reviewer** joins the review
 to sign it off, on a different model whenever one can run; a **strictness level** is one of five
 named rows for how hard the review loop is; a **cost ceiling** is a spending limit for one run. The
-**coordinator** is the backend part that walks a run's steps. An **ADR** is one of the project's decision records (`docs/ADR-*.md`).
+**run engine** is the backend part that takes a card through its steps
+(`src/backend/KnowledgeNetwork.Orchestration/Runs/`), and the **coordinator** is its central class,
+which starts runs, takes a person's actions and walks a run's steps until the engine refactor
+splits it. *(Changed 2026-10-16: the coordinator was "the backend part that walks a run's steps".)*
+An **ADR** is one of the project's decision records (`docs/ADR-*.md`).
 
 ## The goal
 
@@ -62,13 +71,22 @@ other:
 
 - **Make one unwatched run safe before making many.** Automated review adds steps and pauses to
   every run, so whatever strands a run or loses a pause goes first.
-- **Automate review before the big rewrites.** Once the tool reviews its own pull requests, every
-  later card is reviewed without the owner, the engine redesign's included.
+- **Split the engine before building review into it.** Most of milestone 2's cards edit the
+  coordinator, one class doing a dozen jobs, and cards that edit it run one at a time. Split
+  into parts by job first, each card edits the part it is about, cards on different parts run side
+  by side, and nothing is built into the coordinator only to be moved out again. *(Changed
+  2026-10-16 by the owner. This replaced "Automate review before the big rewrites", which put
+  milestone 2 before a redesign so the tool could review the redesign's pull requests. The
+  redesign is delayed until after milestone 2, so that still holds for it; the refactor's pull
+  requests are reviewed by the house rule.)*
+- **Refactor right after the tests are rewritten.** A refactor changes no behaviour, so the tests
+  are what show it worked, and until Test foundations' last stage merges the coordinator's and the
+  step runner's tests are still being rewritten. *(Added 2026-10-16 by the owner.)*
 - **Make the record true before showing it.** A run's history is never rewritten after it is
   written, so what the board and the pull request show of it stays true.
-- **Tidy code before the cards that edit it are written, but not code a redesign is about to
-  replace.** Splitting the coordinator itself is the engine redesign, so it waits for it rather
-  than being done twice.
+- **Tidy code before the cards that edit it are written.** *(Changed 2026-10-16: this said "but not
+  code a redesign is about to replace", and left splitting the coordinator to the redesign. The
+  engine refactor now does that split.)*
 - **Sharing across machines comes last.** It lets more people see runs; it does not make the tool
   run itself.
 
@@ -82,6 +100,36 @@ run's history stays true when the tool adds steps to it.
 agent and model chosen for the run, the review loop running until a review comes back clean, a
 pause answered if the run stops at one, and the pull request merged from the board. The card
 chosen for the demo is in the milestone and says so in a comment.
+
+## Before milestone 2 — "Engine refactor": the run engine is split into parts, and nothing behaves differently
+
+*(Added 2026-10-16 by the owner. It takes from milestone 3's redesign the split into manageable
+parts; the redesign itself is delayed.)*
+
+**For:** the run engine, the part of the backend that takes a card through its steps, is split
+into parts by the job each does, and the parts that belong together sit in one folder. The
+coordinator is left as the front door that takes a person's actions and hands the work on. No
+card changes what the tool does.
+
+**Reached when:** the epic's "Done when" holds (#484); the epic holds its stages and their order.
+
+**The order inside it:**
+
+- **It starts when Test foundations' last stage has merged**, for the reason under "Why this
+  order".
+- **Sort the files into areas first, then untangle the types they share, each alone.** Sorting
+  moves every file in the engine and its tests, and anything running beside it collides on every
+  file.
+- **Then the self-contained pieces**, out of the step runner and out of the coordinator, side by
+  side because they edit different classes.
+- **The coordinator's core last.** Its live attempts, its one-writer-per-run rule and its queue
+  share live state, so its shape is agreed with the owner before its cards are written.
+- **A move changes no behaviour.** A bug found while moving code is filed as its own card, not
+  fixed inside the move.
+- **Every other card that touches the run engine waits.** A card, in any milestone or none, that
+  adds or edits a file in the run engine or its tests waits from the refactor's first stage until
+  its last has merged, and is read against the new layout before it runs. A card that touches
+  neither runs at any time.
 
 ## Milestone 2 — "Review automation": reviews run the owner's way
 
@@ -107,6 +155,9 @@ once (ADR-013 §10).
 
 **The order inside it:**
 
+- **It waits for the engine refactor.** Its cards that add or edit a file in the run engine or its
+  tests run once the refactor's last stage has merged, as every such card does (above). A card
+  that touches neither runs at any time. *(Added 2026-10-16 by the owner.)*
 - **The design is decided.** ADR-013 holds the rules, and #328 is the parent of the cards it split
   into. Each card is read against `main` before it runs.
 - **A verdict comes from a button before a second reviewer doubles the verdicts.** The tool reads
@@ -124,8 +175,8 @@ once (ADR-013 §10).
   new; without a ceiling, nothing stops one that creeps (ADR-013 §6). *(Changed 2026-10-13: the
   round limits do not go. They are the person's settings, and a measure or a ceiling only adds to
   them; ADR-013's addendum of that date on loop limits.)*
-- **Two reviewers one after the other before two side by side.** Running them together changes the
-  coordinator's walk, so it comes once the second reviewer works, and runs alone.
+- **Two reviewers one after the other before two side by side.** Running them together changes how
+  a run walks its steps, so it comes once the second reviewer works, and runs alone.
 - **A run's cost is kept before a ceiling is checked against it.** Today cost is stored only where
   a diagnostics switch is on, so a running total that does not depend on it comes first, and the
   ceiling's default amount is set from real runs after it (ADR-013 §7). *(The ceiling is parked,
@@ -134,18 +185,28 @@ once (ADR-013 §10).
 - **Smaller cards that only change what agents are told, or only what the pull request says,** run
   beside the rest.
 
-## Milestone 3 — "Engine redesign"
+## Milestone 3 — "Engine redesign": delayed, and done in stages
+
+*(Delayed 2026-10-16 by the owner: as one piece of work it was too ambitious.)*
 
 **For:** the whole backend coordinator is redesigned as generic parts, which can be drawn as a
 graph in the long term (owner, 2026-10-04 and 2026-10-07).
 
-**Reached when:** not designed yet. A design session comes first, and its cards are filed when the
-design is. The roadmap in #268's design record comment, and the placeholder cards closed on
-2026-10-07 (#320 to #326), are input to that design, not its plan.
+**Reached when:** not designed yet. It is not one rewrite but a series of stages, each leaving a
+working engine, and each designed when its turn comes. The roadmap in #268's design record
+comment, and the placeholder cards closed on 2026-10-07 (#320 to #326), are input to that design,
+not its plan.
 
-**The order inside it:** it starts after milestone 2, so its pull requests are reviewed by the
-tool's own two reviewers. The runner half of splitting the repository into two solutions (#287) belongs here; the
-analysis half can move at any time once its shape is agreed.
+**The order inside it:**
+
+- **It starts after milestone 2, from the refactored engine.** After milestone 2, so its pull
+  requests are reviewed by the tool's own two reviewers. From the refactored engine, so each stage
+  reworks one part at a time instead of one large class. *(Changed 2026-10-16: the second reason
+  is new.)*
+- **One stage at a time.** A stage is designed, built and merged before the next is designed, so
+  what the earlier stage taught shapes the next.
+- **Splitting the repository into two solutions (#287)** waits on the owner and is not placed.
+  *(Changed 2026-10-16: its runner half belonged to this milestone.)*
 
 ## Milestone 4 — "Shared across machines": a finished run reads the same on any computer
 
@@ -177,7 +238,9 @@ another person's runs only as the forge sees them, so this needs its own decisio
 - **Design-system cards** (KC-0NN, from the claude.ai design system) run beside the backend cards,
   in the order the design system gives them.
 - **Code-health cards** (label `refactor`) run beside the backend cards, in the order their own
-  "Run after" lines give, unless a milestone takes one: milestone 1 took #368 as its demo.
+  "Run after" lines give, unless a milestone takes one: milestone 1 took #368 as its demo. One that
+  edits the run engine or its tests waits for the engine refactor, as every such card does.
+  *(Changed 2026-10-16.)*
 - **"Test foundations"** (ADR-015) runs beside the milestones, as a GitHub milestone of its own.
   - **For:** the C# tests move to one stack (xUnit v3, Shouldly with its snapshots, NSubstitute, a
     fake clock), into folders that mirror the code, with shared builders, so a test states only what
@@ -192,8 +255,10 @@ another person's runs only as the forge sees them, so this needs its own decisio
 
 ## How cards run side by side
 
-- Cards that edit the coordinator or the step runner run one at a time. Cards that change only the
-  screens, or only the instructions given to agents (the prompts), run beside them.
+- Cards that edit the same part of the run engine run one at a time; until the engine refactor
+  splits them, the coordinator and the step runner are each one part. Cards that change only the
+  screens, or only the instructions given to agents (the prompts), run beside them. *(Changed
+  2026-10-16: this said "Cards that edit the coordinator or the step runner".)*
 - Check each card's files against what is already running. The board page, the opened card and the
   run reader are shared often.
 - Every card is read against `main` before it runs. Text a card dictates that was written before a
