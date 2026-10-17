@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -133,7 +134,7 @@ public sealed class StepMoveTableTests
     [Fact]
     public void To_RunningLandStepCancelled_Refuses()
     {
-        Assert.Null(StepMoveTable.To(LandStep() with { State = RunStepState.Running }, StepEvent.Cancel));
+        StepMoveTable.To(LandStep() with { State = RunStepState.Running }, StepEvent.Cancel).ShouldBeNull();
     }
 
     [Theory]
@@ -144,32 +145,24 @@ public sealed class StepMoveTableTests
     [InlineData(RunStepKind.Review)]
     public void To_RunningStepOfAnyOtherKindCancelled_Cancels(RunStepKind kind)
     {
-        var step = new RunStep
-        {
-            Name = kind.ToString(),
-            Kind = kind,
-            Performer = Workflow.PerformerOf(kind),
-            State = RunStepState.Running,
-        };
+        var step = StepBuilder.Of(kind).Build() with { State = RunStepState.Running };
 
-        Assert.Equal(RunStepState.Cancelled, StepMoveTable.To(step, StepEvent.Cancel));
+        StepMoveTable.To(step, StepEvent.Cancel).ShouldBe(RunStepState.Cancelled);
     }
 
     [Fact]
     public void To_RunningLandStepInterrupted_Interrupts()
     {
         // A machine can switch off mid-publish, whatever a person may do.
-        Assert.Equal(
-            RunStepState.Interrupted,
-            StepMoveTable.To(LandStep() with { State = RunStepState.Running }, StepEvent.Interrupt));
+        StepMoveTable.To(LandStep() with { State = RunStepState.Running }, StepEvent.Interrupt).ShouldBe(RunStepState.Interrupted);
     }
 
     [Fact]
     public void To_RunningPrepareStepRunOutOfAllowance_Refuses()
     {
         // Only an agent's step spends the allowance; the tool's and the person's never do.
-        Assert.Null(StepMoveTable.To(
-            PrepareStep() with { State = RunStepState.Running }, StepEvent.RunOutOfAllowance));
+        StepMoveTable.To(
+            PrepareStep() with { State = RunStepState.Running }, StepEvent.RunOutOfAllowance).ShouldBeNull();
     }
 
     [Theory]
@@ -178,8 +171,8 @@ public sealed class StepMoveTableTests
     [InlineData(RunStepState.Cancelled)]
     public void To_RetryOfAToolsOrAnAgentsStep_Runs(RunStepState ended)
     {
-        Assert.Equal(RunStepState.Running, StepMoveTable.To(AgentStep() with { State = ended }, StepEvent.Retry));
-        Assert.Equal(RunStepState.Running, StepMoveTable.To(PrepareStep() with { State = ended }, StepEvent.Retry));
+        StepMoveTable.To(AgentStep() with { State = ended }, StepEvent.Retry).ShouldBe(RunStepState.Running);
+        StepMoveTable.To(PrepareStep() with { State = ended }, StepEvent.Retry).ShouldBe(RunStepState.Running);
     }
 
     [Theory]
@@ -188,7 +181,7 @@ public sealed class StepMoveTableTests
     [InlineData(RunStepState.Cancelled)]
     public void To_RetryOfAPersonsStep_Waits(RunStepState ended)
     {
-        Assert.Equal(RunStepState.Waiting, StepMoveTable.To(PersonStep() with { State = ended }, StepEvent.Retry));
+        StepMoveTable.To(PersonStep() with { State = ended }, StepEvent.Retry).ShouldBe(RunStepState.Waiting);
     }
 
     [Theory]
@@ -199,31 +192,27 @@ public sealed class StepMoveTableTests
     {
         // The trial merge is tried while Land waits, so a retry puts it back to waiting whether or
         // not it had started; a Resolve can only be added in front of a waiting Land.
-        Assert.Equal(
-            RunStepState.Waiting,
-            StepMoveTable.To(LandStep() with { State = ended, StartedAt = null }, StepEvent.Retry));
-        Assert.Equal(
-            RunStepState.Waiting,
-            StepMoveTable.To(LandStep() with { State = ended }, StepEvent.Retry));
+        StepMoveTable.To(LandStep() with { State = ended, StartedAt = null }, StepEvent.Retry).ShouldBe(RunStepState.Waiting);
+        StepMoveTable.To(LandStep() with { State = ended }, StepEvent.Retry).ShouldBe(RunStepState.Waiting);
     }
 
     [Fact]
     public void To_PauseOnAWorkflowApproveStep_Refuses()
     {
         // Pause rests the run only at a loop's own decision, never at a workflow's approve step.
-        Assert.Null(StepMoveTable.To(PersonStep(), StepEvent.Pause));
+        StepMoveTable.To(PersonStep(), StepEvent.Pause).ShouldBeNull();
     }
 
     [Fact]
     public void To_ResumeOnAWorkflowApproveStep_Refuses()
     {
-        Assert.Null(StepMoveTable.To(PersonStep() with { State = RunStepState.Paused }, StepEvent.Resume));
+        StepMoveTable.To(PersonStep() with { State = RunStepState.Paused }, StepEvent.Resume).ShouldBeNull();
     }
 
     [Fact]
     public void To_PauseOnAPausedDecision_Refuses()
     {
-        Assert.Null(StepMoveTable.To(Decision() with { State = RunStepState.Paused }, StepEvent.Pause));
+        StepMoveTable.To(Decision() with { State = RunStepState.Paused }, StepEvent.Pause).ShouldBeNull();
     }
 
     private static void AssertExactly(
@@ -245,36 +234,19 @@ public sealed class StepMoveTableTests
             }
         }
 
-        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        (wrong.Count == 0).ShouldBeTrue(string.Join("\n", wrong));
     }
 
-    private static RunStep AgentStep() =>
-        new() { Name = "Edit", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+    private static RunStep AgentStep() => StepBuilder.Edit().Build();
 
-    private static RunStep CheckStep() =>
-        new() { Name = "Check", Kind = RunStepKind.Check, Performer = RunPerformer.Agent };
+    private static RunStep CheckStep() => StepBuilder.Check().Build();
 
-    private static RunStep PrepareStep() =>
-        new() { Name = "Prepare", Kind = RunStepKind.Prepare, Performer = RunPerformer.Tool };
+    private static RunStep PrepareStep() => StepBuilder.Prepare().Build();
 
-    private static RunStep PersonStep() =>
-        new() { Name = "Approve", Kind = RunStepKind.Approve, Performer = RunPerformer.Person };
+    private static RunStep PersonStep() => StepBuilder.Approve().Build();
 
-    private static RunStep Decision() =>
-        new()
-        {
-            Name = "Decide",
-            Kind = RunStepKind.Approve,
-            Performer = RunPerformer.Person,
-            Origin = RunStepOrigin.ReviewLoop,
-        };
+    private static RunStep Decision() => StepBuilder.Decide(RunStepOrigin.ReviewLoop).Build();
 
     private static RunStep LandStep() =>
-        new()
-        {
-            Name = "Land",
-            Kind = RunStepKind.Land,
-            Performer = RunPerformer.Tool,
-            StartedAt = DateTimeOffset.UtcNow,
-        };
+        StepBuilder.Land().Build() with { StartedAt = DateTimeOffset.UtcNow };
 }

@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -32,21 +33,21 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests();
         var result = await Land(repository, github);
 
-        Assert.True(result.Succeeded);
-        Assert.True(await repository.OriginHasBranchAsync(Branch), "the branch never reached the remote");
+        result.Succeeded.ShouldBeTrue();
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeTrue("the branch never reached the remote");
 
-        Assert.NotNull(github.Asked);
-        Assert.Equal(Branch, github.Asked.Head);
-        Assert.Equal("main", github.Asked.Base);
-        Assert.Equal("Land a finished run as a pull request", github.Asked.Title);
+        github.Asked.ShouldNotBeNull();
+        github.Asked.Head.ShouldBe(Branch);
+        github.Asked.Base.ShouldBe("main");
+        github.Asked.Title.ShouldBe("Land a finished run as a pull request");
 
         // The one line GitHub itself reads: it is what links the pull request to the card, and
         // what closes the issue on merge without this tool ever writing to the board.
-        Assert.Contains("Closes #35", github.Asked.Body);
+        github.Asked.Body.ShouldContain("Closes #35", Case.Sensitive);
 
-        Assert.Equal(50, result.PullRequestNumber);
-        Assert.Equal("https://github.com/someone/some-repo/pull/50", result.PullRequestUrl);
-        Assert.Contains("pull request #50", result.Detail);
+        result.PullRequestNumber.ShouldBe(50);
+        result.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
+        result.Detail.ShouldContain("pull request #50", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -81,11 +82,11 @@ public sealed class LandingStepTests
 
         // The assumptions list is this project's answer to an agent that is never allowed to stop
         // and ask: it guesses, and writes the guess down where a reviewer will be.
-        Assert.Contains("the card meant an ordinary pull request rather than a draft", body);
+        body.ShouldContain("the card meant an ordinary pull request rather than a draft", Case.Sensitive);
 
         // "Assumptions: none" is the agent answering honestly and is worth nothing to a reviewer,
         // so it must not turn into an empty bullet that looks like a finding.
-        Assert.DoesNotContain("- none", body);
+        body.ShouldNotContain("- none", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -100,7 +101,7 @@ public sealed class LandingStepTests
 
         await Land(repository, github);
 
-        Assert.Contains("It recorded nothing that it had to guess at.", github.Asked!.Body);
+        github.Asked!.Body.ShouldContain("It recorded nothing that it had to guess at.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -127,13 +128,13 @@ public sealed class LandingStepTests
             run => run.Recording(1, plan, null),
             new CommitsThatCannotShow(repository.Commits));
 
-        Assert.True(result.Succeeded);
-        Assert.NotNull(github.Asked);
-        Assert.Equal(50, result.PullRequestNumber);
+        result.Succeeded.ShouldBeTrue();
+        github.Asked.ShouldNotBeNull();
+        result.PullRequestNumber.ShouldBe(50);
 
         // The assumptions list is empty, which is the loss this guard accepts in exchange for not
         // reporting a run that is already public as a failure.
-        Assert.Contains("It recorded nothing that it had to guess at.", github.Asked!.Body);
+        github.Asked!.Body.ShouldContain("It recorded nothing that it had to guess at.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -149,7 +150,7 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests();
         await Land(repository, github);
 
-        Assert.DoesNotContain("What the reviewer found", github.Asked!.Body);
+        github.Asked!.Body.ShouldNotContain("What the reviewer found", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -194,14 +195,14 @@ public sealed class LandingStepTests
 
         var body = github.Asked!.Body;
 
-        Assert.Contains("## What the reviewer found", body);
-        Assert.Contains("**MINOR**", body);
-        Assert.Contains("The second round's optional finding.", body);
-        Assert.Contains("<details><summary>Optional findings</summary>", body);
+        body.ShouldContain("## What the reviewer found", Case.Sensitive);
+        body.ShouldContain("**MINOR**", Case.Sensitive);
+        body.ShouldContain("The second round's optional finding.", Case.Sensitive);
+        body.ShouldContain("<details><summary>Optional findings</summary>", Case.Sensitive);
 
-        Assert.DoesNotContain("**REVISE**", body);
-        Assert.DoesNotContain("The card's Done-when line is not implemented.", body);
-        Assert.DoesNotContain("The first round's optional finding.", body);
+        body.ShouldNotContain("**REVISE**", Case.Sensitive);
+        body.ShouldNotContain("The card's Done-when line is not implemented.", Case.Sensitive);
+        body.ShouldNotContain("The first round's optional finding.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -235,8 +236,8 @@ public sealed class LandingStepTests
 
         var body = github.Asked!.Body;
 
-        Assert.Contains("**REVISE**", body);
-        Assert.Contains("An edit step ran after this review; its commit says which findings it fixed.", body);
+        body.ShouldContain("**REVISE**", Case.Sensitive);
+        body.ShouldContain("An edit step ran after this review; its commit says which findings it fixed.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -278,7 +279,7 @@ public sealed class LandingStepTests
 
         // An odd number of fences means the reviewer's block is still open where the assumptions
         // section starts, and every word below it would render as code.
-        Assert.Equal(0, fences % 2);
+        (fences % 2).ShouldBe(0);
     }
 
     [NeedsGitFact]
@@ -296,10 +297,10 @@ public sealed class LandingStepTests
 
         var body = github.Asked!.Body;
 
-        Assert.Contains("The agent claude did this card", body);
-        Assert.DoesNotContain("a coding agent", body);
-        Assert.Contains("- **plan** (claude) —", body);
-        Assert.Contains("- **check** (claude) —", body);
+        body.ShouldContain("The agent claude did this card", Case.Sensitive);
+        body.ShouldNotContain("a coding agent", Case.Sensitive);
+        body.ShouldContain("- **plan** (claude) —", Case.Sensitive);
+        body.ShouldContain("- **check** (claude) —", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -317,12 +318,12 @@ public sealed class LandingStepTests
 
         var body = github.Asked!.Body;
 
-        Assert.Contains("The agents claude and opencode did this card", body);
+        body.ShouldContain("The agents claude and opencode did this card", Case.Sensitive);
 
         // Each agent step names its own agent, so the list still reads right when a review runs as a
         // different agent from the one that wrote the code.
-        Assert.Contains("- **plan** (claude) —", body);
-        Assert.Contains("- **edit** (opencode) —", body);
+        body.ShouldContain("- **plan** (claude) —", Case.Sensitive);
+        body.ShouldContain("- **edit** (opencode) —", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -340,9 +341,9 @@ public sealed class LandingStepTests
 
         var body = github.Asked!.Body;
 
-        Assert.Contains("The agent claude did this card", body);
-        Assert.Contains("- **plan** (claude) —", body);
-        Assert.Contains("- **edit** (claude · sonnet) —", body);
+        body.ShouldContain("The agent claude did this card", Case.Sensitive);
+        body.ShouldContain("- **plan** (claude) —", Case.Sensitive);
+        body.ShouldContain("- **edit** (claude · sonnet) —", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -363,8 +364,8 @@ public sealed class LandingStepTests
 
         var body = github.Asked!.Body;
 
-        Assert.Contains("- **edit** (opencode 1.18.31 · opencode/deepseek-v4) —", body);
-        Assert.DoesNotContain("effort", body);
+        body.ShouldContain("- **edit** (opencode 1.18.31 · opencode/deepseek-v4) —", Case.Sensitive);
+        body.ShouldNotContain("effort", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -381,14 +382,14 @@ public sealed class LandingStepTests
 
         // Not a failure. A run that correctly produced no changes is not broken, and calling it
         // broken would be a lie — but so would finishing silently with nothing to show.
-        Assert.True(result.Succeeded);
-        Assert.Null(result.PullRequestNumber);
-        Assert.Null(github.Asked);
-        Assert.False(await repository.OriginHasBranchAsync(Branch), "a branch with nothing in it was pushed");
+        result.Succeeded.ShouldBeTrue();
+        result.PullRequestNumber.ShouldBeNull();
+        github.Asked.ShouldBeNull();
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeFalse("a branch with nothing in it was pushed");
 
-        Assert.Contains("No pull request was opened", result.Detail);
-        Assert.Contains("exactly as it started", result.Detail);
-        Assert.Contains("is on GitHub without a pull request", result.Detail);
+        result.Detail.ShouldContain("No pull request was opened", Case.Sensitive);
+        result.Detail.ShouldContain("exactly as it started", Case.Sensitive);
+        result.Detail.ShouldContain("is on GitHub without a pull request", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -403,19 +404,19 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests();
         var result = await Land(repository, github, Drafted);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
-        Assert.Null(github.Asked);
-        Assert.Equal(("someone/some-repo", 50), github.Ready);
+        github.Asked.ShouldBeNull();
+        github.Ready.ShouldBe(("someone/some-repo", 50));
 
         // The body is rebuilt before the draft is marked ready, so the account a person reads at
         // the end is the last one written.
-        Assert.Equal(["update", "ready"], github.Calls);
-        Assert.Contains("## What the run did", Assert.Single(github.Updated).Body);
+        github.Calls.ShouldBe(["update", "ready"]);
+        github.Updated.ShouldHaveSingleItem().Body.ShouldContain("## What the run did", Case.Sensitive);
 
-        Assert.Equal(50, result.PullRequestNumber);
-        Assert.Equal("https://github.com/someone/some-repo/pull/50", result.PullRequestUrl);
-        Assert.Contains("marked pull request #50 ready", result.Detail);
+        result.PullRequestNumber.ShouldBe(50);
+        result.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
+        result.Detail.ShouldContain("marked pull request #50 ready", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -435,14 +436,14 @@ public sealed class LandingStepTests
 
         var result = await Land(repository, github);
 
-        Assert.True(result.Succeeded);
-        Assert.Null(github.Asked);
-        Assert.Equal(("someone/some-repo", 50), github.Ready);
-        Assert.Equal(["find", "update", "ready"], github.Calls);
-        Assert.Contains("## What the run did", Assert.Single(github.Updated).Body);
-        Assert.Equal(50, result.PullRequestNumber);
-        Assert.Equal("https://github.com/someone/some-repo/pull/50", result.PullRequestUrl);
-        Assert.Contains("marked pull request #50 ready", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        github.Asked.ShouldBeNull();
+        github.Ready.ShouldBe(("someone/some-repo", 50));
+        github.Calls.ShouldBe(["find", "update", "ready"]);
+        github.Updated.ShouldHaveSingleItem().Body.ShouldContain("## What the run did", Case.Sensitive);
+        result.PullRequestNumber.ShouldBe(50);
+        result.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
+        result.Detail.ShouldContain("marked pull request #50 ready", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -457,9 +458,9 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests { RefuseUpdate = "GitHub said no." };
         var result = await Land(repository, github, Drafted);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal(("someone/some-repo", 50), github.Ready);
-        Assert.Empty(github.Updated);
+        result.Succeeded.ShouldBeTrue();
+        github.Ready.ShouldBe(("someone/some-repo", 50));
+        github.Updated.ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -472,14 +473,14 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests { RefuseReady = "GitHub said no." };
         var result = await Land(repository, github, Drafted);
 
-        Assert.False(result.Succeeded);
+        result.Succeeded.ShouldBeFalse();
 
         // The distinction that matters: the branch and the pull request are both on GitHub, and
         // only the last act — asking for review — is missing.
-        Assert.True(await repository.OriginHasBranchAsync(Branch));
-        Assert.Contains("is on GitHub", result.Detail);
-        Assert.Contains("could not be marked ready", result.Detail);
-        Assert.Contains("GitHub said no.", result.Detail);
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeTrue();
+        result.Detail.ShouldContain("is on GitHub", Case.Sensitive);
+        result.Detail.ShouldContain("could not be marked ready", Case.Sensitive);
+        result.Detail.ShouldContain("GitHub said no.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -499,10 +500,10 @@ public sealed class LandingStepTests
 
         var result = await Land(repository, github);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(50, result.PullRequestNumber);
-        Assert.Equal("https://github.com/someone/some-repo/pull/50", result.PullRequestUrl);
-        Assert.Contains("could not be marked ready", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.PullRequestNumber.ShouldBe(50);
+        result.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
+        result.Detail.ShouldContain("could not be marked ready", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -518,13 +519,13 @@ public sealed class LandingStepTests
 
         var result = await Land(repository, github);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(["find"], github.Calls);
-        Assert.Null(result.PullRequestNumber);
-        Assert.True(await repository.OriginHasBranchAsync(Branch));
-        Assert.Contains("is on GitHub", result.Detail);
-        Assert.Contains("could not be looked for", result.Detail);
-        Assert.Contains("GitHub said no.", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        github.Calls.ShouldBe(["find"]);
+        result.PullRequestNumber.ShouldBeNull();
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeTrue();
+        result.Detail.ShouldContain("is on GitHub", Case.Sensitive);
+        result.Detail.ShouldContain("could not be looked for", Case.Sensitive);
+        result.Detail.ShouldContain("GitHub said no.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -540,11 +541,11 @@ public sealed class LandingStepTests
         var result = await Land(repository, github, Drafted);
 
         // Not a failure, and not an open draft left behind asking somebody to review nothing.
-        Assert.True(result.Succeeded);
-        Assert.Null(github.Asked);
-        Assert.Equal(("someone/some-repo", 50), github.Closed);
-        Assert.Contains("draft pull request was closed", result.Detail);
-        Assert.Contains("exactly as it started", result.Detail);
+        result.Succeeded.ShouldBeTrue();
+        github.Asked.ShouldBeNull();
+        github.Closed.ShouldBe(("someone/some-repo", 50));
+        result.Detail.ShouldContain("draft pull request was closed", Case.Sensitive);
+        result.Detail.ShouldContain("exactly as it started", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -558,10 +559,10 @@ public sealed class LandingStepTests
         var result = await Land(repository, github, Drafted);
 
         // An open draft nobody will finish is worse than a failed run that says why.
-        Assert.False(result.Succeeded);
-        Assert.Null(github.Closed);
-        Assert.Contains("could not be closed", result.Detail);
-        Assert.Contains("GitHub said no.", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        github.Closed.ShouldBeNull();
+        result.Detail.ShouldContain("could not be closed", Case.Sensitive);
+        result.Detail.ShouldContain("GitHub said no.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -578,11 +579,11 @@ public sealed class LandingStepTests
             github,
             run => run.Failed(3, "The check step failed: two tests fail."));
 
-        Assert.False(result.Succeeded);
-        Assert.Null(github.Asked);
-        Assert.False(await repository.OriginHasBranchAsync(Branch), "a failed run's branch was pushed");
-        Assert.Contains("check step failed", result.Detail);
-        Assert.Contains("is on GitHub without a pull request", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        github.Asked.ShouldBeNull();
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeFalse("a failed run's branch was pushed");
+        result.Detail.ShouldContain("check step failed", Case.Sensitive);
+        result.Detail.ShouldContain("is on GitHub without a pull request", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -601,11 +602,11 @@ public sealed class LandingStepTests
             github,
             run => run.Interrupted(3, "The application stopped before the step finished."));
 
-        Assert.False(result.Succeeded);
-        Assert.Null(github.Asked);
-        Assert.False(await repository.OriginHasBranchAsync(Branch), "an interrupted run's branch was pushed");
-        Assert.Contains("check step was interrupted", result.Detail);
-        Assert.Contains("is on GitHub without a pull request", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        github.Asked.ShouldBeNull();
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeFalse("an interrupted run's branch was pushed");
+        result.Detail.ShouldContain("check step was interrupted", Case.Sensitive);
+        result.Detail.ShouldContain("is on GitHub without a pull request", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -623,10 +624,10 @@ public sealed class LandingStepTests
             github,
             run => run.WithStep(3, step => step with { State = RunStepState.Waiting, FinishedAt = null, Detail = null }));
 
-        Assert.False(result.Succeeded);
-        Assert.Null(github.Asked);
-        Assert.False(await repository.OriginHasBranchAsync(Branch), "a run with a step not run had its branch pushed");
-        Assert.Contains("check step has not run", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        github.Asked.ShouldBeNull();
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeFalse("a run with a step not run had its branch pushed");
+        result.Detail.ShouldContain("check step has not run", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -639,14 +640,14 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests { Refuse = "GitHub said no." };
         var result = await Land(repository, github);
 
-        Assert.False(result.Succeeded);
+        result.Succeeded.ShouldBeFalse();
 
         // The distinction that matters: everything the run did is already on GitHub, and only the
         // request to review it is missing. On a board this would otherwise be indistinguishable
         // from a push that failed and lost the lot.
-        Assert.True(await repository.OriginHasBranchAsync(Branch));
-        Assert.Contains("is on GitHub", result.Detail);
-        Assert.Contains("GitHub said no.", result.Detail);
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeTrue();
+        result.Detail.ShouldContain("is on GitHub", Case.Sensitive);
+        result.Detail.ShouldContain("GitHub said no.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -671,19 +672,19 @@ public sealed class LandingStepTests
 
         var result = await Land(repository, github);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
         // The ordering is the whole point: had the pull request failed to open, the run's account
         // of itself would still have been on the branch for somebody to read.
-        Assert.True(presentWhenAsked, "the record was cleared away before the pull request existed");
+        presentWhenAsked.ShouldBeTrue("the record was cleared away before the pull request existed");
 
         // Gone afterwards, in exactly one commit that says so and touches nothing else. Because it
         // is added partway along the branch and removed before the end, the pull request's overall
         // diff shows nothing for it at all.
-        Assert.False(File.Exists(RecordPath(repository)));
-        Assert.Equal(commitsWhenAsked + 1, await repository.CommitCountAsync());
-        Assert.Contains("Remove the run record now that #50 carries it", await repository.MessageOfHeadAsync());
-        Assert.Equal(".kncode/runs/0badcafe.md", await repository.FilesInHeadAsync());
+        File.Exists(RecordPath(repository)).ShouldBeFalse();
+        (await repository.CommitCountAsync()).ShouldBe(commitsWhenAsked + 1);
+        (await repository.MessageOfHeadAsync()).ShouldContain("Remove the run record now that #50 carries it", Case.Sensitive);
+        (await repository.FilesInHeadAsync()).ShouldBe(".kncode/runs/0badcafe.md");
     }
 
     [NeedsGitFact]
@@ -702,17 +703,17 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests();
         var result = await Land(repository, github);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
         // The folder and the page go together, in one commit, so the pull request's overall diff
         // shows nothing of either.
-        Assert.False(File.Exists(RecordPath(repository)));
-        Assert.False(Directory.Exists(Path.Combine(repository.Directory, ".kncode", "runs", "0badcafe")));
+        File.Exists(RecordPath(repository)).ShouldBeFalse();
+        Directory.Exists(Path.Combine(repository.Directory, ".kncode", "runs", "0badcafe")).ShouldBeFalse();
 
         var cleared = await repository.FilesInHeadAsync();
 
-        Assert.Contains(".kncode/runs/0badcafe.md", cleared);
-        Assert.Contains(".kncode/runs/0badcafe/002-plan-claude.md", cleared);
+        cleared.ShouldContain(".kncode/runs/0badcafe.md", Case.Sensitive);
+        cleared.ShouldContain(".kncode/runs/0badcafe/002-plan-claude.md", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -736,8 +737,8 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests();
         var result = await Land(repository, github);
 
-        Assert.True(result.Succeeded);
-        Assert.Contains(".kncode/runs/0badcafe/002-plan-claude.md", await repository.FilesInHeadAsync());
+        result.Succeeded.ShouldBeTrue();
+        (await repository.FilesInHeadAsync()).ShouldContain(".kncode/runs/0badcafe/002-plan-claude.md", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -751,12 +752,12 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests { Refuse = "GitHub said no." };
         var result = await Land(repository, github);
 
-        Assert.False(result.Succeeded);
+        result.Succeeded.ShouldBeFalse();
 
         // Nobody has been asked to review the work, so the readable account of it has to stay
         // where the only person who might look for it would find it.
-        Assert.True(File.Exists(RecordPath(repository)), "the record was cleared away by a failed landing");
-        Assert.True(await repository.OriginHasBranchAsync(Branch));
+        File.Exists(RecordPath(repository)).ShouldBeTrue("the record was cleared away by a failed landing");
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeTrue();
     }
 
     [NeedsGitFact]
@@ -772,11 +773,11 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests();
         var result = await Land(repository, github);
 
-        Assert.True(result.Succeeded);
-        Assert.Null(result.PullRequestNumber);
-        Assert.Null(github.Asked);
-        Assert.Contains("exactly as it started", result.Detail);
-        Assert.False(await repository.OriginHasBranchAsync(Branch), "a branch with nothing in it was pushed");
+        result.Succeeded.ShouldBeTrue();
+        result.PullRequestNumber.ShouldBeNull();
+        github.Asked.ShouldBeNull();
+        result.Detail.ShouldContain("exactly as it started", Case.Sensitive);
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeFalse("a branch with nothing in it was pushed");
     }
 
     [NeedsGitFact]
@@ -798,9 +799,9 @@ public sealed class LandingStepTests
         var github = new PretendPullRequests();
         var result = await Land(repository, github);
 
-        Assert.True(result.Succeeded);
-        Assert.Contains("1 file, 1 lines added and 0 removed", result.Detail);
-        Assert.Contains("1 file, 1 lines added and 0 removed", github.Asked!.Body);
+        result.Succeeded.ShouldBeTrue();
+        result.Detail.ShouldContain("1 file, 1 lines added and 0 removed", Case.Sensitive);
+        github.Asked!.Body.ShouldContain("1 file, 1 lines added and 0 removed", Case.Sensitive);
     }
 
     private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
@@ -833,24 +834,15 @@ public sealed class LandingStepTests
     /// A run with no working copy behind it, carrying exactly these steps, for the reviewer
     /// section's own rules rather than for a repository.
     /// </summary>
-    private static Run BareRun(params RunStepKind[] kinds) => new Run
-    {
-        Id = "0badcafe",
-        Repository = "someone/some-repo",
-        CardNumber = 35,
-        CardTitle = "Land a finished run as a pull request",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Steps(kinds),
-    };
+    private static Run BareRun(params RunStepKind[] kinds) =>
+        RunBuilder.WithSteps(kinds.Select(StepBuilder.Of).ToArray())
+            .Identified("0badcafe")
+            .ForCard(35, "Land a finished run as a pull request")
+            .Build();
 
     /// <summary>The steps these kinds make, named for their kinds as a new run's are.</summary>
     private static IReadOnlyList<RunStep> Steps(params RunStepKind[] kinds) =>
-        Workflow.NewSteps(kinds.Select(kind => new WorkflowStep
-        {
-            Kind = kind,
-            Name = kind.ToString(),
-            Performer = Workflow.PerformerOf(kind),
-        }));
+        Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(kinds));
 
     /// <summary>The run's steps replaced with these kinds, every one of them finished.</summary>
     private static Run WithWorkflow(Run run, params RunStepKind[] kinds) =>

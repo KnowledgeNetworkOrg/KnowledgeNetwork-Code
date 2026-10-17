@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -10,51 +11,45 @@ public sealed class RunsDatabaseLayoutTests
 {
     [Fact]
     public void Classify_CurrentVersion_IsNone() =>
-        Assert.Equal(
-            RunsDatabaseProblem.None,
-            RunsDatabaseLayout.Classify(RunsDatabaseLayout.Version, holdsTables: true, holdsRunsTable: true));
+        RunsDatabaseLayout.Classify(RunsDatabaseLayout.Version, holdsTables: true, holdsRunsTable: true).ShouldBe(RunsDatabaseProblem.None);
 
     [Fact]
     public void Classify_VersionZeroWithNoTables_IsNone() =>
-        Assert.Equal(RunsDatabaseProblem.None, RunsDatabaseLayout.Classify(0, holdsTables: false, holdsRunsTable: false));
+        RunsDatabaseLayout.Classify(0, holdsTables: false, holdsRunsTable: false).ShouldBe(RunsDatabaseProblem.None);
 
     [Theory]
     [InlineData(1)]
     [InlineData(6)]
     [InlineData(7)]
     public void Classify_OlderVersionWithARunsTable_IsOlder(int version) =>
-        Assert.Equal(RunsDatabaseProblem.Older, RunsDatabaseLayout.Classify(version, holdsTables: true, holdsRunsTable: true));
+        RunsDatabaseLayout.Classify(version, holdsTables: true, holdsRunsTable: true).ShouldBe(RunsDatabaseProblem.Older);
 
     [Fact]
     public void Classify_NewerVersionWithARunsTable_IsNewer() =>
-        Assert.Equal(
-            RunsDatabaseProblem.Newer,
-            RunsDatabaseLayout.Classify(RunsDatabaseLayout.Version + 1, holdsTables: true, holdsRunsTable: true));
+        RunsDatabaseLayout.Classify(RunsDatabaseLayout.Version + 1, holdsTables: true, holdsRunsTable: true).ShouldBe(RunsDatabaseProblem.Newer);
 
     [Theory]
     [InlineData(3)]
     [InlineData(9)]
     public void Classify_AnyOtherVersionWithNoRunsTable_IsNotThisToolsFile(int version) =>
-        Assert.Equal(
-            RunsDatabaseProblem.ForeignTables,
-            RunsDatabaseLayout.Classify(version, holdsTables: true, holdsRunsTable: false));
+        RunsDatabaseLayout.Classify(version, holdsTables: true, holdsRunsTable: false).ShouldBe(RunsDatabaseProblem.ForeignTables);
 
     [Fact]
     public void Classify_VersionZeroWithTables_IsForeignTables() =>
-        Assert.Equal(RunsDatabaseProblem.ForeignTables, RunsDatabaseLayout.Classify(0, holdsTables: true, holdsRunsTable: true));
+        RunsDatabaseLayout.Classify(0, holdsTables: true, holdsRunsTable: true).ShouldBe(RunsDatabaseProblem.ForeignTables);
 
     [Fact]
     public void LooksLikeRunsTable_EveryRequiredColumn_IsTrue() =>
-        Assert.True(RunsDatabaseLayout.LooksLikeRunsTable(
-            [.. RunsDatabaseLayout.RunsTableColumns.Select(column => column.ToUpperInvariant()), "Extra"]));
+        RunsDatabaseLayout.LooksLikeRunsTable(
+            [.. RunsDatabaseLayout.RunsTableColumns.Select(column => column.ToUpperInvariant()), "Extra"]).ShouldBeTrue();
 
     [Fact]
     public void LooksLikeRunsTable_AColumnMissing_IsFalse() =>
-        Assert.False(RunsDatabaseLayout.LooksLikeRunsTable(RunsDatabaseLayout.RunsTableColumns.Skip(1)));
+        RunsDatabaseLayout.LooksLikeRunsTable(RunsDatabaseLayout.RunsTableColumns.Skip(1)).ShouldBeFalse();
 
     [Fact]
     public void LooksLikeRunsTable_AnotherProgramsRunsTable_IsFalse() =>
-        Assert.False(RunsDatabaseLayout.LooksLikeRunsTable(["Id", "Distance"]));
+        RunsDatabaseLayout.LooksLikeRunsTable(["Id", "Distance"]).ShouldBeFalse();
 
     [Fact]
     public void FilesToDelete_Always_NamesTheSideFilesThenTheDatabaseButNotTheLock()
@@ -62,8 +57,6 @@ public sealed class RunsDatabaseLayoutTests
         var path = Path.Combine(Path.GetTempPath(), "kn-layout", "runs.db");
 
         // The database last, so a side file that will not go leaves the database in place.
-        Assert.Equal(
-            [path + "-wal", path + "-shm", path],
-            RunsDatabaseLayout.FilesToDelete(path));
+        RunsDatabaseLayout.FilesToDelete(path).ShouldBe([path + "-wal", path + "-shm", path]);
     }
 }

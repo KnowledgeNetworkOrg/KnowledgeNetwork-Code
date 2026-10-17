@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -29,9 +30,9 @@ public sealed class BaseMergeTests
 
         var conflicted = await merge.TrialAsync(RunFor(repository));
 
-        Assert.Empty(conflicted);
-        Assert.Equal(head, await repository.Commits.HeadAsync(repository.Directory));
-        Assert.False(await MergeInProgressAsync(repository));
+        conflicted.ShouldBeEmpty();
+        (await repository.Commits.HeadAsync(repository.Directory)).ShouldBe(head);
+        (await MergeInProgressAsync(repository)).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -47,9 +48,9 @@ public sealed class BaseMergeTests
 
         var conflicted = await merge.TrialAsync(RunFor(repository));
 
-        Assert.Equal(["README.md"], conflicted);
-        Assert.Equal(head, await repository.Commits.HeadAsync(repository.Directory));
-        Assert.False(await MergeInProgressAsync(repository));
+        conflicted.ShouldBe(["README.md"]);
+        (await repository.Commits.HeadAsync(repository.Directory)).ShouldBe(head);
+        (await MergeInProgressAsync(repository)).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -64,13 +65,13 @@ public sealed class BaseMergeTests
 
         var conflicted = await merge.StartAsync(RunFor(repository));
 
-        Assert.Equal(["README.md"], conflicted);
+        conflicted.ShouldBe(["README.md"]);
 
         var text = await File.ReadAllTextAsync(Path.Combine(repository.Directory, "README.md"));
 
-        Assert.Contains("<<<<<<< ", text);
-        Assert.Contains(">>>>>>> ", text);
-        Assert.True(await MergeInProgressAsync(repository));
+        text.ShouldContain("<<<<<<< ", Case.Sensitive);
+        text.ShouldContain(">>>>>>> ", Case.Sensitive);
+        (await MergeInProgressAsync(repository)).ShouldBeTrue();
 
         await merge.AbortAsync(repository.Directory);
     }
@@ -94,12 +95,12 @@ public sealed class BaseMergeTests
 
         var conflicted = await merge.StartAsync(RunFor(repository));
 
-        Assert.Equal(["README.md"], conflicted);
+        conflicted.ShouldBe(["README.md"]);
 
         var text = await File.ReadAllTextAsync(Path.Combine(repository.Directory, "README.md"));
 
-        Assert.Contains("<<<<<<< ", text);
-        Assert.DoesNotContain("resolved by hand", text);
+        text.ShouldContain("<<<<<<< ", Case.Sensitive);
+        text.ShouldNotContain("resolved by hand", Case.Sensitive);
 
         await merge.AbortAsync(repository.Directory);
     }
@@ -122,7 +123,7 @@ public sealed class BaseMergeTests
 
         await merge.AbortAsync(repository.Directory);
 
-        Assert.False(await MergeInProgressAsync(repository));
+        (await MergeInProgressAsync(repository)).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -138,7 +139,7 @@ public sealed class BaseMergeTests
 
         var merge = Merge(repository);
 
-        Assert.Equal(["README.md"], await merge.StartAsync(RunFor(repository)));
+        (await merge.StartAsync(RunFor(repository))).ShouldBe(["README.md"]);
 
         await repository.WriteAsync("their-file.txt", "edited after the clean merge\n");
 
@@ -146,13 +147,13 @@ public sealed class BaseMergeTests
 
         var status = await repository.Git.RunAsync(repository.Directory, ["status", "--porcelain"]);
 
-        Assert.False(await MergeInProgressAsync(repository));
-        Assert.Equal("", status.StandardOutput.Trim());
+        (await MergeInProgressAsync(repository)).ShouldBeFalse();
+        status.StandardOutput.Trim().ShouldBe("");
         var readme = await File.ReadAllTextAsync(Path.Combine(repository.Directory, "README.md"));
 
-        Assert.DoesNotContain("<<<<<<< ", readme);
-        Assert.DoesNotContain("theirs", readme);
-        Assert.False(File.Exists(Path.Combine(repository.Directory, "their-file.txt")));
+        readme.ShouldNotContain("<<<<<<< ", Case.Sensitive);
+        readme.ShouldNotContain("theirs", Case.Sensitive);
+        File.Exists(Path.Combine(repository.Directory, "their-file.txt")).ShouldBeFalse();
     }
 
     [Fact]
@@ -167,7 +168,7 @@ public sealed class BaseMergeTests
 
             var marked = Merge(null).MarkersIn(directory, ["resolved.txt"]);
 
-            Assert.Empty(marked);
+            marked.ShouldBeEmpty();
         }
         finally
         {
@@ -189,7 +190,7 @@ public sealed class BaseMergeTests
 
             var marked = Merge(null).MarkersIn(directory, ["conflicted.txt"]);
 
-            Assert.Equal(["conflicted.txt"], marked);
+            marked.ShouldBe(["conflicted.txt"]);
         }
         finally
         {
@@ -210,7 +211,7 @@ public sealed class BaseMergeTests
 
             var marked = Merge(null).MarkersIn(directory, ["heading.md"]);
 
-            Assert.Empty(marked);
+            marked.ShouldBeEmpty();
         }
         finally
         {
@@ -223,19 +224,13 @@ public sealed class BaseMergeTests
             repository?.Git ?? new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
             NullLogger<BaseMerge>.Instance);
 
-    private static Run RunFor(TempOriginRepository repository) => new()
-    {
-        Id = "a3f21b9c",
-        Repository = "someone/some-repo",
-        CardNumber = 31,
-        CardTitle = "Land catches a merge conflict",
-        StartedAt = DateTimeOffset.UtcNow,
-        Directory = repository.Directory,
-        Branch = repository.Branch,
-        BaseBranch = "main",
-        BaseCommit = repository.BaseCommit,
-        Steps = [],
-    };
+    private static Run RunFor(TempOriginRepository repository) =>
+        RunBuilder.WithSteps()
+            .ForCard(31, "Land catches a merge conflict")
+            .InDirectory(repository.Directory)
+            .OnBranch(repository.Branch)
+            .CutFrom("main", repository.BaseCommit)
+            .Build();
 
     private static async Task<bool> MergeInProgressAsync(TempOriginRepository repository)
     {

@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -24,7 +25,7 @@ public sealed class RunBlockReaderTests
 
         var block = RunBlockReader.Read(description);
 
-        Assert.Equal("step-plan-1", Assert.Single(block!.Steps).Key);
+        block!.Steps.ShouldHaveSingleItem().Key.ShouldBe("step-plan-1");
     }
 
     [Theory]
@@ -38,7 +39,7 @@ public sealed class RunBlockReaderTests
     public void Read_EditedToHoldANull_ReadsNothing(string json)
     {
         // A JSON null gets past `required`, and the card would draw a step with no key or state.
-        Assert.Null(RunBlockReader.Read($"<!-- kn-code-run v1\n{json}\n-->"));
+        RunBlockReader.Read($"<!-- kn-code-run v1\n{json}\n-->").ShouldBeNull();
     }
 
     [Theory]
@@ -47,6 +48,6 @@ public sealed class RunBlockReaderTests
     [InlineData("")]
     public void Read_UnknownVersionOrBrokenJson_ReadsNothing(string json)
     {
-        Assert.Null(RunBlockReader.Read($"<!-- kn-code-run v1\n{json}\n-->"));
+        RunBlockReader.Read($"<!-- kn-code-run v1\n{json}\n-->").ShouldBeNull();
     }
 }

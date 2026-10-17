@@ -7,6 +7,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -52,7 +53,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         // copy that is wiping is never unlocked part-way.
         using var instanceLock = InstanceLock.TryAcquire(InstanceLock.PathFor(_database));
 
-        Assert.NotNull(instanceLock);
+        instanceLock.ShouldNotBeNull();
 
         var settings = Touch("settings.json");
         var log = Touch(Path.Combine("logs", "engine.log"));
@@ -60,26 +61,26 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([first.Id, second.Id], result.Released.Select(run => run.RunId).OrderBy(id => id));
-        Assert.Empty(result.PendingWork);
-        Assert.Empty(result.NotReleased);
-        Assert.Empty(result.UndeletedFiles);
-        Assert.Contains(_database, result.DeletedFiles);
+        result.Released.Select(run => run.RunId).OrderBy(id => id).ShouldBe([first.Id, second.Id]);
+        result.PendingWork.ShouldBeEmpty();
+        result.NotReleased.ShouldBeEmpty();
+        result.UndeletedFiles.ShouldBeEmpty();
+        result.DeletedFiles.ShouldContain(_database);
 
-        Assert.False(Directory.Exists(first.Directory));
-        Assert.False(Directory.Exists(second.Directory));
+        Directory.Exists(first.Directory).ShouldBeFalse();
+        Directory.Exists(second.Directory).ShouldBeFalse();
 
-        Assert.Equal(3, RunsDatabaseLayout.FilesToDelete(_database).Count);
-        Assert.All(RunsDatabaseLayout.FilesToDelete(_database), file => Assert.False(File.Exists(file)));
+        RunsDatabaseLayout.FilesToDelete(_database).Count.ShouldBe(3);
+        RunsDatabaseLayout.FilesToDelete(_database).ShouldAllBe(file => !File.Exists(file));
 
         // Still held, so a second copy is still refused after the wipe.
-        Assert.True(File.Exists(InstanceLock.PathFor(_database)));
-        Assert.Null(InstanceLock.TryAcquire(InstanceLock.PathFor(_database)));
+        File.Exists(InstanceLock.PathFor(_database)).ShouldBeTrue();
+        InstanceLock.TryAcquire(InstanceLock.PathFor(_database)).ShouldBeNull();
 
         // Settings, logs and the shared clones are the things a wipe must never touch.
-        Assert.True(File.Exists(settings));
-        Assert.True(File.Exists(log));
-        Assert.True(File.Exists(clone));
+        File.Exists(settings).ShouldBeTrue();
+        File.Exists(log).ShouldBeTrue();
+        File.Exists(clone).ShouldBeTrue();
     }
 
     [Fact]
@@ -94,8 +95,8 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([run.Id], result.PendingWork.Select(pending => pending.RunId));
-        Assert.Equal([run.Id], result.Released.Select(released => released.RunId));
+        result.PendingWork.Select(pending => pending.RunId).ShouldBe([run.Id]);
+        result.Released.Select(released => released.RunId).ShouldBe([run.Id]);
     }
 
     [Fact]
@@ -109,7 +110,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         _git.PublishedByDirectory[run.Directory!] = run.BaseCommit!;
         _git.AheadByDirectory[run.Directory!] = 1;
 
-        Assert.Equal([run.Id], (await Pending()).Select(pending => pending.RunId));
+        (await Pending()).Select(pending => pending.RunId).ShouldBe([run.Id]);
     }
 
     [Fact]
@@ -122,7 +123,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         _git.HeadByDirectory[run.Directory!] = "beefed2";
         _git.PublishedByDirectory[run.Directory!] = "beefed2";
 
-        Assert.Empty(await Pending());
+        (await Pending()).ShouldBeEmpty();
     }
 
     [Fact]
@@ -134,7 +135,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         _git.HeadByDirectory[run.Directory!] = "beefed2";
 
-        Assert.Equal([run.Id], (await Pending()).Select(pending => pending.RunId));
+        (await Pending()).Select(pending => pending.RunId).ShouldBe([run.Id]);
     }
 
     [Fact]
@@ -146,7 +147,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         _git.UnanswerableDirectories.Add(run.Directory!);
 
-        Assert.Equal([run.Id], (await Pending()).Select(pending => pending.RunId));
+        (await Pending()).Select(pending => pending.RunId).ShouldBe([run.Id]);
     }
 
     [Theory]
@@ -166,7 +167,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         _git.PublishedByDirectory[run.Directory!] = "beefed2";
         _git.FailingCommands.Add((run.Directory!, failing));
 
-        Assert.Equal([run.Id], (await Pending()).Select(pending => pending.RunId));
+        (await Pending()).Select(pending => pending.RunId).ShouldBe([run.Id]);
     }
 
     [Fact]
@@ -183,8 +184,8 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var preview = await NewWipe().PreviewAsync(_database);
 
-        Assert.Equal([run.Id], preview.PendingWork.Select(pending => pending.RunId));
-        Assert.Equal([orphan], preview.UnlistedWork);
+        preview.PendingWork.Select(pending => pending.RunId).ShouldBe([run.Id]);
+        preview.UnlistedWork.ShouldBe([orphan]);
     }
 
     [Fact]
@@ -197,7 +198,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         // Were the folder looked at, git's failure to find it would name the run.
         _git.UnanswerableDirectories.Add(run.Directory!);
 
-        Assert.Empty(await Pending());
+        (await Pending()).ShouldBeEmpty();
     }
 
     [Fact]
@@ -212,7 +213,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         _git.HeadByDirectory[run.Directory!] = "beefed2";
         _git.PublishedByDirectory[run.Directory!] = "beefed2";
 
-        Assert.Equal([run.Id], (await Pending()).Select(pending => pending.RunId));
+        (await Pending()).Select(pending => pending.RunId).ShouldBe([run.Id]);
     }
 
     [Fact]
@@ -226,7 +227,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         _git.HeadByDirectory[run.Directory!] = "beefed2";
         _git.PublishedByDirectory[run.Directory!] = "beefed2";
 
-        Assert.Equal([run.Id], (await Pending()).Select(pending => pending.RunId));
+        (await Pending()).Select(pending => pending.RunId).ShouldBe([run.Id]);
     }
 
     [Fact]
@@ -246,7 +247,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var preview = await NewWipe().PreviewAsync(_database);
 
-        Assert.Equal([orphan], preview.UnlistedWork);
+        preview.UnlistedWork.ShouldBe([orphan]);
     }
 
     [Fact]
@@ -258,7 +259,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         _git.AheadByDirectory[orphan] = 2;
 
-        Assert.Equal([orphan], (await NewWipe().PreviewAsync(_database)).UnlistedWork);
+        (await NewWipe().PreviewAsync(_database)).UnlistedWork.ShouldBe([orphan]);
     }
 
     [Fact]
@@ -270,7 +271,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         _git.UnanswerableDirectories.Add(orphan);
 
-        Assert.Equal([orphan], (await NewWipe().PreviewAsync(_database)).UnlistedWork);
+        (await NewWipe().PreviewAsync(_database)).UnlistedWork.ShouldBe([orphan]);
     }
 
     [Fact]
@@ -278,7 +279,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(_root, "workspaces", "runs", "31-orphan00"));
 
-        Assert.Empty((await NewWipe().PreviewAsync(_database)).UnlistedWork);
+        (await NewWipe().PreviewAsync(_database)).UnlistedWork.ShouldBeEmpty();
     }
 
     [Fact]
@@ -292,8 +293,8 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var preview = await NewWipe().PreviewAsync(_database);
 
-        Assert.Equal([run.Id], preview.PendingWork.Select(pending => pending.RunId));
-        Assert.Empty(preview.UnlistedWork);
+        preview.PendingWork.Select(pending => pending.RunId).ShouldBe([run.Id]);
+        preview.UnlistedWork.ShouldBeEmpty();
     }
 
     [Fact]
@@ -313,8 +314,8 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var preview = await NewWipe().PreviewAsync(_database);
 
-        Assert.False(preview.RunsListed);
-        Assert.Equal([orphan], preview.UnlistedWork);
+        preview.RunsListed.ShouldBeFalse();
+        preview.UnlistedWork.ShouldBe([orphan]);
     }
 
     [Fact]
@@ -326,8 +327,8 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([run.Id], result.Released.Select(released => released.RunId));
-        Assert.False(File.Exists(_database));
+        result.Released.Select(released => released.RunId).ShouldBe([run.Id]);
+        File.Exists(_database).ShouldBeFalse();
     }
 
     [Fact]
@@ -348,13 +349,13 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         var preview = await NewWipe().PreviewAsync(_database);
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.False(preview.RunsListed);
-        Assert.False(result.RunsListed);
-        Assert.Empty(result.Released);
-        Assert.Empty(result.PendingWork);
-        Assert.Empty(result.UndeletedFiles);
-        Assert.Contains(_database, result.DeletedFiles);
-        Assert.All(RunsDatabaseLayout.FilesToDelete(_database), file => Assert.False(File.Exists(file)));
+        preview.RunsListed.ShouldBeFalse();
+        result.RunsListed.ShouldBeFalse();
+        result.Released.ShouldBeEmpty();
+        result.PendingWork.ShouldBeEmpty();
+        result.UndeletedFiles.ShouldBeEmpty();
+        result.DeletedFiles.ShouldContain(_database);
+        RunsDatabaseLayout.FilesToDelete(_database).ShouldAllBe(file => !File.Exists(file));
     }
 
     [Fact]
@@ -376,14 +377,14 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         var preview = await NewWipe().PreviewAsync(_database);
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([run.Id], preview.LeftInPlace.Select(left => left.RunId));
-        Assert.Equal([run.Id], result.LeftInPlace.Select(left => left.RunId));
-        Assert.Empty(result.Released);
-        Assert.Empty(_workspaces.Released);
-        Assert.True(File.Exists(marker));
+        preview.LeftInPlace.Select(left => left.RunId).ShouldBe([run.Id]);
+        result.LeftInPlace.Select(left => left.RunId).ShouldBe([run.Id]);
+        result.Released.ShouldBeEmpty();
+        _workspaces.Released.ShouldBeEmpty();
+        File.Exists(marker).ShouldBeTrue();
 
         // The files still go: only the folder it cannot vouch for is spared.
-        Assert.False(File.Exists(_database));
+        File.Exists(_database).ShouldBeFalse();
     }
 
     [Fact]
@@ -399,8 +400,8 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([run.Id], result.LeftInPlace.Select(left => left.RunId));
-        Assert.True(Directory.Exists(runsFolder));
+        result.LeftInPlace.Select(left => left.RunId).ShouldBe([run.Id]);
+        Directory.Exists(runsFolder).ShouldBeTrue();
     }
 
     [Fact]
@@ -416,10 +417,10 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([stuck.Id], result.NotReleased.Select(run => run.RunId));
-        Assert.Equal([fine.Id], result.Released.Select(run => run.RunId));
-        Assert.True(Directory.Exists(stuck.Directory));
-        Assert.False(File.Exists(_database));
+        result.NotReleased.Select(run => run.RunId).ShouldBe([stuck.Id]);
+        result.Released.Select(run => run.RunId).ShouldBe([fine.Id]);
+        Directory.Exists(stuck.Directory).ShouldBeTrue();
+        File.Exists(_database).ShouldBeFalse();
     }
 
     [Fact]
@@ -436,10 +437,10 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([held.Id], result.NotReleased.Select(run => run.RunId));
-        Assert.Equal([fine.Id], result.Released.Select(run => run.RunId));
-        Assert.True(Directory.Exists(held.Directory));
-        Assert.False(File.Exists(_database));
+        result.NotReleased.Select(run => run.RunId).ShouldBe([held.Id]);
+        result.Released.Select(run => run.RunId).ShouldBe([fine.Id]);
+        Directory.Exists(held.Directory).ShouldBeTrue();
+        File.Exists(_database).ShouldBeFalse();
     }
 
     [Fact]
@@ -456,14 +457,14 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await NewWipe().WipeAsync(_database);
 
-        Assert.Equal([_database], result.UndeletedFiles);
-        Assert.True(File.Exists(_database));
+        result.UndeletedFiles.ShouldBe([_database]);
+        File.Exists(_database).ShouldBeTrue();
 
         // Checked before anything is released: a working copy given back cannot be undone, so none
         // goes when the file that has to follow it cannot.
-        Assert.Empty(result.Released);
-        Assert.Empty(_workspaces.Released);
-        Assert.True(Directory.Exists(run.Directory));
+        result.Released.ShouldBeEmpty();
+        _workspaces.Released.ShouldBeEmpty();
+        Directory.Exists(run.Directory).ShouldBeTrue();
     }
 
     [Fact]
@@ -487,9 +488,9 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         // The database stays beside the log that would not go, so the next start finds one
         // consistent old file and refuses it again, instead of a fresh database beside an old log.
-        Assert.Contains(sideFile, result.UndeletedFiles);
-        Assert.Contains(_database, result.UndeletedFiles);
-        Assert.True(File.Exists(_database));
+        result.UndeletedFiles.ShouldContain(sideFile);
+        result.UndeletedFiles.ShouldContain(_database);
+        File.Exists(_database).ShouldBeTrue();
     }
 
     [Fact]
@@ -505,24 +506,23 @@ public sealed class RunsDatabaseWipeTests : IDisposable
             connection.Execute("PRAGMA user_version = 7;");
         }
 
-        var refusal = Assert.Throws<RunsDatabaseRefusedException>(
-            () => new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance));
+        var refusal = Should.Throw<RunsDatabaseRefusedException>(() => new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance)).ShouldBeOfType<RunsDatabaseRefusedException>();
 
-        Assert.Equal(RunsDatabaseProblem.Older, refusal.Problem);
+        refusal.Problem.ShouldBe(RunsDatabaseProblem.Older);
 
         _git.HeadByDirectory[run.Directory!] = run.BaseCommit!;
 
         var result = await NewWipe().WipeAsync(refusal.DatabasePath);
 
-        Assert.Equal([run.Id], result.Released.Select(released => released.RunId));
+        result.Released.Select(released => released.RunId).ShouldBe([run.Id]);
 
         var fresh = new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance);
 
-        Assert.Empty(fresh.All());
+        fresh.All().ShouldBeEmpty();
 
         using var after = new SqliteConnection($"Data Source={_database}");
 
-        Assert.Equal(RunsDatabaseLayout.Version, after.ExecuteScalar<long>("PRAGMA user_version"));
+        after.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(RunsDatabaseLayout.Version);
     }
 
     [Fact]
@@ -548,7 +548,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         Add(run);
 
-        Assert.Contains("31-11111111", (await real.RunAsync(cache, ["worktree", "list", "--porcelain"])).StandardOutput);
+        (await real.RunAsync(cache, ["worktree", "list", "--porcelain"])).StandardOutput.ShouldContain("31-11111111", Case.Sensitive);
 
         var options = Options.Create(new WorkspaceOptions { Root = Path.Combine(_root, "workspaces") });
         var provider = new WorkspaceProvider(real, options, NullLogger<WorkspaceProvider>.Instance);
@@ -556,14 +556,14 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         var result = await wipe.WipeAsync(_database);
 
-        Assert.Equal([run.Id], result.Released.Select(released => released.RunId));
-        Assert.Empty(result.PendingWork);
-        Assert.False(Directory.Exists(directory));
-        Assert.DoesNotContain("31-11111111", (await real.RunAsync(cache, ["worktree", "list", "--porcelain"])).StandardOutput);
+        result.Released.Select(released => released.RunId).ShouldBe([run.Id]);
+        result.PendingWork.ShouldBeEmpty();
+        Directory.Exists(directory).ShouldBeFalse();
+        (await real.RunAsync(cache, ["worktree", "list", "--porcelain"])).StandardOutput.ShouldNotContain("31-11111111", Case.Sensitive);
 
         // The shared clone itself is still there, and the untouched branch went with the copy.
-        Assert.True(Directory.Exists(Path.Combine(cache, ".git")));
-        Assert.Equal("", (await real.RunAsync(cache, ["branch", "--list", branch])).StandardOutput.Trim());
+        Directory.Exists(Path.Combine(cache, ".git")).ShouldBeTrue();
+        (await real.RunAsync(cache, ["branch", "--list", branch])).StandardOutput.Trim().ShouldBe("");
     }
 
     private RunsDatabaseWipe NewWipe() => new(
@@ -603,24 +603,16 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         return path;
     }
 
-    private static Run NewRun(string id, string directory) => new()
-    {
-        Id = id,
-        Repository = "someone/some-repo",
-        CardNumber = 31,
-        CardTitle = "The agent steps",
-        CardUrl = "https://github.com/someone/some-repo/issues/31",
-        ItemId = "PVTI_abc123",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-        NextStepId = Workflow.Default.Steps.Count + 1,
-        Branch = $"run/31-the-agent-steps-{id}",
-        Directory = directory,
-        BaseBranch = "main",
-        BaseCommit = "9f3b0cb0000000000000000000000000000000000",
-        PullRequestNumber = 42,
-        PullRequestUrl = "https://github.com/someone/some-repo/pull/42",
-    };
+    private static Run NewRun(string id, string directory) =>
+        RunBuilder.Usual()
+            .Identified(id)
+            .ForCard(31, "The agent steps", "https://github.com/someone/some-repo/issues/31")
+            .OnBoardItem("PVTI_abc123")
+            .OnBranch($"run/31-the-agent-steps-{id}")
+            .InDirectory(directory)
+            .CutFrom("main", "9f3b0cb0000000000000000000000000000000000")
+            .OpeningPullRequest(42, "https://github.com/someone/some-repo/pull/42")
+            .Build();
 
     /// <summary>
     /// Git as the wipe uses it: a directory's status, branch, HEAD, GitHub copy and commits ahead.

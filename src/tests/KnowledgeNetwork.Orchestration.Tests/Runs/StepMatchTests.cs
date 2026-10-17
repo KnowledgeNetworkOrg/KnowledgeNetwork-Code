@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -17,7 +18,7 @@ public sealed class StepMatchTests
         {
             foreach (var origin in Enum.GetValues<RunStepOrigin>())
             {
-                Assert.True(match.Matches(Step(RunStepKind.Check, stage, origin)));
+                match.Matches(Step(RunStepKind.Check, stage, origin)).ShouldBeTrue();
             }
         }
     }
@@ -28,7 +29,7 @@ public sealed class StepMatchTests
         // Kind is never optional, or a loop would own steps it cannot judge.
         var match = new StepMatch { Kind = RunStepKind.Check };
 
-        Assert.False(match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.Workflow)));
+        match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.Workflow)).ShouldBeFalse();
     }
 
     [Fact]
@@ -38,8 +39,8 @@ public sealed class StepMatchTests
         // the review loop.
         var match = new StepMatch { Kind = RunStepKind.Review, Stage = RunStage.Review };
 
-        Assert.True(match.Matches(Step(RunStepKind.Review, RunStage.Review, RunStepOrigin.Workflow)));
-        Assert.False(match.Matches(Step(RunStepKind.Review, RunStage.PlanReview, RunStepOrigin.Workflow)));
+        match.Matches(Step(RunStepKind.Review, RunStage.Review, RunStepOrigin.Workflow)).ShouldBeTrue();
+        match.Matches(Step(RunStepKind.Review, RunStage.PlanReview, RunStepOrigin.Workflow)).ShouldBeFalse();
     }
 
     [Fact]
@@ -53,18 +54,12 @@ public sealed class StepMatchTests
             Origins = [RunStepOrigin.Workflow, RunStepOrigin.ReviewLoop],
         };
 
-        Assert.True(match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.Workflow)));
-        Assert.True(match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.ReviewLoop)));
-        Assert.False(match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.CheckLoop)));
-        Assert.False(match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.LandLoop)));
+        match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.Workflow)).ShouldBeTrue();
+        match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.ReviewLoop)).ShouldBeTrue();
+        match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.CheckLoop)).ShouldBeFalse();
+        match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.LandLoop)).ShouldBeFalse();
     }
 
-    private static RunStep Step(RunStepKind kind, RunStage stage, RunStepOrigin origin) => new()
-    {
-        Name = "Any",
-        Kind = kind,
-        Performer = RunPerformer.Agent,
-        Stage = stage,
-        Origin = origin,
-    };
+    private static RunStep Step(RunStepKind kind, RunStage stage, RunStepOrigin origin) =>
+        StepBuilder.Of(kind).Named("Any").InStage(stage).InsertedBy(origin).Build();
 }

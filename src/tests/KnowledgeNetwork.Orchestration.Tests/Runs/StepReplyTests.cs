@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -16,7 +17,7 @@ public sealed class StepReplyTests
         var findings = StepReply.MustFixFindingsOf(
             "REVISE\n\n**Must fix**\n1. src/Reader.cs:2 does not buffer.");
 
-        Assert.Equal("1. src/Reader.cs:2 does not buffer.", Assert.Single(findings));
+        findings.ShouldHaveSingleItem().ShouldBe("1. src/Reader.cs:2 does not buffer.");
     }
 
     [Fact]
@@ -27,7 +28,7 @@ public sealed class StepReplyTests
         var findings = StepReply.MustFixFindingsOf(
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n\n## Optional\n1. A nit.");
 
-        Assert.Equal("1. src/Reader.cs:2 does not buffer.", Assert.Single(findings));
+        findings.ShouldHaveSingleItem().ShouldBe("1. src/Reader.cs:2 does not buffer.");
     }
 
     [Fact]
@@ -38,7 +39,7 @@ public sealed class StepReplyTests
         var findings = StepReply.MustFixFindingsOf(
             "REVISE\n\nMust fix:\nMust fix the null check in src/Reader.cs:2.");
 
-        Assert.Equal("Must fix the null check in src/Reader.cs:2.", Assert.Single(findings));
+        findings.ShouldHaveSingleItem().ShouldBe("Must fix the null check in src/Reader.cs:2.");
     }
 
     [Fact]
@@ -52,13 +53,13 @@ public sealed class StepReplyTests
             + "1. src/Config.cs also reads the old key.\n\nAssumptions: none",
         ]);
 
-        Assert.Contains("src/Config.cs also reads the old key.", Assert.Single(notices));
+        notices.ShouldHaveSingleItem().ShouldContain("src/Config.cs also reads the old key.", Case.Sensitive);
     }
 
     [Fact]
     public void ScopeNoticesIn_NoHeading_ReturnsNothing()
     {
-        Assert.Empty(StepReply.ScopeNoticesIn(["PASS\n\nMust fix: none."]));
+        StepReply.ScopeNoticesIn(["PASS\n\nMust fix: none."]).ShouldBeEmpty();
     }
 
     [Fact]
@@ -66,10 +67,10 @@ public sealed class StepReplyTests
     {
         // "None" is a step saying it noticed nothing, and carrying it would put an empty observation
         // on the pull request.
-        Assert.Empty(StepReply.ScopeNoticesIn(
+        StepReply.ScopeNoticesIn(
         [
             "PASS\n\nMust fix: none.\n\nNoticed outside this card's scope:\nnone",
-        ]));
+        ]).ShouldBeEmpty();
     }
 
     [Fact]
@@ -83,7 +84,7 @@ public sealed class StepReplyTests
             "PASS\n\nNoticed outside this card's scope:\n1. src/Config.cs also reads the old key.",
         ]);
 
-        Assert.Equal("1. src/Config.cs also reads the old key.", Assert.Single(notices));
+        notices.ShouldHaveSingleItem().ShouldBe("1. src/Config.cs also reads the old key.");
     }
 
     [Fact]
@@ -96,7 +97,7 @@ public sealed class StepReplyTests
             + "FLAG: scope: Does this change also touch the caller?",
         ]);
 
-        Assert.Equal("1. src/Config.cs also reads the old key.", Assert.Single(notices));
+        notices.ShouldHaveSingleItem().ShouldBe("1. src/Config.cs also reads the old key.");
     }
 
     [Fact]
@@ -109,7 +110,7 @@ public sealed class StepReplyTests
             "PASS\n\nNoticed outside this card's scope: src/Config.cs also reads the old key.",
         ]);
 
-        Assert.Equal("src/Config.cs also reads the old key.", Assert.Single(notices));
+        notices.ShouldHaveSingleItem().ShouldBe("src/Config.cs also reads the old key.");
     }
 
     [Fact]
@@ -123,6 +124,6 @@ public sealed class StepReplyTests
             + "Optionally, src/Config.cs also reads the old key.",
         ]);
 
-        Assert.Equal("Optionally, src/Config.cs also reads the old key.", Assert.Single(notices));
+        notices.ShouldHaveSingleItem().ShouldBe("Optionally, src/Config.cs also reads the old key.");
     }
 }

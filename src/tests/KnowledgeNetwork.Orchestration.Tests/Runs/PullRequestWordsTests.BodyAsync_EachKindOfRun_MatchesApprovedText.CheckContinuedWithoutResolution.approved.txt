@@ -1,0 +1,32 @@
+The agent claude did this card inside an isolated copy of the repository. Every commit on the branch was written by the tool rather than by the agent: the agent edits files and nothing else, and is denied git, the GitHub CLI and docker while it works. Every step was pushed to GitHub as soon as it finished, so the branch was readable there while the run was still working.
+
+Closes #35
+
+## What the run did
+
+- **check** (claude) — The build and tests failed.
+
+## Continued without a passing check
+
+A person chose to land this change although its last check did not pass. This is what that check said:
+
+> FAIL
+> ReaderTests fails.
+
+## What the agent assumed
+
+It recorded nothing that it had to guess at.
+
+## Reading it back
+
+no files, on ``, cut from `main` at `basecaf`.
+
+Every commit carries structured trailers — the run, the step, the card, the agent and the outcome — so the history is queryable with git alone:
+
+```
+git log basecaf.. --first-parent --format='%(trailers:only=true,unfold=true)'
+```
+
+<!-- kn-code-run v1
+{"v":1,"card":35,"steps":[{"key":"step-prepare-1","name":"prepare","kind":"Prepare","state":"next","round":1,"who":"the tool"},{"key":"step-plan-1","name":"plan","kind":"Plan","state":"next","round":1,"who":"claude"},{"key":"step-edit-1","name":"edit","kind":"Edit","state":"next","round":1,"who":"claude"},{"key":"step-check-1","name":"check","kind":"Check","state":"done","round":1,"who":"claude","sentence":"The build and tests failed."},{"key":"step-approve-1","name":"approve","kind":"Approve","state":"next","round":1,"who":"a person"},{"key":"step-land-1","name":"land","kind":"Land","state":"next","round":1,"who":"the tool"}],"assumptions":[]}
+-->

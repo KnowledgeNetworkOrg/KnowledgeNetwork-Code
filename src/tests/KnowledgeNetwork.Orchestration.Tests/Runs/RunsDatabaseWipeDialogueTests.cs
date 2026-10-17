@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -24,12 +25,12 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var outcome = await Run(canAsk: true, assumeYes: false);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Wiped, outcome);
-        Assert.Equal(1, _wipe.Wipes);
-        Assert.Equal(1, _startedAgain);
-        Assert.Contains("Wipe the runs database and start fresh? [y/N]", _screen.ToString());
-        Assert.Contains("Wiped the runs database, releasing 2 working copies and deleting 3 files.", _screen.ToString());
-        Assert.Contains("This start carries on with no runs.", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.Wiped);
+        _wipe.Wipes.ShouldBe(1);
+        _startedAgain.ShouldBe(1);
+        _screen.ToString().ShouldContain("Wipe the runs database and start fresh? [y/N]", Case.Sensitive);
+        _screen.ToString().ShouldContain("Wiped the runs database, releasing 2 working copies and deleting 3 files.", Case.Sensitive);
+        _screen.ToString().ShouldContain("This start carries on with no runs.", Case.Sensitive);
     }
 
     [Theory]
@@ -42,8 +43,8 @@ public sealed class RunsDatabaseWipeDialogueTests
     {
         _answers.Enqueue(answer);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Wiped, await Run(canAsk: true, assumeYes: false));
-        Assert.Equal(1, _wipe.Wipes);
+        (await Run(canAsk: true, assumeYes: false)).ShouldBe(RunsDatabaseWipeOutcome.Wiped);
+        _wipe.Wipes.ShouldBe(1);
     }
 
     [Theory]
@@ -57,10 +58,10 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var outcome = await Run(canAsk: true, assumeYes: false);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Declined, outcome);
-        Assert.Equal(0, _wipe.Wipes);
-        Assert.Equal(0, _startedAgain);
-        Assert.Contains("Nothing was deleted.", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.Declined);
+        _wipe.Wipes.ShouldBe(0);
+        _startedAgain.ShouldBe(0);
+        _screen.ToString().ShouldContain("Nothing was deleted.", Case.Sensitive);
     }
 
     [Fact]
@@ -68,10 +69,10 @@ public sealed class RunsDatabaseWipeDialogueTests
     {
         var outcome = await Run(canAsk: false, assumeYes: false);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.NotAsked, outcome);
-        Assert.Equal(0, _wipe.Wipes);
-        Assert.Empty(_answers);
-        Assert.Contains("Nothing was deleted. Run this with --yes to wipe and start fresh.", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.NotAsked);
+        _wipe.Wipes.ShouldBe(0);
+        _answers.ShouldBeEmpty();
+        _screen.ToString().ShouldContain("Nothing was deleted. Run this with --yes to wipe and start fresh.", Case.Sensitive);
     }
 
     [Theory]
@@ -81,9 +82,9 @@ public sealed class RunsDatabaseWipeDialogueTests
     {
         var outcome = await Run(canAsk, assumeYes: true);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Wiped, outcome);
-        Assert.Equal(1, _wipe.Wipes);
-        Assert.DoesNotContain("[y/N]", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.Wiped);
+        _wipe.Wipes.ShouldBe(1);
+        _screen.ToString().ShouldNotContain("[y/N]", Case.Sensitive);
     }
 
     [Fact]
@@ -96,8 +97,8 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var shown = _screen.ToString();
 
-        Assert.Contains(@"C:\w\runs\31-aaaa — Fix the thing", shown);
-        Assert.True(shown.IndexOf("Fix the thing", StringComparison.Ordinal) < shown.IndexOf("[y/N]", StringComparison.Ordinal));
+        shown.ShouldContain(@"C:\w\runs\31-aaaa — Fix the thing", Case.Sensitive);
+        (shown.IndexOf("Fix the thing", StringComparison.Ordinal) < shown.IndexOf("[y/N]", StringComparison.Ordinal)).ShouldBeTrue();
     }
 
     [Fact]
@@ -107,8 +108,8 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: true);
 
-        Assert.Contains("--yes was given", _screen.ToString());
-        Assert.Contains(@"C:\w\runs\31-aaaa — Fix the thing", _screen.ToString());
+        _screen.ToString().ShouldContain("--yes was given", Case.Sensitive);
+        _screen.ToString().ShouldContain(@"C:\w\runs\31-aaaa — Fix the thing", Case.Sensitive);
     }
 
     [Fact]
@@ -119,8 +120,8 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.Contains("could not be read", _screen.ToString());
-        Assert.Contains(@"removes every working copy in C:\w\runs that no run owns", _screen.ToString());
+        _screen.ToString().ShouldContain("could not be read", Case.Sensitive);
+        _screen.ToString().ShouldContain(@"removes every working copy in C:\w\runs that no run owns", Case.Sensitive);
     }
 
     [Fact]
@@ -133,9 +134,9 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var shown = _screen.ToString();
 
-        Assert.Contains(@"C:\w\runs\31-orphan00", shown);
-        Assert.Contains("the clean-up that follows the start removes them", shown);
-        Assert.True(shown.IndexOf("31-orphan00", StringComparison.Ordinal) < shown.IndexOf("[y/N]", StringComparison.Ordinal));
+        shown.ShouldContain(@"C:\w\runs\31-orphan00", Case.Sensitive);
+        shown.ShouldContain("the clean-up that follows the start removes them", Case.Sensitive);
+        (shown.IndexOf("31-orphan00", StringComparison.Ordinal) < shown.IndexOf("[y/N]", StringComparison.Ordinal)).ShouldBeTrue();
     }
 
     [Fact]
@@ -145,8 +146,8 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: false, assumeYes: true);
 
-        Assert.Contains("--yes was given", _screen.ToString());
-        Assert.Contains(@"C:\w\runs\31-orphan00", _screen.ToString());
+        _screen.ToString().ShouldContain("--yes was given", Case.Sensitive);
+        _screen.ToString().ShouldContain(@"C:\w\runs\31-orphan00", Case.Sensitive);
     }
 
     [Fact]
@@ -157,8 +158,8 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.Contains("leaves them where they are", _screen.ToString());
-        Assert.Contains(@"C:\repos\clone — Odd one", _screen.ToString());
+        _screen.ToString().ShouldContain("leaves them where they are", Case.Sensitive);
+        _screen.ToString().ShouldContain(@"C:\repos\clone — Odd one", Case.Sensitive);
     }
 
     [Fact]
@@ -170,13 +171,13 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var outcome = await Run(canAsk: true, assumeYes: false);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Failed, outcome);
-        Assert.Equal(0, _startedAgain);
-        Assert.Contains("could not be wiped", _screen.ToString());
-        Assert.Contains(DatabasePath, _screen.ToString());
-        Assert.Contains("The tool did not start.", _screen.ToString());
-        Assert.Contains("Nothing else was changed.", _screen.ToString());
-        Assert.DoesNotContain("carries on", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.Failed);
+        _startedAgain.ShouldBe(0);
+        _screen.ToString().ShouldContain("could not be wiped", Case.Sensitive);
+        _screen.ToString().ShouldContain(DatabasePath, Case.Sensitive);
+        _screen.ToString().ShouldContain("The tool did not start.", Case.Sensitive);
+        _screen.ToString().ShouldContain("Nothing else was changed.", Case.Sensitive);
+        _screen.ToString().ShouldNotContain("carries on", Case.Sensitive);
     }
 
     [Fact]
@@ -187,7 +188,7 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.Contains("2 working copies had already been removed.", _screen.ToString());
+        _screen.ToString().ShouldContain("2 working copies had already been removed.", Case.Sensitive);
     }
 
     [Fact]
@@ -205,8 +206,8 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.DoesNotContain("Nothing else was changed.", _screen.ToString());
-        Assert.Contains("1 database file had already been deleted.", _screen.ToString());
+        _screen.ToString().ShouldNotContain("Nothing else was changed.", Case.Sensitive);
+        _screen.ToString().ShouldContain("1 database file had already been deleted.", Case.Sensitive);
     }
 
     [Fact]
@@ -224,9 +225,9 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.Contains(@"C:\w\runs\31-bbbb — Stuck", _screen.ToString());
-        Assert.DoesNotContain("clean-up that follows", _screen.ToString());
-        Assert.DoesNotContain("Nothing else was changed.", _screen.ToString());
+        _screen.ToString().ShouldContain(@"C:\w\runs\31-bbbb — Stuck", Case.Sensitive);
+        _screen.ToString().ShouldNotContain("clean-up that follows", Case.Sensitive);
+        _screen.ToString().ShouldNotContain("Nothing else was changed.", Case.Sensitive);
     }
 
     [Fact]
@@ -242,7 +243,7 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.Contains("1 working copy had already been removed.", _screen.ToString());
+        _screen.ToString().ShouldContain("1 working copy had already been removed.", Case.Sensitive);
     }
 
     [Fact]
@@ -253,8 +254,8 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.DoesNotContain("not listed by any run", _screen.ToString());
-        Assert.Contains(@"C:\w\runs\31-orphan00", _screen.ToString());
+        _screen.ToString().ShouldNotContain("not listed by any run", Case.Sensitive);
+        _screen.ToString().ShouldContain(@"C:\w\runs\31-orphan00", Case.Sensitive);
     }
 
     [Fact]
@@ -269,7 +270,7 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.Contains("releasing 1 working copy and deleting 3 files", _screen.ToString());
+        _screen.ToString().ShouldContain("releasing 1 working copy and deleting 3 files", Case.Sensitive);
     }
 
     [Fact]
@@ -280,10 +281,10 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var outcome = await Run(canAsk: true, assumeYes: false);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Failed, outcome);
-        Assert.Contains("Disk full.", _screen.ToString());
-        Assert.Contains("the fresh database could not be opened", _screen.ToString());
-        Assert.Contains("The tool did not start.", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.Failed);
+        _screen.ToString().ShouldContain("Disk full.", Case.Sensitive);
+        _screen.ToString().ShouldContain("the fresh database could not be opened", Case.Sensitive);
+        _screen.ToString().ShouldContain("The tool did not start.", Case.Sensitive);
     }
 
     [Fact]
@@ -294,9 +295,9 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var outcome = await Run(canAsk: true, assumeYes: false);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Wiped, outcome);
-        Assert.Contains("could not be removed by the wipe itself", _screen.ToString());
-        Assert.Contains(@"C:\w\runs\31-bbbb — Stuck", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.Wiped);
+        _screen.ToString().ShouldContain("could not be removed by the wipe itself", Case.Sensitive);
+        _screen.ToString().ShouldContain(@"C:\w\runs\31-bbbb — Stuck", Case.Sensitive);
     }
 
     [Fact]
@@ -308,9 +309,9 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         var outcome = await Run(canAsk: true, assumeYes: false);
 
-        Assert.Equal(RunsDatabaseWipeOutcome.Failed, outcome);
-        Assert.Contains("Still refused.", _screen.ToString());
-        Assert.Contains("The tool did not start.", _screen.ToString());
+        outcome.ShouldBe(RunsDatabaseWipeOutcome.Failed);
+        _screen.ToString().ShouldContain("Still refused.", Case.Sensitive);
+        _screen.ToString().ShouldContain("The tool did not start.", Case.Sensitive);
     }
 
     [Fact]
@@ -320,7 +321,7 @@ public sealed class RunsDatabaseWipeDialogueTests
 
         await Run(canAsk: true, assumeYes: false);
 
-        Assert.StartsWith("The store's sentence.", _screen.ToString());
+        _screen.ToString().ShouldStartWith("The store's sentence.", Case.Sensitive);
     }
 
     private async Task<RunsDatabaseWipeOutcome> Run(bool canAsk, bool assumeYes) =>

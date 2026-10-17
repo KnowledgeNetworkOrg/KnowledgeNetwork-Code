@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -50,7 +51,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
+        found.ShouldNotBeNull();
         AssertSameRun(stored, found!);
     }
 
@@ -71,8 +72,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.Equal(CheckVerdict.Blocked, found!.Steps[4].CheckVerdict);
+        found.ShouldNotBeNull();
+        found!.Steps[4].CheckVerdict.ShouldBe(CheckVerdict.Blocked);
     }
 
     [Fact]
@@ -88,8 +89,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.All(found!.Steps, step => Assert.Null(step.CheckVerdict));
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.CheckVerdict == null);
     }
 
     [Fact]
@@ -108,8 +109,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.Equal(["notes.md", "artifacts/report.txt"], found!.Steps[3].FilesCommittedApart);
+        found.ShouldNotBeNull();
+        found!.Steps[3].FilesCommittedApart.ShouldBe(["notes.md", "artifacts/report.txt"]);
     }
 
     [Fact]
@@ -125,8 +126,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.All(found!.Steps, step => Assert.Empty(step.FilesCommittedApart));
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.FilesCommittedApart.Count == 0);
     }
 
     [Fact]
@@ -145,18 +146,16 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.Equal(
-            [null, null, null, DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, null],
-            found!.Steps.Select(step => step.Decision));
+        found.ShouldNotBeNull();
+        found!.Steps.Select(step => step.Decision).ShouldBe([null, null, null, DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, null]);
 
         using var connection = Open();
 
         var stepsText = connection.QuerySingle<string>(
             "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
 
-        Assert.Contains("\"decision\":\"ContinueWithFeedback\"", stepsText);
-        Assert.Contains("\"decision\":\"ContinueWithoutResolution\"", stepsText);
+        stepsText.ShouldContain("\"decision\":\"ContinueWithFeedback\"", Case.Sensitive);
+        stepsText.ShouldContain("\"decision\":\"ContinueWithoutResolution\"", Case.Sensitive);
     }
 
     [Fact]
@@ -169,8 +168,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find("a3f21b9c");
 
-        Assert.NotNull(found);
-        Assert.Equal("A3F21B9C", found!.Id);
+        found.ShouldNotBeNull();
+        found!.Id.ShouldBe("A3F21B9C");
     }
 
     [Fact]
@@ -185,7 +184,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var all = store.All();
 
-        Assert.Equal(["22222222", "11111111"], all.Select(run => run.Id));
+        all.Select(run => run.Id).ShouldBe(["22222222", "11111111"]);
     }
 
     [Fact]
@@ -198,9 +197,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var updated = store.Update(run.Id, current => current with { Branch = "run/renamed-branch" });
 
-        Assert.NotNull(updated);
-        Assert.Equal("run/renamed-branch", updated!.Branch);
-        Assert.Equal("run/renamed-branch", store.Find(run.Id)!.Branch);
+        updated.ShouldNotBeNull();
+        updated!.Branch.ShouldBe("run/renamed-branch");
+        store.Find(run.Id)!.Branch.ShouldBe("run/renamed-branch");
     }
 
     [Fact]
@@ -208,7 +207,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         var store = NewStore();
 
-        Assert.Null(store.Update("deadbeef", current => current));
+        store.Update("deadbeef", current => current).ShouldBeNull();
     }
 
     [Fact]
@@ -219,9 +218,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         store.Add(run);
 
-        Assert.True(store.Remove(run.Id));
-        Assert.Null(store.Find(run.Id));
-        Assert.False(store.Remove(run.Id));
+        store.Remove(run.Id).ShouldBeTrue();
+        store.Find(run.Id).ShouldBeNull();
+        store.Remove(run.Id).ShouldBeFalse();
     }
 
     [Fact]
@@ -235,7 +234,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         var afterRestart = NewStore();
         var found = afterRestart.Find(run.Id);
 
-        Assert.NotNull(found);
+        found.ShouldNotBeNull();
         AssertSameRun(stored, found!);
     }
 
@@ -254,9 +253,9 @@ public sealed class SqliteRunStoreTests : IDisposable
             "SELECT Steps FROM Runs WHERE Id = @Id",
             new { Id = run.Id });
 
-        Assert.Contains("\"Prepare\"", stepsText);
-        Assert.Contains("\"Plan\"", stepsText);
-        Assert.Contains("\"Succeeded\"", stepsText);
+        stepsText.ShouldContain("\"Prepare\"", Case.Sensitive);
+        stepsText.ShouldContain("\"Plan\"", Case.Sensitive);
+        stepsText.ShouldContain("\"Succeeded\"", Case.Sensitive);
     }
 
     [Fact]
@@ -272,7 +271,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var all = store.All();
 
-        Assert.Equal([good.Id], all.Select(run => run.Id));
+        all.Select(run => run.Id).ShouldBe([good.Id]);
     }
 
     [Fact]
@@ -284,7 +283,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         store.Add(damaged);
         CorruptSteps(damaged.Id);
 
-        Assert.Null(store.Find(damaged.Id));
+        store.Find(damaged.Id).ShouldBeNull();
     }
 
     [Fact]
@@ -298,7 +297,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         store.Add(run);
         RemoveFromStoredSteps(run.Id, "stage");
 
-        Assert.Null(store.Find(run.Id));
+        store.Find(run.Id).ShouldBeNull();
     }
 
     [Fact]
@@ -310,7 +309,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         store.Add(run);
         RemoveFromStoredSteps(run.Id, "stage");
 
-        Assert.Empty(store.All());
+        store.All().ShouldBeEmpty();
     }
 
     [Fact]
@@ -336,8 +335,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.Equal(run.Steps.Select(step => step.Stage), found!.Steps.Select(step => step.Stage));
+        found.ShouldNotBeNull();
+        found!.Steps.Select(step => step.Stage).ShouldBe(run.Steps.Select(step => step.Stage));
         AssertSameRun(stored, found!);
     }
 
@@ -350,11 +349,11 @@ public sealed class SqliteRunStoreTests : IDisposable
             connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 9;");
         }
 
-        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+        var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
-        Assert.Equal(RunsDatabaseProblem.Newer, exception.Problem);
-        Assert.Equal(9, exception.Version);
-        Assert.Contains("newer version of this tool", exception.Message);
+        exception.Problem.ShouldBe(RunsDatabaseProblem.Newer);
+        exception.Version.ShouldBe(9);
+        exception.Message.ShouldContain("newer version of this tool", Case.Sensitive);
     }
 
     [Theory]
@@ -368,14 +367,14 @@ public sealed class SqliteRunStoreTests : IDisposable
             connection.Execute($"CREATE TABLE Runs (Id TEXT, Distance REAL); PRAGMA user_version = {version};");
         }
 
-        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+        var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
-        Assert.Equal(RunsDatabaseProblem.ForeignTables, exception.Problem);
+        exception.Problem.ShouldBe(RunsDatabaseProblem.ForeignTables);
 
         using var after = Open();
 
-        Assert.Equal(version, after.ExecuteScalar<long>("PRAGMA user_version"));
-        Assert.Equal(["Id", "Distance"], after.Query<string>("SELECT name FROM pragma_table_info('Runs')"));
+        after.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(version);
+        after.Query<string>("SELECT name FROM pragma_table_info('Runs')").ShouldBe(["Id", "Distance"]);
     }
 
     [Theory]
@@ -390,15 +389,15 @@ public sealed class SqliteRunStoreTests : IDisposable
             connection.Execute($"CREATE TABLE Cookies (Id TEXT NOT NULL PRIMARY KEY); PRAGMA user_version = {version};");
         }
 
-        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+        var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
-        Assert.Equal(RunsDatabaseProblem.ForeignTables, exception.Problem);
-        Assert.Contains("was not made by this tool", exception.Message);
+        exception.Problem.ShouldBe(RunsDatabaseProblem.ForeignTables);
+        exception.Message.ShouldContain("was not made by this tool", Case.Sensitive);
 
         using var after = Open();
 
-        Assert.Equal(version, after.ExecuteScalar<long>("PRAGMA user_version"));
-        Assert.Equal(["Cookies"], after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'"));
+        after.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(version);
+        after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ShouldBe(["Cookies"]);
     }
 
     [Fact]
@@ -408,7 +407,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         NewStore().Add(run);
 
-        Assert.Equal("opencode", NewStore().Find(run.Id)!.Agent);
+        NewStore().Find(run.Id)!.Agent.ShouldBe("opencode");
     }
 
     [Fact]
@@ -418,7 +417,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         NewStore().Add(run);
 
-        Assert.Equal("In progress", NewStore().Find(run.Id)!.StartedFromStatus);
+        NewStore().Find(run.Id)!.StartedFromStatus.ShouldBe("In progress");
     }
 
     [Fact]
@@ -430,9 +429,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         NewStore().Add(run);
 
-        Assert.Equal(
-            [null, null, null, Workflow.DefaultMaxFixes, null, null],
-            NewStore().Find(run.Id)!.Steps.Select(step => step.MaxFixes));
+        NewStore().Find(run.Id)!.Steps.Select(step => step.MaxFixes).ShouldBe([null, null, null, Workflow.DefaultMaxFixes, null, null]);
     }
 
     [Fact]
@@ -442,32 +439,27 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var run = NewRun() with
         {
-            Steps = Workflow.NewSteps(
-            [
-                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new()
-                {
-                    Kind = RunStepKind.Plan,
-                    Name = "Plan",
-                    Performer = RunPerformer.Agent,
-                    Agent = "opencode",
-                    Model = "opencode/deepseek-v4-flash-vision-exp",
-                },
-                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-            ]),
+            Steps = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan()
+                    .ByAgent("opencode")
+                    .UsingModel("opencode/deepseek-v4-flash-vision-exp"),
+                StepBuilder.Land())
+                .Build()
+                .Steps,
         };
 
         store.Add(run);
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.Equal("opencode", found!.Steps[1].Agent);
-        Assert.Equal("opencode/deepseek-v4-flash-vision-exp", found.Steps[1].Model);
+        found.ShouldNotBeNull();
+        found!.Steps[1].Agent.ShouldBe("opencode");
+        found.Steps[1].Model.ShouldBe("opencode/deepseek-v4-flash-vision-exp");
 
         // A step that names none stays null — the run's default — rather than an empty string.
-        Assert.Null(found.Steps[0].Agent);
-        Assert.Null(found.Steps[2].Model);
+        found.Steps[0].Agent.ShouldBeNull();
+        found.Steps[2].Model.ShouldBeNull();
     }
 
     [Fact]
@@ -483,10 +475,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id)!;
 
-        Assert.Equal(ran, found.Steps[agentStep].RanWith);
+        found.Steps[agentStep].RanWith.ShouldBe(ran);
 
         // A step that never ran has nothing to say about what it ran with.
-        Assert.Null(found.Steps[0].RanWith);
+        found.Steps[0].RanWith.ShouldBeNull();
     }
 
     [Fact]
@@ -498,19 +490,12 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var run = NewRun() with
         {
-            Steps = Workflow.NewSteps(
-            [
-                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new()
-                {
-                    Kind = RunStepKind.Plan,
-                    Name = "Plan",
-                    Performer = RunPerformer.Agent,
-                    Agent = "opencode",
-                    Model = "a-model",
-                },
-                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-            ]),
+            Steps = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan().ByAgent("opencode").UsingModel("a-model"),
+                StepBuilder.Land())
+                .Build()
+                .Steps,
         };
 
         store.Add(run);
@@ -518,9 +503,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.All(found!.Steps, step => Assert.Null(step.Agent));
-        Assert.All(found.Steps, step => Assert.Null(step.Model));
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.Agent == null);
+        found.Steps.ShouldAllBe(step => step.Model == null);
     }
 
     [Fact]
@@ -530,41 +515,31 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var connection = Open();
 
-        Assert.Equal(8, connection.ExecuteScalar<long>("PRAGMA user_version"));
+        connection.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(8);
 
-        Assert.Equal(
-            ["Runs", "StepCosts", "StepMoves"],
-            connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"));
+        connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").ShouldBe(["Runs", "StepCosts", "StepMoves"]);
 
         // Exactly RUN_STORE_DESIGN.md §11's columns, in its order.
-        Assert.Equal(
-            [
+        connection.Query<string>("SELECT name FROM pragma_table_info('StepMoves') ORDER BY cid").ShouldBe([
                 "RunId", "Number", "PositionWhenWritten", "StepId", "FromState", "Event", "ToState", "MovedAt",
                 "BranchCommit",
-            ],
-            connection.Query<string>("SELECT name FROM pragma_table_info('StepMoves') ORDER BY cid"));
+            ]);
 
         // And exactly §14's columns, in its order.
-        Assert.Equal(
-            [
+        connection.Query<string>("SELECT name FROM pragma_table_info('StepCosts') ORDER BY cid").ShouldBe([
                 "RunId", "Number", "PositionWhenWritten", "StepId", "Attempt", "Kind", "Name", "Origin", "Round", "Agent",
                 "Program", "Model", "Effort", "Outcome", "FinishedAt", "DurationMs", "ModelMs", "Turns",
                 "SizeInDollars", "InputTokens", "OutputTokens", "CacheReadTokens", "CacheWriteTokens",
                 "ReasoningTokens",
-            ],
-            connection.Query<string>("SELECT name FROM pragma_table_info('StepCosts') ORDER BY cid"));
+            ]);
 
         // §17: a run keeps the next identity to give and the steps it dropped, and the history
         // tables are guarded by the database itself.
-        Assert.Equal(
-            ["Steps", "NextStepId", "DroppedSteps"],
-            connection.Query<string>("SELECT name FROM pragma_table_info('Runs') ORDER BY cid").TakeLast(3));
-        Assert.Equal(
-            [
+        connection.Query<string>("SELECT name FROM pragma_table_info('Runs') ORDER BY cid").TakeLast(3).ShouldBe(["Steps", "NextStepId", "DroppedSteps"]);
+        connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").ShouldBe([
                 "StepCostsAreNeverChanged", "StepCostsStayWhileTheirRunDoes",
                 "StepMovesAreNeverChanged", "StepMovesStayWhileTheirRunDoes",
-            ],
-            connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name"));
+            ]);
     }
 
     [Fact]
@@ -576,10 +551,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var connection = Open();
 
-        var exception = Assert.Throws<SqliteException>(() => connection.Execute(
-            "UPDATE StepMoves SET PositionWhenWritten = 9 WHERE RunId = @Id", new { run.Id }));
+        var exception = Should.Throw<SqliteException>(() => connection.Execute(
+            "UPDATE StepMoves SET PositionWhenWritten = 9 WHERE RunId = @Id", new { run.Id })).ShouldBeOfType<SqliteException>();
 
-        Assert.Contains("written once and never changed", exception.Message);
+        exception.Message.ShouldContain("written once and never changed", Case.Sensitive);
     }
 
     [Fact]
@@ -592,10 +567,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var connection = Open();
 
-        var exception = Assert.Throws<SqliteException>(() => connection.Execute(
-            "UPDATE StepCosts SET PositionWhenWritten = 9 WHERE RunId = @Id", new { run.Id }));
+        var exception = Should.Throw<SqliteException>(() => connection.Execute(
+            "UPDATE StepCosts SET PositionWhenWritten = 9 WHERE RunId = @Id", new { run.Id })).ShouldBeOfType<SqliteException>();
 
-        Assert.Contains("written once and never changed", exception.Message);
+        exception.Message.ShouldContain("written once and never changed", Case.Sensitive);
     }
 
     [Fact]
@@ -609,17 +584,15 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var connection = Open();
 
-        Assert.Contains(
-            "deleted only with its run",
-            Assert.Throws<SqliteException>(() => connection.Execute(
-                "DELETE FROM StepMoves WHERE RunId = @Id", new { run.Id })).Message);
-        Assert.Contains(
-            "deleted only with its run",
-            Assert.Throws<SqliteException>(() => connection.Execute(
-                "DELETE FROM StepCosts WHERE RunId = @Id", new { run.Id })).Message);
+        Should.Throw<SqliteException>(() => connection.Execute(
+                "DELETE FROM StepMoves WHERE RunId = @Id", new { run.Id })).ShouldBeOfType<SqliteException>()
+            .Message.ShouldContain("deleted only with its run", Case.Sensitive);
+        Should.Throw<SqliteException>(() => connection.Execute(
+                "DELETE FROM StepCosts WHERE RunId = @Id", new { run.Id })).ShouldBeOfType<SqliteException>()
+            .Message.ShouldContain("deleted only with its run", Case.Sensitive);
 
-        Assert.Single(store.Moves(run.Id));
-        Assert.Single(CostRows(run.Id));
+        store.Moves(run.Id).ShouldHaveSingleItem();
+        CostRows(run.Id).ShouldHaveSingleItem();
     }
 
     [Theory]
@@ -640,16 +613,16 @@ public sealed class SqliteRunStoreTests : IDisposable
             connection.Execute($"{OldFileRunsTable} PRAGMA user_version = {version};");
         }
 
-        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+        var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
-        Assert.Equal(RunsDatabaseProblem.Older, exception.Problem);
-        Assert.Equal(version, exception.Version);
-        Assert.Equal(_path, exception.DatabasePath);
-        Assert.Contains("older version of this tool", exception.Message);
-        Assert.Contains($"'{_path}'", exception.Message);
-        Assert.Contains("Wiping it loses only this checkout's working memory", exception.Message);
-        Assert.Contains("changes that were never committed", exception.Message);
-        Assert.Contains("stay on the run's branch in the shared clone", exception.Message);
+        exception.Problem.ShouldBe(RunsDatabaseProblem.Older);
+        exception.Version.ShouldBe(version);
+        exception.DatabasePath.ShouldBe(_path);
+        exception.Message.ShouldContain("older version of this tool", Case.Sensitive);
+        exception.Message.ShouldContain($"'{_path}'", Case.Sensitive);
+        exception.Message.ShouldContain("Wiping it loses only this checkout's working memory", Case.Sensitive);
+        exception.Message.ShouldContain("changes that were never committed", Case.Sensitive);
+        exception.Message.ShouldContain("stay on the run's branch in the shared clone", Case.Sensitive);
     }
 
     [Fact]
@@ -668,19 +641,19 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var before = StoredRows();
 
-        Assert.NotEmpty(before.Runs);
-        Assert.NotEmpty(before.Moves);
+        before.Runs.ShouldNotBeEmpty();
+        before.Moves.ShouldNotBeEmpty();
 
-        Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+        Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
         var after = StoredRows();
 
-        Assert.Equal(before.Runs, after.Runs);
-        Assert.Equal(before.Moves, after.Moves);
+        after.Runs.ShouldBe(before.Runs);
+        after.Moves.ShouldBe(before.Moves);
 
         using var reopened = Open();
 
-        Assert.Equal(6, reopened.ExecuteScalar<long>("PRAGMA user_version"));
+        reopened.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(6);
     }
 
     [Fact]
@@ -697,19 +670,19 @@ public sealed class SqliteRunStoreTests : IDisposable
                 """);
         }
 
-        var exception = Assert.Throws<RunsDatabaseRefusedException>(NewStore);
+        var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
-        Assert.Equal(RunsDatabaseProblem.ForeignTables, exception.Problem);
-        Assert.Contains("holds tables but no layout version", exception.Message);
-        Assert.Contains("was not made by this tool", exception.Message);
-        Assert.Contains($"'{_path}'", exception.Message);
-        Assert.Contains("runs.db-wal and runs.db-shm", exception.Message);
+        exception.Problem.ShouldBe(RunsDatabaseProblem.ForeignTables);
+        exception.Message.ShouldContain("holds tables but no layout version", Case.Sensitive);
+        exception.Message.ShouldContain("was not made by this tool", Case.Sensitive);
+        exception.Message.ShouldContain($"'{_path}'", Case.Sensitive);
+        exception.Message.ShouldContain("runs.db-wal and runs.db-shm", Case.Sensitive);
 
         using var after = Open();
 
-        Assert.Equal(0, after.ExecuteScalar<long>("PRAGMA user_version"));
-        Assert.Equal(["Runs"], after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'"));
-        Assert.Equal(["keep-me"], after.Query<string>("SELECT Id FROM Runs"));
+        after.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(0);
+        after.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ShouldBe(["Runs"]);
+        after.Query<string>("SELECT Id FROM Runs").ShouldBe(["keep-me"]);
     }
 
     [Fact]
@@ -719,22 +692,22 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var stored = store.Add(NewRun());
 
-        Assert.Equal(RunStepState.Running, stored.Steps[0].State);
-        Assert.NotNull(stored.Steps[0].StartedAt);
-        Assert.All(stored.Steps.Skip(1), step => Assert.Equal(RunStepState.Waiting, step.State));
-        Assert.Equal(RunStepState.Running, store.Find(stored.Id)!.Steps[0].State);
+        stored.Steps[0].State.ShouldBe(RunStepState.Running);
+        stored.Steps[0].StartedAt.ShouldNotBeNull();
+        stored.Steps.Skip(1).ShouldAllBe(step => step.State == RunStepState.Waiting);
+        store.Find(stored.Id)!.Steps[0].State.ShouldBe(RunStepState.Running);
 
-        var move = Assert.Single(store.Moves(stored.Id));
+        var move = store.Moves(stored.Id).ShouldHaveSingleItem();
 
-        Assert.Equal(stored.Id, move.RunId);
-        Assert.Equal(1, move.Number);
-        Assert.Equal(0, move.PositionWhenWritten);
-        Assert.Equal(RunStepState.Waiting, move.FromState);
-        Assert.Equal(StepEvent.Start, move.Event);
-        Assert.Equal(RunStepState.Running, move.ToState);
+        move.RunId.ShouldBe(stored.Id);
+        move.Number.ShouldBe(1);
+        move.PositionWhenWritten.ShouldBe(0);
+        move.FromState.ShouldBe(RunStepState.Waiting);
+        move.Event.ShouldBe(StepEvent.Start);
+        move.ToState.ShouldBe(RunStepState.Running);
 
         // Prepare has no starting point: there is no working copy yet.
-        Assert.Null(move.BranchCommit);
+        move.BranchCommit.ShouldBeNull();
     }
 
     [Fact]
@@ -749,7 +722,7 @@ public sealed class SqliteRunStoreTests : IDisposable
             "SELECT FromState, Event, ToState, typeof(Event) FROM StepMoves WHERE RunId = @Id",
             new { Id = run.Id });
 
-        Assert.Equal(("Waiting", "Start", "Running", "text"), row);
+        row.ShouldBe(("Waiting", "Start", "Running", "text"));
     }
 
     [Fact]
@@ -758,8 +731,8 @@ public sealed class SqliteRunStoreTests : IDisposable
         // Every state is reached by a recorded move, so a run cannot arrive with one already made.
         var store = NewStore();
 
-        Assert.Throws<ArgumentException>(() => store.Add(NewRun().Succeeded(0, "Copied.")));
-        Assert.Null(store.Find(NewRun().Id));
+        Should.Throw<ArgumentException>(() => store.Add(NewRun().Succeeded(0, "Copied."))).ShouldBeOfType<ArgumentException>();
+        store.Find(NewRun().Id).ShouldBeNull();
     }
 
     [Fact]
@@ -772,9 +745,9 @@ public sealed class SqliteRunStoreTests : IDisposable
             Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
         };
 
-        Assert.Throws<ArgumentException>(() => store.Add(run));
-        Assert.Null(store.Find(run.Id));
-        Assert.Empty(store.Moves(run.Id));
+        Should.Throw<ArgumentException>(() => store.Add(run)).ShouldBeOfType<ArgumentException>();
+        store.Find(run.Id).ShouldBeNull();
+        store.Moves(run.Id).ShouldBeEmpty();
     }
 
     [Fact]
@@ -785,9 +758,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var stored = store.Add(NewRun(), start: false);
 
-        Assert.All(stored.Steps, step => Assert.Equal(RunStepState.Waiting, step.State));
-        Assert.All(store.Find(stored.Id)!.Steps, step => Assert.Equal(RunStepState.Waiting, step.State));
-        Assert.Empty(store.Moves(stored.Id));
+        stored.Steps.ShouldAllBe(step => step.State == RunStepState.Waiting);
+        store.Find(stored.Id)!.Steps.ShouldAllBe(step => step.State == RunStepState.Waiting);
+        store.Moves(stored.Id).ShouldBeEmpty();
     }
 
     [Fact]
@@ -803,8 +776,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id)!;
 
-        Assert.Equal(releasedAt, found.Steps[1].QueueReleasedAt);
-        Assert.Null(found.Steps[0].QueueReleasedAt);
+        found.Steps[1].QueueReleasedAt.ShouldBe(releasedAt);
+        found.Steps[0].QueueReleasedAt.ShouldBeNull();
     }
 
     [Fact]
@@ -815,19 +788,19 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var moved = MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied the repository."));
 
-        Assert.Equal(RunStepState.Succeeded, moved.Steps[0].State);
-        Assert.Equal("Copied the repository.", moved.Steps[0].Detail);
-        Assert.NotNull(moved.Steps[0].FinishedAt);
+        moved.Steps[0].State.ShouldBe(RunStepState.Succeeded);
+        moved.Steps[0].Detail.ShouldBe("Copied the repository.");
+        moved.Steps[0].FinishedAt.ShouldNotBeNull();
 
         var found = store.Find(run.Id)!;
 
-        Assert.Equal(RunStepState.Succeeded, found.Steps[0].State);
-        Assert.Equal("Copied the repository.", found.Steps[0].Detail);
+        found.Steps[0].State.ShouldBe(RunStepState.Succeeded);
+        found.Steps[0].Detail.ShouldBe("Copied the repository.");
 
         var move = store.Moves(run.Id)[^1];
 
-        Assert.Equal(2, move.Number);
-        Assert.Equal((RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded), (move.FromState, move.Event, move.ToState));
+        move.Number.ShouldBe(2);
+        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
     }
 
     [Fact]
@@ -844,10 +817,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var moved = MovedRun(store.Move(run.Id, 4, StepEvent.RequestFix, "The checks failed. A fix and another check follow."));
 
-        Assert.Equal(RunStepState.FixRequested, moved.Steps[4].State);
-        Assert.NotNull(moved.Steps[4].FinishedAt);
-        Assert.Equal("The checks failed. A fix and another check follow.", moved.Steps[4].Detail);
-        Assert.Equal(RunStepState.Waiting, moved.Steps[5].State);
+        moved.Steps[4].State.ShouldBe(RunStepState.FixRequested);
+        moved.Steps[4].FinishedAt.ShouldNotBeNull();
+        moved.Steps[4].Detail.ShouldBe("The checks failed. A fix and another check follow.");
+        moved.Steps[5].State.ShouldBe(RunStepState.Waiting);
     }
 
     [Fact]
@@ -861,10 +834,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var moved = MovedRun(store.Move(run.Id, 2, StepEvent.Interrupt, "The tool was stopped before this step finished."));
 
-        Assert.Equal(RunStepState.Interrupted, moved.Steps[2].State);
-        Assert.NotNull(moved.Steps[2].FinishedAt);
-        Assert.Equal("The tool was stopped before this step finished.", moved.Steps[2].Detail);
-        Assert.All(moved.Steps.Skip(3), step => Assert.Equal(RunStepState.Waiting, step.State));
+        moved.Steps[2].State.ShouldBe(RunStepState.Interrupted);
+        moved.Steps[2].FinishedAt.ShouldNotBeNull();
+        moved.Steps[2].Detail.ShouldBe("The tool was stopped before this step finished.");
+        moved.Steps.Skip(3).ShouldAllBe(step => step.State == RunStepState.Waiting);
     }
 
     [Fact]
@@ -876,13 +849,13 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var result = store.Move(run.Id, 0, StepEvent.Answer, "An answer.");
 
-        var refused = Assert.IsType<MoveResult.Refused>(result);
+        var refused = result.ShouldBeOfType<MoveResult.Refused>();
 
-        Assert.Equal(RunStepState.Running, refused.State);
-        Assert.False(string.IsNullOrWhiteSpace(refused.Detail));
+        refused.State.ShouldBe(RunStepState.Running);
+        string.IsNullOrWhiteSpace(refused.Detail).ShouldBeFalse();
 
         AssertSameRun(run, store.Find(run.Id)!);
-        Assert.Single(store.Moves(run.Id));
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -893,13 +866,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        var refused = Assert.IsType<MoveResult.Refused>(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        var refused = store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1").ShouldBeOfType<MoveResult.Refused>();
 
-        Assert.Equal(RunStepState.Waiting, refused.State);
-        Assert.Contains("Prepare", refused.Detail);
+        refused.State.ShouldBe(RunStepState.Waiting);
+        refused.Detail.ShouldContain("Prepare", Case.Sensitive);
 
         AssertSameRun(run, store.Find(run.Id)!);
-        Assert.Single(store.Moves(run.Id));
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -916,12 +889,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
         var before = store.Moves(run.Id).Count;
-        var refused = Assert.IsType<MoveResult.Refused>(store.Move(run.Id, 2, StepEvent.Answer, "Go ahead."));
+        var refused = store.Move(run.Id, 2, StepEvent.Answer, "Go ahead.").ShouldBeOfType<MoveResult.Refused>();
 
-        Assert.Equal(RunStepState.Waiting, refused.State);
-        Assert.Contains("Plan", refused.Detail);
-        Assert.Equal(RunStepState.Waiting, store.Find(run.Id)!.Steps[2].State);
-        Assert.Equal(before, store.Moves(run.Id).Count);
+        refused.State.ShouldBe(RunStepState.Waiting);
+        refused.Detail.ShouldContain("Plan", Case.Sensitive);
+        store.Find(run.Id)!.Steps[2].State.ShouldBe(RunStepState.Waiting);
+        store.Moves(run.Id).Count.ShouldBe(before);
     }
 
     [Fact]
@@ -930,10 +903,10 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        var refused = Assert.IsType<MoveResult.Refused>(store.Move(run.Id, run.Steps.Count, StepEvent.Start));
+        var refused = store.Move(run.Id, run.Steps.Count, StepEvent.Start).ShouldBeOfType<MoveResult.Refused>();
 
-        Assert.Null(refused.State);
-        Assert.Single(store.Moves(run.Id));
+        refused.State.ShouldBeNull();
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -946,9 +919,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var moved = MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
 
-        Assert.Equal("c0ffee1", moved.Steps[1].StartCommit);
-        Assert.Equal("c0ffee1", store.Find(run.Id)!.Steps[1].StartCommit);
-        Assert.Equal("c0ffee1", store.Moves(run.Id)[^1].BranchCommit);
+        moved.Steps[1].StartCommit.ShouldBe("c0ffee1");
+        store.Find(run.Id)!.Steps[1].StartCommit.ShouldBe("c0ffee1");
+        store.Moves(run.Id)[^1].BranchCommit.ShouldBe("c0ffee1");
     }
 
     [Fact]
@@ -964,12 +937,12 @@ public sealed class SqliteRunStoreTests : IDisposable
             run.Id, 1, StepEvent.Finish, "Wrote a plan.",
             otherChanges: current => current.Recording(1, "beefed2", "sess-1")));
 
-        Assert.Equal("beefed2", moved.Steps[1].Commit);
-        Assert.Equal("sess-1", moved.Steps[1].SessionId);
+        moved.Steps[1].Commit.ShouldBe("beefed2");
+        moved.Steps[1].SessionId.ShouldBe("sess-1");
 
         // The step keeps its starting point, and the move carries where the attempt ended.
-        Assert.Equal("c0ffee1", moved.Steps[1].StartCommit);
-        Assert.Equal("beefed2", store.Moves(run.Id)[^1].BranchCommit);
+        moved.Steps[1].StartCommit.ShouldBe("c0ffee1");
+        store.Moves(run.Id)[^1].BranchCommit.ShouldBe("beefed2");
     }
 
     [Fact]
@@ -988,8 +961,8 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "beefed2"));
         MovedRun(store.Move(run.Id, 1, StepEvent.Fail, "The plan step failed again."));
 
-        Assert.Null(store.Moves(run.Id)[^1].BranchCommit);
-        Assert.Null(store.Find(run.Id)!.Steps[1].Commit);
+        store.Moves(run.Id)[^1].BranchCommit.ShouldBeNull();
+        store.Find(run.Id)!.Steps[1].Commit.ShouldBeNull();
     }
 
     [Fact]
@@ -999,12 +972,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        Assert.Throws<InvalidOperationException>(() => store.Move(
+        Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.WithStep(1, step => step with { State = RunStepState.Running })));
+            otherChanges: current => current.WithStep(1, step => step with { State = RunStepState.Running }))).ShouldBeOfType<InvalidOperationException>();
 
         AssertSameRun(run, store.Find(run.Id)!);
-        Assert.Single(store.Moves(run.Id));
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1015,8 +988,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         store.Remove(run.Id);
 
-        Assert.IsType<MoveResult.NoSuchRun>(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
-        Assert.Empty(store.Moves(run.Id));
+        store.Move(run.Id, 0, StepEvent.Finish, "Copied.").ShouldBeOfType<MoveResult.NoSuchRun>();
+        store.Moves(run.Id).ShouldBeEmpty();
     }
 
     [Fact]
@@ -1040,15 +1013,15 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var results = await Task.WhenAll(finishing, cancelling);
 
-        Assert.Single(results.OfType<MoveResult.Moved>());
+        results.OfType<MoveResult.Moved>().ShouldHaveSingleItem();
 
-        var refused = Assert.Single(results.OfType<MoveResult.Refused>());
+        var refused = results.OfType<MoveResult.Refused>().ShouldHaveSingleItem();
         var stored = store.Find(run.Id)!.Steps[0].State;
 
         // The loser saw the winner's state.
-        Assert.Equal(stored, refused.State);
-        Assert.Contains(stored, new[] { RunStepState.Succeeded, RunStepState.Cancelled });
-        Assert.Equal(2, store.Moves(run.Id).Count);
+        refused.State.ShouldBe(stored);
+        (new[] { RunStepState.Succeeded, RunStepState.Cancelled }).ShouldContain(stored);
+        store.Moves(run.Id).Count.ShouldBe(2);
     }
 
     [Fact]
@@ -1066,21 +1039,21 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var retried = MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003")).Steps[1];
 
-        Assert.Equal(RunStepState.Running, retried.State);
-        Assert.Equal(2, retried.Attempt);
-        Assert.Equal("feed003", retried.StartCommit);
-        Assert.NotNull(retried.StartedAt);
-        Assert.Null(retried.FinishedAt);
-        Assert.Null(retried.Commit);
-        Assert.Null(retried.Detail);
-        Assert.Null(retried.SessionId);
-        Assert.Null(retried.RanWith);
-        Assert.Null(retried.CheckVerdict);
+        retried.State.ShouldBe(RunStepState.Running);
+        retried.Attempt.ShouldBe(2);
+        retried.StartCommit.ShouldBe("feed003");
+        retried.StartedAt.ShouldNotBeNull();
+        retried.FinishedAt.ShouldBeNull();
+        retried.Commit.ShouldBeNull();
+        retried.Detail.ShouldBeNull();
+        retried.SessionId.ShouldBeNull();
+        retried.RanWith.ShouldBeNull();
+        retried.CheckVerdict.ShouldBeNull();
 
         var move = store.Moves(run.Id)[^1];
 
-        Assert.Equal((RunStepState.Interrupted, StepEvent.Retry, RunStepState.Running), (move.FromState, move.Event, move.ToState));
-        Assert.Equal("feed003", move.BranchCommit);
+        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Interrupted, StepEvent.Retry, RunStepState.Running));
+        move.BranchCommit.ShouldBe("feed003");
     }
 
     [Fact]
@@ -1101,7 +1074,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var retried = MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003")).Steps[1];
 
-        Assert.Empty(retried.FilesCommittedApart);
+        retried.FilesCommittedApart.ShouldBeEmpty();
     }
 
     [Fact]
@@ -1125,13 +1098,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         var retried = MovedRun(store.Move(run.Id, 2, StepEvent.Retry, startCommit: "ignored")).Steps[2];
 
         // Marked reached afresh, as walking to it would, since only a reached step is answered.
-        Assert.Equal(RunStepState.Waiting, retried.State);
-        Assert.True(retried.StartedAt >= before);
-        Assert.Equal(2, retried.Attempt);
-        Assert.Null(retried.StartCommit);
-        Assert.Null(retried.FinishedAt);
-        Assert.Null(retried.Detail);
-        Assert.Null(store.Moves(run.Id)[^1].BranchCommit);
+        retried.State.ShouldBe(RunStepState.Waiting);
+        (retried.StartedAt >= before).ShouldBeTrue();
+        retried.Attempt.ShouldBe(2);
+        retried.StartCommit.ShouldBeNull();
+        retried.FinishedAt.ShouldBeNull();
+        retried.Detail.ShouldBeNull();
+        store.Moves(run.Id)[^1].BranchCommit.ShouldBeNull();
     }
 
     [Fact]
@@ -1148,15 +1121,11 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Review,
         [
-            new RunStep
-            {
-                Name = "Fix",
-                Kind = RunStepKind.Edit,
-                Performer = RunPerformer.Agent,
-                Stage = RunStage.Review,
-                Origin = RunStepOrigin.ReviewLoop,
-                Round = 2,
-            },
+            StepBuilder.Edit()
+                .Named("Fix")
+                .InStage(RunStage.Review)
+                .InsertedBy(RunStepOrigin.ReviewLoop, 2)
+                .Build(),
         ]));
 
         MovedRun(store.Move(run.Id, 2, StepEvent.Start, startCommit: "c0ffee1"));
@@ -1164,10 +1133,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var retried = MovedRun(store.Move(run.Id, 2, StepEvent.Retry, startCommit: "feed003")).Steps[2];
 
-        Assert.Equal(RunStepOrigin.ReviewLoop, retried.Origin);
-        Assert.Equal(2, retried.Round);
-        Assert.Equal(2, retried.Attempt);
-        Assert.Equal(RunStepState.Running, retried.State);
+        retried.Origin.ShouldBe(RunStepOrigin.ReviewLoop);
+        retried.Round.ShouldBe(2);
+        retried.Attempt.ShouldBe(2);
+        retried.State.ShouldBe(RunStepState.Running);
     }
 
     [Fact]
@@ -1180,29 +1149,27 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var paused = MovedRun(NewStore().Move(run.Id, 2, StepEvent.Pause)).Steps[2];
 
-        Assert.Equal(RunStepState.Paused, paused.State);
+        paused.State.ShouldBe(RunStepState.Paused);
 
         // A new instance, as if the process had restarted.
         var restarted = NewStore();
         var found = restarted.Find(run.Id)!;
 
-        Assert.Equal(RunStepState.Paused, found.Steps[2].State);
-        Assert.Equal(RunState.Paused, found.State);
-        Assert.Equal(before.StartedAt, found.Steps[2].StartedAt);
-        Assert.Equal(1, found.Steps[2].Attempt);
-        Assert.Null(found.Steps[2].FinishedAt);
+        found.Steps[2].State.ShouldBe(RunStepState.Paused);
+        found.State.ShouldBe(RunState.Paused);
+        found.Steps[2].StartedAt.ShouldBe(before.StartedAt);
+        found.Steps[2].Attempt.ShouldBe(1);
+        found.Steps[2].FinishedAt.ShouldBeNull();
 
         var move = restarted.Moves(run.Id)[^1];
 
-        Assert.Equal((RunStepState.Waiting, StepEvent.Pause, RunStepState.Paused), (move.FromState, move.Event, move.ToState));
+        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Waiting, StepEvent.Pause, RunStepState.Paused));
 
         using var connection = Open();
 
-        Assert.Equal(
-            ("Waiting", "Pause", "Paused"),
-            connection.QuerySingle<(string FromState, string Event, string ToState)>(
+        connection.QuerySingle<(string FromState, string Event, string ToState)>(
                 "SELECT FromState, Event, ToState FROM StepMoves WHERE RunId = @Id ORDER BY Number DESC LIMIT 1",
-                new { Id = run.Id }));
+                new { Id = run.Id }).ShouldBe(("Waiting", "Pause", "Paused"));
     }
 
     [Fact]
@@ -1215,26 +1182,26 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var resumed = MovedRun(NewStore().Move(run.Id, 2, StepEvent.Resume)).Steps[2];
 
-        Assert.Equal(RunStepState.Waiting, resumed.State);
+        resumed.State.ShouldBe(RunStepState.Waiting);
 
         // A new instance, as if the process had restarted.
         var restarted = NewStore();
         var found = restarted.Find(run.Id)!;
 
-        Assert.Equal(RunStepState.Waiting, found.Steps[2].State);
-        Assert.Equal(1, found.Steps[2].Attempt);
-        Assert.NotNull(found.Steps[2].StartedAt);
-        Assert.Null(found.Steps[2].FinishedAt);
+        found.Steps[2].State.ShouldBe(RunStepState.Waiting);
+        found.Steps[2].Attempt.ShouldBe(1);
+        found.Steps[2].StartedAt.ShouldNotBeNull();
+        found.Steps[2].FinishedAt.ShouldBeNull();
 
         var move = restarted.Moves(run.Id)[^1];
 
-        Assert.Equal((RunStepState.Paused, StepEvent.Resume, RunStepState.Waiting), (move.FromState, move.Event, move.ToState));
+        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Paused, StepEvent.Resume, RunStepState.Waiting));
     }
 
     [Fact]
     public void Moves_RunWithNone_IsEmpty()
     {
-        Assert.Empty(NewStore().Moves("deadbeef"));
+        NewStore().Moves("deadbeef").ShouldBeEmpty();
     }
 
     [Fact]
@@ -1257,9 +1224,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
-        Assert.Equal(
-            [(1, StepEvent.Start), (3, StepEvent.Finish)],
-            store.Moves(run.Id).Select(move => (move.Number, move.Event)));
+        store.Moves(run.Id).Select(move => (move.Number, move.Event)).ShouldBe([(1, StepEvent.Start), (3, StepEvent.Finish)]);
     }
 
     [Fact]
@@ -1276,9 +1241,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var move = NewStore().Moves(run.Id)[^1];
 
-        Assert.Equal(
-            (RunStepState.Running, StepEvent.RunOutOfAllowance, RunStepState.Interrupted),
-            (move.FromState, move.Event, move.ToState));
+        (move.FromState, move.Event, move.ToState).ShouldBe((RunStepState.Running, StepEvent.RunOutOfAllowance, RunStepState.Interrupted));
     }
 
     [Fact]
@@ -1288,12 +1251,11 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        var exception = Assert.Throws<InvalidOperationException>(
-            () => store.Update(run.Id, current => current.Succeeded(0, "Copied.")));
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.Succeeded(0, "Copied."))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Equal("A step's state changes only through Move.", exception.Message);
+        exception.Message.ShouldBe("A step's state changes only through Move.");
         AssertSameRun(run, store.Find(run.Id)!);
-        Assert.Single(store.Moves(run.Id));
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1305,23 +1267,21 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
-        RunStep fix = new()
-        {
-            Name = "Fix",
-            Kind = RunStepKind.Edit,
-            Performer = RunPerformer.Agent,
-            Origin = RunStepOrigin.ReviewLoop,
-        };
+        RunStep fix = StepBuilder.Edit()
+            .Named("Fix")
+            .InStage(RunStage.Plan)
+            .InsertedBy(RunStepOrigin.ReviewLoop)
+            .Build();
 
         var updated = store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [fix]));
 
-        Assert.NotNull(updated);
-        Assert.Equal("Fix", store.Find(run.Id)!.Steps[1].Name);
+        updated.ShouldNotBeNull();
+        store.Find(run.Id)!.Steps[1].Name.ShouldBe("Fix");
 
         var dropped = store.Update(run.Id, current => Dropping(current, 1, 1));
 
-        Assert.NotNull(dropped);
-        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+        dropped.ShouldNotBeNull();
+        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
     }
 
     [Fact]
@@ -1334,13 +1294,12 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
-        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+        RunStep fix = StepBuilder.Edit().Named("Fix").InStage(RunStage.Plan).Build();
 
-        var exception = Assert.Throws<InvalidOperationException>(
-            () => store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Plan, [fix])));
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Plan, [fix]))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("only directly after", exception.Message);
-        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+        exception.Message.ShouldContain("only directly after", Case.Sensitive);
+        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
     }
 
     [Fact]
@@ -1357,7 +1316,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var before = store.Find(run.Id)!;
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
             run.Id,
             current => current with
             {
@@ -1365,10 +1324,10 @@ public sealed class SqliteRunStoreTests : IDisposable
                 [
                     current.Steps[0], LoopStep("N"), current.Steps[1], LoopStep("M"), .. current.Steps.Skip(2),
                 ],
-            }));
+            })).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("only directly after", exception.Message);
-        Assert.Equal(before.Steps.Count, store.Find(run.Id)!.Steps.Count);
+        exception.Message.ShouldContain("only directly after", Case.Sensitive);
+        store.Find(run.Id)!.Steps.Count.ShouldBe(before.Steps.Count);
     }
 
     [Fact]
@@ -1403,21 +1362,19 @@ public sealed class SqliteRunStoreTests : IDisposable
             [LoopStep("Resolve", RunStepOrigin.LandLoop), LoopStep("Check", RunStepOrigin.LandLoop)]));
 
         // Every row that existed before the insert reads the same after it.
-        Assert.Equal(moves, MoveRows(run.Id));
-        Assert.Equal(costs, CostRows(run.Id));
+        MoveRows(run.Id).ShouldBe(moves);
+        CostRows(run.Id).ShouldBe(costs);
 
         // Land sits after the inserted pair; its rows still name it, and the inserted steps have none.
         var stored = store.Find(run.Id)!;
 
-        Assert.NotNull(inserted);
-        Assert.Equal(landId, stored.Steps[4].Id);
-        Assert.Equal(
-            [2, 2],
-            store.Moves(run.Id)
+        inserted.ShouldNotBeNull();
+        stored.Steps[4].Id.ShouldBe(landId);
+        (store.Moves(run.Id)
                 .Where(move => move.StepId == landId && move.Event is StepEvent.Interrupt or StepEvent.Retry)
-                .Select(move => move.PositionWhenWritten));
-        Assert.DoesNotContain(store.Moves(run.Id), move => move.StepId == stored.Steps[2].Id);
-        Assert.DoesNotContain(store.Moves(run.Id), move => move.StepId == stored.Steps[3].Id);
+                .Select(move => move.PositionWhenWritten)).ShouldBe([2, 2]);
+        store.Moves(run.Id).ShouldNotContain(move => move.StepId == stored.Steps[2].Id);
+        store.Moves(run.Id).ShouldNotContain(move => move.StepId == stored.Steps[3].Id);
     }
 
     [Fact]
@@ -1449,17 +1406,17 @@ public sealed class SqliteRunStoreTests : IDisposable
         // Drop both waiting loop steps directly after the step that finished.
         store.Update(run.Id, current => Dropping(current, 2, 2));
 
-        Assert.Equal(moves, MoveRows(run.Id));
-        Assert.Equal(costs, CostRows(run.Id));
-        Assert.Equal(resolve.Id.ToString(), Assert.Single(costs).Split('|')[3]);
+        MoveRows(run.Id).ShouldBe(moves);
+        CostRows(run.Id).ShouldBe(costs);
+        costs.ShouldHaveSingleItem().Split('|')[3].ShouldBe(resolve.Id.ToString());
 
         // Read back as a restart would: the cost's step is not in the list, and is in the dropped ones.
         var restarted = NewStore().Find(run.Id)!;
 
-        Assert.Equal(3, restarted.Steps.Count);
-        Assert.DoesNotContain(restarted.Steps, step => step.Id == resolve.Id);
-        Assert.Equal(["Resolve", "Check"], restarted.DroppedSteps.Select(step => step.Name));
-        Assert.Equal(resolve.Id, restarted.DroppedSteps[0].Id);
+        restarted.Steps.Count.ShouldBe(3);
+        restarted.Steps.ShouldNotContain(step => step.Id == resolve.Id);
+        restarted.DroppedSteps.Select(step => step.Name).ShouldBe(["Resolve", "Check"]);
+        restarted.DroppedSteps[0].Id.ShouldBe(resolve.Id);
     }
 
     [Fact]
@@ -1510,16 +1467,16 @@ public sealed class SqliteRunStoreTests : IDisposable
             run.Id, 2, StepEvent.Answer, "Go on.", otherChanges: current => current.Applying(change)));
 
         // The answer appends its own move; every row written before it reads the same.
-        Assert.Equal(moves.Count + 1, MoveRows(run.Id).Count);
-        Assert.Equal(moves, MoveRows(run.Id).Take(moves.Count));
-        Assert.Equal(costs, CostRows(run.Id));
+        MoveRows(run.Id).Count.ShouldBe(moves.Count + 1);
+        MoveRows(run.Id).Take(moves.Count).ShouldBe(moves);
+        CostRows(run.Id).ShouldBe(costs);
 
         // The dropped step left the list for the run's dropped steps, and its cost still names it.
         var answered = store.Find(run.Id)!;
 
-        Assert.DoesNotContain(answered.Steps, step => step.Id == dropped.Id);
-        Assert.Equal(dropped.Id, Assert.Single(answered.DroppedSteps).Id);
-        Assert.Contains(CostRows(run.Id), row => row.Split('|')[3] == dropped.Id.ToString());
+        answered.Steps.ShouldNotContain(step => step.Id == dropped.Id);
+        answered.DroppedSteps.ShouldHaveSingleItem().Id.ShouldBe(dropped.Id);
+        CostRows(run.Id).ShouldContain(row => row.Split('|')[3] == dropped.Id.ToString());
     }
 
     [Fact]
@@ -1529,13 +1486,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+        RunStep fix = StepBuilder.Edit().Named("Fix").InStage(RunStage.Plan).Build();
 
-        var exception = Assert.Throws<InvalidOperationException>(
-            () => store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [fix])));
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.InsertingAfter(0, RunStage.Plan, [fix]))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("before the next one starts", exception.Message);
-        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+        exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
+        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
     }
 
     [Fact]
@@ -1555,17 +1511,17 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var before = store.Find(run.Id)!.Steps[4];
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
             run.Id,
             current => current.WithStep(4, step => step with
             {
                 Kind = RunStepKind.Check,
                 Name = "Another check",
                 Origin = RunStepOrigin.CheckLoop,
-            })));
+            }))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("before the next one starts", exception.Message);
-        Assert.Equal(before, store.Find(run.Id)!.Steps[4]);
+        exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
+        store.Find(run.Id)!.Steps[4].ShouldBe(before);
     }
 
     [Fact]
@@ -1588,11 +1544,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var before = store.Find(run.Id)!.Steps[2];
 
-        var exception = Assert.Throws<InvalidOperationException>(
-            () => store.Update(run.Id, current => current.WithStep(2, step => step with { Name = "Wait here" })));
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.WithStep(2, step => step with { Name = "Wait here" }))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("before the next one starts", exception.Message);
-        Assert.Equal(before, store.Find(run.Id)!.Steps[2]);
+        exception.Message.ShouldContain("before the next one starts", Case.Sensitive);
+        store.Find(run.Id)!.Steps[2].ShouldBe(before);
     }
 
     [Fact]
@@ -1602,13 +1557,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+        RunStep fix = StepBuilder.Edit().Named("Fix").InStage(RunStage.Plan).Build();
 
         var moved = MovedRun(store.Move(
             run.Id, 0, StepEvent.Finish, "Copied.",
             otherChanges: current => current.InsertingAfter(0, RunStage.Plan, [fix])));
 
-        Assert.Equal("Fix", moved.Steps[1].Name);
+        moved.Steps[1].Name.ShouldBe("Fix");
     }
 
     [Fact]
@@ -1618,14 +1573,14 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        RunStep fix = new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
+        RunStep fix = StepBuilder.Edit().Named("Fix").InStage(RunStage.Plan).Build();
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.InsertingAfter(1, RunStage.Plan, [fix])));
+            otherChanges: current => current.InsertingAfter(1, RunStage.Plan, [fix]))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("only directly after the moved step", exception.Message);
-        Assert.Single(store.Moves(run.Id));
+        exception.Message.ShouldContain("only directly after the moved step", Case.Sensitive);
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1640,13 +1595,13 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var moves = store.Moves(run.Id).Count;
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 2, StepEvent.Retry,
-            otherChanges: current => current.InsertingAfter(1, RunStage.Plan, [LoopStep("Fix")])));
+            otherChanges: current => current.InsertingAfter(1, RunStage.Plan, [LoopStep("Fix")]))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("only directly after the moved step", exception.Message);
-        Assert.Equal(moves, store.Moves(run.Id).Count);
-        Assert.Equal(RunStepState.Cancelled, store.Find(run.Id)!.Steps[2].State);
+        exception.Message.ShouldContain("only directly after the moved step", Case.Sensitive);
+        store.Moves(run.Id).Count.ShouldBe(moves);
+        store.Find(run.Id)!.Steps[2].State.ShouldBe(RunStepState.Cancelled);
     }
 
     [Fact]
@@ -1657,15 +1612,15 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = AddedAtADecision(store);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 2, StepEvent.Answer, "Go on.",
             otherChanges: current => current with
             {
                 Steps = [.. current.Steps.Where((_, position) => position != 3)],
-            }));
+            })).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("own loop", exception.Message);
-        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+        exception.Message.ShouldContain("own loop", Case.Sensitive);
+        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
     }
 
     [Fact]
@@ -1675,15 +1630,15 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = AddedAtADecision(store, afterIt: RunStepOrigin.CheckLoop);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 2, StepEvent.Answer, "Go on.",
             otherChanges: current => current with
             {
                 Steps = [.. current.Steps.Where((_, position) => position != 3)],
-            }));
+            })).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("own loop", exception.Message);
-        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+        exception.Message.ShouldContain("own loop", Case.Sensitive);
+        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
     }
 
     [Fact]
@@ -1693,15 +1648,15 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = AddedAtADecision(store);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 2, StepEvent.Answer, "Go on.",
             otherChanges: current => current with
             {
                 Steps = [.. current.Steps.Where((_, position) => position is not (3 or 4))],
-            }));
+            })).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("own loop", exception.Message);
-        Assert.Equal(run.Steps.Count, store.Find(run.Id)!.Steps.Count);
+        exception.Message.ShouldContain("own loop", Case.Sensitive);
+        store.Find(run.Id)!.Steps.Count.ShouldBe(run.Steps.Count);
     }
 
     [Fact]
@@ -1712,22 +1667,19 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        RunStep fix = new()
-        {
-            Name = "Fix",
-            Kind = RunStepKind.Edit,
-            Performer = RunPerformer.Agent,
-            Origin = RunStepOrigin.ReviewLoop,
-            Round = 1,
-        };
+        RunStep fix = StepBuilder.Edit()
+            .Named("Fix")
+            .InStage(RunStage.Plan)
+            .InsertedBy(RunStepOrigin.ReviewLoop, 1)
+            .Build();
 
         var moved = MovedRun(store.Move(
             run.Id, 0, StepEvent.Finish, "Copied.",
             otherChanges: current => current.InsertingAfter(0, RunStage.Review, [fix])));
 
-        Assert.Equal(2, store.Moves(run.Id).Count);
-        Assert.Equal("Fix", moved.Steps[1].Name);
-        Assert.Equal("Fix", store.Find(run.Id)!.Steps[1].Name);
+        store.Moves(run.Id).Count.ShouldBe(2);
+        moved.Steps[1].Name.ShouldBe("Fix");
+        store.Find(run.Id)!.Steps[1].Name.ShouldBe("Fix");
     }
 
     [Fact]
@@ -1746,12 +1698,12 @@ public sealed class SqliteRunStoreTests : IDisposable
             Stage = RunStage.Plan,
         };
 
-        Assert.Throws<InvalidOperationException>(() => store.Move(
+        Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.Applying(change)));
+            otherChanges: current => current.Applying(change))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Equal(RunStepState.Running, store.Find(run.Id)!.Steps[0].State);
-        Assert.Single(store.Moves(run.Id));
+        store.Find(run.Id)!.Steps[0].State.ShouldBe(RunStepState.Running);
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1766,15 +1718,15 @@ public sealed class SqliteRunStoreTests : IDisposable
         var stored = store.Find(run.Id)!;
         var moves = store.Moves(run.Id);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
             run.Id, current => current with
             {
                 Steps = [.. current.Steps.Where((_, position) => position != 2)],
-            }));
+            })).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("person's list", exception.Message);
+        exception.Message.ShouldContain("person's list", Case.Sensitive);
         AssertSameRun(stored, store.Find(run.Id)!);
-        Assert.Equal(moves, store.Moves(run.Id));
+        store.Moves(run.Id).ShouldBe(moves);
     }
 
     [Fact]
@@ -1788,8 +1740,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var updated = store.Update(run.Id, current => current.Waiting(1));
 
-        Assert.NotNull(updated!.Steps[1].StartedAt);
-        Assert.Equal(RunStepState.Waiting, store.Find(run.Id)!.Steps[1].State);
+        updated!.Steps[1].StartedAt.ShouldNotBeNull();
+        store.Find(run.Id)!.Steps[1].State.ShouldBe(RunStepState.Waiting);
     }
 
     [Fact]
@@ -1827,12 +1779,11 @@ public sealed class SqliteRunStoreTests : IDisposable
         var store = NewStore();
         var run = store.Add(NewRun());
 
-        var exception = Assert.Throws<InvalidOperationException>(
-            () => store.Update(run.Id, current => current.WithStep(0, step => step with { StartedAt = DateTimeOffset.UtcNow.AddMinutes(1) })));
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, current => current.WithStep(0, step => step with { StartedAt = DateTimeOffset.UtcNow.AddMinutes(1) }))).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Equal("A started step's attempt, starting point and times change only through Move.", exception.Message);
+        exception.Message.ShouldBe("A started step's attempt, starting point and times change only through Move.");
         AssertSameRun(run, store.Find(run.Id)!);
-        Assert.Single(store.Moves(run.Id));
+        store.Moves(run.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1851,8 +1802,8 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var step = store.Find(run.Id)!.Steps[1];
 
-        Assert.NotNull(updated);
-        Assert.Equal(("Planned again.", "abc1234"), (step.Detail, step.Commit));
+        updated.ShouldNotBeNull();
+        (step.Detail, step.Commit).ShouldBe(("Planned again.", "abc1234"));
     }
 
     [Fact]
@@ -1864,10 +1815,10 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
-        Assert.True(store.Remove(run.Id));
+        store.Remove(run.Id).ShouldBeTrue();
 
-        Assert.Empty(store.Moves(run.Id));
-        Assert.Single(store.Moves(other.Id));
+        store.Moves(run.Id).ShouldBeEmpty();
+        store.Moves(other.Id).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -1884,8 +1835,8 @@ public sealed class SqliteRunStoreTests : IDisposable
         // A new instance, as if the process had restarted.
         var found = NewStore().Find(run.Id)!.Steps[1];
 
-        Assert.Equal(2, found.Attempt);
-        Assert.Equal("c0ffee2", found.StartCommit);
+        found.Attempt.ShouldBe(2);
+        found.StartCommit.ShouldBe("c0ffee2");
     }
 
     [Fact]
@@ -1904,9 +1855,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var restarted = NewStore().Find(run.Id)!;
 
-        Assert.Equal([1, 2, 3, 4, 5, 6], ids);
-        Assert.Equal(ids, restarted.Steps.Select(step => step.Id));
-        Assert.Equal(7, restarted.NextStepId);
+        ids.ShouldBe([1, 2, 3, 4, 5, 6]);
+        restarted.Steps.Select(step => step.Id).ShouldBe(ids);
+        restarted.NextStepId.ShouldBe(7);
     }
 
     [Fact]
@@ -1934,9 +1885,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var second = store.Update(run.Id, current => current.InsertingAfter(1, RunStage.Review, FixAndReview()))!;
 
-        Assert.Equal([4, 5], first.Steps.Skip(2).Take(2).Select(step => step.Id));
-        Assert.Equal([6, 7], second.Steps.Skip(2).Take(2).Select(step => step.Id));
-        Assert.Equal(8, NewStore().Find(run.Id)!.NextStepId);
+        first.Steps.Skip(2).Take(2).Select(step => step.Id).ShouldBe([4, 5]);
+        second.Steps.Skip(2).Take(2).Select(step => step.Id).ShouldBe([6, 7]);
+        NewStore().Find(run.Id)!.NextStepId.ShouldBe(8);
     }
 
     [Fact]
@@ -1945,10 +1896,9 @@ public sealed class SqliteRunStoreTests : IDisposable
         // The store numbers nothing: a run's steps arrive numbered from Workflow.NewSteps (#373).
         var run = NewRun();
 
-        var exception = Assert.Throws<ArgumentException>(
-            () => NewStore().Add(run.WithStep(2, step => step with { Id = 0 })));
+        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(run.WithStep(2, step => step with { Id = 0 }))).ShouldBeOfType<ArgumentException>();
 
-        Assert.Contains("identity of 1 or more", exception.Message);
+        exception.Message.ShouldContain("identity of 1 or more", Case.Sensitive);
     }
 
     [Fact]
@@ -1956,19 +1906,18 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         var run = NewRun();
 
-        var exception = Assert.Throws<ArgumentException>(
-            () => NewStore().Add(run.WithStep(2, step => step with { Id = 2 })));
+        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(run.WithStep(2, step => step with { Id = 2 }))).ShouldBeOfType<ArgumentException>();
 
-        Assert.Contains("share the identity 2", exception.Message);
+        exception.Message.ShouldContain("share the identity 2", Case.Sensitive);
     }
 
     [Fact]
     public void Add_NextStepIdNotPastEveryStep_Throws()
     {
         // A next number at or below a step's would give that number a second time.
-        var exception = Assert.Throws<ArgumentException>(() => NewStore().Add(NewRun() with { NextStepId = 6 }));
+        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(NewRun() with { NextStepId = 6 })).ShouldBeOfType<ArgumentException>();
 
-        Assert.Contains("must be past it", exception.Message);
+        exception.Message.ShouldContain("must be past it", Case.Sensitive);
     }
 
     [Fact]
@@ -1976,10 +1925,9 @@ public sealed class SqliteRunStoreTests : IDisposable
     {
         var run = NewRun();
 
-        var exception = Assert.Throws<ArgumentException>(
-            () => NewStore().Add(run with { DroppedSteps = [run.Steps[1] with { Id = 7 }], NextStepId = 8 }));
+        var exception = Should.Throw<ArgumentException>(() => NewStore().Add(run with { DroppedSteps = [run.Steps[1] with { Id = 7 }], NextStepId = 8 })).ShouldBeOfType<ArgumentException>();
 
-        Assert.Equal("A new run cannot have dropped steps. (Parameter 'run')", exception.Message);
+        exception.Message.ShouldBe("A new run cannot have dropped steps. (Parameter 'run')");
     }
 
     [Fact]
@@ -2015,14 +1963,14 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var stored = store.Find(run.Id)!;
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(
             run.Id,
             current => current with
             {
                 Steps = [current.Steps[0], LoopStep("Fix") with { Id = 7 }, .. current.Steps.Skip(1)],
-            }));
+            })).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("which this run has already given", exception.Message);
+        exception.Message.ShouldContain("which this run has already given", Case.Sensitive);
         AssertSameRun(stored, store.Find(run.Id)!);
     }
 
@@ -2065,13 +2013,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         var run = store.Add(NewRun());
         var moves = MoveRows(run.Id);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Move(
+        var exception = Should.Throw<InvalidOperationException>(() => store.Move(
             run.Id, 0, StepEvent.Finish, "Copied.",
-            otherChanges: current => current.WithStep(3, step => step with { Id = 9 }) with { NextStepId = 10 }));
+            otherChanges: current => current.WithStep(3, step => step with { Id = 9 }) with { NextStepId = 10 })).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains("keeps its identity for good", exception.Message);
+        exception.Message.ShouldContain("keeps its identity for good", Case.Sensitive);
         AssertSameRun(run, store.Find(run.Id)!);
-        Assert.Equal(moves, MoveRows(run.Id));
+        MoveRows(run.Id).ShouldBe(moves);
     }
 
     [Fact]
@@ -2086,9 +2034,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.All(found!.Steps, step => Assert.Equal(1, step.Attempt));
-        Assert.All(found.Steps, step => Assert.Null(step.StartCommit));
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.Attempt == 1);
+        found.Steps.ShouldAllBe(step => step.StartCommit == null);
     }
 
     [Fact]
@@ -2123,8 +2071,8 @@ public sealed class SqliteRunStoreTests : IDisposable
         var stepsText = connection.QuerySingle<string>(
             "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
 
-        Assert.Contains("\"origin\":\"ReviewLoop\"", stepsText);
-        Assert.Contains("\"origin\":\"CheckLoop\"", stepsText);
+        stepsText.ShouldContain("\"origin\":\"ReviewLoop\"", Case.Sensitive);
+        stepsText.ShouldContain("\"origin\":\"CheckLoop\"", Case.Sensitive);
     }
 
     [Fact]
@@ -2151,12 +2099,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         var stepsText = connection.QuerySingle<string>(
             "SELECT Steps FROM Runs WHERE Id = @Id", new { Id = run.Id });
 
-        Assert.Contains("\"origin\":\"ReviewLoop\"", stepsText);
-        Assert.Contains("\"origin\":\"Workflow\"", stepsText);
-        Assert.Contains("\"round\":1", stepsText);
+        stepsText.ShouldContain("\"origin\":\"ReviewLoop\"", Case.Sensitive);
+        stepsText.ShouldContain("\"origin\":\"Workflow\"", Case.Sensitive);
+        stepsText.ShouldContain("\"round\":1", Case.Sensitive);
 
         // Never the enum's number, which is what Dapper would store if this were a plain column.
-        Assert.DoesNotContain("\"origin\":1", stepsText);
+        stepsText.ShouldNotContain("\"origin\":1", Case.Sensitive);
     }
 
     [Fact]
@@ -2171,9 +2119,9 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var found = store.Find(run.Id);
 
-        Assert.NotNull(found);
-        Assert.All(found!.Steps, step => Assert.Equal(RunStepOrigin.Workflow, step.Origin));
-        Assert.All(found.Steps, step => Assert.Null(step.Round));
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.Origin == RunStepOrigin.Workflow);
+        found.Steps.ShouldAllBe(step => step.Round == null);
     }
 
     [Fact]
@@ -2210,28 +2158,25 @@ public sealed class SqliteRunStoreTests : IDisposable
             "SELECT * FROM StepCosts WHERE RunId = @RunId",
             new { RunId = "a3f21b9c" });
 
-        Assert.Equal(("a3f21b9c", 1L, 3L, 3L, 2L, "Edit", "Fix", "ReviewLoop", 2L, "claude",
-            "claude-code 2.1.269", "claude-sonnet-5", "xhigh", "Failed"),
-            (row.RunId, row.Number, row.PositionWhenWritten, row.StepId, row.Attempt, row.Kind, row.Name, row.Origin, row.Round,
-                row.Agent, row.Program, row.Model, row.Effort, row.Outcome));
+        (row.RunId, row.Number, row.PositionWhenWritten, row.StepId, row.Attempt, row.Kind, row.Name, row.Origin, row.Round,
+                row.Agent, row.Program, row.Model, row.Effort, row.Outcome).ShouldBe(("a3f21b9c", 1L, 3L, 3L, 2L, "Edit", "Fix", "ReviewLoop", 2L, "claude",
+            "claude-code 2.1.269", "claude-sonnet-5", "xhigh", "Failed"));
 
         // Whole milliseconds, and the time is UTC round-trip text (§6, §14).
-        Assert.Equal(4321, row.DurationMs);
-        Assert.Equal(8122, row.ModelMs);
-        Assert.Equal(7, row.Turns);
-        Assert.Equal("2026-09-30T12:34:56.0000000+00:00", row.FinishedAt);
+        row.DurationMs.ShouldBe(4321);
+        row.ModelMs.ShouldBe(8122);
+        row.Turns.ShouldBe(7);
+        row.FinishedAt.ShouldBe("2026-09-30T12:34:56.0000000+00:00");
 
-        Assert.Equal(
-            "real",
-            connection.ExecuteScalar<string>("SELECT typeof(SizeInDollars) FROM StepCosts WHERE RunId = @RunId",
-                new { RunId = "a3f21b9c" }));
-        Assert.Equal(0.1559284, row.SizeInDollars!.Value, 1e-9);
+        connection.ExecuteScalar<string>("SELECT typeof(SizeInDollars) FROM StepCosts WHERE RunId = @RunId",
+                new { RunId = "a3f21b9c" }).ShouldBe("real");
+        row.SizeInDollars!.Value.ShouldBe(0.1559284, 1e-9);
 
-        Assert.Equal(4, row.InputTokens);
-        Assert.Equal(485, row.OutputTokens);
-        Assert.Equal(35127, row.CacheReadTokens);
-        Assert.Equal(35761, row.CacheWriteTokens);
-        Assert.Equal(94, row.ReasoningTokens);
+        row.InputTokens.ShouldBe(4);
+        row.OutputTokens.ShouldBe(485);
+        row.CacheReadTokens.ShouldBe(35127);
+        row.CacheWriteTokens.ShouldBe(35761);
+        row.ReasoningTokens.ShouldBe(94);
     }
 
     [Fact]
@@ -2246,12 +2191,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         var row = connection.QuerySingle<CostRow>(
             "SELECT * FROM StepCosts WHERE RunId = @RunId", new { RunId = "a3f21b9c" });
 
-        Assert.Null(row.ModelMs);
-        Assert.Null(row.InputTokens);
-        Assert.Null(row.OutputTokens);
-        Assert.Null(row.CacheReadTokens);
-        Assert.Null(row.CacheWriteTokens);
-        Assert.Null(row.ReasoningTokens);
+        row.ModelMs.ShouldBeNull();
+        row.InputTokens.ShouldBeNull();
+        row.OutputTokens.ShouldBeNull();
+        row.CacheReadTokens.ShouldBeNull();
+        row.CacheWriteTokens.ShouldBeNull();
+        row.ReasoningTokens.ShouldBeNull();
     }
 
     [Fact]
@@ -2265,17 +2210,13 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         using var connection = Open();
 
-        Assert.Equal(
-            [1L, 2L],
-            connection.Query<long>(
+        connection.Query<long>(
                 "SELECT Number FROM StepCosts WHERE RunId = @RunId ORDER BY Number",
-                new { RunId = "a3f21b9c" }));
+                new { RunId = "a3f21b9c" }).ShouldBe([1L, 2L]);
 
-        Assert.Equal(
-            [1L],
-            connection.Query<long>(
+        connection.Query<long>(
                 "SELECT Number FROM StepCosts WHERE RunId = @RunId ORDER BY Number",
-                new { RunId = "bbbbbbbb" }));
+                new { RunId = "bbbbbbbb" }).ShouldBe([1L]);
     }
 
     [Fact]
@@ -2291,16 +2232,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         store.Record(Cost(run.Id));
         store.Record(Cost(other.Id));
 
-        Assert.True(store.Remove(run.Id));
+        store.Remove(run.Id).ShouldBeTrue();
 
         using var connection = Open();
 
-        Assert.Equal(
-            0,
-            connection.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts WHERE RunId = @Id", new { Id = run.Id }));
-        Assert.Equal(
-            1,
-            connection.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts WHERE RunId = @Id", new { Id = other.Id }));
+        connection.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts WHERE RunId = @Id", new { Id = run.Id }).ShouldBe(0);
+        connection.ExecuteScalar<long>("SELECT COUNT(*) FROM StepCosts WHERE RunId = @Id", new { Id = other.Id }).ShouldBe(1);
     }
 
     private static StepCost Cost(string runId, AgentUsage? usage = null) => new()
@@ -2364,7 +2301,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         store.Add(run);
         CorruptSteps(run.Id);
 
-        Assert.Equal(new[] { run.Directory! }, store.Directories());
+        store.Directories().ShouldBe(new[] { run.Directory! });
     }
 
     [Fact]
@@ -2375,7 +2312,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         store.Add(run);
 
-        Assert.Empty(store.Directories());
+        store.Directories().ShouldBeEmpty();
     }
 
     private SqliteConnection Open()
@@ -2409,7 +2346,7 @@ public sealed class SqliteRunStoreTests : IDisposable
             + "FROM StepCosts WHERE RunId = @Id ORDER BY Number", new { Id = id })];
     }
 
-    private static Run MovedRun(MoveResult result) => Assert.IsType<MoveResult.Moved>(result).Run;
+    private static Run MovedRun(MoveResult result) => result.ShouldBeOfType<MoveResult.Moved>().Run;
 
     /// <summary>
     /// Stores a run that has walked to a review loop's decision at position 2 and waits there,
@@ -2429,27 +2366,21 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         var cancelled = MovedRun(store.Move(run.Id, 2, StepEvent.Cancel, "Cancelled by a person.")).Steps[2];
 
-        Assert.Equal("Cancelled by a person.", cancelled.Detail);
-        Assert.Equal("scope: Is this too broad?", cancelled.AskedWhenCancelled);
+        cancelled.Detail.ShouldBe("Cancelled by a person.");
+        cancelled.AskedWhenCancelled.ShouldBe("scope: Is this too broad?");
 
         MovedRun(NewStore().Move(run.Id, 2, StepEvent.Retry));
 
         var retried = NewStore().Find(run.Id)!.Steps[2];
 
-        Assert.Equal(RunStepState.Waiting, retried.State);
-        Assert.Equal("scope: Is this too broad?", retried.Detail);
-        Assert.Null(retried.AskedWhenCancelled);
+        retried.State.ShouldBe(RunStepState.Waiting);
+        retried.Detail.ShouldBe("scope: Is this too broad?");
+        retried.AskedWhenCancelled.ShouldBeNull();
     }
 
     /// <summary>A waiting step a loop added, told apart from the others by its name.</summary>
-    private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.CheckLoop) => new()
-    {
-        Name = name,
-        Kind = RunStepKind.Edit,
-        Performer = RunPerformer.Agent,
-        Origin = origin,
-        Round = 1,
-    };
+    private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.CheckLoop) =>
+        StepBuilder.Edit().Named(name).InStage(RunStage.Plan).InsertedBy(origin, 1).Build();
 
     private Run AddedAtADecision(SqliteRunStore store, RunStepOrigin afterIt = RunStepOrigin.Workflow)
     {
@@ -2513,18 +2444,18 @@ public sealed class SqliteRunStoreTests : IDisposable
         var stored = store.Find(run.Id)!;
         var moves = MoveRows(run.Id);
 
-        Assert.Equal((8, 7, 9), (stored.Steps[1].Id, stored.DroppedSteps[0].Id, stored.NextStepId));
+        (stored.Steps[1].Id, stored.DroppedSteps[0].Id, stored.NextStepId).ShouldBe((8, 7, 9));
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(run.Id, change));
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, change)).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Contains(because, exception.Message);
+        exception.Message.ShouldContain(because, Case.Sensitive);
 
         var after = store.Find(run.Id)!;
 
         AssertSameRun(stored, after);
-        Assert.Equal(stored.NextStepId, after.NextStepId);
-        Assert.Equal(stored.DroppedSteps.Select(step => step.Name), after.DroppedSteps.Select(step => step.Name));
-        Assert.Equal(moves, MoveRows(run.Id));
+        after.NextStepId.ShouldBe(stored.NextStepId);
+        after.DroppedSteps.Select(step => step.Name).ShouldBe(stored.DroppedSteps.Select(step => step.Name));
+        MoveRows(run.Id).ShouldBe(moves);
     }
 
     /// <summary>
@@ -2543,11 +2474,11 @@ public sealed class SqliteRunStoreTests : IDisposable
         var stored = store.Find(run.Id)!;
         var moves = store.Moves(run.Id);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => store.Update(run.Id, change));
+        var exception = Should.Throw<InvalidOperationException>(() => store.Update(run.Id, change)).ShouldBeOfType<InvalidOperationException>();
 
-        Assert.Equal("A started step's attempt, starting point and times change only through Move.", exception.Message);
+        exception.Message.ShouldBe("A started step's attempt, starting point and times change only through Move.");
         AssertSameRun(stored, store.Find(run.Id)!);
-        Assert.Equal(moves, store.Moves(run.Id));
+        store.Moves(run.Id).ShouldBe(moves);
     }
 
     /// <summary>Rewrites a stored row's steps with the named fields stripped out of each one.</summary>
@@ -2564,7 +2495,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         {
             foreach (var field in fields)
             {
-                Assert.True(step!.AsObject().Remove(field), $"The stored step had no {field}.");
+                step!.AsObject().Remove(field).ShouldBeTrue($"The stored step had no {field}.");
             }
         }
 
@@ -2607,41 +2538,33 @@ public sealed class SqliteRunStoreTests : IDisposable
             new { Steps = steps.ToJsonString(), Id = id });
     }
 
-    private static Run NewRun(string id = "a3f21b9c") => new()
-    {
-        Id = id,
-        Repository = "someone/some-repo",
-        CardNumber = 31,
-        CardTitle = "The agent steps",
-        CardUrl = "https://github.com/someone/some-repo/issues/31",
-        ItemId = "PVTI_abc123",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-        NextStepId = Workflow.Default.Steps.Count + 1,
-        Branch = "run/31-the-agent-steps-a3f21b9c",
-        Directory = @"C:\work\a3f21b9c",
-        BaseBranch = "main",
-        BaseCommit = "9f3b0cbdeadbeef0000000000000000000000000",
-        PullRequestNumber = 42,
-        PullRequestUrl = "https://github.com/someone/some-repo/pull/42",
-    };
+    private static Run NewRun(string id = "a3f21b9c") =>
+        RunBuilder.Usual()
+            .Identified(id)
+            .ForCard(31, "The agent steps", "https://github.com/someone/some-repo/issues/31")
+            .OnBoardItem("PVTI_abc123")
+            .OnBranch("run/31-the-agent-steps-a3f21b9c")
+            .InDirectory(@"C:\work\a3f21b9c")
+            .CutFrom("main", "9f3b0cbdeadbeef0000000000000000000000000")
+            .OpeningPullRequest(42, "https://github.com/someone/some-repo/pull/42")
+            .Build();
 
     private static void AssertSameRun(Run expected, Run actual)
     {
-        Assert.Equal(expected.Id, actual.Id);
-        Assert.Equal(expected.Repository, actual.Repository);
-        Assert.Equal(expected.Agent, actual.Agent);
-        Assert.Equal(expected.CardNumber, actual.CardNumber);
-        Assert.Equal(expected.CardTitle, actual.CardTitle);
-        Assert.Equal(expected.CardUrl, actual.CardUrl);
-        Assert.Equal(expected.ItemId, actual.ItemId);
-        Assert.Equal(expected.StartedAt, actual.StartedAt);
-        Assert.Equal(expected.Branch, actual.Branch);
-        Assert.Equal(expected.Directory, actual.Directory);
-        Assert.Equal(expected.BaseBranch, actual.BaseBranch);
-        Assert.Equal(expected.BaseCommit, actual.BaseCommit);
-        Assert.Equal(expected.PullRequestNumber, actual.PullRequestNumber);
-        Assert.Equal(expected.PullRequestUrl, actual.PullRequestUrl);
-        Assert.Equal(expected.Steps, actual.Steps);
+        actual.Id.ShouldBe(expected.Id);
+        actual.Repository.ShouldBe(expected.Repository);
+        actual.Agent.ShouldBe(expected.Agent);
+        actual.CardNumber.ShouldBe(expected.CardNumber);
+        actual.CardTitle.ShouldBe(expected.CardTitle);
+        actual.CardUrl.ShouldBe(expected.CardUrl);
+        actual.ItemId.ShouldBe(expected.ItemId);
+        actual.StartedAt.ShouldBe(expected.StartedAt);
+        actual.Branch.ShouldBe(expected.Branch);
+        actual.Directory.ShouldBe(expected.Directory);
+        actual.BaseBranch.ShouldBe(expected.BaseBranch);
+        actual.BaseCommit.ShouldBe(expected.BaseCommit);
+        actual.PullRequestNumber.ShouldBe(expected.PullRequestNumber);
+        actual.PullRequestUrl.ShouldBe(expected.PullRequestUrl);
+        actual.Steps.ShouldBe(expected.Steps);
     }
 }

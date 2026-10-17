@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -23,24 +24,24 @@ public sealed class PersonStepRunnerTests
 
         var result = await runner.AnswerAsync(run, 2, "Looks good.\nGo ahead.", CancellationToken.None);
 
-        Assert.True(result.Succeeded);
-        Assert.NotNull(result.Commit);
+        result.Succeeded.ShouldBeTrue();
+        result.Commit.ShouldNotBeNull();
 
         var filed = await repository.Commits.FileAsync(
             repository.Path, result.Commit!, ".kncode/runs/a3f21b9c/007-approve-person.md");
 
-        Assert.Equal("Looks good.\nGo ahead.", filed);
+        filed.ShouldBe("Looks good.\nGo ahead.");
 
         // The record rides in the same commit, rebuilt before it as it is before every step's.
         var committed = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.Contains(".kncode/runs/a3f21b9c.md", committed.StandardOutput);
-        Assert.Contains(".kncode/runs/a3f21b9c/007-approve-person.md", committed.StandardOutput);
+        committed.StandardOutput.ShouldContain(".kncode/runs/a3f21b9c.md", Case.Sensitive);
+        committed.StandardOutput.ShouldContain(".kncode/runs/a3f21b9c/007-approve-person.md", Case.Sensitive);
 
         // The words are the step's file, not the message: the message stays readable as a shape.
-        Assert.DoesNotContain("Looks good.", await repository.MessageOfHeadAsync());
-        Assert.StartsWith("Approve #42", await repository.MessageOfHeadAsync());
+        (await repository.MessageOfHeadAsync()).ShouldNotContain("Looks good.", Case.Sensitive);
+        (await repository.MessageOfHeadAsync()).ShouldStartWith("Approve #42", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -58,18 +59,18 @@ public sealed class PersonStepRunnerTests
 
         var trailers = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal(run.Id, trailers["Run-Id"]);
-        Assert.Equal("approve", trailers["Step"]);
-        Assert.Equal("7", trailers["Step-Id"]);
-        Assert.Equal("2", trailers["Step-Position"]);
-        Assert.Equal(before, trailers["Step-Base"]);
-        Assert.Equal("someone/some-repo#42", trailers["Card"]);
-        Assert.Equal("succeeded", trailers["Outcome"]);
+        trailers["Run-Id"].ShouldBe(run.Id);
+        trailers["Step"].ShouldBe("approve");
+        trailers["Step-Id"].ShouldBe("7");
+        trailers["Step-Position"].ShouldBe("2");
+        trailers["Step-Base"].ShouldBe(before);
+        trailers["Card"].ShouldBe("someone/some-repo#42");
+        trailers["Outcome"].ShouldBe("succeeded");
 
-        Assert.False(trailers.ContainsKey("Agent"));
-        Assert.False(trailers.ContainsKey("Session"));
+        trailers.ContainsKey("Agent").ShouldBeFalse();
+        trailers.ContainsKey("Session").ShouldBeFalse();
 
-        Assert.NotNull(result.Commit);
+        result.Commit.ShouldNotBeNull();
     }
 
     [NeedsGitFact]
@@ -86,13 +87,13 @@ public sealed class PersonStepRunnerTests
 
         var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
 
-        Assert.True(result.Succeeded);
+        result.Succeeded.ShouldBeTrue();
 
         var committed = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.DoesNotContain("stray.txt", committed.StandardOutput);
-        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+        committed.StandardOutput.ShouldNotContain("stray.txt", Case.Sensitive);
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
     }
 
     [NeedsGitFact]
@@ -111,17 +112,17 @@ public sealed class PersonStepRunnerTests
 
         var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
 
-        Assert.False(result.Succeeded);
-        Assert.Null(result.Commit);
-        Assert.Contains("could not be written", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Commit.ShouldBeNull();
+        result.Detail.ShouldContain("could not be written", Case.Sensitive);
 
         // Nothing was committed, so the branch is exactly where it was.
-        Assert.Equal(1, await repository.CommitCountAsync());
+        (await repository.CommitCountAsync()).ShouldBe(1);
 
         // And the run's record was not rewritten either: a record saying the step succeeded must
         // never exist on the strength of an answer that was not taken.
-        Assert.False(File.Exists(Path.Combine(
-            repository.Path, ".kncode", "runs", "a3f21b9c.md")));
+        File.Exists(Path.Combine(
+            repository.Path, ".kncode", "runs", "a3f21b9c.md")).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -140,18 +141,18 @@ public sealed class PersonStepRunnerTests
 
         var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
 
-        Assert.False(result.Succeeded);
-        Assert.Null(result.Commit);
-        Assert.Contains("could not be committed", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Commit.ShouldBeNull();
+        result.Detail.ShouldContain("could not be committed", Case.Sensitive);
 
         // Nothing was committed, so the branch is exactly where it was.
-        Assert.Equal(1, await repository.CommitCountAsync());
+        (await repository.CommitCountAsync()).ShouldBe(1);
 
         var record = await File.ReadAllTextAsync(
             Path.Combine(repository.Path, ".kncode", "runs", "a3f21b9c.md"));
 
-        Assert.Contains("approve — person — waiting", record);
-        Assert.DoesNotContain("succeeded", record);
+        record.ShouldContain("approve — person — waiting", Case.Sensitive);
+        record.ShouldNotContain("succeeded", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -174,9 +175,9 @@ public sealed class PersonStepRunnerTests
 
         var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
 
-        Assert.False(result.Succeeded);
-        Assert.Null(result.Commit);
-        Assert.Contains("could not be read", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Commit.ShouldBeNull();
+        result.Detail.ShouldContain("could not be read", Case.Sensitive);
     }
 
     [Fact]
@@ -191,8 +192,8 @@ public sealed class PersonStepRunnerTests
 
         var result = await runner.AnswerAsync(WaitingRun(null), 2, "Go ahead.", CancellationToken.None);
 
-        Assert.False(result.Succeeded);
-        Assert.Contains("working copy", result.Detail);
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain("working copy", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -221,15 +222,15 @@ public sealed class PersonStepRunnerTests
 
         var result = await runner.AnswerAsync(run, 3, "", CancellationToken.None, DecideAnswer.Drop);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal("rules\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
-        Assert.False(File.Exists(Path.Combine(repository.Path, "docs", "ADR-014.md")));
+        result.Succeeded.ShouldBeTrue();
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules\n");
+        File.Exists(Path.Combine(repository.Path, "docs", "ADR-014.md")).ShouldBeFalse();
 
         var committed = await repository.Git.RunAsync(repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.Contains("CLAUDE.md", committed.StandardOutput);
-        Assert.Contains("docs/ADR-014.md", committed.StandardOutput);
-        Assert.DoesNotContain("src/reader.cs", committed.StandardOutput);
+        committed.StandardOutput.ShouldContain("CLAUDE.md", Case.Sensitive);
+        committed.StandardOutput.ShouldContain("docs/ADR-014.md", Case.Sensitive);
+        committed.StandardOutput.ShouldNotContain("src/reader.cs", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -250,8 +251,8 @@ public sealed class PersonStepRunnerTests
         var result = await NewGuarded(repository).AnswerAsync(
             LockedFilesDecisionRun(repository.Path, held), 3, "", CancellationToken.None, DecideAnswer.Allow);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal("rules, rewritten\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
+        result.Succeeded.ShouldBeTrue();
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules, rewritten\n");
     }
 
     [NeedsGitFact]
@@ -262,7 +263,7 @@ public sealed class PersonStepRunnerTests
         var result = await New(repository).AnswerAsync(
             LockedFilesDecisionRun(repository.Path, "abc"), 3, "", CancellationToken.None, DecideAnswer.Drop);
 
-        Assert.False(result.Succeeded);
+        result.Succeeded.ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -284,8 +285,8 @@ public sealed class PersonStepRunnerTests
         var result = await NewGuarded(repository).AnswerAsync(
             LockedFilesDecisionRun(repository.Path, unmarked), 3, "", CancellationToken.None, DecideAnswer.Drop);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal("rules, rewritten\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
+        result.Succeeded.ShouldBeFalse();
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules, rewritten\n");
     }
 
     [NeedsGitFact]
@@ -323,14 +324,14 @@ public sealed class PersonStepRunnerTests
         var result = await NewGuarded(repository).AnswerAsync(
             ReviewDecisionRun(repository.Path, apart), 3, "", CancellationToken.None, DecideAnswer.Drop);
 
-        Assert.True(result.Succeeded);
-        Assert.Equal("rules\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
+        result.Succeeded.ShouldBeTrue();
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules\n");
 
         // The premise: the parent the drop restores from is the review's own commit.
         var parent = await repository.Git.RunAsync(
             repository.Path, ["rev-parse", $"{apart}^1"]);
 
-        Assert.Equal(own, parent.StandardOutput.Trim());
+        parent.StandardOutput.Trim().ShouldBe(own);
     }
 
     private static PersonStepRunner NewGuarded(TempRepository repository) =>
@@ -341,6 +342,11 @@ public sealed class PersonStepRunnerTests
             new LockedFilesGuard(repository.Git));
 
     /// <summary>Prepare, Plan, an Edit whose commit held locked files, its locked-files decision at 3, then Land.</summary>
+    /// <remarks>
+    /// The workflow builder makes the five steps. The held commit and its step's state are set on top,
+    /// because no builder sets a state or a commit; the Approve step is renamed and given its origin
+    /// in place, as the decision.
+    /// </remarks>
     private static Run LockedFilesDecisionRun(string directory, string heldCommit)
     {
         var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
@@ -357,6 +363,11 @@ public sealed class PersonStepRunnerTests
     }
 
     /// <summary>Prepare, Plan, a Review whose commit apart held a locked file, its decision at 3, then Land.</summary>
+    /// <remarks>
+    /// The workflow builder makes the five steps. The held commit and its step's state are set on top,
+    /// because no builder sets a state or a commit; the Approve step is renamed and given its origin
+    /// in place, as the decision.
+    /// </remarks>
     private static Run ReviewDecisionRun(string directory, string heldCommit)
     {
         var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
@@ -385,29 +396,21 @@ public sealed class PersonStepRunnerTests
     /// <remarks>
     /// The gate's identity is 7, deliberately not its position plus one: a step keeps its identity
     /// through inserts and drops, so a run that has been redrawn has gaps. The file the answer lands
-    /// in is named by that identity, which is what this run proves (#374).
+    /// in is named by that identity, which is what this run proves (#374). The builder numbers a
+    /// step by its position, so the identity is set on the built run.
     /// </remarks>
     private static Run WaitingRun(string? directory)
     {
-        var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
-            RunStepKind.Prepare,
-            RunStepKind.Plan,
-            RunStepKind.Approve,
-            RunStepKind.Edit,
-            RunStepKind.Land)).ToList();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Approve(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .ForCard(42, "The approval gate")
+            .InDirectory(directory)
+            .Build();
 
-        steps[2] = steps[2] with { Id = 7 };
-
-        return new Run
-        {
-            Id = "a3f21b9c",
-            Repository = "someone/some-repo",
-            CardNumber = 42,
-            CardTitle = "The approval gate",
-            StartedAt = DateTimeOffset.UtcNow,
-            Steps = steps,
-            NextStepId = 8,
-            Directory = directory,
-        };
+        return run.WithStep(2, step => step with { Id = 7 }) with { NextStepId = 8 };
     }
 }

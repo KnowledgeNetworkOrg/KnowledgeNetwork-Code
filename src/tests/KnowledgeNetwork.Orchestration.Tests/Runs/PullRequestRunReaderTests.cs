@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -25,15 +26,15 @@ public sealed class PullRequestRunReaderTests
 
         var block = await reader.ReadAsync("someone/some-repo", 199);
 
-        Assert.NotNull(block);
-        Assert.Equal(199, block!.Card);
-        Assert.Equal("step-plan-1", Assert.Single(block.Steps).Key);
+        block.ShouldNotBeNull();
+        block!.Card.ShouldBe(199);
+        block.Steps.ShouldHaveSingleItem().Key.ShouldBe("step-plan-1");
 
         var query = QueryOf(gh.Calls[0]);
 
-        Assert.Contains("includeClosedPrs", query);
-        Assert.Contains("state", query);
-        Assert.Contains("231", gh.Calls[1]);
+        query.ShouldContain("includeClosedPrs", Case.Sensitive);
+        query.ShouldContain("state", Case.Sensitive);
+        gh.Calls[1].ShouldContain("231");
     }
 
     [Fact]
@@ -44,8 +45,8 @@ public sealed class PullRequestRunReaderTests
 
         var reader = new PullRequestRunReader(gh, NullLogger<PullRequestRunReader>.Instance);
 
-        Assert.Equal(199, (await reader.ReadAsync("someone/some-repo", 199))?.PullRequest);
-        Assert.Contains("issueOrPullRequest", QueryOf(gh.Calls[0]));
+        (await reader.ReadAsync("someone/some-repo", 199)).ShouldNotBeNull().PullRequest.ShouldBe(199);
+        QueryOf(gh.Calls[0]).ShouldContain("issueOrPullRequest", Case.Sensitive);
     }
 
     [Fact]
@@ -56,8 +57,8 @@ public sealed class PullRequestRunReaderTests
 
         var reader = new PullRequestRunReader(gh, NullLogger<PullRequestRunReader>.Instance);
 
-        Assert.Null(await reader.ReadAsync("someone/some-repo", 199));
-        Assert.Contains("issueOrPullRequest", QueryOf(Assert.Single(gh.Calls)));
+        (await reader.ReadAsync("someone/some-repo", 199)).ShouldBeNull();
+        QueryOf(gh.Calls.ShouldHaveSingleItem()).ShouldContain("issueOrPullRequest", Case.Sensitive);
     }
 
     [Fact]
@@ -72,7 +73,7 @@ public sealed class PullRequestRunReaderTests
 
         var reader = new PullRequestRunReader(gh, NullLogger<PullRequestRunReader>.Instance);
 
-        Assert.Equal(240, (await reader.ReadAsync("someone/some-repo", 199))?.PullRequest);
+        (await reader.ReadAsync("someone/some-repo", 199)).ShouldNotBeNull().PullRequest.ShouldBe(240);
     }
 
     [Fact]
@@ -85,8 +86,8 @@ public sealed class PullRequestRunReaderTests
 
         await reader.ReadAsync("someone/some-repo", 199);
 
-        Assert.NotNull(await reader.ReadAsync("someone/some-repo", 199));
-        Assert.Equal(2, gh.Calls.Count);
+        (await reader.ReadAsync("someone/some-repo", 199)).ShouldNotBeNull();
+        gh.Calls.Count.ShouldBe(2);
     }
 
     [Fact]
@@ -99,8 +100,8 @@ public sealed class PullRequestRunReaderTests
 
         await reader.ReadAsync("someone/some-repo", 199);
 
-        Assert.NotNull(await reader.ReadAsync("someone/some-repo", 199));
-        Assert.Equal(4, gh.Calls.Count);
+        (await reader.ReadAsync("someone/some-repo", 199)).ShouldNotBeNull();
+        gh.Calls.Count.ShouldBe(4);
     }
 
     /// <summary>A pull request's description as <c>gh pr view --json body</c> answers it, with a block of one step.</summary>

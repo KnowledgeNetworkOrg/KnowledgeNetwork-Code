@@ -69,7 +69,7 @@ public sealed partial class TestRulesTests
 
         new(
             Card: 461,
-            Converted: false,
+            Converted: true,
             Paths: ["Runs/"],
             Except: ["Runs/RunCoordinatorTests*", "Runs/AgentStepRunnerTests*"]),
     ];

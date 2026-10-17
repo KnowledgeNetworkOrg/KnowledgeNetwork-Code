@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -32,14 +33,7 @@ public sealed class LoopRulesTests
             {
                 foreach (var origin in Enum.GetValues<RunStepOrigin>())
                 {
-                    var step = new RunStep
-                    {
-                        Name = "Any",
-                        Kind = kind,
-                        Performer = RunPerformer.Agent,
-                        Stage = stage,
-                        Origin = origin,
-                    };
+                    var step = StepBuilder.Of(kind).Named("Any").InStage(stage).InsertedBy(origin).Build();
 
                     if (LoopRules.Forms.Count(form => form.Owns.Any(match => match.Matches(step))) > 1)
                     {
@@ -49,19 +43,17 @@ public sealed class LoopRulesTests
             }
         }
 
-        Assert.Empty(shared);
+        shared.ShouldBeEmpty();
     }
 
     [Fact]
     public void Forms_Always_AreReviewCheckAndLandInThatOrder()
     {
         // Declared above the three forms, the list would hold nulls, and OwnerOf would throw on every step.
-        Assert.Equal(
-            [RunStepOrigin.ReviewLoop, RunStepOrigin.CheckLoop, RunStepOrigin.LandLoop],
-            LoopRules.Forms.Select(form => form.Name));
-        Assert.Same(LoopRules.Review, LoopRules.Forms[0]);
-        Assert.Same(LoopRules.Check, LoopRules.Forms[1]);
-        Assert.Same(LoopRules.Land, LoopRules.Forms[2]);
+        LoopRules.Forms.Select(form => form.Name).ShouldBe([RunStepOrigin.ReviewLoop, RunStepOrigin.CheckLoop, RunStepOrigin.LandLoop]);
+        LoopRules.Forms[0].ShouldBeSameAs(LoopRules.Review);
+        LoopRules.Forms[1].ShouldBeSameAs(LoopRules.Check);
+        LoopRules.Forms[2].ShouldBeSameAs(LoopRules.Land);
     }
 
     [Fact]
@@ -69,37 +61,35 @@ public sealed class LoopRulesTests
     {
         // The bounds decide when a run asks the person (ADR-008 §3), and the Land loop's count walks
         // over the check loop's steps (#271): a change to either changes the rule.
-        Assert.Null(LoopRules.Review.Limit);
-        Assert.Equal(3, LoopRules.Check.Limit);
-        Assert.Equal(3, LoopRules.Land.Limit);
-        Assert.Empty(LoopRules.Review.LoopsRunningInsideIt);
-        Assert.Empty(LoopRules.Check.LoopsRunningInsideIt);
-        Assert.Equal([RunStepOrigin.CheckLoop], LoopRules.Land.LoopsRunningInsideIt);
+        LoopRules.Review.Limit.ShouldBeNull();
+        LoopRules.Check.Limit.ShouldBe(3);
+        LoopRules.Land.Limit.ShouldBe(3);
+        LoopRules.Review.LoopsRunningInsideIt.ShouldBeEmpty();
+        LoopRules.Check.LoopsRunningInsideIt.ShouldBeEmpty();
+        LoopRules.Land.LoopsRunningInsideIt.ShouldBe([RunStepOrigin.CheckLoop]);
     }
 
     [Fact]
     public void Forms_Always_OwnExactlyTheStepsEachLoopDecides()
     {
         // A step no loop owns has no one to decide its ending: a FAIL or REVISE goes unanswered.
-        Assert.Equal(
-            ["Review/Review/any", "Edit/Review/Workflow+ReviewLoop"],
-            LoopRules.Review.Owns.Select(Described));
-        Assert.Equal(["Check/any/any", "Edit/any/CheckLoop"], LoopRules.Check.Owns.Select(Described));
-        Assert.Equal(["Edit/any/LandLoop"], LoopRules.Land.Owns.Select(Described));
+        LoopRules.Review.Owns.Select(Described).ShouldBe(["Review/Review/any", "Edit/Review/Workflow+ReviewLoop"]);
+        LoopRules.Check.Owns.Select(Described).ShouldBe(["Check/any/any", "Edit/any/CheckLoop"]);
+        LoopRules.Land.Owns.Select(Described).ShouldBe(["Edit/any/LandLoop"]);
     }
 
     [Fact]
     public void DecisionName_Always_IsDecide()
     {
         // The board shows every decision by this name, and runs already stored carry it.
-        Assert.Equal("Decide", LoopRules.DecisionName);
+        LoopRules.DecisionName.ShouldBe("Decide");
     }
 
     [Fact]
     public void IsDecision_ApproveStepOfALoop_IsADecision()
     {
         // A decision is known by its origin, so its answer reaches the loop whatever it is called.
-        Assert.True(LoopRules.IsDecision(Decision(RL, 0, RunStage.Review)));
+        LoopRules.IsDecision(Decision(RL, 0, RunStage.Review)).ShouldBeTrue();
     }
 
     [Fact]
@@ -107,42 +97,42 @@ public sealed class LoopRulesTests
     {
         // A person's own approve step is answered with words; read as a decision, it would refuse
         // them and demand one of the three choices.
-        Assert.False(LoopRules.IsDecision(Decision(W, 0, RunStage.PlanReview)));
+        LoopRules.IsDecision(Decision(W, 0, RunStage.PlanReview)).ShouldBeFalse();
     }
 
     [Fact]
     public void IsDecision_LoopStepThatIsNotApprove_IsNotADecision()
     {
         // A decision demands a choice instead of words, so a loop's Fix must not read as one.
-        Assert.False(LoopRules.IsDecision(Fix(RL, 1)));
+        LoopRules.IsDecision(Fix(RL, 1)).ShouldBeFalse();
     }
 
     [Fact]
     public void OwnerOf_CheckInTheReviewStage_IsTheCheckLoop()
     {
         // Ownership is by step, not stage: a Check in the review stage is not judged as a review.
-        Assert.Same(LoopRules.Check, LoopRules.OwnerOf(CheckStep(W, null, stage: RunStage.Review)));
+        LoopRules.OwnerOf(CheckStep(W, null, stage: RunStage.Review)).ShouldBeSameAs(LoopRules.Check);
     }
 
     [Fact]
     public void OwnerOf_CheckTheLandLoopAdded_IsTheCheckLoop()
     {
         // The Check after a Resolve takes its FAIL or BLOCKED by the same rule as every Check.
-        Assert.Same(LoopRules.Check, LoopRules.OwnerOf(CheckStep(LL, 1, stage: RunStage.Delivery)));
+        LoopRules.OwnerOf(CheckStep(LL, 1, stage: RunStage.Delivery)).ShouldBeSameAs(LoopRules.Check);
     }
 
     [Fact]
     public void OwnerOf_WorkflowReviewInTheReviewStage_IsTheReviewLoop()
     {
         // A Review the person wrote carries no loop name, yet its REVISE must start the loop.
-        Assert.Same(LoopRules.Review, LoopRules.OwnerOf(ReviewStep(W, null)));
+        LoopRules.OwnerOf(ReviewStep(W, null)).ShouldBeSameAs(LoopRules.Review);
     }
 
     [Fact]
     public void OwnerOf_ReviewInThePlanReviewStage_IsNone()
     {
         // No loop is decided for PlanReview yet, so a REVISE there must not start one.
-        Assert.Null(LoopRules.OwnerOf(ReviewStep(W, null) with { Stage = RunStage.PlanReview }));
+        LoopRules.OwnerOf(ReviewStep(W, null) with { Stage = RunStage.PlanReview }).ShouldBeNull();
     }
 
     [Fact]
@@ -150,35 +140,35 @@ public sealed class LoopRulesTests
     {
         // The card's own Edit is the run's work, not a loop's round, so no loop adds a Fix or a
         // decision after it.
-        Assert.Null(LoopRules.OwnerOf(EditStep()));
+        LoopRules.OwnerOf(EditStep()).ShouldBeNull();
     }
 
     [Fact]
     public void OwnerOf_Resolve_IsTheLandLoop()
     {
         // A Resolve's success adds the Check before Land; unowned, it would land unchecked.
-        Assert.Same(LoopRules.Land, LoopRules.OwnerOf(Resolve(1)));
+        LoopRules.OwnerOf(Resolve(1)).ShouldBeSameAs(LoopRules.Land);
     }
 
     [Fact]
     public void OwnerOf_FixTheReviewLoopAdded_IsTheReviewLoop()
     {
         // A Fix that answers a review may raise a flag, and only the review loop asks the person about it.
-        Assert.Same(LoopRules.Review, LoopRules.OwnerOf(Fix(RL, 1)));
+        LoopRules.OwnerOf(Fix(RL, 1)).ShouldBeSameAs(LoopRules.Review);
     }
 
     [Fact]
     public void OwnerOf_FixTheCheckLoopAdded_IsTheCheckLoop()
     {
         // A Fix is owned by its origin, so a check-loop Fix in the review stage is not a review's.
-        Assert.Same(LoopRules.Check, LoopRules.OwnerOf(Fix(CL, 1) with { Stage = RunStage.Review }));
+        LoopRules.OwnerOf(Fix(CL, 1) with { Stage = RunStage.Review }).ShouldBeSameAs(LoopRules.Check);
     }
 
     [Fact]
     public void OwnerOf_FixInAnotherStageThanTheReview_IsNotTheReviewLoops()
     {
         // A loop lives only inside its stage (ADR-008), so a Fix outside it is not the loop's.
-        Assert.Null(LoopRules.OwnerOf(Fix(RL, 1) with { Stage = RunStage.Implementation }));
+        LoopRules.OwnerOf(Fix(RL, 1) with { Stage = RunStage.Implementation }).ShouldBeNull();
     }
 
     // Counting rounds.
@@ -188,14 +178,14 @@ public sealed class LoopRulesTests
     {
         // The walk starts at the last step when the position is past it; on an empty list that is
         // -1, which must read as no rounds, not an index error.
-        Assert.Equal(0, LoopRules.RoundsSinceLastDecision(Run(), -1, LL));
+        LoopRules.RoundsSinceLastDecision(Run(), -1, LL).ShouldBe(0);
     }
 
     [Fact]
     public void RoundsSinceLastDecision_PositionBelowZero_ReturnsZero()
     {
         // The Land loop counts from the step before Land, which is -1 when Land is the only step.
-        Assert.Equal(0, LoopRules.RoundsSinceLastDecision(Run(Resolve(1)), -1, LL));
+        LoopRules.RoundsSinceLastDecision(Run(Resolve(1)), -1, LL).ShouldBe(0);
     }
 
     [Fact]
@@ -205,7 +195,7 @@ public sealed class LoopRulesTests
         // checks is not the check loop's, so it is not counted.
         var run = Run(CheckStep(CL, 0), Decision(RL, 4, RunStage.Review), CheckStep(CL, 2));
 
-        Assert.Equal(2, LoopRules.RoundsSinceLastDecision(run, 2, CL));
+        LoopRules.RoundsSinceLastDecision(run, 2, CL).ShouldBe(2);
     }
 
     [Fact]
@@ -215,28 +205,28 @@ public sealed class LoopRulesTests
         // and the person's Continue with feedback would grant no round at all.
         var run = Run(Decision(CL, 3, RunStage.Review), CheckStep(CL, 4));
 
-        Assert.Equal(1, LoopRules.RoundsSinceLastDecision(run, 1, CL));
+        LoopRules.RoundsSinceLastDecision(run, 1, CL).ShouldBe(1);
     }
 
     [Fact]
     public void RoundsSinceLastDecision_WorkflowCheck_ReturnsZero()
     {
         // The workflow's own Check carries no round, so its loop starts with the whole bound ahead.
-        Assert.Equal(0, LoopRules.RoundsSinceLastDecision(Run(CheckStep(W, null)), 0, CL));
+        LoopRules.RoundsSinceLastDecision(Run(CheckStep(W, null)), 0, CL).ShouldBe(0);
     }
 
     [Fact]
     public void RoundsSinceLastDecision_NoResolves_ReturnsZero()
     {
         // A first conflict must be resolved, not read as a loop already used up.
-        Assert.Equal(0, LastCount(Run(EditStep())));
+        LastCount(Run(EditStep())).ShouldBe(0);
     }
 
     [Fact]
     public void RoundsSinceLastDecision_TwoResolves_ReturnsTwo()
     {
         // The count decides when Land asks the person: off by one, it asks a round late or early.
-        Assert.Equal(2, LastCount(Run(Resolve(1), Resolve(2))));
+        LastCount(Run(Resolve(1), Resolve(2))).ShouldBe(2);
     }
 
     [Fact]
@@ -244,7 +234,7 @@ public sealed class LoopRulesTests
     {
         // Continue with feedback grants a fresh three; counted from the start, the loop would ask
         // again at once.
-        Assert.Equal(1, LastCount(Run(Resolve(1), Resolve(2), Decision(LL, 2, RunStage.Delivery), Resolve(3))));
+        LastCount(Run(Resolve(1), Resolve(2), Decision(LL, 2, RunStage.Delivery), Resolve(3))).ShouldBe(1);
     }
 
     [Fact]
@@ -252,7 +242,7 @@ public sealed class LoopRulesTests
     {
         // When the Check after a Resolve fails, the check loop's Fix and Check sit between Resolves;
         // they run inside the Land loop and must not stop its count.
-        Assert.Equal(2, LastCount(Run(Resolve(1), CheckStep(CL, 1), Resolve(2))));
+        LastCount(Run(Resolve(1), CheckStep(CL, 1), Resolve(2))).ShouldBe(2);
     }
 
     [Fact]
@@ -262,14 +252,14 @@ public sealed class LoopRulesTests
         // reset the Land loop's count.
         var run = Run(Resolve(1), CheckStep(CL, 1), Decision(CL, 1, RunStage.Delivery), Resolve(2));
 
-        Assert.Equal(2, LastCount(run));
+        LastCount(run).ShouldBe(2);
     }
 
     [Fact]
     public void RoundsSinceLastDecision_LandLoopCheckBetweenResolves_StillCounts()
     {
         // The Check after each Resolve carries the Land loop's name, and must not stop the walk.
-        Assert.Equal(2, LastCount(Run(Resolve(1), CheckStep(LL, 1, stage: RunStage.Delivery), Resolve(2))));
+        LastCount(Run(Resolve(1), CheckStep(LL, 1, stage: RunStage.Delivery), Resolve(2))).ShouldBe(2);
     }
 
     // After a step ends.
@@ -289,7 +279,7 @@ public sealed class LoopRulesTests
         // failing Check would be marked failed and end the run instead of being fixed.
         var step = kind == RunStepKind.Check ? CheckStep(W, null) : EditStep();
 
-        Assert.Equal(expected, LoopRules.EndsAsFixRequested(step, verdict));
+        LoopRules.EndsAsFixRequested(step, verdict).ShouldBe(expected);
     }
 
     [Fact]
@@ -298,7 +288,7 @@ public sealed class LoopRulesTests
         // The workflow's own Check is round 0, so it has the whole bound ahead of it.
         var run = Run(CheckStep(W, null));
 
-        Assert.Equal(LoopOutcome.Again, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
     }
 
     [Fact]
@@ -307,7 +297,7 @@ public sealed class LoopRulesTests
         // While rounds are left a FAIL is the tool's to fix, and the person is not asked.
         var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value - 1));
 
-        Assert.Equal(LoopOutcome.Again, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
     }
 
     [Fact]
@@ -319,7 +309,7 @@ public sealed class LoopRulesTests
             Decision(CL, LoopRules.Check.Limit!.Value, RunStage.Review),
             CheckStep(CL, LoopRules.Check.Limit!.Value + 1));
 
-        Assert.Equal(LoopOutcome.Again, Ended(run, 1, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 1, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
     }
 
     [Fact]
@@ -328,7 +318,7 @@ public sealed class LoopRulesTests
         // Round 3 is the fourth Check: three Fixes have answered, so its FAIL asks the person.
         var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value));
 
-        Assert.NotEqual(LoopOutcome.Again, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldNotBe(LoopOutcome.Again);
     }
 
     [Fact]
@@ -337,7 +327,7 @@ public sealed class LoopRulesTests
         // Reaching the bound asks the person rather than failing the run, so the draft stays open (#195).
         var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value));
 
-        Assert.Equal(LoopOutcome.AskThePerson, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.AskThePerson);
     }
 
     [Fact]
@@ -346,7 +336,7 @@ public sealed class LoopRulesTests
         // A decision before the bound would hold up a run the tool could still fix.
         var run = Run(CheckStep(CL, LoopRules.Check.Limit!.Value - 1));
 
-        Assert.NotEqual(LoopOutcome.AskThePerson, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldNotBe(LoopOutcome.AskThePerson);
     }
 
     [Fact]
@@ -355,7 +345,7 @@ public sealed class LoopRulesTests
         // The limit is the person's setting the run copied onto its Check, not the default of three.
         var run = Run(CheckStep(CL, 1) with { MaxFixes = 1 });
 
-        Assert.Equal(LoopOutcome.AskThePerson, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.AskThePerson);
     }
 
     [Fact]
@@ -367,8 +357,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 0, check: CheckVerdict.Fail);
 
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
-        Assert.Equal(5, decision.Change!.Added.Single(step => step.Kind == RunStepKind.Check).MaxFixes);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.Change!.Added.Single(step => step.Kind == RunStepKind.Check).MaxFixes.ShouldBe(5);
     }
 
     [Fact]
@@ -378,9 +368,9 @@ public sealed class LoopRulesTests
         // run stops on it.
         var decision = Ended(Run(CheckStep(W, null)), 0, succeeded: false, check: null);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
-        Assert.False(decision.EndsAsFixRequested);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
+        decision.EndsAsFixRequested.ShouldBeFalse();
     }
 
     [Fact]
@@ -388,7 +378,7 @@ public sealed class LoopRulesTests
     {
         // Nothing outside the change can be fixed, so a blocked Check asks at once, whatever its
         // round and however many fixes its loop had left.
-        Assert.Equal(LoopOutcome.AskThePerson, Ended(Run(CheckStep(W, null)), 0, check: CheckVerdict.Blocked).Outcome);
+        Ended(Run(CheckStep(W, null)), 0, check: CheckVerdict.Blocked).Outcome.ShouldBe(LoopOutcome.AskThePerson);
     }
 
     [Fact]
@@ -397,14 +387,14 @@ public sealed class LoopRulesTests
         // A block is the machine's, not the change's, so it asks at once in any round (#173).
         var decision = Ended(Run(CheckStep(CL, 1)), 0, check: CheckVerdict.Blocked);
 
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
     }
 
     [Fact]
     public void AfterStepEnded_CheckPasses_Passes()
     {
         // A Fix or a decision after a PASS would hold back a change that is ready to land.
-        Assert.Equal(LoopOutcome.Passes, Ended(Run(CheckStep(W, null)), 0, check: CheckVerdict.Pass).Outcome);
+        Ended(Run(CheckStep(W, null)), 0, check: CheckVerdict.Pass).Outcome.ShouldBe(LoopOutcome.Passes);
     }
 
     [Fact]
@@ -413,7 +403,7 @@ public sealed class LoopRulesTests
         // A verdict counts only from a Check; FAIL in another step's words must not start a Fix.
         var run = Run(EditStep());
 
-        Assert.Equal(LoopOutcome.Passes, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Passes);
     }
 
     [Fact]
@@ -422,7 +412,7 @@ public sealed class LoopRulesTests
         // A loop reads only its own rounds: a round the review loop gave a step means nothing here.
         var run = Run(CheckStep(RL, 9));
 
-        Assert.Equal(LoopOutcome.Again, Ended(run, 0, check: CheckVerdict.Fail).Outcome);
+        Ended(run, 0, check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.Again);
     }
 
     [Fact]
@@ -434,11 +424,11 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 4, check: CheckVerdict.Fail);
 
-        Assert.Equal(CL, decision.Loop);
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
-        Assert.True(decision.EndsAsFixRequested);
-        Assert.Equal("A fix and another check follow.", decision.SentenceAdded);
-        Assert.False(decision.Change!.AddsADecision);
+        decision.Loop.ShouldBe(CL);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.EndsAsFixRequested.ShouldBeTrue();
+        decision.SentenceAdded.ShouldBe("A fix and another check follow.");
+        decision.Change!.AddsADecision.ShouldBeFalse();
         AssertChange(decision.Change, 4, 6, RunStepKind.Check, RunStage.Review, added: 2);
         AssertStep(decision.Change.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, CL, 1);
         AssertStep(decision.Change.Added[1], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, CL, 1);
@@ -459,12 +449,12 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 10, check: CheckVerdict.Fail);
 
-        Assert.Equal(CL, decision.Loop);
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
-        Assert.True(decision.EndsAsFixRequested);
-        Assert.Equal("A person decides how to go on.", decision.SentenceAdded);
+        decision.Loop.ShouldBe(CL);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.EndsAsFixRequested.ShouldBeTrue();
+        decision.SentenceAdded.ShouldBe("A person decides how to go on.");
         AssertChange(decision.Change, 10, 12, RunStepKind.Check, RunStage.Review, added: 1);
-        Assert.True(decision.Change!.AddsADecision);
+        decision.Change!.AddsADecision.ShouldBeTrue();
         AssertDecision(decision.Change.Added[0], CL, 3, "Three rounds of fixes did not make the check pass.");
     }
 
@@ -476,10 +466,10 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 4, check: CheckVerdict.Blocked);
 
-        Assert.Equal(CL, decision.Loop);
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
-        Assert.True(decision.EndsAsFixRequested);
-        Assert.Equal("A person decides how to go on.", decision.SentenceAdded);
+        decision.Loop.ShouldBe(CL);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.EndsAsFixRequested.ShouldBeTrue();
+        decision.SentenceAdded.ShouldBe("A person decides how to go on.");
         AssertChange(decision.Change, 4, 6, RunStepKind.Check, RunStage.Review, added: 1);
         AssertDecision(
             decision.Change!.Added[0],
@@ -498,12 +488,12 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, flag: flag);
 
-        Assert.Equal(RL, decision.Loop);
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
-        Assert.False(decision.EndsAsFixRequested);
-        Assert.Null(decision.SentenceAdded);
+        decision.Loop.ShouldBe(RL);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.EndsAsFixRequested.ShouldBeFalse();
+        decision.SentenceAdded.ShouldBeNull();
         AssertChange(decision.Change, 3, 6, RunStepKind.Review, RunStage.Review, added: 1);
-        Assert.True(decision.Change!.AddsADecision);
+        decision.Change!.AddsADecision.ShouldBeTrue();
         AssertDecision(decision.Change.Added[0], RL, 0, "scope: Is this inside the card?");
     }
 
@@ -516,7 +506,7 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 4, flag: flag);
 
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         AssertChange(decision.Change, 4, 8, RunStepKind.Edit, RunStage.Review, added: 1);
         AssertDecision(decision.Change!.Added[0], RL, 1, "risky: May I delete the table?");
     }
@@ -530,8 +520,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, flag: flag);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -542,8 +532,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, noProgress: true);
 
-        Assert.Equal(RL, decision.Loop);
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        decision.Loop.ShouldBe(RL);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         AssertChange(decision.Change, 3, 6, RunStepKind.Review, RunStage.Review, added: 1);
         AssertDecision(
             decision.Change!.Added[0],
@@ -561,11 +551,11 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, verdict: ReviewVerdict.Revise);
 
-        Assert.Equal(RL, decision.Loop);
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
-        Assert.False(decision.EndsAsFixRequested);
-        Assert.Null(decision.SentenceAdded);
-        Assert.False(decision.Change!.AddsADecision);
+        decision.Loop.ShouldBe(RL);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.EndsAsFixRequested.ShouldBeFalse();
+        decision.SentenceAdded.ShouldBeNull();
+        decision.Change!.AddsADecision.ShouldBeFalse();
         AssertChange(decision.Change, 3, 6, RunStepKind.Review, RunStage.Review, added: 2);
         AssertStep(decision.Change.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, RL, 1);
         AssertStep(decision.Change.Added[1], "Review", RunStepKind.Review, RunPerformer.Agent, ReviewAgent, ReviewModel, 2, RL, 1);
@@ -584,8 +574,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 7, verdict: ReviewVerdict.Revise);
 
-        Assert.Equal(RL, decision.Loop);
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        decision.Loop.ShouldBe(RL);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         AssertChange(decision.Change, 7, 10, RunStepKind.Review, RunStage.Review, added: 1);
         AssertDecision(decision.Change!.Added[0], RL, 2, "Two rounds of review did not reach a clean review.");
     }
@@ -598,8 +588,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, verdict: ReviewVerdict.Revise);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -612,8 +602,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, flag: flag);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -624,8 +614,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, noProgress: true);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -641,8 +631,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 4, flag: flag);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -653,8 +643,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, verdict: ReviewVerdict.Pass);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -663,16 +653,16 @@ public sealed class LoopRulesTests
         // A loop in PlanReview is not decided yet, so a REVISE there starts none.
         var run = Around(ReviewStep(W, null) with { Stage = RunStage.PlanReview });
 
-        Assert.Same(LoopDecision.NothingToDo, Ended(run, 3, verdict: ReviewVerdict.Revise));
+        Ended(run, 3, verdict: ReviewVerdict.Revise).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     [Fact]
     public void AfterStepEnded_StepNoLoopOwns_HasNothingToDo()
     {
         // A step outside every loop ends as the run's own, and no loop may add steps after it.
-        var run = Run(new RunStep { Name = "Plan", Kind = RunStepKind.Plan, Performer = RunPerformer.Agent });
+        var run = Run(StepBuilder.Plan().Build());
 
-        Assert.Same(LoopDecision.NothingToDo, Ended(run, 0));
+        Ended(run, 0).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     [Fact]
@@ -681,7 +671,7 @@ public sealed class LoopRulesTests
         // The Check after the Fix judges it; deciding at the Fix as well would add a second round.
         var run = Run(CheckStep(W, null), Fix(CL, 1) with { Stage = RunStage.Review });
 
-        Assert.Same(LoopDecision.NothingToDo, Ended(run, 1));
+        Ended(run, 1).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     [Fact]
@@ -696,11 +686,11 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 5);
 
-        Assert.Equal(LL, decision.Loop);
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.False(decision.EndsAsFixRequested);
+        decision.Loop.ShouldBe(LL);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.EndsAsFixRequested.ShouldBeFalse();
         AssertChange(decision.Change, 5, 7, RunStepKind.Edit, RunStage.Delivery, added: 1);
-        Assert.False(decision.Change!.AddsADecision);
+        decision.Change!.AddsADecision.ShouldBeFalse();
         AssertStep(decision.Change.Added[0], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, LL, 1);
     }
 
@@ -723,8 +713,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, succeeded: false);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -736,8 +726,8 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, flag: flag);
 
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
-        Assert.Equal("conflict: Which wins?", decision.Change!.Added[0].Detail);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.Change!.Added[0].Detail.ShouldBe("conflict: Which wins?");
     }
 
     [Fact]
@@ -749,7 +739,7 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, verdict: ReviewVerdict.Revise, flag: flag, noProgress: true);
 
-        Assert.Equal("conflict: Which wins?", decision.Change!.Added[0].Detail);
+        decision.Change!.Added[0].Detail.ShouldBe("conflict: Which wins?");
     }
 
     [Fact]
@@ -762,9 +752,9 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 3, succeeded: false, verdict: ReviewVerdict.Revise, flag: flag, noProgress: true);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
-        Assert.Null(decision.SentenceAdded);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
+        decision.SentenceAdded.ShouldBeNull();
     }
 
     // Adding some steps.
@@ -778,7 +768,7 @@ public sealed class LoopRulesTests
 
         var added = LoopRules.AddSomeSteps(run, CL, 4, 2, 0);
 
-        var check = Assert.Single(added);
+        var check = added.ShouldHaveSingleItem();
         AssertStep(check, "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, CL, 2);
     }
 
@@ -790,7 +780,7 @@ public sealed class LoopRulesTests
         // Only a Check is run again without a Fix; any other loop would go round changing nothing.
         var run = Around(ReviewStep(W, null), CheckStep(W, null));
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => LoopRules.AddSomeSteps(run, loop, 4, 0, 0));
+        Should.Throw<ArgumentOutOfRangeException>(() => LoopRules.AddSomeSteps(run, loop, 4, 0, 0)).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     [Theory]
@@ -801,7 +791,7 @@ public sealed class LoopRulesTests
         // Rounds are added one at a time; any other k would skip or repeat a counted round.
         var run = Around(ReviewStep(W, null), CheckStep(W, null));
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => LoopRules.AddSomeSteps(run, CL, 4, 0, k));
+        Should.Throw<ArgumentOutOfRangeException>(() => LoopRules.AddSomeSteps(run, CL, 4, 0, k)).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -812,7 +802,7 @@ public sealed class LoopRulesTests
 
         var added = LoopRules.AddSomeSteps(run, LL, 5, 0, 1);
 
-        AssertStep(Assert.Single(added), "Resolve", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 1);
+        AssertStep(added.ShouldHaveSingleItem(), "Resolve", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 1);
     }
 
     [Fact]
@@ -821,7 +811,7 @@ public sealed class LoopRulesTests
         // A Review made up from nothing would have no agent, model or bound to run with.
         var run = Around(CheckStep(W, null));
 
-        Assert.Throws<InvalidOperationException>(() => LoopRules.AddSomeSteps(run, RL, 3, 0, 1));
+        Should.Throw<InvalidOperationException>(() => LoopRules.AddSomeSteps(run, RL, 3, 0, 1)).ShouldBeOfType<InvalidOperationException>();
     }
 
     [Fact]
@@ -830,7 +820,7 @@ public sealed class LoopRulesTests
         // A Check made up from nothing would have no agent or model to run with.
         var run = Around(ReviewStep(W, null));
 
-        Assert.Throws<InvalidOperationException>(() => LoopRules.AddSomeSteps(run, CL, 3, 0, 1));
+        Should.Throw<InvalidOperationException>(() => LoopRules.AddSomeSteps(run, CL, 3, 0, 1)).ShouldBeOfType<InvalidOperationException>();
     }
 
     // Before Land.
@@ -839,7 +829,7 @@ public sealed class LoopRulesTests
     public void TriesBeforeLand_FreshLand_ReturnsTrue()
     {
         // Landing without a trial merge could publish a branch that conflicts with the base.
-        Assert.True(LoopRules.TriesBeforeLand(Around(CheckStep(W, null))));
+        LoopRules.TriesBeforeLand(Around(CheckStep(W, null))).ShouldBeTrue();
     }
 
     [Fact]
@@ -847,7 +837,7 @@ public sealed class LoopRulesTests
     {
         // The person continued without resolution, landing without the base merged in; a trial would
         // bring the decision back.
-        Assert.False(LoopRules.TriesBeforeLand(Around(CheckStep(W, null), Decision(LL, 0, RunStage.Delivery, DecideAnswer.ContinueWithoutResolution))));
+        LoopRules.TriesBeforeLand(Around(CheckStep(W, null), Decision(LL, 0, RunStage.Delivery, DecideAnswer.ContinueWithoutResolution))).ShouldBeFalse();
     }
 
     [Fact]
@@ -856,8 +846,8 @@ public sealed class LoopRulesTests
         // A clean branch lands at once, with no Resolve to spend an agent on.
         var decision = LoopRules.AfterTrial(Around(CheckStep(W, null)), []);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Null(decision.Change);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -869,8 +859,8 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterTrial(run, ["a.cs"]);
 
-        Assert.Equal(LL, decision.Loop);
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
+        decision.Loop.ShouldBe(LL);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
         AssertChange(decision.Change, 4, 6, RunStepKind.Check, RunStage.Delivery, added: 1);
         AssertStep(decision.Change!.Added[0], "Resolve", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 1);
     }
@@ -886,7 +876,7 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterTrial(run, ["a.cs"]);
 
-        AssertStep(Assert.Single(decision.Change!.Added), "Resolve", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 2);
+        AssertStep(decision.Change!.Added.ShouldHaveSingleItem(), "Resolve", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 2);
     }
 
     [Fact]
@@ -898,10 +888,10 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterTrial(run, ["a.cs", "b.cs"]);
 
-        Assert.Equal(LL, decision.Loop);
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        decision.Loop.ShouldBe(LL);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         AssertChange(decision.Change, 10, 12, RunStepKind.Check, RunStage.Delivery, added: 1);
-        Assert.True(decision.Change!.AddsADecision);
+        decision.Change!.AddsADecision.ShouldBeTrue();
         AssertDecision(
             decision.Change.Added[0],
             LL,
@@ -922,7 +912,7 @@ public sealed class LoopRulesTests
 
         run = run.WithStep(run.Steps.Count - 1, land => land with { MaxFixes = 1 });
 
-        Assert.Equal(LoopOutcome.AskThePerson, LoopRules.AfterTrial(run, ["a.cs"]).Outcome);
+        LoopRules.AfterTrial(run, ["a.cs"]).Outcome.ShouldBe(LoopOutcome.AskThePerson);
     }
 
     [Fact]
@@ -935,7 +925,7 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterTrial(run, ["a.cs"]);
 
-        Assert.Equal(RunStage.Review, decision.Change!.Stage);
+        decision.Change!.Stage.ShouldBe(RunStage.Review);
     }
 
     [Fact]
@@ -946,7 +936,7 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterTrial(run, ["a", "b", "c", "d", "e", "f", "g"]);
 
-        Assert.EndsWith("a, b, c, d, e, and 2 more.", decision.Change!.Added[0].Detail);
+        decision.Change!.Added[0].Detail.ShouldEndWith("a, b, c, d, e, and 2 more.", Case.Sensitive);
     }
 
     [Fact]
@@ -965,8 +955,8 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterTrial(run, ["a.cs"]);
 
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
-        Assert.Equal(5, decision.Change!.Added[0].Round);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.Change!.Added[0].Round.ShouldBe(5);
     }
 
     // After an answer.
@@ -979,12 +969,12 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Equal(RL, decision.Loop);
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
+        decision.Loop.ShouldBe(RL);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
         AssertChange(decision.Change, 5, 9, RunStepKind.Approve, RunStage.Review, added: 2);
-        Assert.Equal(DecideAnswer.ContinueWithFeedback, decision.Change!.Answer);
-        Assert.True(decision.Change.DropsTheLoopsWaitingSteps);
-        Assert.False(decision.Change.AddsADecision);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
+        decision.Change.AddsADecision.ShouldBeFalse();
         AssertStep(decision.Change.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, RL, 2);
         AssertStep(decision.Change.Added[1], "Review", RunStepKind.Review, RunPerformer.Agent, ReviewAgent, ReviewModel, 2, RL, 2);
     }
@@ -998,15 +988,13 @@ public sealed class LoopRulesTests
 
         var applied = run.Applying(LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback).Change!);
 
-        Assert.Equal(
-            [
+        Marks(applied).ShouldBe([
                 ("Prepare", W, null), ("Plan", W, null), ("Edit", W, null), ("Review", W, null),
                 ("Fix", RL, 1), ("Decide", RL, 1),
                 ("Fix", RL, 2), ("Review", RL, 2),
                 ("Check", W, null), ("Land", W, null),
-            ],
-            Marks(applied));
-        Assert.Equal(DecideAnswer.ContinueWithFeedback, applied.Steps[5].Decision);
+            ]);
+        applied.Steps[5].Decision.ShouldBe(DecideAnswer.ContinueWithFeedback);
     }
 
     [Fact]
@@ -1019,7 +1007,7 @@ public sealed class LoopRulesTests
         var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback);
 
         AssertChange(decision.Change, 4, 7, RunStepKind.Approve, RunStage.Review, added: 2);
-        Assert.Equal(DecideAnswer.ContinueWithFeedback, decision.Change!.Answer);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
         AssertStep(decision.Change.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, RL, 1);
         AssertStep(decision.Change.Added[1], "Review", RunStepKind.Review, RunPerformer.Agent, ReviewAgent, ReviewModel, 2, RL, 1);
     }
@@ -1032,11 +1020,11 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithoutResolution);
 
-        Assert.Equal(RL, decision.Loop);
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        decision.Loop.ShouldBe(RL);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
         AssertChange(decision.Change, 4, 7, RunStepKind.Approve, RunStage.Review, added: 0);
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, decision.Change!.Answer);
-        Assert.True(decision.Change.DropsTheLoopsWaitingSteps);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
     }
 
     [Fact]
@@ -1048,14 +1036,12 @@ public sealed class LoopRulesTests
 
         var applied = run.Applying(LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithoutResolution).Change!);
 
-        Assert.Equal(
-            [
+        Marks(applied).ShouldBe([
                 ("Prepare", W, null), ("Plan", W, null), ("Edit", W, null), ("Review", W, null),
                 ("Fix", RL, 1), ("Decide", RL, 1),
                 ("Check", W, null), ("Land", W, null),
-            ],
-            Marks(applied));
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, applied.Steps[5].Decision);
+            ]);
+        applied.Steps[5].Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
     }
 
     [Fact]
@@ -1069,11 +1055,11 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Equal(CL, decision.Loop);
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
+        decision.Loop.ShouldBe(CL);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
         AssertChange(decision.Change, 5, 7, RunStepKind.Approve, RunStage.Review, added: 2);
-        Assert.Equal(DecideAnswer.ContinueWithFeedback, decision.Change!.Answer);
-        Assert.True(decision.Change.DropsTheLoopsWaitingSteps);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
         AssertStep(decision.Change.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, CL, 4);
         AssertStep(decision.Change.Added[1], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, CL, 4);
     }
@@ -1103,7 +1089,7 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Equal(RunStage.Implementation, decision.Change!.Stage);
+        decision.Change!.Stage.ShouldBe(RunStage.Implementation);
     }
 
     [Fact]
@@ -1117,11 +1103,11 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithoutResolution);
 
-        Assert.Equal(CL, decision.Loop);
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        decision.Loop.ShouldBe(CL);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
         AssertChange(decision.Change, 5, 7, RunStepKind.Approve, RunStage.Review, added: 0);
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, decision.Change!.Answer);
-        Assert.True(decision.Change.DropsTheLoopsWaitingSteps);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
     }
 
     [Fact]
@@ -1132,11 +1118,11 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 11, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Equal(LL, decision.Loop);
-        Assert.Equal(LoopOutcome.Again, decision.Outcome);
+        decision.Loop.ShouldBe(LL);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
         AssertChange(decision.Change, 11, 13, RunStepKind.Approve, RunStage.Delivery, added: 1);
-        Assert.Equal(DecideAnswer.ContinueWithFeedback, decision.Change!.Answer);
-        Assert.True(decision.Change.DropsTheLoopsWaitingSteps);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithFeedback);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
         AssertStep(decision.Change.Added[0], "Resolve", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 4);
     }
 
@@ -1148,11 +1134,11 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 11, DecideAnswer.ContinueWithoutResolution);
 
-        Assert.Equal(LL, decision.Loop);
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        decision.Loop.ShouldBe(LL);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
         AssertChange(decision.Change, 11, 13, RunStepKind.Approve, RunStage.Delivery, added: 0);
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, decision.Change!.Answer);
-        Assert.True(decision.Change.DropsTheLoopsWaitingSteps);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
     }
 
     [Fact]
@@ -1164,9 +1150,9 @@ public sealed class LoopRulesTests
 
         var applied = run.Applying(LoopRules.AfterAnswer(run, 11, DecideAnswer.ContinueWithoutResolution).Change!);
 
-        Assert.Equal(run.Steps.Count, applied.Steps.Count);
-        Assert.True(LoopRules.LandContinuedWithoutResolution(applied));
-        Assert.False(LoopRules.TriesBeforeLand(applied));
+        applied.Steps.Count.ShouldBe(run.Steps.Count);
+        LoopRules.LandContinuedWithoutResolution(applied).ShouldBeTrue();
+        LoopRules.TriesBeforeLand(applied).ShouldBeFalse();
     }
 
     [Fact]
@@ -1177,9 +1163,9 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithoutResolution);
 
-        Assert.Equal("Run {RunId} carried on from a check decision with no check before it to answer.", decision.NotTakenWarning);
-        Assert.Null(decision.Change);
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        decision.NotTakenWarning.ShouldBe("Run {RunId} carried on from a check decision with no check before it to answer.");
+        decision.Change.ShouldBeNull();
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
     }
 
     [Fact]
@@ -1190,8 +1176,8 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Equal("Run {RunId} carried on from a check decision with no check before it to answer.", decision.NotTakenWarning);
-        Assert.Null(decision.Change);
+        decision.NotTakenWarning.ShouldBe("Run {RunId} carried on from a check decision with no check before it to answer.");
+        decision.Change.ShouldBeNull();
     }
 
     [Fact]
@@ -1202,9 +1188,9 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Equal("Run {RunId} carried on from a decision with no review before it to answer.", decision.NotTakenWarning);
-        Assert.Null(decision.Change);
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
+        decision.NotTakenWarning.ShouldBe("Run {RunId} carried on from a decision with no review before it to answer.");
+        decision.Change.ShouldBeNull();
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
     }
 
     [Fact]
@@ -1215,8 +1201,8 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.ContinueWithoutResolution);
 
-        Assert.Null(decision.NotTakenWarning);
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, decision.Change!.Answer);
+        decision.NotTakenWarning.ShouldBeNull();
+        decision.Change!.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
     }
 
     [Fact]
@@ -1225,7 +1211,7 @@ public sealed class LoopRulesTests
         // Pause rests the run and never reaches a loop.
         var run = Around(ReviewStep(W, null), Decision(RL, 0, RunStage.Review));
 
-        Assert.Same(LoopDecision.NothingToDo, LoopRules.AfterAnswer(run, 4, DecideAnswer.Pause));
+        LoopRules.AfterAnswer(run, 4, DecideAnswer.Pause).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     [Fact]
@@ -1234,7 +1220,7 @@ public sealed class LoopRulesTests
         // A person's own approve step has no loop behind it, so its answer must not add a round.
         var run = Around(ReviewStep(W, null), Decision(W, 0, RunStage.PlanReview));
 
-        Assert.Same(LoopDecision.NothingToDo, LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback));
+        LoopRules.AfterAnswer(run, 4, DecideAnswer.ContinueWithFeedback).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     // Pause facts.
@@ -1243,7 +1229,7 @@ public sealed class LoopRulesTests
     public void PausesOf_RunWithNoDecision_ReturnsNothing()
     {
         // A workflow's own approve step is answered with words alone, so it is no pause.
-        Assert.Empty(LoopRules.PausesOf(Run(ReviewStep(W, null), Decision(W, 0, RunStage.PlanReview), CheckStep(W, null))));
+        LoopRules.PausesOf(Run(ReviewStep(W, null), Decision(W, 0, RunStage.PlanReview), CheckStep(W, null))).ShouldBeEmpty();
     }
 
     [Fact]
@@ -1260,19 +1246,18 @@ public sealed class LoopRulesTests
 
         var pauses = LoopRules.PausesOf(run);
 
-        Assert.Equal([4, 6, 9], pauses.Select(pause => pause.Position));
-        Assert.Equal([RL, CL, LL], pauses.Select(pause => pause.Loop));
-        Assert.Equal([1, 3, 1], pauses.Select(pause => pause.Round));
-        Assert.Equal(
-            [
+        pauses.Select(pause => pause.Position).ShouldBe([4, 6, 9]);
+        pauses.Select(pause => pause.Loop).ShouldBe([RL, CL, LL]);
+        pauses.Select(pause => pause.Round).ShouldBe([1, 3, 1]);
+        pauses.Select(pause => pause.Reason).ShouldBe([
                 "scope: Is this too broad?",
                 "Three rounds of fixes did not make the check pass.",
                 "The branch still conflicts with main.",
-            ],
-            pauses.Select(pause => pause.Reason));
-        Assert.All(pauses, pause => Assert.Equal(
-            [DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause],
-            pause.Choices));
+            ]);
+        foreach (var pause in pauses)
+        {
+            pause.Choices.ShouldBe([DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause]);
+        }
     }
 
     [Theory]
@@ -1285,9 +1270,9 @@ public sealed class LoopRulesTests
     public void PausesOf_DecisionTheRunIsSittingAt_IsWaiting(RunStepOrigin loop, RunStepState state)
     {
         // A paused decision is still the one the run stands at, so it counts as waiting too.
-        var pause = Assert.Single(LoopRules.PausesOf(Run(Decision(loop, 0, RunStage.Review) with { State = state })));
+        var pause = LoopRules.PausesOf(Run(Decision(loop, 0, RunStage.Review) with { State = state })).ShouldHaveSingleItem();
 
-        Assert.True(pause.Waiting);
+        pause.Waiting.ShouldBeTrue();
     }
 
     [Fact]
@@ -1295,11 +1280,10 @@ public sealed class LoopRulesTests
     {
         var notReached = LoopRules.PausesOf(Run(
             ReviewStep(W, null), Decision(CL, 0, RunStage.Review), Decision(LL, 0, RunStage.Delivery)));
-        var passed = Assert.Single(
-            LoopRules.PausesOf(Run(Decision(RL, 0, RunStage.Review, DecideAnswer.ContinueWithFeedback))));
+        var passed = LoopRules.PausesOf(Run(Decision(RL, 0, RunStage.Review, DecideAnswer.ContinueWithFeedback))).ShouldHaveSingleItem();
 
-        Assert.All(notReached, pause => Assert.False(pause.Waiting));
-        Assert.False(passed.Waiting);
+        notReached.ShouldAllBe(pause => !pause.Waiting);
+        passed.Waiting.ShouldBeFalse();
     }
 
     [Fact]
@@ -1312,10 +1296,10 @@ public sealed class LoopRulesTests
                 "Three rounds of review did not reach a clean review.", DecideAnswer.ContinueWithoutResolution),
         });
 
-        var pause = Assert.Single(LoopRules.PausesOf(run));
+        var pause = LoopRules.PausesOf(run).ShouldHaveSingleItem();
 
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, pause.Answer);
-        Assert.Equal("Three rounds of review did not reach a clean review.", pause.Reason);
+        pause.Answer.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+        pause.Reason.ShouldBe("Three rounds of review did not reach a clean review.");
     }
 
     [Fact]
@@ -1328,7 +1312,7 @@ public sealed class LoopRulesTests
                 "conflict: which wins — left or right?", DecideAnswer.ContinueWithFeedback),
         });
 
-        Assert.Equal("conflict: which wins — left or right?", Assert.Single(LoopRules.PausesOf(run)).Reason);
+        LoopRules.PausesOf(run).ShouldHaveSingleItem().Reason.ShouldBe("conflict: which wins — left or right?");
     }
 
     [Fact]
@@ -1337,32 +1321,26 @@ public sealed class LoopRulesTests
         // Only the recorded answer's own ending is removed, never one that merely looks like it.
         const string reason = "The last round said: Accepted — Continued with feedback.";
 
-        Assert.Equal(
-            reason,
-            Assert.Single(LoopRules.PausesOf(Run(Decision(RL, 0, RunStage.Review) with { Detail = reason }))).Reason);
+        LoopRules.PausesOf(Run(Decision(RL, 0, RunStage.Review) with { Detail = reason })).ShouldHaveSingleItem().Reason.ShouldBe(reason);
     }
 
     [Fact]
     public void AnsweredSentence_ContinueWithFeedback_AppendsItsEnding()
     {
-        Assert.Equal(
-            "A flag. — Continued with feedback.",
-            LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithFeedback));
+        LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithFeedback).ShouldBe("A flag. — Continued with feedback.");
     }
 
     [Fact]
     public void AnsweredSentence_ContinueWithoutResolution_AppendsItsEnding()
     {
-        Assert.Equal(
-            "A flag. — Continued without resolution.",
-            LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithoutResolution));
+        LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithoutResolution).ShouldBe("A flag. — Continued without resolution.");
     }
 
     [Fact]
     public void AnsweredSentence_Pause_ReturnsTheReasonUnchanged()
     {
         // Pause rests the run instead of answering a loop, so it adds no ending.
-        Assert.Equal("A flag.", LoopRules.AnsweredSentence("A flag.", DecideAnswer.Pause));
+        LoopRules.AnsweredSentence("A flag.", DecideAnswer.Pause).ShouldBe("A flag.");
     }
 
     // Reading the answer.
@@ -1373,22 +1351,22 @@ public sealed class LoopRulesTests
         // The stored word is the only source of the answer, so each word reads back as itself.
         var decision = Decision(RL, 1, RunStage.Review, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Equal(DecideAnswer.ContinueWithFeedback, LoopRules.AnswerAt(decision));
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, LoopRules.AnswerAt(decision with { Decision = DecideAnswer.ContinueWithoutResolution }));
+        LoopRules.AnswerAt(decision).ShouldBe(DecideAnswer.ContinueWithFeedback);
+        LoopRules.AnswerAt(decision with { Decision = DecideAnswer.ContinueWithoutResolution }).ShouldBe(DecideAnswer.ContinueWithoutResolution);
     }
 
     [Fact]
     public void AnswerAt_DecisionNotYetAnswered_ReturnsNull()
     {
         // A waiting decision read as answered would let the run walk past it.
-        Assert.Null(LoopRules.AnswerAt(Decision(RL, 1, RunStage.Review)));
+        LoopRules.AnswerAt(Decision(RL, 1, RunStage.Review)).ShouldBeNull();
     }
 
     [Fact]
     public void AnswerAt_WorkflowApproveStep_ReturnsNull()
     {
         // A person's own approve step is answered with words and records no choice, so there is none to read.
-        Assert.Null(LoopRules.AnswerAt(Decision(W, 0, RunStage.PlanReview) with { State = RunStepState.Succeeded }));
+        LoopRules.AnswerAt(Decision(W, 0, RunStage.PlanReview) with { State = RunStepState.Succeeded }).ShouldBeNull();
     }
 
     [Fact]
@@ -1396,29 +1374,29 @@ public sealed class LoopRulesTests
     {
         // This is what lets Land publish without a trial once the person chose to continue without
         // resolution.
-        Assert.True(LoopRules.LandContinuedWithoutResolution(Run(Decision(LL, 2, RunStage.Delivery, DecideAnswer.ContinueWithoutResolution))));
+        LoopRules.LandContinuedWithoutResolution(Run(Decision(LL, 2, RunStage.Delivery, DecideAnswer.ContinueWithoutResolution))).ShouldBeTrue();
     }
 
     [Fact]
     public void LandContinuedWithoutResolution_ResolveAfterTheDecision_ReturnsFalse()
     {
         // Once a Resolve has run the branch has changed, and the earlier choice no longer holds.
-        Assert.False(LoopRules.LandContinuedWithoutResolution(
-            Run(Decision(LL, 2, RunStage.Delivery, DecideAnswer.ContinueWithoutResolution), Resolve(3))));
+        LoopRules.LandContinuedWithoutResolution(
+            Run(Decision(LL, 2, RunStage.Delivery, DecideAnswer.ContinueWithoutResolution), Resolve(3))).ShouldBeFalse();
     }
 
     [Fact]
     public void LandContinuedWithoutResolution_DecisionContinuedWithFeedback_ReturnsFalse()
     {
         // Continue with feedback asked for another round, not for landing unchecked.
-        Assert.False(LoopRules.LandContinuedWithoutResolution(Run(Decision(LL, 2, RunStage.Delivery, DecideAnswer.ContinueWithFeedback))));
+        LoopRules.LandContinuedWithoutResolution(Run(Decision(LL, 2, RunStage.Delivery, DecideAnswer.ContinueWithFeedback))).ShouldBeFalse();
     }
 
     [Fact]
     public void LandContinuedWithoutResolution_NoDecision_ReturnsFalse()
     {
         // A run with no Land decision has no answer to skip the trial on, so it must try the merge.
-        Assert.False(LoopRules.LandContinuedWithoutResolution(Run(Resolve(1))));
+        LoopRules.LandContinuedWithoutResolution(Run(Resolve(1))).ShouldBeFalse();
     }
 
     [Fact]
@@ -1428,12 +1406,12 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 2, held: ["CLAUDE.md"]);
 
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
         AssertChange(decision.Change, 2, 5, RunStepKind.Edit, RunStage.Implementation, added: 1);
-        Assert.True(decision.Change!.AddsADecision);
-        Assert.Equal(RunStepOrigin.LockedFiles, decision.Change.Added[0].Origin);
-        Assert.Equal(RunStepKind.Approve, decision.Change.Added[0].Kind);
-        Assert.StartsWith("This step changed a locked file: CLAUDE.md.", decision.Change.Added[0].Detail);
+        decision.Change!.AddsADecision.ShouldBeTrue();
+        decision.Change.Added[0].Origin.ShouldBe(RunStepOrigin.LockedFiles);
+        decision.Change.Added[0].Kind.ShouldBe(RunStepKind.Approve);
+        decision.Change.Added[0].Detail.ShouldStartWith("This step changed a locked file: CLAUDE.md.", Case.Sensitive);
     }
 
     [Fact]
@@ -1444,11 +1422,9 @@ public sealed class LoopRulesTests
 
         var decision = Ended(run, 4, check: CheckVerdict.Fail, held: ["docs/ADR-004.md"]);
 
-        Assert.Equal(LoopOutcome.AskThePerson, decision.Outcome);
-        Assert.True(decision.EndsAsFixRequested);
-        Assert.Equal(
-            [RunStepOrigin.LockedFiles, CL, CL],
-            decision.Change!.Added.Select(step => step.Origin));
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.EndsAsFixRequested.ShouldBeTrue();
+        decision.Change!.Added.Select(step => step.Origin).ShouldBe([RunStepOrigin.LockedFiles, CL, CL]);
     }
 
     [Fact]
@@ -1457,7 +1433,7 @@ public sealed class LoopRulesTests
         // The run ends at the step, and a retry puts its files back.
         var run = Around(ReviewStep(W, null));
 
-        Assert.Same(LoopDecision.NothingToDo, Ended(run, 2, succeeded: false, held: ["CLAUDE.md"]));
+        Ended(run, 2, succeeded: false, held: ["CLAUDE.md"]).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     [Fact]
@@ -1467,10 +1443,10 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.Allow);
 
-        Assert.Equal(LoopOutcome.Passes, decision.Outcome);
-        Assert.Equal(DecideAnswer.Allow, decision.Change!.Answer);
-        Assert.Empty(decision.Change.Added);
-        Assert.False(decision.Change.DropsTheLoopsWaitingSteps);
+        decision.Outcome.ShouldBe(LoopOutcome.Passes);
+        decision.Change!.Answer.ShouldBe(DecideAnswer.Allow);
+        decision.Change.Added.ShouldBeEmpty();
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeFalse();
     }
 
     [Fact]
@@ -1480,8 +1456,8 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Null(decision.Change);
-        Assert.NotNull(decision.NotTakenWarning);
+        decision.Change.ShouldBeNull();
+        decision.NotTakenWarning.ShouldNotBeNull();
     }
 
     [Fact]
@@ -1494,8 +1470,8 @@ public sealed class LoopRulesTests
 
         var decision = LoopRules.AfterAnswer(run, 5, DecideAnswer.ContinueWithFeedback);
 
-        Assert.Null(decision.NotTakenWarning);
-        Assert.Equal([RunStepKind.Edit, RunStepKind.Check], decision.Change!.Added.Select(step => step.Kind));
+        decision.NotTakenWarning.ShouldBeNull();
+        decision.Change!.Added.Select(step => step.Kind).ShouldBe([RunStepKind.Edit, RunStepKind.Check]);
     }
 
     [Fact]
@@ -1508,15 +1484,13 @@ public sealed class LoopRulesTests
             LockedFilesDecision(RunStage.Review),
             CheckStep(CL, 4));
 
-        Assert.Equal(1, LoopRules.RoundsSinceLastDecision(run, 3, CL));
+        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
     }
 
     [Fact]
     public void ChoicesAt_LockedFilesDecision_IsAllowDropAndPause()
     {
-        Assert.Equal(
-            [DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause],
-            LoopRules.ChoicesAt(LockedFilesDecision()));
+        LoopRules.ChoicesAt(LockedFilesDecision()).ShouldBe([DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause]);
     }
 
     [Fact]
@@ -1529,21 +1503,17 @@ public sealed class LoopRulesTests
             Detail = LoopRules.AnsweredSentence("This step changed a locked file: CLAUDE.md.", DecideAnswer.Allow),
         });
 
-        var pause = Assert.Single(LoopRules.PausesOf(run));
+        var pause = LoopRules.PausesOf(run).ShouldHaveSingleItem();
 
-        Assert.Equal("This step changed a locked file: CLAUDE.md.", pause.Reason);
-        Assert.Equal(DecideAnswer.Allow, pause.Answer);
+        pause.Reason.ShouldBe("This step changed a locked file: CLAUDE.md.");
+        pause.Answer.ShouldBe(DecideAnswer.Allow);
     }
 
-    private static RunStep LockedFilesDecision(RunStage stage = RunStage.Implementation) => new()
-    {
-        Name = "Decide",
-        Kind = RunStepKind.Approve,
-        Performer = RunPerformer.Person,
-        Stage = stage,
-        Origin = RunStepOrigin.LockedFiles,
-        Detail = "This step changed a locked file: CLAUDE.md.",
-    };
+    private static RunStep LockedFilesDecision(RunStage stage = RunStage.Implementation) =>
+        StepBuilder.Decide(RunStepOrigin.LockedFiles).InStage(stage).Build() with
+        {
+            Detail = "This step changed a locked file: CLAUDE.md.",
+        };
 
     private static LoopDecision Ended(
         Run run,
@@ -1583,12 +1553,12 @@ public sealed class LoopRulesTests
         RunStage stage,
         int added)
     {
-        Assert.NotNull(change);
-        Assert.Equal(insertAfter, change.InsertAfterPosition);
-        Assert.Equal(countWhenDecided, change.StepCountWhenDecided);
-        Assert.Equal(kindAtInsert, change.KindAtInsertPosition);
-        Assert.Equal(stage, change.Stage);
-        Assert.Equal(added, change.Added.Count);
+        change.ShouldNotBeNull();
+        change.InsertAfterPosition.ShouldBe(insertAfter);
+        change.StepCountWhenDecided.ShouldBe(countWhenDecided);
+        change.KindAtInsertPosition.ShouldBe(kindAtInsert);
+        change.Stage.ShouldBe(stage);
+        change.Added.Count.ShouldBe(added);
     }
 
     /// <summary>Compared field by field: <c>Added</c> is a list, and two lists of equal steps are not equal by reference.</summary>
@@ -1603,100 +1573,89 @@ public sealed class LoopRulesTests
         RunStepOrigin origin,
         int? round)
     {
-        Assert.Equal(name, step.Name);
-        Assert.Equal(kind, step.Kind);
-        Assert.Equal(performer, step.Performer);
-        Assert.Equal(agent, step.Agent);
-        Assert.Equal(model, step.Model);
-        Assert.Equal(maxFixes, step.MaxFixes);
-        Assert.Equal(origin, step.Origin);
-        Assert.Equal(round, step.Round);
-        Assert.Equal(RunStepState.Waiting, step.State);
-        Assert.Null(step.StartedAt);
-        Assert.Null(step.Commit);
-        Assert.Null(step.Detail);
+        step.Name.ShouldBe(name);
+        step.Kind.ShouldBe(kind);
+        step.Performer.ShouldBe(performer);
+        step.Agent.ShouldBe(agent);
+        step.Model.ShouldBe(model);
+        step.MaxFixes.ShouldBe(maxFixes);
+        step.Origin.ShouldBe(origin);
+        step.Round.ShouldBe(round);
+        step.State.ShouldBe(RunStepState.Waiting);
+        step.StartedAt.ShouldBeNull();
+        step.Commit.ShouldBeNull();
+        step.Detail.ShouldBeNull();
     }
 
     private static void AssertDecision(RunStep step, RunStepOrigin loop, int round, string reason)
     {
-        Assert.Equal("Decide", step.Name);
-        Assert.Equal(RunStepKind.Approve, step.Kind);
-        Assert.Equal(RunPerformer.Person, step.Performer);
-        Assert.Null(step.Agent);
-        Assert.Null(step.Model);
-        Assert.Null(step.MaxFixes);
-        Assert.Equal(loop, step.Origin);
-        Assert.Equal(round, step.Round);
-        Assert.Equal(reason, step.Detail);
+        step.Name.ShouldBe("Decide");
+        step.Kind.ShouldBe(RunStepKind.Approve);
+        step.Performer.ShouldBe(RunPerformer.Person);
+        step.Agent.ShouldBeNull();
+        step.Model.ShouldBeNull();
+        step.MaxFixes.ShouldBeNull();
+        step.Origin.ShouldBe(loop);
+        step.Round.ShouldBe(round);
+        step.Detail.ShouldBe(reason);
     }
 
     private static List<(string Name, RunStepOrigin Origin, int? Round)> Marks(Run run) =>
         [.. run.Steps.Select(step => (step.Name, step.Origin, step.Round))];
 
-    private static RunStep EditStep() => new()
-    {
-        Name = "Edit",
-        Kind = RunStepKind.Edit,
-        Performer = RunPerformer.Agent,
-        Stage = RunStage.Implementation,
-        Agent = EditAgent,
-        Model = EditModel,
-    };
+    private static RunStep EditStep() =>
+        StepBuilder.Edit().ByAgent(EditAgent).UsingModel(EditModel).Build();
 
-    private static RunStep ReviewStep(RunStepOrigin origin, int? round) => new()
-    {
-        Name = "Review",
-        Kind = RunStepKind.Review,
-        Performer = RunPerformer.Agent,
-        Stage = RunStage.Review,
-        Agent = ReviewAgent,
-        Model = ReviewModel,
-        MaxFixes = 2,
-        Origin = origin,
-        Round = round,
-    };
+    private static RunStep ReviewStep(RunStepOrigin origin, int? round) =>
+        StepBuilder.Review()
+            .InStage(RunStage.Review)
+            .ByAgent(ReviewAgent)
+            .UsingModel(ReviewModel)
+            .AllowingFixes(2)
+            .InsertedBy(origin, round)
+            .Build();
 
     private static RunStep CheckStep(
         RunStepOrigin origin,
         int? round,
         string? agent = null,
         string? model = null,
-        RunStage stage = RunStage.Implementation) => new()
+        RunStage stage = RunStage.Implementation)
     {
-        Name = "Check",
-        Kind = RunStepKind.Check,
-        Performer = RunPerformer.Agent,
-        Stage = stage,
-        Agent = agent,
-        Model = model,
-        Origin = origin,
-        Round = round,
-    };
+        var step = StepBuilder.Check().InStage(stage).InsertedBy(origin, round);
 
-    private static RunStep Fix(RunStepOrigin origin, int round) => new()
-    {
-        Name = "Fix",
-        Kind = RunStepKind.Edit,
-        Performer = RunPerformer.Agent,
-        Stage = RunStage.Review,
-        Agent = EditAgent,
-        Model = EditModel,
-        Origin = origin,
-        Round = round,
-    };
+        if (agent is not null)
+        {
+            step = step.ByAgent(agent);
+        }
 
-    private static RunStep Resolve(int round) => new()
-    {
-        Name = "Resolve",
-        Kind = RunStepKind.Edit,
-        Performer = RunPerformer.Agent,
-        Stage = RunStage.Delivery,
-        Agent = EditAgent,
-        Model = EditModel,
-        Origin = LL,
-        Round = round,
-    };
+        if (model is not null)
+        {
+            step = step.UsingModel(model);
+        }
 
+        return step.Build();
+    }
+
+    private static RunStep Fix(RunStepOrigin origin, int round) =>
+        StepBuilder.Edit()
+            .Named("Fix")
+            .InStage(RunStage.Review)
+            .ByAgent(EditAgent)
+            .UsingModel(EditModel)
+            .InsertedBy(origin, round)
+            .Build();
+
+    private static RunStep Resolve(int round) =>
+        StepBuilder.Edit()
+            .Named("Resolve")
+            .InStage(RunStage.Delivery)
+            .ByAgent(EditAgent)
+            .UsingModel(EditModel)
+            .InsertedBy(LL, round)
+            .Build();
+
+    // A decision carries an answer and a state the builder does not set, so it is described here.
     private static RunStep Decision(RunStepOrigin origin, int round, RunStage stage, DecideAnswer? answer = null) => new()
     {
         Name = "Decide",
@@ -1712,11 +1671,11 @@ public sealed class LoopRulesTests
     /// <summary>Prepare 0, Plan 1 and Edit 2, then the steps given from position 3, then Land.</summary>
     private static Run Around(params RunStep[] steps) => Run(
     [
-        new RunStep { Name = "Prepare", Kind = RunStepKind.Prepare, Performer = RunPerformer.Tool, Stage = RunStage.Plan },
-        new RunStep { Name = "Plan", Kind = RunStepKind.Plan, Performer = RunPerformer.Agent, Stage = RunStage.Plan },
+        StepBuilder.Prepare().Build(),
+        StepBuilder.Plan().Build(),
         EditStep(),
         .. steps,
-        new RunStep { Name = "Land", Kind = RunStepKind.Land, Performer = RunPerformer.Tool, Stage = RunStage.Delivery },
+        StepBuilder.Land().Build(),
     ]);
 
     /// <summary>
@@ -1743,6 +1702,11 @@ public sealed class LoopRulesTests
         return Around([.. steps]) with { BaseBranch = "main" };
     }
 
+    /// <summary>The run these steps make, under a fixed id.</summary>
+    /// <remarks>
+    /// It takes steps already built, some carrying a decision's answer and state the builders set
+    /// neither of, so the run is assembled around them.
+    /// </remarks>
     private static Run Run(params RunStep[] steps) => new()
     {
         Id = "aaaaaaaa",

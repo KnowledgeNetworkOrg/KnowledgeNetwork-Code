@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -37,10 +38,10 @@ public sealed class StepCommitsTests
 
         var trailers = await repository.TrailersOfHeadAsync();
 
-        Assert.Equal("a3f21b9c", trailers["Run-Id"]);
-        Assert.Equal("understand", trailers["Step"]);
-        Assert.Equal("alwaysmiddle/KnowledgeNetwork-Code#31", trailers["Card"]);
-        Assert.Equal("succeeded", trailers["Outcome"]);
+        trailers["Run-Id"].ShouldBe("a3f21b9c");
+        trailers["Step"].ShouldBe("understand");
+        trailers["Card"].ShouldBe("alwaysmiddle/KnowledgeNetwork-Code#31");
+        trailers["Outcome"].ShouldBe("succeeded");
     }
 
     [NeedsGitFact]
@@ -61,8 +62,8 @@ public sealed class StepCommitsTests
 
         var message = await repository.MessageOfHeadAsync();
 
-        Assert.Contains("## What changed", message);
-        Assert.Contains("# Assumptions: none", message);
+        message.ShouldContain("## What changed", Case.Sensitive);
+        message.ShouldContain("# Assumptions: none", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -80,7 +81,7 @@ public sealed class StepCommitsTests
             StageEverything = false,
         });
 
-        Assert.Equal(2, await repository.CommitCountAsync());
+        (await repository.CommitCountAsync()).ShouldBe(2);
     }
 
     [NeedsGitFact]
@@ -100,7 +101,7 @@ public sealed class StepCommitsTests
             StageEverything = false,
         });
 
-        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
     }
 
     [NeedsGitFact]
@@ -120,13 +121,13 @@ public sealed class StepCommitsTests
             StageEverything = true,
         });
 
-        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
 
         var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
 
-        Assert.Equal(1, size.Files);
-        Assert.Equal(3, size.Added);
-        Assert.Equal(0, size.Removed);
+        size.Files.ShouldBe(1);
+        size.Added.ShouldBe(3);
+        size.Removed.ShouldBe(0);
     }
 
     [NeedsGitFact]
@@ -148,8 +149,8 @@ public sealed class StepCommitsTests
 
         var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
 
-        Assert.Equal(2, size.Files);
-        Assert.Contains("2 files", size.Describe());
+        size.Files.ShouldBe(2);
+        size.Describe().ShouldContain("2 files", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -162,7 +163,7 @@ public sealed class StepCommitsTests
 
         var pushed = await repository.Commits.PushAsync(repository.Path, "main");
 
-        Assert.False(pushed);
+        pushed.ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -175,7 +176,7 @@ public sealed class StepCommitsTests
 
         await repository.WriteAsync(".kncode/runs/a3f21b9c.md", "# Run a3f21b9c\n");
 
-        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -198,8 +199,8 @@ public sealed class StepCommitsTests
 
         var size = await repository.Commits.MeasureAsync(repository.Path, before, after);
 
-        Assert.True(size.IsNothing);
-        Assert.Equal("no files", size.Describe());
+        size.IsNothing.ShouldBeTrue();
+        size.Describe().ShouldBe("no files");
     }
 
     [NeedsGitFact]
@@ -225,8 +226,8 @@ public sealed class StepCommitsTests
         var committed = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.Contains(".kncode/runs/a3f21b9c.md", committed.StandardOutput);
-        Assert.DoesNotContain("stray.txt", committed.StandardOutput);
+        committed.StandardOutput.ShouldContain(".kncode/runs/a3f21b9c.md", Case.Sensitive);
+        committed.StandardOutput.ShouldNotContain("stray.txt", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -247,8 +248,8 @@ public sealed class StepCommitsTests
 
         var diff = await repository.Commits.DiffAsync(repository.Path, before);
 
-        Assert.Contains("src/Reader.cs", diff);
-        Assert.Contains("+two", diff);
+        diff.ShouldContain("src/Reader.cs", Case.Sensitive);
+        diff.ShouldContain("+two", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -258,7 +259,7 @@ public sealed class StepCommitsTests
 
         var head = await repository.Commits.HeadAsync(repository.Path);
 
-        Assert.Equal("", await repository.Commits.DiffAsync(repository.Path, head));
+        (await repository.Commits.DiffAsync(repository.Path, head)).ShouldBe("");
     }
 
     [NeedsGitFact]
@@ -280,7 +281,7 @@ public sealed class StepCommitsTests
             StageEverything = true,
         });
 
-        Assert.Equal("", await repository.Commits.DiffAsync(repository.Path, before));
+        (await repository.Commits.DiffAsync(repository.Path, before)).ShouldBe("");
     }
 
     [NeedsGitFact]
@@ -304,8 +305,8 @@ public sealed class StepCommitsTests
         var file = await repository.Commits.FileAsync(
             repository.Path, commit, ".kncode/runs/a3f21b9c/002-plan-claude.md");
 
-        Assert.Contains("1. Read the card.", file);
-        Assert.Contains("2. Change the reader.", file);
+        file.ShouldContain("1. Read the card.", Case.Sensitive);
+        file.ShouldContain("2. Change the reader.", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -317,10 +318,8 @@ public sealed class StepCommitsTests
 
         var commit = await repository.Commits.HeadAsync(repository.Path);
 
-        Assert.Equal(
-            "",
-            await repository.Commits.FileAsync(
-                repository.Path, commit, ".kncode/runs/a3f21b9c/002-plan-claude.md"));
+        (await repository.Commits.FileAsync(
+                repository.Path, commit, ".kncode/runs/a3f21b9c/002-plan-claude.md")).ShouldBe("");
     }
 
     [NeedsGitFact]
@@ -328,12 +327,10 @@ public sealed class StepCommitsTests
     {
         using var repository = await TempRepository.NewAsync();
 
-        Assert.Equal(
-            "",
-            await repository.Commits.FileAsync(
+        (await repository.Commits.FileAsync(
                 repository.Path,
                 "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-                ".kncode/runs/a3f21b9c/002-plan-claude.md"));
+                ".kncode/runs/a3f21b9c/002-plan-claude.md")).ShouldBe("");
     }
 
     [NeedsGitFact]
@@ -354,8 +351,8 @@ public sealed class StepCommitsTests
             AlsoStage = [".kncode/runs/never-written.md"],
         });
 
-        Assert.Equal(2, await repository.CommitCountAsync());
-        Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warning);
+        (await repository.CommitCountAsync()).ShouldBe(2);
+        log.Entries.ShouldContain(entry => entry.Level == LogLevel.Warning);
     }
 
     [NeedsGitFact]
@@ -378,7 +375,7 @@ public sealed class StepCommitsTests
         var committed = await repository.Git.RunAsync(
             repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
 
-        Assert.Equal(["a[1].md"], committed.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        committed.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).ShouldBe(["a[1].md"]);
     }
 
     [NeedsGitFact]
@@ -404,7 +401,7 @@ public sealed class StepCommitsTests
 
         var left = await repository.Git.RunAsync(repository.Path, ["status", "--porcelain"]);
 
-        Assert.Equal("", left.StandardOutput.Trim());
+        left.StandardOutput.Trim().ShouldBe("");
     }
 
     [NeedsGitFact]
@@ -415,11 +412,11 @@ public sealed class StepCommitsTests
         // own account of itself cannot be trusted for this.
         using var repository = await TempRepository.NewAsync();
 
-        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
 
         await repository.WriteAsync("untracked.txt", "git has never heard of this file");
 
-        Assert.True(await repository.Commits.AnythingChangedAsync(repository.Path));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeTrue();
     }
 
     [NeedsGitFact]
@@ -459,15 +456,15 @@ public sealed class StepCommitsTests
 
         await repository.Commits.RestoreAsync(repository.Path, target);
 
-        Assert.False(File.Exists(Path.Combine(repository.Path, "added.txt")));
-        Assert.False(File.Exists(Path.Combine(repository.Path, "untracked.txt")));
+        File.Exists(Path.Combine(repository.Path, "added.txt")).ShouldBeFalse();
+        File.Exists(Path.Combine(repository.Path, "untracked.txt")).ShouldBeFalse();
 
         // Normalised, because git checks files out with the platform's line ending.
         var restored = await File.ReadAllTextAsync(Path.Combine(repository.Path, "change.txt"));
 
-        Assert.Equal("before\n", restored.Replace("\r\n", "\n"));
-        Assert.Equal(head, await repository.Commits.HeadAsync(repository.Path));
-        Assert.True(Directory.Exists(Path.Combine(repository.Path, "ignored")));
+        restored.Replace("\r\n", "\n").ShouldBe("before\n");
+        (await repository.Commits.HeadAsync(repository.Path)).ShouldBe(head);
+        Directory.Exists(Path.Combine(repository.Path, "ignored")).ShouldBeTrue();
     }
 
     [NeedsGitFact]
@@ -486,7 +483,7 @@ public sealed class StepCommitsTests
         var merge = await repository.Git.TryRunAsync(
             repository.Path, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
 
-        Assert.False(merge.Succeeded, "a merge was left open");
+        merge.Succeeded.ShouldBeFalse("a merge was left open");
     }
 
     [NeedsGitFact]
@@ -508,7 +505,7 @@ public sealed class StepCommitsTests
         var parents = await repository.Git.RunAsync(
             repository.Path, ["rev-list", "--parents", "-n", "1", "HEAD"]);
 
-        Assert.Equal(3, parents.StandardOutput.Trim().Split(' ').Length);
+        parents.StandardOutput.Trim().Split(' ').Length.ShouldBe(3);
     }
 
     [NeedsGitFact]
@@ -526,9 +523,7 @@ public sealed class StepCommitsTests
 
         var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
 
-        Assert.Equal(
-            ["README.md", "café.md", "notes/deep/a.md", "two words.md"],
-            paths.Order(StringComparer.Ordinal));
+        paths.Order(StringComparer.Ordinal).ShouldBe(["README.md", "café.md", "notes/deep/a.md", "two words.md"]);
 
         await repository.Commits.WriteAsync(new StepCommitRequest
         {
@@ -537,7 +532,7 @@ public sealed class StepCommitsTests
             AlsoStage = paths,
         });
 
-        Assert.False(await repository.Commits.AnythingChangedAsync(repository.Path));
+        (await repository.Commits.AnythingChangedAsync(repository.Path)).ShouldBeFalse();
     }
 
     [NeedsGitFact]
@@ -552,7 +547,7 @@ public sealed class StepCommitsTests
 
         var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
 
-        Assert.Equal([".kncode/locked-files"], paths);
+        paths.ShouldBe([".kncode/locked-files"]);
     }
 
     [NeedsGitFact]
@@ -566,7 +561,7 @@ public sealed class StepCommitsTests
 
         var paths = await repository.Commits.ChangedPathsAsync(repository.Path);
 
-        Assert.Equal(["GUIDE.md", "README.md"], paths.Order(StringComparer.Ordinal));
+        paths.Order(StringComparer.Ordinal).ShouldBe(["GUIDE.md", "README.md"]);
     }
 
     /// <summary>Leaves git mid-merge with the side branch, so MERGE_HEAD is present.</summary>

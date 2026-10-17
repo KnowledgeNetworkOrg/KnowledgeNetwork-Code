@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs;
 using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -28,7 +29,7 @@ public sealed class RunStatusReporterTests
         await Report(writer, new StatusMappingOptions(), RunMoment.PullRequestMerged);
         await Report(writer, new StatusMappingOptions(), RunMoment.Failed);
 
-        Assert.Empty(writer.Moves);
+        writer.Moves.ShouldBeEmpty();
     }
 
     [Fact]
@@ -42,7 +43,7 @@ public sealed class RunStatusReporterTests
 
         await Report(writer, mapping, RunMoment.PullRequestMerged);
 
-        Assert.Equal([("PVTI_card", "Done")], writer.Moves);
+        writer.Moves.ShouldBe([("PVTI_card", "Done")]);
     }
 
     [Fact]
@@ -54,7 +55,7 @@ public sealed class RunStatusReporterTests
 
         await Report(writer, new StatusMappingOptions(), RunMoment.PullRequestMerged);
 
-        Assert.Empty(writer.Moves);
+        writer.Moves.ShouldBeEmpty();
     }
 
     [Fact]
@@ -73,7 +74,7 @@ public sealed class RunStatusReporterTests
 
         // The column names are the user's, never this code's. "In review" is a column on the board
         // this tool was built against and on nobody else's necessarily.
-        Assert.Equal([("PVTI_card", "In progress"), ("PVTI_card", "In review")], writer.Moves);
+        writer.Moves.ShouldBe([("PVTI_card", "In progress"), ("PVTI_card", "In review")]);
     }
 
     [Fact]
@@ -86,7 +87,7 @@ public sealed class RunStatusReporterTests
 
         // Moving somebody's card backwards because a machine had a bad minute is worse than leaving
         // it alone, so this moment is unmapped even when the others are set.
-        Assert.Empty(writer.Moves);
+        writer.Moves.ShouldBeEmpty();
     }
 
     [Fact]
@@ -100,7 +101,7 @@ public sealed class RunStatusReporterTests
             RunMoment.Started,
             itemId: null);
 
-        Assert.Empty(writer.Moves);
+        writer.Moves.ShouldBeEmpty();
     }
 
     [Fact]
@@ -112,7 +113,7 @@ public sealed class RunStatusReporterTests
         // person can drag that. Throwing here would turn a cosmetic failure into a lost run.
         await Report(writer, new StatusMappingOptions { RunStarted = "In progress" }, RunMoment.Started);
 
-        Assert.Single(writer.Moves);
+        writer.Moves.ShouldHaveSingleItem();
     }
 
     private static Task Report(
@@ -127,16 +128,11 @@ public sealed class RunStatusReporterTests
             NullLogger<RunStatusReporter>.Instance);
 
         return reporter.ReportAsync(
-            new Run
-            {
-                Id = "0badcafe",
-                Repository = "someone/some-repo",
-                CardNumber = 36,
-                CardTitle = "Write the card's status back as a run progresses",
-                ItemId = itemId,
-                StartedAt = DateTimeOffset.UtcNow,
-                Steps = Workflow.Default.NewSteps(),
-            },
+            RunBuilder.Usual()
+                .Identified("0badcafe")
+                .ForCard(36, "Write the card's status back as a run progresses")
+                .OnBoardItem(itemId!)
+                .Build(),
             moment);
     }
 }

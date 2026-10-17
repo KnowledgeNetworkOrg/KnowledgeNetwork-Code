@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -66,9 +67,7 @@ public sealed class RunRecordFileTests
 
         await New().WriteAsync(FiveSteps(), folder.Path);
 
-        Assert.Equal(
-            Expected.ReplaceLineEndings("\n"),
-            (await ReadAsync(folder, "7a3f2b91")).ReplaceLineEndings("\n"));
+        (await ReadAsync(folder, "7a3f2b91")).ReplaceLineEndings("\n").ShouldBe(Expected.ReplaceLineEndings("\n"));
     }
 
     [Fact]
@@ -77,7 +76,7 @@ public sealed class RunRecordFileTests
         // Named after the run, so two runs can never collide.
         // The path is handed straight to git as a pathspec by the step runner, so it is spelled
         // the way git spells one: relative to the working copy, and forward-slashed.
-        Assert.Equal(".kncode/runs/7a3f2b91.md", New().PathOf(FiveSteps()));
+        New().PathOf(FiveSteps()).ShouldBe(".kncode/runs/7a3f2b91.md");
     }
 
     [Fact]
@@ -102,8 +101,8 @@ public sealed class RunRecordFileTests
 
         var page = await ReadAsync(folder, "7a3f2b91");
 
-        Assert.Contains("### 2. check — agent — succeeded", page);
-        Assert.Contains("### 3. check — agent — running", page);
+        page.ShouldContain("### 2. check — agent — succeeded", Case.Sensitive);
+        page.ShouldContain("### 3. check — agent — running", Case.Sensitive);
     }
 
     [Fact]
@@ -127,8 +126,8 @@ public sealed class RunRecordFileTests
 
         var page = await ReadAsync(folder, "7a3f2b91");
 
-        Assert.Contains("### 2. check — agent — fix requested", page);
-        Assert.Contains("### 4. land — tool — waiting", page);
+        page.ShouldContain("### 2. check — agent — fix requested", Case.Sensitive);
+        page.ShouldContain("### 4. land — tool — waiting", Case.Sensitive);
     }
 
     [Theory]
@@ -155,9 +154,9 @@ public sealed class RunRecordFileTests
 
         var page = await ReadAsync(folder, "7a3f2b91");
 
-        Assert.Contains($"### 2. change — agent — {word}", page);
-        Assert.Contains("### 3. check — agent — skipped", page);
-        Assert.Contains("### 4. land — tool — skipped", page);
+        page.ShouldContain($"### 2. change — agent — {word}", Case.Sensitive);
+        page.ShouldContain("### 3. check — agent — skipped", Case.Sensitive);
+        page.ShouldContain("### 4. land — tool — skipped", Case.Sensitive);
     }
 
     [Fact]
@@ -177,10 +176,10 @@ public sealed class RunRecordFileTests
 
         var page = await ReadAsync(folder, "7a3f2b91");
 
-        Assert.Contains("The agents claude and opencode are working this card", page);
-        Assert.Contains("### 2. understand — agent (claude) — succeeded", page);
-        Assert.Contains("### 3. change — agent (opencode) — running", page);
-        Assert.Contains("### 4. check — agent (claude) — waiting", page);
+        page.ShouldContain("The agents claude and opencode are working this card", Case.Sensitive);
+        page.ShouldContain("### 2. understand — agent (claude) — succeeded", Case.Sensitive);
+        page.ShouldContain("### 3. change — agent (opencode) — running", Case.Sensitive);
+        page.ShouldContain("### 4. check — agent (claude) — waiting", Case.Sensitive);
     }
 
     [Fact]
@@ -194,7 +193,7 @@ public sealed class RunRecordFileTests
 
         await New().WriteAsync(run, folder.Path);
 
-        Assert.Contains("The agent opencode is working this card", await ReadAsync(folder, "7a3f2b91"));
+        (await ReadAsync(folder, "7a3f2b91")).ShouldContain("The agent opencode is working this card", Case.Sensitive);
     }
 
     [Fact]
@@ -215,9 +214,9 @@ public sealed class RunRecordFileTests
 
         var page = await ReadAsync(folder, "7a3f2b91");
 
-        Assert.Contains("### 2. understand — agent — succeeded", page);
-        Assert.Contains("Ran with claude-code 2.1.269 · claude-sonnet-5 · effort xhigh.", page);
-        Assert.Single(page.Split("Ran with").Skip(1));
+        page.ShouldContain("### 2. understand — agent — succeeded", Case.Sensitive);
+        page.ShouldContain("Ran with claude-code 2.1.269 · claude-sonnet-5 · effort xhigh.", Case.Sensitive);
+        page.Split("Ran with").Skip(1).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -235,13 +234,13 @@ public sealed class RunRecordFileTests
 
         await New().WriteAsync(unprepared, folder.Path);
 
-        Assert.DoesNotContain("Cut from", await ReadAsync(folder, "7a3f2b91"));
+        (await ReadAsync(folder, "7a3f2b91")).ShouldNotContain("Cut from", Case.Sensitive);
 
         // The same run with prepare finished does name it, so the absence above is the rule and
         // not simply a missing value.
         await New().WriteAsync(FiveSteps(), folder.Path);
 
-        Assert.Contains("| Cut from | main at f6eba0c |", await ReadAsync(folder, "7a3f2b91"));
+        (await ReadAsync(folder, "7a3f2b91")).ShouldContain("| Cut from | main at f6eba0c |", Case.Sensitive);
     }
 
     [Fact]
@@ -262,8 +261,8 @@ public sealed class RunRecordFileTests
 
         var page = await ReadAsync(folder, "7a3f2b91");
 
-        Assert.DoesNotContain("scribbled", page);
-        Assert.Equal(1, Occurrences(page, "# Run 7a3f2b91"));
+        page.ShouldNotContain("scribbled", Case.Sensitive);
+        Occurrences(page, "# Run 7a3f2b91").ShouldBe(1);
     }
 
     [Fact]
@@ -278,7 +277,7 @@ public sealed class RunRecordFileTests
 
         await new RunRecordFile(log).WriteAsync(FiveSteps(), folder.Path);
 
-        Assert.Contains(log.Entries, entry => entry.Level == LogLevel.Warning);
+        log.Entries.ShouldContain(entry => entry.Level == LogLevel.Warning);
     }
 
     [Fact]
@@ -298,11 +297,11 @@ public sealed class RunRecordFileTests
 
         var file = Path.Combine(folder.Path, ".kncode", "runs", "7a3f2b91.md");
 
-        Assert.True(File.Exists(file));
+        File.Exists(file).ShouldBeTrue();
 
         await New().RemoveAsync(FiveSteps(), folder.Path);
 
-        Assert.False(File.Exists(file));
+        File.Exists(file).ShouldBeFalse();
     }
 
     private static RunRecordFile New() => new(NullLogger<RunRecordFile>.Instance);
@@ -349,6 +348,8 @@ public sealed class RunRecordFileTests
         };
     }
 
+    // The builder sets no state, time, commit or sentence, and the record's own layout is read back
+    // by each of those, so this run part-way through is described here rather than built.
     private static RunStep Step(
         RunStepKind kind,
         string name,

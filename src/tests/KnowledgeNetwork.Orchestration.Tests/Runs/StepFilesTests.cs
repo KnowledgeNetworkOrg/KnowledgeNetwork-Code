@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -24,18 +25,14 @@ public sealed class StepFilesTests
             },
         };
 
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/002-plan-claude-sonnet-5-xhigh.md",
-            StepFiles.PathOf(Run(), 2, step));
+        StepFiles.PathOf(Run(), 2, step).ShouldBe(".kncode/runs/a3f21b9c/002-plan-claude-sonnet-5-xhigh.md");
     }
 
     [Fact]
     public void PathOf_FirstStep_PadsToThreeDigits()
     {
         // The name follows the identity, so an insert in front never moves it.
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/001-prepare-tool.md",
-            StepFiles.PathOf(Run(), 1, Step(RunStepKind.Prepare, "Prepare", RunPerformer.Tool)));
+        StepFiles.PathOf(Run(), 1, Step(RunStepKind.Prepare, "Prepare", RunPerformer.Tool)).ShouldBe(".kncode/runs/a3f21b9c/001-prepare-tool.md");
     }
 
     [Fact]
@@ -46,17 +43,13 @@ public sealed class StepFilesTests
             RanWith = new StepRanWith { Program = "claude-code test", Model = "claude" },
         };
 
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/002-think-it-over-twice-claude.md",
-            StepFiles.PathOf(Run(), 2, step));
+        StepFiles.PathOf(Run(), 2, step).ShouldBe(".kncode/runs/a3f21b9c/002-think-it-over-twice-claude.md");
     }
 
     [Fact]
     public void PathOf_ToolStep_NamesItTool()
     {
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/005-land-tool.md",
-            StepFiles.PathOf(Run(), 5, Step(RunStepKind.Land, "Land", RunPerformer.Tool)));
+        StepFiles.PathOf(Run(), 5, Step(RunStepKind.Land, "Land", RunPerformer.Tool)).ShouldBe(".kncode/runs/a3f21b9c/005-land-tool.md");
     }
 
     [Fact]
@@ -65,9 +58,7 @@ public sealed class StepFilesTests
         // An approval step's words are written when the person answers (#145), so its caller names
         // the performer rather than reading it off a step. This is the file shape that card asks
         // for, decided here so both cards agree on it.
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/003-approve-person.md",
-            StepFiles.PathOf(Run(), 3, "Approve", "person"));
+        StepFiles.PathOf(Run(), 3, "Approve", "person").ShouldBe(".kncode/runs/a3f21b9c/003-approve-person.md");
     }
 
     [Fact]
@@ -78,9 +69,7 @@ public sealed class StepFilesTests
             RanWith = new StepRanWith { Program = "opencode 1.18.31", Model = "opencode/deepseek-v4" },
         };
 
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/003-edit-opencode-deepseek-v4.md",
-            StepFiles.PathOf(Run(), 3, step));
+        StepFiles.PathOf(Run(), 3, step).ShouldBe(".kncode/runs/a3f21b9c/003-edit-opencode-deepseek-v4.md");
     }
 
     [Fact]
@@ -88,9 +77,7 @@ public sealed class StepFilesTests
     {
         // Nothing is invented for a model that was never recorded: the agent's own name is the
         // honest stand-in.
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/002-plan-opencode.md",
-            StepFiles.PathOf(Run("opencode"), 2, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)));
+        StepFiles.PathOf(Run("opencode"), 2, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)).ShouldBe(".kncode/runs/a3f21b9c/002-plan-opencode.md");
     }
 
     [Fact]
@@ -98,9 +85,7 @@ public sealed class StepFilesTests
     {
         // The performer part is folded where the path is assembled, so the same agent must not
         // name a different file depending on how its name was typed.
-        Assert.Equal(
-            ".kncode/runs/a3f21b9c/002-plan-claude.md",
-            StepFiles.PathOf(Run("Claude"), 2, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)));
+        StepFiles.PathOf(Run("Claude"), 2, Step(RunStepKind.Plan, "Plan", RunPerformer.Agent)).ShouldBe(".kncode/runs/a3f21b9c/002-plan-claude.md");
     }
 
     [Fact]
@@ -117,42 +102,24 @@ public sealed class StepFilesTests
             0,
             RunStage.Plan,
             [
-                new RunStep
-                {
-                    Name = "Inserted",
-                    Kind = RunStepKind.Edit,
-                    Performer = RunPerformer.Agent,
-                    Stage = RunStage.Plan,
-                },
+                StepBuilder.Edit().Named("Inserted").InStage(RunStage.Plan).Build(),
             ]);
 
         var planAfterInsert = grown.Steps.Single(step => step.Id == plan.Id);
 
-        Assert.NotEqual(run.Steps.ToList().IndexOf(plan), grown.Steps.ToList().IndexOf(planAfterInsert));
-        Assert.Equal(written, StepFiles.PathOf(grown, planAfterInsert.Id, planAfterInsert));
+        grown.Steps.ToList().IndexOf(planAfterInsert).ShouldNotBe(run.Steps.ToList().IndexOf(plan));
+        StepFiles.PathOf(grown, planAfterInsert.Id, planAfterInsert).ShouldBe(written);
     }
 
     [Fact]
     public void FolderOf_Always_SitsBesideTheRunsRecord()
     {
-        Assert.Equal(".kncode/runs/a3f21b9c", StepFiles.FolderOf(Run()));
+        StepFiles.FolderOf(Run()).ShouldBe(".kncode/runs/a3f21b9c");
     }
 
-    private static RunStep Step(RunStepKind kind, string name, RunPerformer performer) => new()
-    {
-        Kind = kind,
-        Name = name,
-        Performer = performer,
-    };
+    private static RunStep Step(RunStepKind kind, string name, RunPerformer performer) =>
+        StepBuilder.Of(kind).Named(name).Build() with { Performer = performer };
 
-    private static Run Run(string agent = "claude") => new()
-    {
-        Id = "a3f21b9c",
-        Repository = "someone/some-repo",
-        CardTitle = "The agent steps",
-        StartedAt = DateTimeOffset.UtcNow,
-        Agent = agent,
-        Steps = Workflow.Default.NewSteps(),
-        NextStepId = Workflow.Default.Steps.Count + 1,
-    };
+    private static Run Run(string agent = "claude") =>
+        RunBuilder.Usual().ByAgent(agent).Build();
 }

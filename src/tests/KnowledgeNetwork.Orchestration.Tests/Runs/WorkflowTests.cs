@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -10,18 +11,16 @@ public sealed class WorkflowTests
     [Fact]
     public void Default_Always_NamesAndPerformersFollowKind()
     {
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Check", "Land"],
-            Workflow.Default.Steps.Select(step => step.Name));
+        Workflow.Default.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Check", "Land"]);
 
-        Assert.All(Workflow.Default.Steps, step =>
+        foreach (var step in Workflow.Default.Steps)
         {
-            Assert.Equal(step.Kind.ToString(), step.Name);
-            Assert.Equal(Workflow.PerformerOf(step.Kind), step.Performer);
-        });
+            step.Name.ShouldBe(step.Kind.ToString());
+            step.Performer.ShouldBe(Workflow.PerformerOf(step.Kind));
+        }
 
-        Assert.Equal(RunPerformer.Agent, Workflow.PerformerOf(RunStepKind.Review));
-        Assert.Equal(RunPerformer.Person, Workflow.PerformerOf(RunStepKind.Approve));
+        Workflow.PerformerOf(RunStepKind.Review).ShouldBe(RunPerformer.Agent);
+        Workflow.PerformerOf(RunStepKind.Approve).ShouldBe(RunPerformer.Person);
     }
 
     [Fact]
@@ -29,22 +28,20 @@ public sealed class WorkflowTests
     {
         // The gate: a run stops at an approve step and waits until a person answers, and the
         // machine never answers its own gate. The word arrived with the approval kind (#145).
-        Assert.Equal(RunPerformer.Person, Workflow.PerformerOf(RunStepKind.Approve));
+        Workflow.PerformerOf(RunStepKind.Approve).ShouldBe(RunPerformer.Person);
     }
 
     [Fact]
     public void NewSteps_Always_NumbersStepsFromOneInListOrder()
     {
         // A run's steps take their identities here when it copies its workflow (#373).
-        Assert.Equal([1, 2, 3, 4, 5, 6], Workflow.Default.NewSteps().Select(step => step.Id));
+        Workflow.Default.NewSteps().Select(step => step.Id).ShouldBe([1, 2, 3, 4, 5, 6]);
     }
 
     [Fact]
     public void NewSteps_DefaultList_GivesDefaultStages()
     {
-        Assert.Equal(
-            [RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Delivery],
-            Workflow.Default.NewSteps().Select(step => step.Stage));
+        Workflow.Default.NewSteps().Select(step => step.Stage).ShouldBe([RunStage.Plan, RunStage.Plan, RunStage.Implementation, RunStage.Review, RunStage.Review, RunStage.Delivery]);
     }
 
     [Fact]
@@ -64,9 +61,9 @@ public sealed class WorkflowTests
             new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
         ]);
 
-        Assert.Equal("opencode", steps[1].Agent);
-        Assert.Equal("opencode/deepseek-v4-flash-vision-exp", steps[1].Model);
-        Assert.Null(steps[0].Agent);
+        steps[1].Agent.ShouldBe("opencode");
+        steps[1].Model.ShouldBe("opencode/deepseek-v4-flash-vision-exp");
+        steps[0].Agent.ShouldBeNull();
     }
 
     [Fact]
@@ -81,8 +78,8 @@ public sealed class WorkflowTests
             new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
         ]);
 
-        Assert.Equal("opencode", steps[1].Agent);
-        Assert.Equal("opus", steps[1].Model);
+        steps[1].Agent.ShouldBe("opencode");
+        steps[1].Model.ShouldBe("opus");
     }
 
     [Fact]
@@ -95,7 +92,7 @@ public sealed class WorkflowTests
             new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
         ]);
 
-        Assert.Null(steps[1].Agent);
+        steps[1].Agent.ShouldBeNull();
     }
 
     [Fact]
@@ -112,19 +109,17 @@ public sealed class WorkflowTests
             RunStepKind.Check,
             RunStepKind.Land));
 
-        Assert.Equal(
-            [
-                RunStage.Plan,
-                RunStage.Plan,
-                RunStage.PlanReview,
-                RunStage.Implementation,
-                RunStage.Implementation,
-                RunStage.Review,
-                RunStage.Review,
-                RunStage.Review,
-                RunStage.Delivery,
-            ],
-            steps.Select(step => step.Stage));
+        steps.Select(step => step.Stage).ShouldBe([
+            RunStage.Plan,
+            RunStage.Plan,
+            RunStage.PlanReview,
+            RunStage.Implementation,
+            RunStage.Implementation,
+            RunStage.Review,
+            RunStage.Review,
+            RunStage.Review,
+            RunStage.Delivery,
+        ]);
     }
 
     [Fact]
@@ -138,10 +133,10 @@ public sealed class WorkflowTests
 
         var steps = Workflow.NewSteps(withGivenStage);
 
-        Assert.Equal(RunStage.Review, steps[2].Stage);
+        steps[2].Stage.ShouldBe(RunStage.Review);
 
         // The step after an explicitly given stage still takes it as "the step before", so Check
         // is carried along to Review rather than dropping back to Implementation.
-        Assert.Equal(RunStage.Review, steps[3].Stage);
+        steps[3].Stage.ShouldBe(RunStage.Review);
     }
 }

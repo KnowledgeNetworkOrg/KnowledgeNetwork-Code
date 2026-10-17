@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs;
 using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -29,7 +30,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Land)
             .Failed(3, sentence);
 
-        Assert.Equal(sentence, PullRequestWords.ReviewerSection(run, "MINOR\n\nMust fix: none."));
+        PullRequestWords.ReviewerSection(run, "MINOR\n\nMust fix: none.").ShouldBe(sentence);
     }
 
     [Fact]
@@ -44,7 +45,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Land)
             .Failed(3, "");
 
-        Assert.Equal("The review step did not give a verdict.", PullRequestWords.ReviewerSection(run, ""));
+        PullRequestWords.ReviewerSection(run, "").ShouldBe("The review step did not give a verdict.");
     }
 
     [Fact]
@@ -65,9 +66,9 @@ public sealed class PullRequestWordsTests
 
         var section = PullRequestWords.ReviewerSection(run, "REVISE\n\nMust fix:\n1. A gap.");
 
-        Assert.NotNull(section);
-        Assert.StartsWith("**REVISE**", section);
-        Assert.Contains("1. A gap.", section);
+        section.ShouldNotBeNull();
+        section.ShouldStartWith("**REVISE**", Case.Sensitive);
+        section.ShouldContain("1. A gap.", Case.Sensitive);
     }
 
     [Fact]
@@ -86,7 +87,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Land)
             .Failed(2, sentence);
 
-        Assert.Equal(sentence, PullRequestWords.ReviewerSection(run, ""));
+        PullRequestWords.ReviewerSection(run, "").ShouldBe(sentence);
     }
 
     [Fact]
@@ -104,8 +105,8 @@ public sealed class PullRequestWordsTests
         var code = PullRequestWords.ReviewerSection(run, "`PASS`\n\nMust fix: none.");
         var italics = PullRequestWords.ReviewerSection(run, "_MINOR_\n\nMust fix: none.");
 
-        Assert.Equal("**PASS**", code?.ReplaceLineEndings("\n").Split('\n')[0]);
-        Assert.Equal("**MINOR**", italics?.ReplaceLineEndings("\n").Split('\n')[0]);
+        code.ShouldNotBeNull().ReplaceLineEndings("\n").Split('\n')[0].ShouldBe("**PASS**");
+        italics.ShouldNotBeNull().ReplaceLineEndings("\n").Split('\n')[0].ShouldBe("**MINOR**");
     }
 
     [Fact]
@@ -123,9 +124,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Land)
             .Succeeded(3, "Reviewed the change in 9s: REVISE.");
 
-        Assert.Equal(
-            "The review step gave a verdict, but its words could not be read back from its commit.",
-            PullRequestWords.ReviewerSection(run, ""));
+        PullRequestWords.ReviewerSection(run, "").ShouldBe("The review step gave a verdict, but its words could not be read back from its commit.");
     }
 
     [Fact]
@@ -140,7 +139,7 @@ public sealed class PullRequestWordsTests
             RunStepKind.Review,
             RunStepKind.Land);
 
-        Assert.Equal("The review step did not run.", PullRequestWords.ReviewerSection(run, ""));
+        PullRequestWords.ReviewerSection(run, "").ShouldBe("The review step did not run.");
     }
 
     [Fact]
@@ -161,10 +160,10 @@ public sealed class PullRequestWordsTests
             "REVISE\n\nMust fix:\n1. A finding.\n\nOptional:\n1. Another.\n\n"
             + "Assumptions: the reviewer had to guess at the card's intent.");
 
-        Assert.NotNull(section);
-        Assert.Contains("A finding.", section);
-        Assert.DoesNotContain("Assumptions:", section);
-        Assert.DoesNotContain("the reviewer had to guess", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("A finding.", Case.Sensitive);
+        section.ShouldNotContain("Assumptions:", Case.Sensitive);
+        section.ShouldNotContain("the reviewer had to guess", Case.Sensitive);
     }
 
     [Fact]
@@ -184,9 +183,9 @@ public sealed class PullRequestWordsTests
             run,
             "REVISE** — two gaps\n\nMust fix:\n1. A finding.");
 
-        Assert.NotNull(section);
-        Assert.Contains("**REVISE — two gaps**", section);
-        Assert.DoesNotContain("REVISE**", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("**REVISE — two gaps**", Case.Sensitive);
+        section.ShouldNotContain("REVISE**", Case.Sensitive);
     }
 
     [Fact]
@@ -209,13 +208,13 @@ public sealed class PullRequestWordsTests
             + "and doesn't need a finding. Here is the review.\n\nMINOR\n\nMust fix: none.\n\n"
             + "Optional:\n1. A finding.");
 
-        Assert.NotNull(section);
-        Assert.StartsWith("**MINOR**", section);
-        Assert.Contains("I've finished the checks.", section);
-        Assert.DoesNotContain("**I've finished", section);
-        Assert.True(section.IndexOf("I've finished the checks.") < section.IndexOf("Must fix: none."));
-        Assert.Contains("<details><summary>Optional findings</summary>", section);
-        Assert.Contains("1. A finding.", section);
+        section.ShouldNotBeNull();
+        section.ShouldStartWith("**MINOR**", Case.Sensitive);
+        section.ShouldContain("I've finished the checks.", Case.Sensitive);
+        section.ShouldNotContain("**I've finished", Case.Sensitive);
+        (section.IndexOf("I've finished the checks.") < section.IndexOf("Must fix: none.")).ShouldBeTrue();
+        section.ShouldContain("<details><summary>Optional findings</summary>", Case.Sensitive);
+        section.ShouldContain("1. A finding.", Case.Sensitive);
     }
 
     [Fact]
@@ -235,9 +234,9 @@ public sealed class PullRequestWordsTests
             run,
             "REVISE\n\nMust fix:\n1. " + new string('x', 25_000));
 
-        Assert.NotNull(section);
-        Assert.Contains("(...truncated)", section);
-        Assert.True(section.Length < 21_000, $"the reply was not cut down: {section.Length} characters");
+        section.ShouldNotBeNull();
+        section.ShouldContain("(...truncated)", Case.Sensitive);
+        (section.Length < 21_000).ShouldBeTrue($"the reply was not cut down: {section.Length} characters");
     }
 
     [Fact]
@@ -264,9 +263,9 @@ public sealed class PullRequestWordsTests
             run,
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
 
-        Assert.NotNull(section);
-        Assert.Contains("src/Reader.cs:2 does not buffer.", section);
-        Assert.Contains("An edit step ran after this review", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+        section.ShouldContain("An edit step ran after this review", Case.Sensitive);
     }
 
     [Fact]
@@ -290,8 +289,8 @@ public sealed class PullRequestWordsTests
             run,
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
 
-        Assert.NotNull(section);
-        Assert.DoesNotContain("An edit step ran after this review", section);
+        section.ShouldNotBeNull();
+        section.ShouldNotContain("An edit step ran after this review", Case.Sensitive);
     }
 
     [Fact]
@@ -319,8 +318,8 @@ public sealed class PullRequestWordsTests
             run,
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
 
-        Assert.NotNull(section);
-        Assert.DoesNotContain("An edit step ran after this review", section);
+        section.ShouldNotBeNull();
+        section.ShouldNotContain("An edit step ran after this review", Case.Sensitive);
     }
 
     [Fact]
@@ -345,10 +344,10 @@ public sealed class PullRequestWordsTests
             run,
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n2. src/Writer.cs:1 races.");
 
-        Assert.NotNull(section);
-        Assert.Contains("src/Reader.cs:2 does not buffer.", section);
-        Assert.Contains("src/Writer.cs:1 races.", section);
-        Assert.DoesNotContain("REVISE", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+        section.ShouldContain("src/Writer.cs:1 races.", Case.Sensitive);
+        section.ShouldNotContain("REVISE", Case.Sensitive);
     }
 
     [Fact]
@@ -363,8 +362,8 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Land)
             .WithStep(3, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
 
-        Assert.Null(PullRequestWords.ContinueWithoutResolutionFindingsSection(
-            run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."));
+        PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.").ShouldBeNull();
     }
 
     [Fact]
@@ -377,8 +376,7 @@ public sealed class PullRequestWordsTests
             RunStepKind.Review,
             RunStepKind.Land);
 
-        Assert.Null(
-            PullRequestWords.ContinueWithoutResolutionFindingsSection(run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
+        PullRequestWords.ContinueWithoutResolutionFindingsSection(run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2.").ShouldBeNull();
     }
 
     [Fact]
@@ -388,7 +386,7 @@ public sealed class PullRequestWordsTests
         // findings: those are left to the check section instead.
         var run = CheckDecisionRun();
 
-        Assert.Null(PullRequestWords.ContinueWithoutResolutionFindingsSection(run, "FAIL\nReaderTests fails."));
+        PullRequestWords.ContinueWithoutResolutionFindingsSection(run, "FAIL\nReaderTests fails.").ShouldBeNull();
     }
 
     [Fact]
@@ -400,10 +398,10 @@ public sealed class PullRequestWordsTests
 
         var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
 
-        Assert.NotNull(section);
-        Assert.Contains("A person chose to land this change although its last check did not pass.", section);
-        Assert.Contains("> FAIL", section);
-        Assert.Contains("> ReaderTests fails.", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("A person chose to land this change although its last check did not pass.", Case.Sensitive);
+        section.ShouldContain("> FAIL", Case.Sensitive);
+        section.ShouldContain("> ReaderTests fails.", Case.Sensitive);
     }
 
     [Fact]
@@ -417,7 +415,7 @@ public sealed class PullRequestWordsTests
             RunStepKind.Approve,
             RunStepKind.Land);
 
-        Assert.Null(PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails."));
+        PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.").ShouldBeNull();
     }
 
     [Fact]
@@ -427,9 +425,9 @@ public sealed class PullRequestWordsTests
         // the quote is cut as a review's is.
         var section = PullRequestWords.ContinueWithoutResolutionCheckSection(CheckDecisionRun(), "FAIL\n" + new string('x', 25_000));
 
-        Assert.NotNull(section);
-        Assert.Contains("(...truncated)", section);
-        Assert.True(section.Length < 21_000, $"the reply was not cut down: {section.Length} characters");
+        section.ShouldNotBeNull();
+        section.ShouldContain("(...truncated)", Case.Sensitive);
+        (section.Length < 21_000).ShouldBeTrue($"the reply was not cut down: {section.Length} characters");
     }
 
     [Fact]
@@ -439,9 +437,9 @@ public sealed class PullRequestWordsTests
         // says the words could not be read rather than quoting nothing.
         var section = PullRequestWords.ContinueWithoutResolutionCheckSection(CheckDecisionRun(), "  \n");
 
-        Assert.NotNull(section);
-        Assert.Contains("(The check's words could not be read back from its commit.)", section);
-        Assert.DoesNotContain("> ", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("(The check's words could not be read back from its commit.)", Case.Sensitive);
+        section.ShouldNotContain("> ", Case.Sensitive);
     }
 
     [Fact]
@@ -466,10 +464,10 @@ public sealed class PullRequestWordsTests
 
         var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
 
-        Assert.NotNull(section);
-        Assert.Contains("a later check in this run passed", section);
-        Assert.DoesNotContain("its last check did not pass", section);
-        Assert.Contains("> ReaderTests fails.", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("a later check in this run passed", Case.Sensitive);
+        section.ShouldNotContain("its last check did not pass", Case.Sensitive);
+        section.ShouldContain("> ReaderTests fails.", Case.Sensitive);
     }
 
     [Fact]
@@ -481,8 +479,8 @@ public sealed class PullRequestWordsTests
             "PASS\n\nMust fix: none.\n\nNoticed outside this card's scope:\n"
             + "1. src/Config.cs also reads the old key.");
 
-        Assert.Contains("## Noticed outside this card's scope", body);
-        Assert.Contains("src/Config.cs also reads the old key.", body);
+        body.ShouldContain("## Noticed outside this card's scope", Case.Sensitive);
+        body.ShouldContain("src/Config.cs also reads the old key.", Case.Sensitive);
     }
 
     [Fact]
@@ -490,7 +488,7 @@ public sealed class PullRequestWordsTests
     {
         var body = await BuildBodyAsync("PASS\n\nMust fix: none.");
 
-        Assert.DoesNotContain("Noticed outside this card's scope", body);
+        body.ShouldNotContain("Noticed outside this card's scope", Case.Sensitive);
     }
 
     [Fact]
@@ -502,8 +500,8 @@ public sealed class PullRequestWordsTests
             "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
             continuedWithoutResolution: true);
 
-        Assert.Contains("## Continued with open findings", body);
-        Assert.Contains("src/Reader.cs:2 does not buffer.", body);
+        body.ShouldContain("## Continued with open findings", Case.Sensitive);
+        body.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
     }
 
     [Fact]
@@ -513,7 +511,7 @@ public sealed class PullRequestWordsTests
         // resolution, so the heading over an empty list is not drawn.
         var body = await BuildBodyAsync("MINOR\n\nMust fix: none.", continuedWithoutResolution: true);
 
-        Assert.DoesNotContain("Continued with open findings", body);
+        body.ShouldNotContain("Continued with open findings", Case.Sensitive);
     }
 
     [Fact]
@@ -547,7 +545,7 @@ public sealed class PullRequestWordsTests
 
         var body = await words.BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("- **approve** — A flag. — Continued with feedback.", body);
+        body.ShouldContain("- **approve** — A flag. — Continued with feedback.", Case.Sensitive);
     }
 
     [Fact]
@@ -569,9 +567,9 @@ public sealed class PullRequestWordsTests
 
         var body = await words.BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("## Continued without a passing check", body);
-        Assert.Contains("> FAIL", body);
-        Assert.Contains("> ReaderTests fails.", body);
+        body.ShouldContain("## Continued without a passing check", Case.Sensitive);
+        body.ShouldContain("> FAIL", Case.Sensitive);
+        body.ShouldContain("> ReaderTests fails.", Case.Sensitive);
     }
 
     [Fact]
@@ -634,9 +632,9 @@ public sealed class PullRequestWordsTests
 
         var section = Section(body, "Changed after the last review");
 
-        Assert.Contains("Fixed what the check found.", section);
-        Assert.Contains("Resolved the conflict.", section);
-        Assert.DoesNotContain("The failed fix changed files but is not listed.", section);
+        section.ShouldContain("Fixed what the check found.", Case.Sensitive);
+        section.ShouldContain("Resolved the conflict.", Case.Sensitive);
+        section.ShouldNotContain("The failed fix changed files but is not listed.", Case.Sensitive);
     }
 
     [Fact]
@@ -676,7 +674,7 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.DoesNotContain("## Changed after the last review", body);
+        body.ShouldNotContain("## Changed after the last review", Case.Sensitive);
     }
 
     [Fact]
@@ -713,7 +711,7 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.DoesNotContain("## Changed after the last review", body);
+        body.ShouldNotContain("## Changed after the last review", Case.Sensitive);
     }
 
     [Fact]
@@ -742,9 +740,9 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("## Changed after the last review", body);
-        Assert.Contains("notes.md", body);
-        Assert.Contains("generated.txt", body);
+        body.ShouldContain("## Changed after the last review", Case.Sensitive);
+        body.ShouldContain("notes.md", Case.Sensitive);
+        body.ShouldContain("generated.txt", Case.Sensitive);
     }
 
     [Fact]
@@ -769,7 +767,7 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.DoesNotContain("## Changed after the last review", body);
+        body.ShouldNotContain("## Changed after the last review", Case.Sensitive);
     }
 
     [Fact]
@@ -794,7 +792,7 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.DoesNotContain("## Changed after the last review", body);
+        body.ShouldNotContain("## Changed after the last review", Case.Sensitive);
     }
 
     [Fact]
@@ -824,8 +822,8 @@ public sealed class PullRequestWordsTests
 
         var section = Section(body, "Changed after the last review");
 
-        Assert.Contains("Reviewed the change in 9s: PASS.", section);
-        Assert.Contains("It left notes.md.", section);
+        section.ShouldContain("Reviewed the change in 9s: PASS.", Case.Sensitive);
+        section.ShouldContain("It left notes.md.", Case.Sensitive);
     }
 
     [Fact]
@@ -849,7 +847,7 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.DoesNotContain("## Changed after the last review", body);
+        body.ShouldNotContain("## Changed after the last review", Case.Sensitive);
     }
 
     [Fact]
@@ -882,7 +880,7 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.DoesNotContain("## Changed after the last review", body);
+        body.ShouldNotContain("## Changed after the last review", Case.Sensitive);
     }
 
     [Fact]
@@ -917,7 +915,7 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("Fixed what the check found.", Section(body, "Changed after the last review"));
+        Section(body, "Changed after the last review").ShouldContain("Fixed what the check found.", Case.Sensitive);
     }
 
     [Fact]
@@ -957,8 +955,8 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("Fixed what the check found.", Section(body, "Changed after the last review"));
-        Assert.Contains("## What the reviewer found", body);
+        Section(body, "Changed after the last review").ShouldContain("Fixed what the check found.", Case.Sensitive);
+        body.ShouldContain("## What the reviewer found", Case.Sensitive);
     }
 
     [Fact]
@@ -989,13 +987,11 @@ public sealed class PullRequestWordsTests
         var body = await words.BodyAsync(run, DiffSize.Nothing);
         var block = RunBlockReader.Read(body);
 
-        Assert.NotNull(block);
-        Assert.Equal(
-            ["step-prepare-1", "step-plan-1", "step-edit-1", "step-review-1", "step-land-1"],
-            block!.Steps.Select(step => step.Key));
-        Assert.Equal(["next", "done", "next", "done", "next"], block.Steps.Select(step => step.State));
-        Assert.Equal(sentence, block.Steps[1].Sentence);
-        Assert.Equal("PASS", block.Review?.Verdict);
+        block.ShouldNotBeNull();
+        block!.Steps.Select(step => step.Key).ShouldBe(["step-prepare-1", "step-plan-1", "step-edit-1", "step-review-1", "step-land-1"]);
+        block.Steps.Select(step => step.State).ShouldBe(["next", "done", "next", "done", "next"]);
+        block.Steps[1].Sentence.ShouldBe(sentence);
+        block.Review.ShouldNotBeNull().Verdict.ShouldBe("PASS");
     }
 
     [Fact]
@@ -1014,10 +1010,166 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("git fetch origin pull/347/head", body);
-        Assert.Contains("basecaf..FETCH_HEAD", body);
-        Assert.DoesNotContain("run/35-land-0badcafe", body);
+        body.ShouldContain("git fetch origin pull/347/head", Case.Sensitive);
+        body.ShouldContain("basecaf..FETCH_HEAD", Case.Sensitive);
+        body.ShouldNotContain("run/35-land-0badcafe", Case.Sensitive);
     }
+
+    [Theory]
+    [InlineData("Reviewed")]
+    [InlineData("ContinuedWithOpenFindings")]
+    [InlineData("AnsweredReviewDecision")]
+    [InlineData("CheckContinuedWithoutResolution")]
+    [InlineData("ChangeNoReviewSaw")]
+    [InlineData("WithAPullRequest")]
+    public async Task BodyAsync_EachKindOfRun_MatchesApprovedText(string name)
+    {
+        // The fragment checks elsewhere pin what must stay true under any wording. This one shows
+        // every change to the whole body, so a pull request carries it as a difference a person reads.
+        var (run, commits) = BodyOf(name);
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldMatchApproved(b => b.NoDiff().WithDiscriminator(name));
+    }
+
+    /// <summary>
+    /// A run and its commits for one kind of body the tests already build, so the snapshot shows the
+    /// same runs the reads-back tests do.
+    /// </summary>
+    private static (Run Run, BodyCommits Commits) BodyOf(string name) => name switch
+    {
+        "Reviewed" => (
+            BareRun(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Approve,
+                    RunStepKind.Land)
+                .Succeeded(3, "Reviewed the change.")
+                .Recording(3, "review-commit", null) with
+            {
+                Directory = "C:\\does-not-exist",
+                BaseBranch = "main",
+                BaseCommit = "basecafe0",
+            },
+            new BodyCommits("PASS\n\nMust fix: none.")),
+
+        "ContinuedWithOpenFindings" => (
+            BareRun(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Approve,
+                    RunStepKind.Land)
+                .Succeeded(3, "Reviewed the change.")
+                .Recording(3, "review-commit", null)
+                .WithStep(4, step => step with
+                {
+                    Origin = RunStepOrigin.ReviewLoop,
+                    Decision = DecideAnswer.ContinueWithoutResolution,
+                }) with
+            {
+                Directory = "C:\\does-not-exist",
+                BaseBranch = "main",
+                BaseCommit = "basecafe0",
+            },
+            new BodyCommits("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.")),
+
+        "AnsweredReviewDecision" => (
+            BareRun(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Approve,
+                    RunStepKind.Land)
+                .Succeeded(3, "Reviewed the change.")
+                .Recording(3, "review-commit", null)
+                .WithStep(4, step => step with
+                {
+                    Origin = RunStepOrigin.ReviewLoop,
+                    Decision = DecideAnswer.ContinueWithFeedback,
+                    Detail = LoopRules.AnsweredSentence("A flag.", DecideAnswer.ContinueWithFeedback),
+                }) with
+            {
+                Directory = "C:\\does-not-exist",
+                BaseBranch = "main",
+                BaseCommit = "basecafe0",
+            },
+            new BodyCommits("PASS\n\nMust fix: none.")),
+
+        "CheckContinuedWithoutResolution" => (
+            CheckDecisionRun()
+                .Succeeded(3, "The build and tests failed.")
+                .Recording(3, "check-commit", null) with
+            {
+                Directory = "C:\\does-not-exist",
+                BaseBranch = "main",
+                BaseCommit = "basecafe0",
+            },
+            new BodyCommits("", "FAIL\nReaderTests fails.")),
+
+        "ChangeNoReviewSaw" => (
+            BareRun(
+                    RunStepKind.Prepare,
+                    RunStepKind.Plan,
+                    RunStepKind.Edit,
+                    RunStepKind.Review,
+                    RunStepKind.Edit,
+                    RunStepKind.Edit,
+                    RunStepKind.Edit,
+                    RunStepKind.Land)
+                .Succeeded(3, "Reviewed the change in 9s: PASS.")
+                .WithStep(3, step => step with { Commit = "review-commit" })
+                .WithStep(4, step => step with
+                {
+                    Name = "Fix",
+                    Origin = RunStepOrigin.CheckLoop,
+                    State = RunStepState.Succeeded,
+                    StartCommit = "fix-base",
+                    Commit = "fix-changed",
+                    Detail = "Fixed what the check found.",
+                })
+                .WithStep(5, step => step with
+                {
+                    Name = "Resolve",
+                    Origin = RunStepOrigin.LandLoop,
+                    State = RunStepState.Succeeded,
+                    StartCommit = "resolve-base",
+                    Commit = "resolve-changed",
+                    Detail = "Resolved the conflict.",
+                })
+                .WithStep(6, step => step with
+                {
+                    Name = "Failed fix",
+                    Origin = RunStepOrigin.ReviewLoop,
+                    State = RunStepState.Failed,
+                    StartCommit = "failed-base",
+                    Commit = "failed-commit",
+                    Detail = "The failed fix changed files but is not listed.",
+                }) with
+            {
+                Directory = "C:\\does-not-exist",
+                BaseBranch = "main",
+                BaseCommit = "basecafe0",
+            },
+            new BodyCommits("") { SizeOfCommit = _ => new DiffSize(1, 1, 1) }),
+
+        _ => (
+            BareRun(RunStepKind.Prepare, RunStepKind.Land) with
+            {
+                Directory = "C:\\does-not-exist",
+                Branch = "run/35-land-0badcafe",
+                BaseBranch = "main",
+                BaseCommit = "basecafe0",
+                PullRequestNumber = 347,
+            },
+            new BodyCommits("")),
+    };
 
     [Fact]
     public async Task BodyAsync_BlockWouldPassGitHubsLimit_LeavesTheBlockOut()
@@ -1035,8 +1187,8 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Null(RunBlockReader.Read(body));
-        Assert.InRange(body.Length, 40_000, 65_536);
+        RunBlockReader.Read(body).ShouldBeNull();
+        body.Length.ShouldBeInRange(40_000, 65_536);
     }
 
     [Fact]
@@ -1054,9 +1206,9 @@ public sealed class PullRequestWordsTests
         var body = await new PullRequestWords(new BodyCommits(""), NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Equal(65_536, body.Length);
-        Assert.Contains("*The rest is cut: GitHub takes 65,536 characters.*", body);
-        Assert.Null(RunBlockReader.Read(body));
+        body.Length.ShouldBe(65_536);
+        body.ShouldContain("*The rest is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
+        RunBlockReader.Read(body).ShouldBeNull();
     }
 
     [Fact]
@@ -1067,9 +1219,9 @@ public sealed class PullRequestWordsTests
 
         var body = PullRequestWords.Fitted(new string('x', 70_000), block);
 
-        Assert.InRange(body.Length, 65_535, 65_536);
-        Assert.Contains("*The rest is cut: GitHub takes 65,536 characters.*", body);
-        Assert.Equal(199, RunBlockReader.Read(body)?.Card);
+        body.Length.ShouldBeInRange(65_535, 65_536);
+        body.ShouldContain("*The rest is cut: GitHub takes 65,536 characters.*", Case.Sensitive);
+        RunBlockReader.Read(body).ShouldNotBeNull().Card.ShouldBe(199);
     }
 
     [Fact]
@@ -1077,8 +1229,8 @@ public sealed class PullRequestWordsTests
     {
         // A Land decision answered the same way carries the same answer but is not a review's open
         // findings: the conflict section speaks for it instead.
-        Assert.Null(PullRequestWords.ContinueWithoutResolutionFindingsSection(
-            LandDecisionRun(), "REVISE\n\nMust fix:\n1. src/Reader.cs:2."));
+        PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            LandDecisionRun(), "REVISE\n\nMust fix:\n1. src/Reader.cs:2.").ShouldBeNull();
     }
 
     [Fact]
@@ -1088,9 +1240,9 @@ public sealed class PullRequestWordsTests
         // rather than leaving the person to discover it when GitHub refuses the merge.
         var section = PullRequestWords.ContinueWithoutResolutionConflictSection(LandDecisionRun());
 
-        Assert.NotNull(section);
-        Assert.Contains("conflicts with main", section);
-        Assert.Contains("resolved on GitHub", section);
+        section.ShouldNotBeNull();
+        section.ShouldContain("conflicts with main", Case.Sensitive);
+        section.ShouldContain("resolved on GitHub", Case.Sensitive);
     }
 
     /// <summary>
@@ -1233,21 +1385,12 @@ public sealed class PullRequestWordsTests
     {
         using var repository = await TempRepository.NewAsync();
 
-        var run = new Run
-        {
-            Id = "a3f21b9c",
-            Repository = "someone/some-repo",
-            CardNumber = 42,
-            CardTitle = "The plan file",
-            StartedAt = DateTimeOffset.UtcNow,
-            Agent = "claude",
-            Steps = Workflow.Default.NewSteps(),
-            NextStepId = Workflow.Default.Steps.Count + 1,
-            Directory = repository.Path,
-            Branch = "run/42-the-plan-file-0badcafe",
-            BaseBranch = "main",
-            BaseCommit = "0123456789012345678901234567890123456789",
-        };
+        var run = RunBuilder.Usual()
+            .ForCard(42, "The plan file")
+            .InDirectory(repository.Path)
+            .OnBranch("run/42-the-plan-file-0badcafe")
+            .CutFrom("main", "0123456789012345678901234567890123456789")
+            .Build();
 
         var plan = run.Steps[1];
 
@@ -1268,46 +1411,23 @@ public sealed class PullRequestWordsTests
                 0,
                 RunStage.Plan,
                 [
-                    new RunStep
-                    {
-                        Name = "In front",
-                        Kind = RunStepKind.Edit,
-                        Performer = RunPerformer.Agent,
-                    },
-                    new RunStep
-                    {
-                        Name = "Also in front",
-                        Kind = RunStepKind.Edit,
-                        Performer = RunPerformer.Agent,
-                    },
+                    StepBuilder.Edit().Named("In front").Build(),
+                    StepBuilder.Edit().Named("Also in front").Build(),
                 ]);
 
         var body = await new PullRequestWords(repository.Commits, NullLogger<PullRequestWords>.Instance)
             .BodyAsync(run, DiffSize.Nothing);
 
-        Assert.Contains("- The cache is shared.", body);
+        body.ShouldContain("- The cache is shared.", Case.Sensitive);
     }
 
     /// <summary>
     /// A run with no working copy behind it, carrying exactly these steps, for the reviewer
     /// section's own rules rather than for a repository.
     /// </summary>
-    private static Run BareRun(params RunStepKind[] kinds) => new()
-    {
-        Id = "0badcafe",
-        Repository = "someone/some-repo",
-        CardNumber = 35,
-        CardTitle = "Land a finished run as a pull request",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Steps(kinds),
-    };
-
-    /// <summary>The steps these kinds make, named for their kinds as a new run's are.</summary>
-    private static IReadOnlyList<RunStep> Steps(params RunStepKind[] kinds) =>
-        Workflow.NewSteps(kinds.Select(kind => new WorkflowStep
-        {
-            Kind = kind,
-            Name = kind.ToString(),
-            Performer = Workflow.PerformerOf(kind),
-        }));
+    private static Run BareRun(params RunStepKind[] kinds) =>
+        RunBuilder.WithSteps(kinds.Select(StepBuilder.Of).ToArray())
+            .Identified("0badcafe")
+            .ForCard(35, "Land a finished run as a pull request")
+            .Build();
 }

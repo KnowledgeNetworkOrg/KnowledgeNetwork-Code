@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -15,19 +16,19 @@ public sealed class RunEditsTests
         {
             Steps =
             [
-                new() { Name = "Prepare", Kind = RunStepKind.Prepare, Performer = RunPerformer.Tool },
-                new() { Name = "Edit", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
-                new() { Name = "Edit", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
-                new() { Name = "Land", Kind = RunStepKind.Land, Performer = RunPerformer.Tool },
+                StepBuilder.Prepare().Build(),
+                StepBuilder.Edit().Build(),
+                StepBuilder.Edit().Build(),
+                StepBuilder.Land().Build(),
             ],
         };
 
         var edited = run.WithStep(2, step => step with { State = RunStepState.Succeeded, Detail = "The second one." });
 
-        Assert.Equal(RunStepState.Waiting, edited.Steps[1].State);
-        Assert.Null(edited.Steps[1].Detail);
-        Assert.Equal(RunStepState.Succeeded, edited.Steps[2].State);
-        Assert.Equal("The second one.", edited.Steps[2].Detail);
+        edited.Steps[1].State.ShouldBe(RunStepState.Waiting);
+        edited.Steps[1].Detail.ShouldBeNull();
+        edited.Steps[2].State.ShouldBe(RunStepState.Succeeded);
+        edited.Steps[2].Detail.ShouldBe("The second one.");
     }
 
     [Theory]
@@ -37,7 +38,7 @@ public sealed class RunEditsTests
     {
         var run = NewRun();
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.WithStep(position, step => step with { Detail = "nowhere" }));
+        Should.Throw<ArgumentOutOfRangeException>(() => run.WithStep(position, step => step with { Detail = "nowhere" })).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -47,10 +48,10 @@ public sealed class RunEditsTests
         // Marking the wait began is all this records, so the person can see how long it sat there.
         var run = NewRun().Waiting(1);
 
-        Assert.Equal(RunStepState.Waiting, run.Steps[1].State);
-        Assert.NotNull(run.Steps[1].StartedAt);
-        Assert.Null(run.Steps[1].FinishedAt);
-        Assert.Equal(RunStepState.Waiting, run.Steps[0].State);
+        run.Steps[1].State.ShouldBe(RunStepState.Waiting);
+        run.Steps[1].StartedAt.ShouldNotBeNull();
+        run.Steps[1].FinishedAt.ShouldBeNull();
+        run.Steps[0].State.ShouldBe(RunStepState.Waiting);
     }
 
     [Theory]
@@ -60,7 +61,7 @@ public sealed class RunEditsTests
     {
         var run = NewRun();
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.Waiting(position));
+        Should.Throw<ArgumentOutOfRangeException>(() => run.Waiting(position)).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -72,18 +73,16 @@ public sealed class RunEditsTests
 
         var edited = run.InsertingAfter(3, RunStage.Review,
         [
-            new() { Name = "Fix", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent },
-            new() { Name = "Review", Kind = RunStepKind.Review, Performer = RunPerformer.Agent },
+            StepBuilder.Edit().Named("Fix").Build(),
+            StepBuilder.Review().Build(),
         ]);
 
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"],
-            edited.Steps.Select(step => step.Name));
+        edited.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"]);
 
-        Assert.Equal(run.Steps[3], edited.Steps[3]);
-        Assert.Equal(RunStage.Review, edited.Steps[4].Stage);
-        Assert.Equal(RunStage.Review, edited.Steps[5].Stage);
-        Assert.Equal(RunStepState.Waiting, edited.Steps[4].State);
+        edited.Steps[3].ShouldBe(run.Steps[3]);
+        edited.Steps[4].Stage.ShouldBe(RunStage.Review);
+        edited.Steps[5].Stage.ShouldBe(RunStage.Review);
+        edited.Steps[4].State.ShouldBe(RunStepState.Waiting);
     }
 
     [Theory]
@@ -93,7 +92,7 @@ public sealed class RunEditsTests
     {
         var run = NewRun();
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.InsertingAfter(position, RunStage.Review, []));
+        Should.Throw<ArgumentOutOfRangeException>(() => run.InsertingAfter(position, RunStage.Review, [])).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -108,8 +107,8 @@ public sealed class RunEditsTests
             Step("Review", RunStepKind.Review, RunStepOrigin.ReviewLoop, 2),
         ]);
 
-        Assert.Equal([1, 2, 3, 4, 12, 13, 5, 6], edited.Steps.Select(step => step.Id));
-        Assert.Equal(14, edited.NextStepId);
+        edited.Steps.Select(step => step.Id).ShouldBe([1, 2, 3, 4, 12, 13, 5, 6]);
+        edited.NextStepId.ShouldBe(14);
     }
 
     [Fact]
@@ -122,8 +121,8 @@ public sealed class RunEditsTests
             Step("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 2),
         ]);
 
-        Assert.Equal(RunStepOrigin.CheckLoop, edited.Steps[4].Origin);
-        Assert.Equal(2, edited.Steps[4].Round);
+        edited.Steps[4].Origin.ShouldBe(RunStepOrigin.CheckLoop);
+        edited.Steps[4].Round.ShouldBe(2);
     }
 
     [Fact]
@@ -147,12 +146,10 @@ public sealed class RunEditsTests
             ],
         });
 
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Decide", "Fix", "Review", "Check", "Land"],
-            applied.Steps.Select(step => step.Name));
-        Assert.Equal(DecideAnswer.ContinueWithFeedback, applied.Steps[4].Decision);
-        Assert.Equal([2, 2], applied.Steps.Skip(5).Take(2).Select(step => step.Round));
-        Assert.All(applied.Steps.Skip(5).Take(2), step => Assert.Equal(RunStage.Review, step.Stage));
+        applied.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Decide", "Fix", "Review", "Check", "Land"]);
+        applied.Steps[4].Decision.ShouldBe(DecideAnswer.ContinueWithFeedback);
+        applied.Steps.Skip(5).Take(2).Select(step => step.Round).ShouldBe([2, 2]);
+        applied.Steps.Skip(5).Take(2).ShouldAllBe(step => step.Stage == RunStage.Review);
     }
 
     [Fact]
@@ -171,8 +168,8 @@ public sealed class RunEditsTests
             Added = [Step("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 1)],
         });
 
-        Assert.Equal(RunStage.Delivery, applied.Steps[5].Stage);
-        Assert.Equal(run.Steps.Count + 1, applied.Steps.Count);
+        applied.Steps[5].Stage.ShouldBe(RunStage.Delivery);
+        applied.Steps.Count.ShouldBe(run.Steps.Count + 1);
     }
 
     [Fact]
@@ -192,8 +189,8 @@ public sealed class RunEditsTests
             Added = [Step("Decide", RunStepKind.Approve, RunStepOrigin.ReviewLoop, 0)],
         });
 
-        Assert.Equal(RunStepState.Waiting, applied.Steps[4].State);
-        Assert.Null(applied.Steps[4].StartedAt);
+        applied.Steps[4].State.ShouldBe(RunStepState.Waiting);
+        applied.Steps[4].StartedAt.ShouldBeNull();
     }
 
     [Fact]
@@ -212,8 +209,8 @@ public sealed class RunEditsTests
             Answer = DecideAnswer.ContinueWithoutResolution,
         });
 
-        Assert.Equal(DecideAnswer.ContinueWithoutResolution, applied.Steps[4].Decision);
-        Assert.Equal(run.Steps.Select(step => step.Name), applied.Steps.Select(step => step.Name));
+        applied.Steps[4].Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
+        applied.Steps.Select(step => step.Name).ShouldBe(run.Steps.Select(step => step.Name));
     }
 
     [Fact]
@@ -231,7 +228,7 @@ public sealed class RunEditsTests
             Stage = RunStage.Review,
         };
 
-        Assert.Throws<InvalidOperationException>(() => run.Applying(change));
+        Should.Throw<InvalidOperationException>(() => run.Applying(change)).ShouldBeOfType<InvalidOperationException>();
     }
 
     [Fact]
@@ -249,7 +246,7 @@ public sealed class RunEditsTests
             Stage = RunStage.Review,
         };
 
-        Assert.Throws<InvalidOperationException>(() => run.Applying(change));
+        Should.Throw<InvalidOperationException>(() => run.Applying(change)).ShouldBeOfType<InvalidOperationException>();
     }
 
     [Fact]
@@ -261,7 +258,7 @@ public sealed class RunEditsTests
 
         var edited = run.RemovingLoopStepsAfter(4);
 
-        Assert.Equal(run.Steps, edited.Steps);
+        edited.Steps.ShouldBe(run.Steps);
     }
 
     [Fact]
@@ -273,12 +270,10 @@ public sealed class RunEditsTests
 
         var edited = run.RemovingLoopStepsAfter(4);
 
-        Assert.Equal(
-            ["Prepare", "Plan", "Edit", "Review", "Decide", "Check", "Land"],
-            edited.Steps.Select(step => step.Name));
+        edited.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Decide", "Check", "Land"]);
 
         // The run keeps what it dropped, as it was, in the order dropped (#373).
-        Assert.Equal([run.Steps[5], run.Steps[6]], edited.DroppedSteps);
+        edited.DroppedSteps.ShouldBe([run.Steps[5], run.Steps[6]]);
     }
 
     [Fact]
@@ -293,7 +288,7 @@ public sealed class RunEditsTests
 
         var edited = run.RemovingLoopStepsAfter(4);
 
-        Assert.Equal([.. run.Steps.Take(5), .. run.Steps.Skip(6)], edited.Steps);
+        edited.Steps.ShouldBe([.. run.Steps.Take(5), .. run.Steps.Skip(6)]);
     }
 
     [Fact]
@@ -305,7 +300,7 @@ public sealed class RunEditsTests
 
         var edited = run.RemovingLoopStepsAfter(4);
 
-        Assert.Equal(run.Steps, edited.Steps);
+        edited.Steps.ShouldBe(run.Steps);
     }
 
     [Fact]
@@ -317,7 +312,7 @@ public sealed class RunEditsTests
 
         var edited = run.RemovingLoopStepsAfter(1);
 
-        Assert.Equal(run.Steps, edited.Steps);
+        edited.Steps.ShouldBe(run.Steps);
     }
 
     [Theory]
@@ -327,13 +322,17 @@ public sealed class RunEditsTests
     {
         var run = NewRun();
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => run.RemovingLoopStepsAfter(position));
+        Should.Throw<ArgumentOutOfRangeException>(() => run.RemovingLoopStepsAfter(position)).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     /// <summary>
     /// Prepare, Plan, Edit, Review, a review loop's decision at round 1 (position 4), then the steps
     /// given, then Check and Land.
     /// </summary>
+    /// <remarks>
+    /// What follows the decision differs per test and the builders take a fixed list, so the list is
+    /// assembled here.
+    /// </remarks>
     private static Run AtADecision(params RunStep[] after) => NewRun() with
     {
         Steps =
@@ -349,22 +348,8 @@ public sealed class RunEditsTests
         ],
     };
 
-    private static RunStep Step(string name, RunStepKind kind, RunStepOrigin origin, int? round) => new()
-    {
-        Name = name,
-        Kind = kind,
-        Performer = kind is RunStepKind.Approve ? RunPerformer.Person : RunPerformer.Agent,
-        Origin = origin,
-        Round = round,
-    };
+    private static RunStep Step(string name, RunStepKind kind, RunStepOrigin origin, int? round) =>
+        StepBuilder.Of(kind).Named(name).InsertedBy(origin, round).Build();
 
-    private static Run NewRun() => new()
-    {
-        Id = "aaaaaaaa",
-        Repository = "someone/some-repo",
-        CardNumber = 31,
-        CardTitle = "The agent steps",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-    };
+    private static Run NewRun() => RunBuilder.Usual().Build();
 }

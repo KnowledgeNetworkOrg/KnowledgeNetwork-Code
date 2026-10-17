@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -20,7 +21,7 @@ public sealed class LockedFilesGuardTests
 
         var held = await guard.HeldAsync(repository.Path, "Fix the reader");
 
-        Assert.Equal(["CLAUDE.md", "docs/ADR-014-new.md"], held.Order(StringComparer.Ordinal));
+        held.Order(StringComparer.Ordinal).ShouldBe(["CLAUDE.md", "docs/ADR-014-new.md"]);
     }
 
     [NeedsGitFact]
@@ -31,7 +32,7 @@ public sealed class LockedFilesGuardTests
 
         await repository.WriteAsync("CLAUDE.md", "rules\n");
 
-        Assert.Empty(await guard.HeldAsync(repository.Path, ""));
+        (await guard.HeldAsync(repository.Path, "")).ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -46,7 +47,7 @@ public sealed class LockedFilesGuardTests
 
         var held = await guard.HeldAsync(repository.Path, "");
 
-        Assert.Equal([".kncode/locked-files", "CLAUDE.md"], held.Order(StringComparer.Ordinal));
+        held.Order(StringComparer.Ordinal).ShouldBe([".kncode/locked-files", "CLAUDE.md"]);
     }
 
     [NeedsGitFact]
@@ -57,7 +58,7 @@ public sealed class LockedFilesGuardTests
 
         await repository.WriteAsync("start.cmd", "echo faster\n");
 
-        Assert.Empty(await guard.HeldAsync(repository.Path, "Make start.cmd faster"));
+        (await guard.HeldAsync(repository.Path, "Make start.cmd faster")).ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -83,7 +84,7 @@ public sealed class LockedFilesGuardTests
 
         await repository.WriteAsync("src/conflict.cs", "both\n");
 
-        Assert.Empty(await guard.HeldAsync(repository.Path, "Resolve the conflict"));
+        (await guard.HeldAsync(repository.Path, "Resolve the conflict")).ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -104,7 +105,7 @@ public sealed class LockedFilesGuardTests
 
         await repository.WriteAsync("CLAUDE.md", "rules, rewritten by the agent\n");
 
-        Assert.Equal(["CLAUDE.md"], await guard.HeldAsync(repository.Path, "Resolve the conflict"));
+        (await guard.HeldAsync(repository.Path, "Resolve the conflict")).ShouldBe(["CLAUDE.md"]);
     }
 
     [NeedsGitFact]
@@ -123,7 +124,7 @@ public sealed class LockedFilesGuardTests
             Trailers = [new("Held", "CLAUDE.md"), new("Held", "docs/ADR-004.md"), new("Outcome", "succeeded")],
         });
 
-        Assert.Equal(["CLAUDE.md", "docs/ADR-004.md"], await guard.HeldByAsync(repository.Path, commit));
+        (await guard.HeldByAsync(repository.Path, commit)).ShouldBe(["CLAUDE.md", "docs/ADR-004.md"]);
     }
 
     [NeedsGitFact]
@@ -145,13 +146,13 @@ public sealed class LockedFilesGuardTests
 
         await guard.PutBackAsync(repository.Path, $"{commit}^1", ["CLAUDE.md", "docs/ADR-014-new.md"]);
 
-        Assert.Equal("rules\n", await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")));
-        Assert.False(File.Exists(Path.Combine(repository.Path, "docs", "ADR-014-new.md")));
-        Assert.True(File.Exists(Path.Combine(repository.Path, "src", "reader.cs")));
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules\n");
+        File.Exists(Path.Combine(repository.Path, "docs", "ADR-014-new.md")).ShouldBeFalse();
+        File.Exists(Path.Combine(repository.Path, "src", "reader.cs")).ShouldBeTrue();
 
         var staged = await repository.Git.RunAsync(repository.Path, ["diff", "--cached", "--name-only"]);
 
-        Assert.Equal(["CLAUDE.md", "docs/ADR-014-new.md"], staged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        staged.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).ShouldBe(["CLAUDE.md", "docs/ADR-014-new.md"]);
     }
 
     private static async Task CommitAsync(TempRepository repository, string message)

@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -8,16 +9,9 @@ public sealed class RunStepTests
     [Fact]
     public void RoundIn_StepIsTheLoopsOwn_ReturnsItsRound()
     {
-        var step = new RunStep
-        {
-            Name = "Fix",
-            Kind = RunStepKind.Edit,
-            Performer = RunPerformer.Agent,
-            Origin = RunStepOrigin.ReviewLoop,
-            Round = 3,
-        };
+        var step = StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.ReviewLoop, 3).Build();
 
-        Assert.Equal(3, step.RoundIn(RunStepOrigin.ReviewLoop));
+        step.RoundIn(RunStepOrigin.ReviewLoop).ShouldBe(3);
     }
 
     [Fact]
@@ -25,46 +19,30 @@ public sealed class RunStepTests
     {
         // A loop reads only its own rounds, so a step the check loop inserted is round 0 to the
         // review loop.
-        var step = new RunStep
-        {
-            Name = "Fix",
-            Kind = RunStepKind.Edit,
-            Performer = RunPerformer.Agent,
-            Origin = RunStepOrigin.CheckLoop,
-            Round = 3,
-        };
+        var step = StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.CheckLoop, 3).Build();
 
-        Assert.Equal(0, step.RoundIn(RunStepOrigin.ReviewLoop));
-        Assert.Equal(3, step.RoundIn(RunStepOrigin.CheckLoop));
+        step.RoundIn(RunStepOrigin.ReviewLoop).ShouldBe(0);
+        step.RoundIn(RunStepOrigin.CheckLoop).ShouldBe(3);
     }
 
     [Fact]
     public void RoundIn_WorkflowStepWithNoRound_ReturnsZero()
     {
         // The default: a step copied from the workflow carries no origin of a loop and no round.
-        var step = new RunStep
-        {
-            Name = "Edit",
-            Kind = RunStepKind.Edit,
-            Performer = RunPerformer.Agent,
-        };
+        // Written out by hand, not with the step builder, so this reads the record's own defaults
+        // rather than the builder's.
+        var step = new RunStep { Name = "Edit", Kind = RunStepKind.Edit, Performer = RunPerformer.Agent };
 
-        Assert.Equal(RunStepOrigin.Workflow, step.Origin);
-        Assert.Null(step.Round);
-        Assert.All(Enum.GetValues<RunStepOrigin>(), origin => Assert.Equal(0, step.RoundIn(origin)));
+        step.Origin.ShouldBe(RunStepOrigin.Workflow);
+        step.Round.ShouldBeNull();
+        Enum.GetValues<RunStepOrigin>().ShouldAllBe(origin => step.RoundIn(origin) == 0);
     }
 
     [Fact]
     public void RoundIn_StepOfThatLoopWithNoRound_ReturnsZero()
     {
-        var step = new RunStep
-        {
-            Name = "Fix",
-            Kind = RunStepKind.Edit,
-            Performer = RunPerformer.Agent,
-            Origin = RunStepOrigin.ReviewLoop,
-        };
+        var step = StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.ReviewLoop).Build();
 
-        Assert.Equal(0, step.RoundIn(RunStepOrigin.ReviewLoop));
+        step.RoundIn(RunStepOrigin.ReviewLoop).ShouldBe(0);
     }
 }

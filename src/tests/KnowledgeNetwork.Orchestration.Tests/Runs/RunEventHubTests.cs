@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -34,9 +35,9 @@ public sealed class RunEventHubTests
             replayed.Add(next);
         }
 
-        Assert.Equal(2, replayed.Count);
-        Assert.Equal(["first", "second"], replayed.Select(e => Text(e)));
-        Assert.Equal([1, 2], replayed.Select(e => e.Sequence));
+        replayed.Count.ShouldBe(2);
+        replayed.Select(e => Text(e)).ShouldBe(["first", "second"]);
+        replayed.Select(e => e.Sequence).ShouldBe([1, 2]);
     }
 
     [Fact]
@@ -72,7 +73,7 @@ public sealed class RunEventHubTests
 
         await watching.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(["live one", "live two"], received.Select(Text));
+        received.Select(Text).ShouldBe(["live one", "live two"]);
     }
 
     [Fact]
@@ -100,7 +101,7 @@ public sealed class RunEventHubTests
         // If Close did not reach an already-waiting watcher, this would hang rather than fail.
         var count = await watching.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(0, count);
+        count.ShouldBe(0);
     }
 
     [Fact]
@@ -124,7 +125,7 @@ public sealed class RunEventHubTests
 
             hub.Publish(runId, 1, "Plan", new AgentSaid("first"));
 
-            Assert.True(await registering.WaitAsync(TimeSpan.FromSeconds(5)));
+            (await registering.WaitAsync(TimeSpan.FromSeconds(5))).ShouldBeTrue();
 
             var publishing = Task.Run(() =>
             {
@@ -152,9 +153,7 @@ public sealed class RunEventHubTests
 
             var total = await drainTask.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.True(
-                total < 10_001,
-                $"expected the watcher to be cut off well short of everything published, got {total}");
+            (total < 10_001).ShouldBeTrue($"expected the watcher to be cut off well short of everything published, got {total}");
         }
         finally
         {
@@ -181,7 +180,7 @@ public sealed class RunEventHubTests
             replayed.Add(next);
         }
 
-        Assert.Empty(replayed);
+        replayed.ShouldBeEmpty();
     }
 
     [Fact]
@@ -207,7 +206,7 @@ public sealed class RunEventHubTests
             seen.Add(next);
         }
 
-        Assert.Equal(["before", "after"], seen.Select(Text));
+        seen.Select(Text).ShouldBe(["before", "after"]);
     }
 
     [Fact]
@@ -220,7 +219,7 @@ public sealed class RunEventHubTests
         hub.Publish(runId, 1, "Plan", new AgentSaid("two"));
         hub.Publish(runId, 1, "Plan", new AgentSaid("three"));
 
-        Assert.Equal(3, hub.Published(runId));
+        hub.Published(runId).ShouldBe(3);
     }
 
     [Fact]
@@ -228,7 +227,7 @@ public sealed class RunEventHubTests
     {
         var hub = new RunEventHub();
 
-        Assert.Equal(0, hub.Published("22222222"));
+        hub.Published("22222222").ShouldBe(0);
     }
 
     [Fact]
@@ -243,8 +242,8 @@ public sealed class RunEventHubTests
         hub.Close(runId);
         hub.Publish(runId, 1, "Plan", new AgentSaid("after close"));
 
-        Assert.Equal(2, hub.Published(runId));
+        hub.Published(runId).ShouldBe(2);
     }
 
-    private static string Text(RunPublishedEvent published) => Assert.IsType<AgentSaid>(published.Event).Text;
+    private static string Text(RunPublishedEvent published) => published.Event.ShouldBeOfType<AgentSaid>().Text;
 }

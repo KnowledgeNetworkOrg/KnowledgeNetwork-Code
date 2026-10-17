@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -33,7 +34,7 @@ public sealed class LockedFilesTests
     [InlineData("src/CLAUDE.md", FileTier.Free)]
     public void TierOf_PathAgainstTheList_SaysItsTier(string path, FileTier tier)
     {
-        Assert.Equal(tier, LockedFiles.Parse(List).TierOf(path));
+        LockedFiles.Parse(List).TierOf(path).ShouldBe(tier);
     }
 
     [Fact]
@@ -41,15 +42,15 @@ public sealed class LockedFilesTests
     {
         var locked = LockedFiles.Parse("");
 
-        Assert.True(locked.IsEmpty);
-        Assert.Equal(FileTier.Locked, locked.TierOf(LockedFiles.ListPath));
-        Assert.Equal(FileTier.Free, locked.TierOf("CLAUDE.md"));
+        locked.IsEmpty.ShouldBeTrue();
+        locked.TierOf(LockedFiles.ListPath).ShouldBe(FileTier.Locked);
+        locked.TierOf("CLAUDE.md").ShouldBe(FileTier.Free);
     }
 
     [Fact]
     public void Parse_LinesUnderAnUnknownHeading_LocksNothing()
     {
-        Assert.True(LockedFiles.Parse("[sometimes]\nCLAUDE.md\n").IsEmpty);
+        LockedFiles.Parse("[sometimes]\nCLAUDE.md\n").IsEmpty.ShouldBeTrue();
     }
 
     [Fact]
@@ -57,7 +58,7 @@ public sealed class LockedFilesTests
     {
         var held = LockedFiles.Parse(List).Held(["src/a.cs", "CLAUDE.md", "docs/ADR-004.md"], "Fix the reader");
 
-        Assert.Equal(["CLAUDE.md", "docs/ADR-004.md"], held);
+        held.ShouldBe(["CLAUDE.md", "docs/ADR-004.md"]);
     }
 
     [Fact]
@@ -66,7 +67,7 @@ public sealed class LockedFilesTests
         // Only a person's Allow keeps a locked file; a card that asks for it does not.
         var held = LockedFiles.Parse(List).Held(["CLAUDE.md"], "Add a rule to CLAUDE.md.");
 
-        Assert.Equal(["CLAUDE.md"], held);
+        held.ShouldBe(["CLAUDE.md"]);
     }
 
     [Fact]
@@ -74,7 +75,7 @@ public sealed class LockedFilesTests
     {
         var held = LockedFiles.Parse(List).Held(["src/backend/Runs/LoopRules.cs"], "Change LoopRules.cs so the bound counts from the decision.");
 
-        Assert.Empty(held);
+        held.ShouldBeEmpty();
     }
 
     [Fact]
@@ -82,7 +83,7 @@ public sealed class LockedFilesTests
     {
         var held = LockedFiles.Parse(List).Held(["start.cmd"], "Make the board faster.");
 
-        Assert.Equal(["start.cmd"], held);
+        held.ShouldBe(["start.cmd"]);
     }
 
     [Theory]
@@ -97,6 +98,6 @@ public sealed class LockedFilesTests
     {
         var path = card.Contains("cmd", StringComparison.Ordinal) ? "start.cmd" : "src/backend/Runs/LoopRules.cs";
 
-        Assert.Equal(named, LockedFiles.Names(card, path));
+        LockedFiles.Names(card, path).ShouldBe(named);
     }
 }

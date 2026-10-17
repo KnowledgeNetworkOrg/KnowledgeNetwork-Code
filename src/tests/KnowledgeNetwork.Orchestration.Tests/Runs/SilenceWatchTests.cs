@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -11,7 +12,7 @@ public sealed class SilenceWatchTests
     {
         var watch = new SilenceWatch(noteMinutes: 20, stopMinutes: 60, published: 0, At(0));
 
-        Assert.Equal(SilenceVerdict.Note, watch.Look(0, At(20)));
+        watch.Look(0, At(20)).ShouldBe(SilenceVerdict.Note);
     }
 
     [Fact]
@@ -19,8 +20,8 @@ public sealed class SilenceWatchTests
     {
         var watch = new SilenceWatch(20, 60, 0, At(0));
 
-        Assert.Equal(SilenceVerdict.Note, watch.Look(0, At(20)));
-        Assert.Equal(SilenceVerdict.Quiet, watch.Look(0, At(25)));
+        watch.Look(0, At(20)).ShouldBe(SilenceVerdict.Note);
+        watch.Look(0, At(25)).ShouldBe(SilenceVerdict.Quiet);
     }
 
     [Fact]
@@ -28,8 +29,8 @@ public sealed class SilenceWatchTests
     {
         var watch = new SilenceWatch(20, 60, 0, At(0));
 
-        Assert.Equal(SilenceVerdict.Stop, watch.Look(0, At(60)));
-        Assert.True(watch.Stopped);
+        watch.Look(0, At(60)).ShouldBe(SilenceVerdict.Stop);
+        watch.Stopped.ShouldBeTrue();
     }
 
     [Fact]
@@ -37,8 +38,8 @@ public sealed class SilenceWatchTests
     {
         var watch = new SilenceWatch(20, 60, 0, At(0));
 
-        Assert.Equal(SilenceVerdict.Note, watch.Look(0, At(20)));
-        Assert.Equal(SilenceVerdict.Unnoted, watch.Look(1, At(21)));
+        watch.Look(0, At(20)).ShouldBe(SilenceVerdict.Note);
+        watch.Look(1, At(21)).ShouldBe(SilenceVerdict.Unnoted);
     }
 
     [Fact]
@@ -48,8 +49,8 @@ public sealed class SilenceWatchTests
 
         var now = new PowerReading(TimeSpan.FromHours(2), TimeSpan.FromHours(2));
 
-        Assert.Equal(SilenceVerdict.Quiet, watch.Look(0, now));
-        Assert.False(watch.Stopped);
+        watch.Look(0, now).ShouldBe(SilenceVerdict.Quiet);
+        watch.Stopped.ShouldBeFalse();
     }
 
     [Fact]
@@ -57,7 +58,7 @@ public sealed class SilenceWatchTests
     {
         var watch = new SilenceWatch(0, 60, 0, At(0));
 
-        Assert.Equal(SilenceVerdict.Quiet, watch.Look(0, At(30)));
+        watch.Look(0, At(30)).ShouldBe(SilenceVerdict.Quiet);
     }
 
     [Fact]
@@ -65,9 +66,9 @@ public sealed class SilenceWatchTests
     {
         var watch = new SilenceWatch(20, 0, 0, At(0));
 
-        Assert.Equal(SilenceVerdict.Note, watch.Look(0, At(30)));
-        Assert.Equal(SilenceVerdict.Quiet, watch.Look(0, At(1000)));
-        Assert.False(watch.Stopped);
+        watch.Look(0, At(30)).ShouldBe(SilenceVerdict.Note);
+        watch.Look(0, At(1000)).ShouldBe(SilenceVerdict.Quiet);
+        watch.Stopped.ShouldBeFalse();
     }
 
     private static PowerReading At(double minutes) =>

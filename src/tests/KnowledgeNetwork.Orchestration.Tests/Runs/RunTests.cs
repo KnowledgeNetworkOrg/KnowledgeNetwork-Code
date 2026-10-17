@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -10,14 +11,14 @@ public sealed class RunTests
     [Fact]
     public void CurrentPosition_Always_FirstStepNotSucceeded()
     {
-        var fresh = NewRun();
+        var fresh = RunBuilder.Usual().Build();
 
-        Assert.Equal(0, fresh.CurrentPosition);
+        fresh.CurrentPosition.ShouldBe(0);
 
         var fiveDone = fresh.Succeeded(0, "a").Succeeded(1, "b").Succeeded(2, "c").Succeeded(3, "d").Succeeded(4, "e");
 
-        Assert.Equal(5, fiveDone.CurrentPosition);
-        Assert.Null(fiveDone.Succeeded(5, "f").CurrentPosition);
+        fiveDone.CurrentPosition.ShouldBe(5);
+        fiveDone.Succeeded(5, "f").CurrentPosition.ShouldBeNull();
     }
 
     [Fact]
@@ -25,49 +26,49 @@ public sealed class RunTests
     {
         // Asked before every other rule, so a person's decision is never read as a fault — even on
         // a run that also carries a failed step.
-        var cancelled = NewRun().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
+        var cancelled = RunBuilder.Usual().Build().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
 
-        Assert.Equal(RunState.Cancelled, cancelled.State);
-        Assert.Equal(RunState.Cancelled, cancelled.Failed(2, "b").State);
+        cancelled.State.ShouldBe(RunState.Cancelled);
+        cancelled.Failed(2, "b").State.ShouldBe(RunState.Cancelled);
     }
 
     [Fact]
     public void State_StepInterrupted_IsInterrupted()
     {
         // The tool stopping is an ending of its own, never read as the run failing.
-        var interrupted = NewRun().Succeeded(0, "a").Interrupted(1, "The tool was stopped before this step finished.");
+        var interrupted = RunBuilder.Usual().Build().Succeeded(0, "a").Interrupted(1, "The tool was stopped before this step finished.");
 
-        Assert.Equal(RunState.Interrupted, interrupted.State);
+        interrupted.State.ShouldBe(RunState.Interrupted);
     }
 
     [Fact]
     public void State_StepPaused_IsPausedAndNotEnded()
     {
         // A paused run rests and is still live: a Resume moves it, and Discard refuses it.
-        var paused = NewRun().Succeeded(0, "a").Paused(1);
+        var paused = RunBuilder.Usual().Build().Succeeded(0, "a").Paused(1);
 
-        Assert.Equal(RunState.Paused, paused.State);
-        Assert.False(paused.State.IsEnded());
+        paused.State.ShouldBe(RunState.Paused);
+        paused.State.IsEnded().ShouldBeFalse();
     }
 
     [Fact]
     public void FinishedAt_StepInterrupted_IsWhenItWasInterrupted()
     {
         // An interrupted run has ended, like a failed one.
-        var interrupted = NewRun().Succeeded(0, "a").Interrupted(1, "The tool was stopped before this step finished.");
+        var interrupted = RunBuilder.Usual().Build().Succeeded(0, "a").Interrupted(1, "The tool was stopped before this step finished.");
 
-        Assert.Equal(interrupted.Steps[1].FinishedAt, interrupted.FinishedAt);
+        interrupted.FinishedAt.ShouldBe(interrupted.Steps[1].FinishedAt);
     }
 
     [Fact]
     public void State_FixRequestedAndEveryOtherStepSucceeded_IsFinished()
     {
         // A Check that asked for a fix is done: the run moved past it, and it never fails the run.
-        var run = NewRun()
+        var run = RunBuilder.Usual().Build()
             .Succeeded(0, "a").Succeeded(1, "b").Succeeded(2, "c").Succeeded(3, "d")
             .FixRequested(4, "e").Succeeded(5, "f");
 
-        Assert.Equal(RunState.Finished, run.State);
+        run.State.ShouldBe(RunState.Finished);
     }
 
     [Fact]
@@ -75,7 +76,7 @@ public sealed class RunTests
     {
         // A run stored and not started has made no move, so every step waits. Idle is a run between
         // steps, which has begun; this one has not.
-        Assert.Equal(RunState.Queued, NewRun().State);
+        RunBuilder.Usual().Build().State.ShouldBe(RunState.Queued);
     }
 
     [Fact]
@@ -83,27 +84,17 @@ public sealed class RunTests
     {
         // A queued run that a person cancels keeps every step after Prepare waiting, so the rule for
         // a run not begun must not be asked before the cancel is.
-        var cancelled = NewRun().Cancelled(0, RunEdits.CancelledBeforeItStarted);
+        var cancelled = RunBuilder.Usual().Build().Cancelled(0, RunEdits.CancelledBeforeItStarted);
 
-        Assert.Equal(RunState.Cancelled, cancelled.State);
+        cancelled.State.ShouldBe(RunState.Cancelled);
     }
 
     [Fact]
     public void FinishedAt_StepCancelled_IsWhenItWasCancelled()
     {
         // A cancel is an ending like any other, so a cancelled run has finished.
-        var cancelled = NewRun().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
+        var cancelled = RunBuilder.Usual().Build().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
 
-        Assert.Equal(cancelled.Steps[1].FinishedAt, cancelled.FinishedAt);
+        cancelled.FinishedAt.ShouldBe(cancelled.Steps[1].FinishedAt);
     }
-
-    private static Run NewRun() => new()
-    {
-        Id = "aaaaaaaa",
-        Repository = "someone/some-repo",
-        CardNumber = 31,
-        CardTitle = "The agent steps",
-        StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
-    };
 }

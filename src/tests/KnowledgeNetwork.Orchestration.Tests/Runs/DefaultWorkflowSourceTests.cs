@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Runs;
+using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs;
 
@@ -16,17 +17,15 @@ public sealed class DefaultWorkflowSourceTests
     {
         var steps = new DefaultWorkflowSource().Steps();
 
-        Assert.Equal(
-            new[]
-            {
-                (RunStepKind.Prepare, "Prepare", RunPerformer.Tool),
-                (RunStepKind.Plan, "Plan", RunPerformer.Agent),
-                (RunStepKind.Edit, "Edit", RunPerformer.Agent),
-                (RunStepKind.Review, "Review", RunPerformer.Agent),
-                (RunStepKind.Check, "Check", RunPerformer.Agent),
-                (RunStepKind.Land, "Land", RunPerformer.Tool),
-            },
-            steps.Select(step => (step.Kind, step.Name, step.Performer)));
+        steps.Select(step => (step.Kind, step.Name, step.Performer)).ShouldBe(new[]
+        {
+            (RunStepKind.Prepare, "Prepare", RunPerformer.Tool),
+            (RunStepKind.Plan, "Plan", RunPerformer.Agent),
+            (RunStepKind.Edit, "Edit", RunPerformer.Agent),
+            (RunStepKind.Review, "Review", RunPerformer.Agent),
+            (RunStepKind.Check, "Check", RunPerformer.Agent),
+            (RunStepKind.Land, "Land", RunPerformer.Tool),
+        });
     }
 
     [Fact]
@@ -36,8 +35,6 @@ public sealed class DefaultWorkflowSourceTests
 
         // Five is the owner's upper bound, and only the Review carries one: no other step starts
         // a loop.
-        Assert.Equal(
-            [null, null, null, 5, null, null],
-            steps.Select(step => step.MaxFixes));
+        steps.Select(step => step.MaxFixes).ShouldBe([null, null, null, 5, null, null]);
     }
 }
