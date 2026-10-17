@@ -90,8 +90,8 @@ suite to it, so every test, old or new, is written this way.
 
 - **Folders mirror the code.** A test file sits in the folder that mirrors the namespace of the
   class it tests (`Runs/`, `Agents/`…), and its own namespace follows its folder:
-  `KnowledgeNetwork.Orchestration.Tests.Runs.RunEditsTests` tests
-  `KnowledgeNetwork.Orchestration.Runs.RunEdits`. A class in `KnowledgeNetwork.Orchestration`
+  `KnowledgeNetwork.Orchestration.Tests.Runs.RunModel.RunEditsTests` tests
+  `KnowledgeNetwork.Orchestration.Runs.RunModel.RunEdits`. A class in `KnowledgeNetwork.Orchestration`
   itself, such as `Shortening`, has its tests at the top level too, as does the test of these
   rules, `TestRulesTests`.
 - **Every helper type sits in the folder of `Support/` named for its job,** unless it is nested
@@ -108,7 +108,7 @@ suite to it, so every test, old or new, is written this way.
   A helper's name says what it does, in as many words as that takes. A helper has no tests of
   its own: the tests that use it fail when it breaks. The one exception is `DelegatingRunStore`
   and `DelegatingStepCommits`, which pass each call on to what they wrap: a call one of them
-  drops may break no other test, so `Runs/IRunStoreTests` and `Runs/IStepCommitsTests`, named
+  drops may break no other test, so `Runs/Storage/IRunStoreTests` and `Runs/BranchRecord/IStepCommitsTests`, named
   after the interface each wraps, check every member (#404). `StandIns/` and `Recordings/` stay
   where they are: they hold files the tests read or run, not C# types.
 - **Builders first.** A run, a step, the step runner and the coordinator are made by the shared
@@ -186,7 +186,8 @@ form. Its comments follow the same rule as any other code's.
 - a plain xUnit `Assert` in a converted area. The areas are listed in the test by folder, and
   cover every test folder but `Support/`, so a new folder of tests is added to the list;
 - a step runner or a coordinator made with `new AgentStepRunner(` or `new RunCoordinator(`
-  anywhere but the builders.
+  anywhere but the builders;
+- an entry of `.kncode/locked-files` that names no file.
 
 The test of these rules is itself the one exception, because it tests the suite rather than a
 class.

@@ -1,5 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
-using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;

@@ -1,7 +1,10 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
-using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
@@ -60,18 +63,18 @@ public sealed partial class TestRulesTests
         new(
             Card: 460,
             Converted: true,
-            Paths: ["Runs/RunCoordinatorTests*"]),
+            Paths: ["Runs/Coordination/RunCoordinatorTests*"]),
 
         new(
             Card: 467,
             Converted: true,
-            Paths: ["Runs/AgentStepRunnerTests*"]),
+            Paths: ["Runs/StepRunning/AgentStepRunnerTests*"]),
 
         new(
             Card: 461,
             Converted: true,
             Paths: ["Runs/"],
-            Except: ["Runs/RunCoordinatorTests*", "Runs/AgentStepRunnerTests*"]),
+            Except: ["Runs/Coordination/RunCoordinatorTests*", "Runs/StepRunning/AgentStepRunnerTests*"]),
     ];
 
     [Fact]
@@ -268,6 +271,29 @@ public sealed partial class TestRulesTests
         AssertNone(offenders, "These files make a coordinator by hand, not with its builder in Support/Builders/:");
     }
 
+    [Fact]
+    public void LockedFilesList_EachEntry_NamesAFileInTheRepository()
+    {
+        // An entry that names no file matches nothing, so a moved or renamed file would quietly
+        // stop being locked. The list file itself is left out: TierOf always calls it locked, so
+        // every entry would match it and this test could never fail.
+        var root = RepositoryRoot();
+        var files = RepositoryFiles(root, root).Where(path => path != LockedFiles.ListPath).ToList();
+
+        var offenders = File.ReadAllLines(Path.Combine(root, LockedFiles.ListPath))
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith('#') && !(line.StartsWith('[') && line.EndsWith(']')))
+            .Where(entry =>
+            {
+                // Parse ignores lines before a heading, so each entry is read under one.
+                var list = LockedFiles.Parse($"[locked]\n{entry}");
+
+                return !files.Any(path => list.TierOf(path) == FileTier.Locked);
+            });
+
+        AssertNone(offenders, $"These entries of {LockedFiles.ListPath} name no file:");
+    }
+
     private static IEnumerable<MethodInfo> TestMethods() =>
         TestClasses()
             .SelectMany(type => type.GetMethods(
@@ -402,6 +428,35 @@ public sealed partial class TestRulesTests
         throw new DirectoryNotFoundException(
             $"No KnowledgeNetwork.Orchestration.Tests.csproj above {AppContext.BaseDirectory}.");
     }
+
+    /// <summary>The repository's root: the first folder above this project that holds the locked list.</summary>
+    private static string RepositoryRoot()
+    {
+        for (var folder = new DirectoryInfo(ProjectFolder()); folder is not null; folder = folder.Parent)
+        {
+            if (File.Exists(Path.Combine(folder.FullName, LockedFiles.ListPath)))
+            {
+                return folder.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException($"No {LockedFiles.ListPath} above {ProjectFolder()}.");
+    }
+
+    /// <summary>
+    /// Every file below <paramref name="folder"/>, relative to <paramref name="root"/> with <c>/</c>
+    /// between folders, as <see cref="LockedFiles.TierOf"/> expects.
+    /// </summary>
+    /// <remarks>
+    /// Walked by hand so it never enters git's folder, installed packages or build output, which
+    /// hold many files and none the list means.
+    /// </remarks>
+    private static IEnumerable<string> RepositoryFiles(string root, string folder) =>
+        Directory.EnumerateFiles(folder)
+            .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
+            .Concat(Directory.EnumerateDirectories(folder)
+                .Where(child => Path.GetFileName(child) is not (".git" or "node_modules" or "bin" or "obj"))
+                .SelectMany(child => RepositoryFiles(root, child)));
 
     private static IEnumerable<string> SourceFiles() =>
         Directory

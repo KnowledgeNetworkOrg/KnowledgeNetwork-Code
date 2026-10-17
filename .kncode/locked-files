@@ -17,8 +17,8 @@ docs/archive/
 .claude/
 design-system/
 
-src/backend/KnowledgeNetwork.Orchestration/Runs/LockedFiles.cs
-src/backend/KnowledgeNetwork.Orchestration/Runs/LockedFilesGuard.cs
+src/backend/KnowledgeNetwork.Orchestration/Runs/BranchRecord/LockedFiles.cs
+src/backend/KnowledgeNetwork.Orchestration/Runs/BranchRecord/LockedFilesGuard.cs
 
 [named by the card]
 # Allowed when the card names the file, by its path or its name.
@@ -26,8 +26,8 @@ start.cmd
 check-toolchain.ps1
 global.json
 src/backend/KnowledgeNetwork.Api/appsettings.json
-src/backend/KnowledgeNetwork.Orchestration/Runs/LoopRules.cs
-src/backend/KnowledgeNetwork.Orchestration/Runs/StepMoveTable.cs
+src/backend/KnowledgeNetwork.Orchestration/Runs/RunModel/LoopRules.cs
+src/backend/KnowledgeNetwork.Orchestration/Runs/StepMoves/StepMoveTable.cs
 
 src/backend/KnowledgeNetwork.Orchestration/Agents/AgentPrompts.cs
 src/backend/KnowledgeNetwork.Orchestration/Agents/ClaudeCodeHarness.cs

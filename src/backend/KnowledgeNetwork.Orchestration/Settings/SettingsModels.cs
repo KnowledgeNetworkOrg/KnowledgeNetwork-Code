@@ -1,5 +1,5 @@
 using KnowledgeNetwork.Orchestration.Board;
-using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 
 namespace KnowledgeNetwork.Orchestration.Settings;
 

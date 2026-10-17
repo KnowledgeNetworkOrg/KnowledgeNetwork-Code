@@ -1,0 +1,883 @@
+using System.Globalization;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.StepRunning;
+
+namespace KnowledgeNetwork.Orchestration.Runs.RunModel;
+
+/// <summary>How a loop judged what happened.</summary>
+public enum LoopOutcome
+{
+    /// <summary>Carry on: nothing for the loop to do, or only a step to add that is not a new round.</summary>
+    Passes,
+
+    /// <summary>The tool can fix it: one more round.</summary>
+    Again,
+
+    /// <summary>Only the person can decide: the loop stops at a decision.</summary>
+    AskThePerson,
+}
+
+/// <summary>One loop's form: the values that make it this loop rather than another.</summary>
+public sealed record LoopForm
+{
+    /// <summary>The name its added steps carry.</summary>
+    public required RunStepOrigin Name { get; init; }
+
+    /// <summary>
+    /// The most rounds before it asks the person when the judged step carries none of its own; null
+    /// means only the step's MaxFixes counts. A run copies the person's settings onto its steps when
+    /// it starts, so this is the limit of a run stored before that.
+    /// </summary>
+    public int? Limit { get; init; }
+
+    /// <summary>The loops that may run inside this one; its round count walks over their steps.</summary>
+    public IReadOnlyList<RunStepOrigin> LoopsRunningInsideIt { get; init; } = [];
+
+    /// <summary>The steps whose ending this loop decides what follows: it owns a step that one of these matches.</summary>
+    public required IReadOnlyList<StepMatch> Owns { get; init; }
+}
+
+/// <summary>One kind of step a loop owns: a kind, in a stage, of some origins. Plain data, so a loop can be drawn from it.</summary>
+public sealed record StepMatch
+{
+    public required RunStepKind Kind { get; init; }
+
+    /// <summary>The one stage it matches in; null means any stage.</summary>
+    public RunStage? Stage { get; init; }
+
+    /// <summary>The origins it matches; empty means any origin.</summary>
+    public IReadOnlyList<RunStepOrigin> Origins { get; init; } = [];
+
+    public bool Matches(RunStep step) =>
+        step.Kind == Kind
+        && (Stage is null || step.Stage == Stage)
+        && (Origins.Count == 0 || Origins.Contains(step.Origin));
+}
+
+/// <summary>A change to a run's list that a loop decided, applied by RunEdits.Applying in one write.</summary>
+public sealed record LoopChange
+{
+    /// <summary>The position the added steps go directly after; at an answer, the decision, where the answer is recorded.</summary>
+    public required int InsertAfterPosition { get; init; }
+
+    /// <summary>How many steps the run had when the change was decided; Applying refuses a run with any other count.</summary>
+    public required int StepCountWhenDecided { get; init; }
+
+    /// <summary>The kind of the step at InsertAfterPosition when the change was decided; Applying refuses any other.</summary>
+    public required RunStepKind KindAtInsertPosition { get; init; }
+
+    /// <summary>The stage every added step is drawn under.</summary>
+    public required RunStage Stage { get; init; }
+
+    public IReadOnlyList<RunStep> Added { get; init; } = [];
+
+    /// <summary>The one added step is a decision, which the walk marks reached once the pull request is updated.</summary>
+    public bool AddsADecision { get; init; }
+
+    /// <summary>At an answer: the answer, recorded on the decision at InsertAfterPosition.</summary>
+    public DecideAnswer? Answer { get; init; }
+
+    /// <summary>At an answer: first drop the decision's own loop's waiting steps directly after it.</summary>
+    public bool DropsTheLoopsWaitingSteps { get; init; }
+}
+
+/// <summary>What a loop decided.</summary>
+public sealed record LoopDecision
+{
+    /// <summary>Nothing for any loop to do.</summary>
+    public static readonly LoopDecision NothingToDo = new() { Outcome = LoopOutcome.Passes };
+
+    /// <summary>The loop that decided; null when none owns what happened.</summary>
+    public RunStepOrigin? Loop { get; init; }
+
+    public required LoopOutcome Outcome { get; init; }
+
+    /// <summary>The ended step is moved as "fix requested" rather than "finished" (the check loop).</summary>
+    public bool EndsAsFixRequested { get; init; }
+
+    /// <summary>A sentence added after the ended step's own, with one space between.</summary>
+    public string? SentenceAdded { get; init; }
+
+    /// <summary>The change to write; null when the list does not change.</summary>
+    public LoopChange? Change { get; init; }
+
+    /// <summary>An answer the loop could not take: logged as a warning, and nothing is written. A log message template with one placeholder, {RunId}.</summary>
+    public string? NotTakenWarning { get; init; }
+}
+
+/// <summary>One decision a loop stopped at, and what a person reads and chose there.</summary>
+public sealed record PauseFacts
+{
+    /// <summary>The decision's zero-based position in <see cref="Run.Steps"/>.</summary>
+    public required int Position { get; init; }
+
+    public required RunStepOrigin Loop { get; init; }
+
+    public int? Round { get; init; }
+
+    /// <summary>The decision's sentence without the answer's ending.</summary>
+    public required string Reason { get; init; }
+
+    /// <summary>The answers it offers, in the order the card shows them.</summary>
+    public required IReadOnlyList<DecideAnswer> Choices { get; init; }
+
+    /// <summary>A Paused decision counts as waiting.</summary>
+    public required bool Waiting { get; init; }
+
+    /// <summary>The answer once given, or null while it waits.</summary>
+    public DecideAnswer? Answer { get; init; }
+}
+
+/// <summary>
+/// The three loops — review, check and Land — decided in one place, as three forms of one model
+/// (ADR-008, <c>docs/ADR-008-loops-live-inside-a-stage.md</c>).
+/// </summary>
+/// <remarks>
+/// Only decides. It never touches the store, git, GitHub, the clock or a log: it is handed a run and
+/// what happened, and returns the change to make. <see cref="RunCoordinator"/> keeps every write and
+/// names every move's event (ADR-009 §4). Why the forms are fixed in code: ADR-008 §1
+/// and #268.
+/// </remarks>
+public static class LoopRules
+{
+    /// <summary>
+    /// The name a loop gives its decision: an approve-kind step, performed by a person, so there is
+    /// no new step kind — just as a Fix is an Edit named Fix. Nothing recognises the decision by
+    /// this name, only <see cref="IsDecision"/>.
+    /// </summary>
+    public const string DecisionName = "Decide";
+
+    /// <summary>What an answered decision's sentence adds after its reason.</summary>
+    public const string ContinueWithFeedbackEnding = " — Continued with feedback.";
+
+    /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
+    public const string ContinueWithoutResolutionEnding = " — Continued without resolution.";
+
+    /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
+    public const string AllowEnding = " — Allowed.";
+
+    /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
+    public const string DropEnding = " — Dropped.";
+
+    /// <summary>
+    /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round, and
+    /// never stops at a decision on a FLAG or a repeated finding either.
+    /// </summary>
+    public static readonly LoopForm Review = new()
+    {
+        Name = RunStepOrigin.ReviewLoop,
+        Owns =
+        [
+            new StepMatch { Kind = RunStepKind.Review, Stage = RunStage.Review },
+            new StepMatch
+            {
+                Kind = RunStepKind.Edit,
+                Stage = RunStage.Review,
+                Origins = [RunStepOrigin.Workflow, RunStepOrigin.ReviewLoop],
+            },
+        ],
+    };
+
+    /// <summary>
+    /// The limit of the check loop and the Land loop when a run's step carries none: three, the number
+    /// every automatic retry in this tool starts from (ADR-008 §3), and the settings' default.
+    /// </summary>
+    public const int DefaultLimit = 3;
+
+    /// <summary>
+    /// Its limit is the judged Check's own MaxFixes, the person's setting when the run started.
+    /// Continue with feedback at its decision grants a fresh one.
+    /// </summary>
+    public static readonly LoopForm Check = new()
+    {
+        Name = RunStepOrigin.CheckLoop,
+        Limit = DefaultLimit,
+        Owns =
+        [
+            new StepMatch { Kind = RunStepKind.Check },
+            new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.CheckLoop] },
+        ],
+    };
+
+    /// <summary>
+    /// Its limit is the Land step's own MaxFixes, as <see cref="Check"/>'s is its Check's. Its steps
+    /// always sit together directly before Land, with the check loop's steps between them.
+    /// </summary>
+    public static readonly LoopForm Land = new()
+    {
+        Name = RunStepOrigin.LandLoop,
+        Limit = DefaultLimit,
+        LoopsRunningInsideIt = [RunStepOrigin.CheckLoop],
+        Owns = [new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.LandLoop] }],
+    };
+
+    // After the three forms it lists: declared above them, it would be filled with nulls.
+    public static readonly IReadOnlyList<LoopForm> Forms = [Review, Check, Land];
+
+    /// <summary>Whether a step is a decision the tool inserted, recognised by its origin and not its name.</summary>
+    public static bool IsDecision(RunStep step) =>
+        step.Kind == RunStepKind.Approve
+        && step.Origin != RunStepOrigin.Workflow;
+
+    /// <summary>A decision's sentence once answered: its reason, then the choice's own ending.</summary>
+    public static string AnsweredSentence(string reason, DecideAnswer answer) => reason + EndingOf(answer);
+
+    private static string EndingOf(DecideAnswer? answer) => answer switch
+    {
+        DecideAnswer.ContinueWithFeedback => ContinueWithFeedbackEnding,
+        DecideAnswer.ContinueWithoutResolution => ContinueWithoutResolutionEnding,
+        DecideAnswer.Allow => AllowEnding,
+        DecideAnswer.Drop => DropEnding,
+        _ => "",
+    };
+
+    /// <summary>The answers a decision offers, in the order the card shows them.</summary>
+    public static IReadOnlyList<DecideAnswer> ChoicesAt(RunStep step) =>
+        step.Origin == RunStepOrigin.LockedFiles
+            ? [DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause]
+            : [DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause];
+
+    /// <summary>
+    /// The nearest step before a position that is not a locked-files decision, or -1. The loops read
+    /// the step a decision answers as the one before it, and a locked-files decision may sit between.
+    /// </summary>
+    public static int Before(Run run, int position)
+    {
+        var at = position - 1;
+
+        while (at >= 0 && run.Steps[at].Origin == RunStepOrigin.LockedFiles)
+        {
+            at--;
+        }
+
+        return at;
+    }
+
+    /// <summary>Every decision in a run, in order, with what a person reads and chose at each.</summary>
+    public static IReadOnlyList<PauseFacts> PausesOf(Run run)
+    {
+        var pauses = new List<PauseFacts>();
+
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+
+            if (IsDecision(step))
+            {
+                pauses.Add(FactsOf(run, position, step));
+            }
+        }
+
+        return pauses;
+    }
+
+    private static PauseFacts FactsOf(Run run, int position, RunStep step) => new()
+    {
+        Position = position,
+        Loop = step.Origin,
+        Round = step.Round,
+        Reason = ReasonOf(step),
+        Choices = ChoicesAt(step),
+        Waiting = run.CurrentPosition == position
+            && step.State is RunStepState.Waiting or RunStepState.Paused,
+        Answer = AnswerAt(step),
+    };
+
+    private static string ReasonOf(RunStep step) => TrimEnding(step.Detail ?? "", EndingOf(AnswerAt(step)));
+
+    private static string TrimEnding(string sentence, string ending) =>
+        ending.Length > 0 && sentence.EndsWith(ending, StringComparison.Ordinal)
+            ? sentence[..^ending.Length]
+            : sentence;
+
+    /// <summary>The loop that decides what follows this step's ending, or null when none does.</summary>
+    /// <remarks>
+    /// Ownership is by step and not by the name a step carries: every Check belongs to the check loop,
+    /// the Land loop's included, and a Review the person wrote belongs to the review loop though it
+    /// carries no loop name.
+    /// </remarks>
+    public static LoopForm? OwnerOf(RunStep step) =>
+        Forms.FirstOrDefault(form => form.Owns.Any(match => match.Matches(step)));
+
+    /// <summary>
+    /// How many of a loop's rounds the run has had since that loop's last decision, so the bound
+    /// counts from the decision rather than from the start.
+    /// </summary>
+    /// <remarks>
+    /// Walks back from the position over the loop's own steps and over those of a loop running inside
+    /// it, and stops at the loop's own decision or at any other step. When the Check after a Resolve
+    /// fails, the check loop's Fix, Check and decision sit between two Resolves, so a walk over the
+    /// Land loop's origin alone would stop there.
+    /// </remarks>
+    public static int RoundsSinceLastDecision(Run run, int position, RunStepOrigin loop)
+    {
+        var inside = Forms.FirstOrDefault(form => form.Name == loop)?.LoopsRunningInsideIt ?? [];
+        var highest = 0;
+        var decided = 0;
+
+        for (var at = Math.Min(position, run.Steps.Count - 1); at >= 0; at--)
+        {
+            var step = run.Steps[at];
+
+            if (step.Origin == RunStepOrigin.LockedFiles)
+            {
+                continue;
+            }
+
+            if (step.Origin == loop)
+            {
+                if (step.Kind == RunStepKind.Approve)
+                {
+                    decided = step.Round ?? 0;
+
+                    break;
+                }
+
+                highest = Math.Max(highest, step.Round ?? 0);
+            }
+            else if (!inside.Contains(step.Origin))
+            {
+                break;
+            }
+        }
+
+        return Math.Max(0, highest - decided);
+    }
+
+    /// <summary>
+    /// The steps of round <paramref name="round"/> + <paramref name="k"/> of a loop: with k = 1 the
+    /// next round, a Fix then the step that judges it, or for the Land loop one Resolve; with k = 0
+    /// the same round, only the Check again, which only the check loop does.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="judgedPosition"/> is where copies are read from: the step being judged, the
+    /// decision being answered, or Land. Each step copies its agent and model from the step of its
+    /// kind before it (ADR-006), so whoever was chosen to fix and to review keeps doing so every
+    /// round.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The loop does not add steps for that k.</exception>
+    /// <exception cref="InvalidOperationException">The run has no Review or Check to copy.</exception>
+    public static IReadOnlyList<RunStep> AddSomeSteps(
+        Run run,
+        RunStepOrigin loop,
+        int judgedPosition,
+        int round,
+        int k)
+    {
+        var next = round + k;
+
+        switch (loop)
+        {
+            case RunStepOrigin.ReviewLoop when k == 1:
+                return
+                [
+                    FixOf(run, judgedPosition, "Fix", loop, next),
+                    JudgeOf(run, judgedPosition, RunStepKind.Review, loop, next),
+                ];
+
+            case RunStepOrigin.CheckLoop when k == 1:
+                return
+                [
+                    FixOf(run, judgedPosition, "Fix", loop, next),
+                    JudgeOf(run, judgedPosition, RunStepKind.Check, loop, next),
+                ];
+
+            case RunStepOrigin.CheckLoop when k == 0:
+                return [JudgeOf(run, judgedPosition, RunStepKind.Check, loop, next)];
+
+            case RunStepOrigin.LandLoop when k == 1:
+                return [FixOf(run, judgedPosition, "Resolve", loop, next)];
+
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(k), k, $"The {loop} does not add steps with k = {k}.");
+        }
+    }
+
+    /// <summary>
+    /// What the loop that owns an agent step decides once it has returned, before its ending is moved.
+    /// </summary>
+    /// <remarks>
+    /// Called with the run as it stood when the step started: nothing between then and the write
+    /// changes a position or a field the change copies, so deciding early gives the same list.
+    /// </remarks>
+    /// <para>
+    /// A step whose commit held locked files is followed first by a locked-files decision, before
+    /// whatever its loop adds, so the person allows or drops the change before anything builds on
+    /// it. A step that ends the run gets none: a retry puts its files back anyway.
+    /// </para>
+    public static LoopDecision AfterStepEnded(Run run, int position, AgentStepResult result)
+    {
+        var decided = OwnerOf(run.Steps[position])?.Name switch
+        {
+            RunStepOrigin.CheckLoop => AfterCheck(run, position, result),
+            RunStepOrigin.ReviewLoop => AfterReviewStep(run, position, result),
+            RunStepOrigin.LandLoop => AfterResolve(run, position, result),
+            _ => LoopDecision.NothingToDo,
+        };
+
+        var endsTheRun = !result.Succeeded && decided.Outcome == LoopOutcome.Passes;
+
+        return result.Held.Count == 0 || endsTheRun ? decided : HoldingLockedFiles(run, position, result.Held, decided);
+    }
+
+    /// <summary>The loop's decision with a locked-files decision put first, directly after the step.</summary>
+    private static LoopDecision HoldingLockedFiles(
+        Run run,
+        int position,
+        IReadOnlyList<string> held,
+        LoopDecision decided)
+    {
+        var step = run.Steps[position];
+
+        var decision = new RunStep
+        {
+            Name = DecisionName,
+            Kind = RunStepKind.Approve,
+            Performer = RunPerformer.Person,
+            Detail = $"This step changed {(held.Count == 1 ? "a locked file" : "locked files")}: {FilesNamed(held)}. "
+                + "Allow keeps the change; Drop puts the files back as they were before the step.",
+            Origin = RunStepOrigin.LockedFiles,
+        };
+
+        var change = decided.Change ?? ChangeAfter(run, position, step.Stage, []);
+
+        return decided with
+        {
+            Loop = decided.Loop ?? RunStepOrigin.LockedFiles,
+            Outcome = LoopOutcome.AskThePerson,
+            Change = change with { Added = [decision, .. change.Added], AddsADecision = true },
+        };
+    }
+
+    /// <summary>Whether the trial merge is made before Land: always, but for one continued without resolution.</summary>
+    /// <remarks>Land is always waiting when the walk reaches it, a retried one included (#270).</remarks>
+    public static bool TriesBeforeLand(Run run) => !LandContinuedWithoutResolution(run);
+
+    /// <summary>What the Land loop decides once the trial merge has said which files conflict.</summary>
+    public static LoopDecision AfterTrial(Run run, IReadOnlyList<string> conflicted)
+    {
+        if (conflicted.Count == 0)
+        {
+            return new LoopDecision { Loop = Land.Name, Outcome = LoopOutcome.Passes };
+        }
+
+        var land = run.Steps.Count - 1;
+        var limit = run.Steps[land].MaxFixes ?? Land.Limit!.Value;
+        var highest = run.Steps.Where(IsResolve).Select(step => step.Round ?? 0).DefaultIfEmpty(0).Max();
+
+        if (RoundsSinceLastDecision(run, land - 1, Land.Name) < limit)
+        {
+            return new LoopDecision
+            {
+                Loop = Land.Name,
+                Outcome = LoopOutcome.Again,
+                Change = ChangeAfter(
+                    run, land - 1, RunStage.Delivery, AddSomeSteps(run, Land.Name, land, highest, 1)),
+            };
+        }
+
+        // The decision carries the round the loop really reached rather than the round of the step
+        // before it, which may be a Check the loop inserted.
+        return AsksThePersonAfter(
+            run,
+            land - 1,
+            Land.Name,
+            $"The branch still conflicts with {run.BaseBranch} after "
+                + $"{RoundsOf(limit, sentenceCase: false)} of resolving it: {FilesNamed(conflicted)}.",
+            highest);
+    }
+
+    /// <summary>What the loop that inserted a decision decides once a person's answer is sealed and moved.</summary>
+    /// <remarks>
+    /// Pause never reaches here: it rests the run rather than answering the loop. An answer the loop
+    /// cannot take returns a warning and no change rather than throwing, so nothing more is written;
+    /// the answer itself was already recorded with its move. Nothing a step's answer reaches should
+    /// crash the run.
+    /// </remarks>
+    public static LoopDecision AfterAnswer(Run run, int decision, DecideAnswer answer)
+    {
+        if (answer == DecideAnswer.Pause || !IsDecision(run.Steps[decision]))
+        {
+            return LoopDecision.NothingToDo;
+        }
+
+        if (!ChoicesAt(run.Steps[decision]).Contains(answer))
+        {
+            return NotTaken(run.Steps[decision].Origin, $"Run {{RunId}} was answered {answer}, which its decision does not offer.");
+        }
+
+        return run.Steps[decision].Origin switch
+        {
+            RunStepOrigin.ReviewLoop => AfterReviewAnswer(run, decision, answer),
+            RunStepOrigin.CheckLoop => AfterCheckAnswer(run, decision, answer),
+            RunStepOrigin.LandLoop => AfterLandAnswer(run, decision, answer),
+            RunStepOrigin.LockedFiles => new LoopDecision
+            {
+                Loop = RunStepOrigin.LockedFiles,
+                Outcome = LoopOutcome.Passes,
+                Change = ChangeAfter(run, decision, run.Steps[decision].Stage, []) with { Answer = answer },
+            },
+            _ => LoopDecision.NothingToDo,
+        };
+    }
+
+    /// <summary>
+    /// Whether the person at the last Land-loop decision chose Continue without resolution, and no
+    /// Resolve has run since.
+    /// </summary>
+    /// <remarks>
+    /// Continue with feedback at the decision inserts a Resolve, and from then on the run tries the
+    /// base merge again rather than landing unchecked.
+    /// </remarks>
+    public static bool LandContinuedWithoutResolution(Run run) =>
+        PausesOf(run).LastOrDefault(pause => pause.Loop == RunStepOrigin.LandLoop)
+            is { Answer: DecideAnswer.ContinueWithoutResolution } landed
+        && !run.Steps.Skip(landed.Position + 1).Any(IsResolve);
+
+    /// <summary>The answer a person gave at this decision, or null when it has none.</summary>
+    public static DecideAnswer? AnswerAt(RunStep step) => step.Decision;
+
+    /// <summary>Whether a step that ended with this verdict is moved as "fix requested": a Check that said FAIL or BLOCKED.</summary>
+    public static bool EndsAsFixRequested(RunStep step, CheckVerdict? verdict) =>
+        step.Kind == RunStepKind.Check && verdict is CheckVerdict.Fail or CheckVerdict.Blocked;
+
+    private static LoopDecision AfterCheck(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+
+        if (step.Kind != RunStepKind.Check)
+        {
+            return LoopDecision.NothingToDo;
+        }
+
+        var loop = Check.Name;
+        var limit = step.MaxFixes ?? Check.Limit!.Value;
+
+        if (!EndsAsFixRequested(step, result.CheckVerdict))
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        if (result.CheckVerdict == CheckVerdict.Blocked)
+        {
+            return CheckDecidesAfter(
+                run, position, "The check was blocked by something outside the change, so no fix was tried.");
+        }
+
+        // The bound counts from the loop's last decision: the workflow's Check is round 0, and a
+        // Check of round 4 after a decision of round 3 goes again because only one round has passed
+        // since it.
+        if (RoundsSinceLastDecision(run, position, loop) >= limit)
+        {
+            return CheckDecidesAfter(run, position, $"{RoundsOf(limit)} of fixes did not make the check pass.");
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            EndsAsFixRequested = true,
+            SentenceAdded = $"A fix and another {step.Name.ToLowerInvariant()} follow.",
+            Change = ChangeAfter(
+                run, position, step.Stage, AddSomeSteps(run, loop, position, step.RoundIn(loop), 1)),
+        };
+    }
+
+    private static LoopDecision AfterReviewStep(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Review.Name;
+
+        // A step that did not succeed has no flag, no findings and no verdict to read.
+        if (!result.Succeeded)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Only a running review loop pauses: the workflow Review that starts one, with a bound, or a
+        // step the loop inserted. A Review with no bound starts no loop, and a workflow step in the
+        // Review stage is not the loop's, so a flag or an (again) from either is the run's own.
+        if (step.Origin != RunStepOrigin.ReviewLoop && step.MaxFixes is null)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Asking the person wins over going again, so a flag or a repeat is read first.
+        if (result.Flag is { } flag)
+        {
+            return AsksThePersonAfter(run, position, loop, $"{flag.Category}: {flag.Question}");
+        }
+
+        if (step.Kind == RunStepKind.Review && result.HadNoProgress)
+        {
+            return AsksThePersonAfter(
+                run,
+                position,
+                loop,
+                "The review repeated an earlier finding, so another round will not change it.");
+        }
+
+        if (result.Verdict != ReviewVerdict.Revise || step.MaxFixes is not { } bound)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Reaching the bound stops the loop at a Decide step rather than failing the run (#165):
+        // the draft stays open, and nothing after the Review is drawn as skipped.
+        if (RoundsSinceLastDecision(run, position, loop) >= bound)
+        {
+            return AsksThePersonAfter(
+                run, position, loop, $"{RoundsOf(bound)} of review did not reach a clean review.");
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            Change = ChangeAfter(
+                run,
+                position,
+                RunStage.Review,
+                AddSomeSteps(run, loop, position, step.RoundIn(loop), 1)),
+        };
+    }
+
+    private static LoopDecision AfterResolve(Run run, int position, AgentStepResult result)
+    {
+        var loop = Land.Name;
+
+        if (!result.Succeeded)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Added only once the Resolve has succeeded, and an ordinary Check, so the check loop takes its
+        // FAIL or BLOCKED the same way it takes every other Check's.
+        var check = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Check);
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Passes,
+            Change = ChangeAfter(
+                run,
+                position,
+                RunStage.Delivery,
+                [
+                    new RunStep
+                    {
+                        Name = check?.Name ?? "Check",
+                        Kind = RunStepKind.Check,
+                        Performer = RunPerformer.Agent,
+                        Agent = check?.Agent,
+                        Model = check?.Model,
+                        Origin = loop,
+                        Round = run.Steps[position].RoundIn(loop),
+                    },
+                ]),
+        };
+    }
+
+    private static LoopDecision AfterReviewAnswer(Run run, int decision, DecideAnswer answer)
+    {
+        var loop = Review.Name;
+
+        if (answer == DecideAnswer.ContinueWithoutResolution)
+        {
+            return Answered(run, decision, loop, answer, run.Steps[decision].Stage, []);
+        }
+
+        if (!run.Steps.Take(decision).Any(step => step.Kind == RunStepKind.Review))
+        {
+            return NotTaken(loop, "Run {RunId} carried on from a decision with no review before it to answer.");
+        }
+
+        // The waiting Review a Fix's decision left behind is dropped with the answer, and the fresh
+        // round takes its place: the same list as renumbering it, by one rule for both kinds of
+        // decision.
+        return Answered(
+            run,
+            decision,
+            loop,
+            answer,
+            RunStage.Review,
+            AddSomeSteps(run, loop, decision, run.Steps[decision].Round ?? 0, 1));
+    }
+
+    private static LoopDecision AfterCheckAnswer(Run run, int decision, DecideAnswer answer)
+    {
+        var loop = Check.Name;
+
+        var before = Before(run, decision);
+
+        if (before < 0 || run.Steps[before].Kind != RunStepKind.Check)
+        {
+            return NotTaken(loop, "Run {RunId} carried on from a check decision with no check before it to answer.");
+        }
+
+        var check = run.Steps[before];
+
+        if (answer == DecideAnswer.ContinueWithoutResolution)
+        {
+            return Answered(run, decision, loop, answer, run.Steps[decision].Stage, []);
+        }
+
+        // A blocked Check runs no Fix, because the agent cannot fix the machine: it runs again alone,
+        // keeping the decision's round, since the bound counts from the decision (#173).
+        var k = check.CheckVerdict == CheckVerdict.Blocked ? 0 : 1;
+
+        return Answered(
+            run, decision, loop, answer, check.Stage, AddSomeSteps(run, loop, decision, run.Steps[decision].Round ?? 0, k));
+    }
+
+    private static LoopDecision AfterLandAnswer(Run run, int decision, DecideAnswer answer) =>
+        answer == DecideAnswer.ContinueWithoutResolution
+            ? Answered(run, decision, Land.Name, answer, run.Steps[decision].Stage, [])
+            : Answered(
+                run,
+                decision,
+                Land.Name,
+                answer,
+                RunStage.Delivery,
+                AddSomeSteps(run, Land.Name, decision, run.Steps[decision].Round ?? 0, 1));
+
+    private static LoopDecision Answered(
+        Run run,
+        int decision,
+        RunStepOrigin loop,
+        DecideAnswer answer,
+        RunStage stage,
+        IReadOnlyList<RunStep> added) =>
+        new()
+        {
+            Loop = loop,
+            Outcome = answer == DecideAnswer.ContinueWithFeedback ? LoopOutcome.Again : LoopOutcome.Passes,
+            Change = ChangeAfter(run, decision, stage, added) with
+            {
+                Answer = answer,
+                DropsTheLoopsWaitingSteps = true,
+            },
+        };
+
+    private static LoopDecision NotTaken(RunStepOrigin loop, string warning) =>
+        new() { Loop = loop, Outcome = LoopOutcome.Passes, NotTakenWarning = warning };
+
+    private static LoopDecision AsksThePersonAfter(
+        Run run,
+        int position,
+        RunStepOrigin loop,
+        string reason,
+        int? round = null)
+    {
+        var step = run.Steps[position];
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.AskThePerson,
+            Change = ChangeAfter(
+                run,
+                position,
+                step.Stage,
+                [
+                    new RunStep
+                    {
+                        Name = DecisionName,
+                        Kind = RunStepKind.Approve,
+                        Performer = RunPerformer.Person,
+                        Detail = reason,
+                        Origin = loop,
+                        Round = round ?? step.RoundIn(loop),
+                    },
+                ]) with
+            {
+                AddsADecision = true,
+            },
+        };
+    }
+
+    private static LoopDecision CheckDecidesAfter(Run run, int position, string reason) =>
+        AsksThePersonAfter(run, position, Check.Name, reason) with
+        {
+            EndsAsFixRequested = true,
+            SentenceAdded = "A person decides how to go on.",
+        };
+
+    private static LoopChange ChangeAfter(
+        Run run,
+        int position,
+        RunStage stage,
+        IReadOnlyList<RunStep> added) =>
+        new()
+        {
+            InsertAfterPosition = position,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = run.Steps[position].Kind,
+            Stage = stage,
+            Added = added,
+        };
+
+    /// <summary>A Fix, or a Resolve, copying its agent and model from the nearest Edit before a position.</summary>
+    private static RunStep FixOf(Run run, int position, string name, RunStepOrigin loop, int round)
+    {
+        var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
+
+        // An ordinary Edit named Fix: there is no Fix kind, and none is needed.
+        return new RunStep
+        {
+            Name = name,
+            Kind = RunStepKind.Edit,
+            Performer = Workflow.PerformerOf(RunStepKind.Edit),
+            Agent = edit?.Agent,
+            Model = edit?.Model,
+            Origin = loop,
+            Round = round,
+        };
+    }
+
+    /// <summary>A fresh Review or Check, restating the nearest one at or before a position.</summary>
+    private static RunStep JudgeOf(Run run, int position, RunStepKind kind, RunStepOrigin loop, int round)
+    {
+        var judge = run.Steps.Take(position + 1).LastOrDefault(step => step.Kind == kind)
+            ?? throw new InvalidOperationException($"The run has no {kind} at or before position {position} to copy.");
+
+        return new RunStep
+        {
+            Name = judge.Name,
+            Kind = kind,
+            Performer = judge.Performer,
+            Agent = judge.Agent,
+            Model = judge.Model,
+            MaxFixes = judge.MaxFixes,
+            Origin = loop,
+            Round = round,
+        };
+    }
+
+    public static bool IsResolve(RunStep step) =>
+        step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
+
+    /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>
+    private static string FilesNamed(IReadOnlyList<string> files)
+    {
+        var named = string.Join(", ", files.Take(5));
+
+        return files.Count > 5 ? $"{named}, and {files.Count - 5} more" : named;
+    }
+
+    /// <summary>A number of rounds as a sentence begins it, as "Five rounds".</summary>
+    private static string RoundsOf(int count, bool sentenceCase = true)
+    {
+        string[] words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+
+        var number = count >= 0 && count < words.Length ? words[count] : count.ToString(CultureInfo.InvariantCulture);
+
+        if (!sentenceCase)
+        {
+            number = char.ToLowerInvariant(number[0]) + number[1..];
+        }
+
+        return count == 1 ? $"{number} round" : $"{number} rounds";
+    }
+}

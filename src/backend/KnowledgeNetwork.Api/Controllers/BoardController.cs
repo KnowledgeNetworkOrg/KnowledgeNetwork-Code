@@ -1,7 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
-using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 

@@ -1,6 +1,6 @@
 using System.Reflection;
 using KnowledgeNetwork.Orchestration.Board;
-using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;

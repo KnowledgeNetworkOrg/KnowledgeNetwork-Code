@@ -5,8 +5,8 @@ kept and names the minimum. This decides the *shape*: what things exist, which o
 how the rows relate, and how the layout grows when the flow changes — which the owner expects
 it to, within weeks. It was built as issues #68 and #69; where this design and the code disagree, the code wins.
 
-The code this stores is `src/backend/KnowledgeNetwork.Orchestration/Runs/RunModels.cs`, and the
-store itself is `SqliteRunStore.cs` beside it. The in-memory store this replaced, `RunStore.cs`,
+The code this stores is `src/backend/KnowledgeNetwork.Orchestration/Runs/RunModel/RunModels.cs`, and
+the store itself is `Runs/Storage/SqliteRunStore.cs`. The in-memory store this replaced, `RunStore.cs`,
 was deleted when #69 merged on 2026-09-14; what survives of it is the step-editing helpers, now
 in `RunEdits.cs`.
 

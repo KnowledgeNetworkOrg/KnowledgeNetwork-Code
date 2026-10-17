@@ -1,6 +1,6 @@
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
-using KnowledgeNetwork.Orchestration.Runs;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
