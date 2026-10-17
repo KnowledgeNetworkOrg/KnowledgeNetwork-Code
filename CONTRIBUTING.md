@@ -85,19 +85,15 @@ public void Plan_CardHasNoBody_SaysNoDescription()
 ## How tests are written
 
 The C# tests use the stack ADR-015 decides: xUnit v3, Shouldly (with its approved-file
-snapshots), NSubstitute and `FakeTimeProvider`. The suite moves to it area by area, in the
-order epic #466 gives.
-
-Decided 2026-10-14 and built card by card: the libraries and the folders arrive with #456, the
-builders, the "no other calls" helper and #404's pass-through tests with #457. Until each has
-merged, a new test is written as the tests beside it are.
+snapshots), NSubstitute and `FakeTimeProvider`. Decided 2026-10-14; epic #466 moved the whole
+suite to it, so every test, old or new, is written this way.
 
 - **Folders mirror the code.** A test file sits in the folder that mirrors the namespace of the
   class it tests (`Runs/`, `Agents/`…), and its own namespace follows its folder:
   `KnowledgeNetwork.Orchestration.Tests.Runs.RunEditsTests` tests
   `KnowledgeNetwork.Orchestration.Runs.RunEdits`. A class in `KnowledgeNetwork.Orchestration`
   itself, such as `Shortening`, has its tests at the top level too, as does the test of these
-  rules, `TestNamingTests` (`TestRulesTests` once #456 renames it).
+  rules, `TestRulesTests`.
 - **Every helper type sits in the folder of `Support/` named for its job,** unless it is nested
   in the one test class that uses it:
   - `Support/Builders/` makes what a test starts from: a run, a step, a run part-way through, a
@@ -128,8 +124,7 @@ merged, a new test is written as the tests beside it are.
   `Assert.Equal(expected, result)`. Every test checks its result.
 - **A simple fake**, one that only returns fixed answers or records its calls, **is made with
   NSubstitute.** Its analyzers' findings are build errors in the test project. A hand-written
-  simple fake becomes NSubstitute when its area is converted and that reads better; it is never
-  forced.
+  simple fake becomes NSubstitute when that reads better; it is never forced.
   - A fake that carries behaviour (it scripts a sequence, holds state, or waits to be released)
     stays hand-written. So does one that refuses calls: it fails at the call itself, while the
     code runs, for a call that must never happen. It sits in `Support/Fakes/`, or nested in its
@@ -151,8 +146,6 @@ merged, a new test is written as the tests beside it are.
   and move time on with `Advance`. A short real wait that gives a background task time to act is
   not a timer, and may stay.
 - **Real git, real SQLite and real processes stay** where a test is about what they do.
-- **Old files keep their old style until their area is converted.** A new test in an old file
-  follows its file, unless its card says otherwise. A new file uses this stack.
 
 Checked in review, except what the test of these rules checks (below).
 
@@ -179,20 +172,21 @@ form. Its comments follow the same rule as any other code's.
 
 ## How the test rules are checked
 
-`TestNamingTests` (`TestRulesTests` once #456 renames it) fails the suite and lists every
-offender, for each of these:
+`TestRulesTests` fails the suite and lists every offender, for each of these:
 
 - a test not named `Member_Context_ExpectedResult`;
 - a test class not named after a class in the tool, plus `Tests`;
 - a test whose first part is not a member of the class it tests;
 - a file that does not hold exactly one type named after the file;
-- once #456 adds them: a test class whose namespace does not mirror the class it tests, a file
-  whose folder is not its namespace, a helper type outside the folders of `Support/` that is not
-  nested in a test class, and a base class of test classes that sits outside them, holds a test
-  or is built on another class of the test project;
-- once the card that converts an area switches it on: a plain `Assert` in that area;
-- once #457 and #460 add them: a step runner or a coordinator made with `new AgentStepRunner(`
-  or `new RunCoordinator(` anywhere but the builders.
+- a test class whose namespace does not mirror the class it tests;
+- a file whose folder is not its namespace;
+- a helper type outside the folders of `Support/` that is not nested in a test class;
+- a base class of test classes that sits outside them, holds a test or is built on another class
+  of the test project;
+- a plain xUnit `Assert` in a converted area. The areas are listed in the test by folder, and
+  cover every test folder but `Support/`, so a new folder of tests is added to the list;
+- a step runner or a coordinator made with `new AgentStepRunner(` or `new RunCoordinator(`
+  anywhere but the builders.
 
 The test of these rules is itself the one exception, because it tests the suite rather than a
 class.

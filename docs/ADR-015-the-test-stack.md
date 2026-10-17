@@ -6,7 +6,8 @@ and Verify is not used. The title keeps its first wording.)*
 Decided 2026-10-14 by the owner, who asked for the C# test suite to be refactored and chose its
 libraries; the plan that carries it out was agreed on 2026-10-15 (epic #466, card #455). Status:
 **accepted. Built card by card by #456 to #461 and #467; a dated mark beside this line says when
-the last has merged.**
+the last has merged.** *(Built 2026-10-16: the last card, #461, merged that day through #482.
+No test file uses xUnit's plain `Assert` any more, and `TestRulesTests` keeps it so.)*
 
 The rules a test author follows are in `CONTRIBUTING.md`, "How tests are written". This record
 decides the libraries those rules use, and why.
@@ -45,8 +46,11 @@ Counted on `main` at `24f7be2`, 2026-10-15:
 
 ### 1. xUnit v3 runs the tests
 
-The package is `xunit.v3`. Its own version numbers run ahead of the name: it was at 4.0.2 on
-2026-10-15, and that is still xUnit v3; there is no v4. The test project builds as a program, as v3
+The package is `xunit.v3`. *(Changed 2026-10-16 by #456: the package is `xunit.v3.mtp-off`, the
+same xUnit v3 without Microsoft's newer test platform. Plain `xunit.v3` 4.x runs on that
+platform, and the .NET 10 SDK's `dotnet test` refuses it unless `global.json` opts in; #473 says
+so.)* Its own version numbers run ahead of the name: it was at 4.0.2 on 2026-10-15, and that is
+still xUnit v3; there is no v4. The test project builds as a program, as v3
 needs. The `Needs…Fact` attributes keep skipping, not failing, a test whose program is missing.
 
 ### 2. Shouldly writes the checks
