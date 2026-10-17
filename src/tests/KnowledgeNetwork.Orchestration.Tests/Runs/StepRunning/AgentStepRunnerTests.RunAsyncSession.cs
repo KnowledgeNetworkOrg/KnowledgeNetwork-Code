@@ -180,9 +180,10 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
 
-        var log = new RecordingLogger<AgentStepRunner>();
+        var factory = new RecordingLoggerFactory();
         var refused = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithLogger(log)
+            .WithLogger(factory.CreateLogger<AgentStepRunner>())
+            .WithLoggerFactory(factory)
             .WithCosts(new PretendStepCosts { Throws = true })
             .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
             .Build()
@@ -196,7 +197,7 @@ public sealed partial class AgentStepRunnerTests
         // The sentence carries the commit, which two runs never share.
         refused.Detail.Replace(refused.Commit![..7], "C").ShouldBe(plain.Detail.Replace(plain.Commit![..7], "C"));
 
-        log.Entries.Where(entry => entry.Level == LogLevel.Warning).ShouldHaveSingleItem();
+        factory.Entries.Where(entry => entry.Level == LogLevel.Warning).ShouldHaveSingleItem();
     }
 
     [NeedsGitFact]

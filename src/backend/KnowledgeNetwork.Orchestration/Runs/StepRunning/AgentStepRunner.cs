@@ -1,8 +1,6 @@
 using System.Security;
-using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
-using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -52,9 +50,11 @@ public interface IAgentStepRunner
 /// </summary>
 /// <remarks>
 /// The agent's kinds of step differ in two things only: the prompt they send, and what they do with
-/// the working copy afterwards. Everything else — launching under the locked-down configuration,
-/// following the stream, writing the commit and its trailers, turning the outcome into a sentence
-/// somebody can read — is shared, which is why they live in one class rather than three.
+/// the working copy afterwards. This class runs the step, writes its commits, and calls the classes
+/// beside it that each do one job: what the agent is told (<see cref="StepInstructions"/>), judging
+/// its reply (<see cref="ReplyJudge"/>) and the board's sentence about it (<see cref="StepSentence"/>),
+/// following the agent while it works (<see cref="AgentWatch"/>), and recording what the step cost
+/// (<see cref="StepCostRecording"/>).
 /// </remarks>
 public sealed class AgentStepRunner(
     IAgentHarnessRegistry agents,
@@ -62,11 +62,18 @@ public sealed class AgentStepRunner(
     IRunRecordFile record,
     IRunEventHub events,
     ILogger<AgentStepRunner> logger,
+    ILoggerFactory loggerFactory,
     IStepCosts? costs = null,
     IOptions<DiagnosticsOptions>? diagnostics = null,
     IBaseMerge? baseMerge = null,
     ILockedFilesGuard? lockedFiles = null) : IAgentStepRunner
 {
+    private readonly StepInstructions instructions = new(commits, loggerFactory.CreateLogger<StepInstructions>());
+
+    private readonly AgentWatch watch = new(events, loggerFactory.CreateLogger<AgentWatch>());
+
+    private readonly StepCostRecording costRecording = new(costs, loggerFactory.CreateLogger<StepCostRecording>());
+
     public async Task<AgentStepResult> RunAsync(
         Run run,
         int position,
@@ -102,7 +109,7 @@ public sealed class AgentStepRunner(
         // Check again. A Resolve is an Edit too but answers a merge, never a review or a check. See
         // <see cref="AnsweredBy"/> for why a fix that raised a flag and was continued from is still
         // read as answering its review rather than the flagging fix that now sits before it.
-        var afterAgentStep = AnsweredBy(run, position)?.Step.Kind;
+        var afterAgentStep = StepInstructions.AnsweredBy(run, position)?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
         var mayChangeNothing = step.Kind == RunStepKind.Edit
             && !LoopRules.IsResolve(step)
@@ -129,7 +136,7 @@ public sealed class AgentStepRunner(
             };
         }
 
-        Watched watched;
+        WatchedAgent watched;
 
         try
         {
@@ -143,7 +150,7 @@ public sealed class AgentStepRunner(
                 }
             }
 
-            var (prompt, nothingToAnswer) = await PromptAsync(
+            var (prompt, nothingToAnswer) = await instructions.PromptAsync(
                 run, position, brief, directory, afterAgentStep, cancellationToken, conflicted);
 
             // A fix exists to answer a review or a check, so one that left no words leaves it nothing
@@ -164,7 +171,7 @@ public sealed class AgentStepRunner(
                 };
             }
 
-            watched = await WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
+            watched = await watch.WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
         }
         catch (GitCommandException ex) when (isResolve)
         {
@@ -208,7 +215,7 @@ public sealed class AgentStepRunner(
             && costs is not null
             && watched.Outcome != AgentOutcome.CouldNotRun)
         {
-            RecordCost(run, position, step, ranWith, watched);
+            costRecording.RecordCost(run, position, step, ranWith, watched);
         }
 
         var touchedFiles = await commits.AnythingChangedAsync(directory, stoppingToken);
@@ -221,7 +228,7 @@ public sealed class AgentStepRunner(
 
         var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, stoppingToken);
 
-        var judged = Judge(step.Kind, watched, touchedFiles, mayChangeNothing);
+        var judged = ReplyJudge.Judge(step.Kind, watched, touchedFiles, mayChangeNothing);
 
         // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
         // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
@@ -237,7 +244,7 @@ public sealed class AgentStepRunner(
                 {
                     await baseMerge.AbortAsync(directory, stoppingToken);
 
-                    judged = new Verdict(false, true, $"the agent left conflict markers in {FileListText.FilesNamed(left)}");
+                    judged = new StepJudgement(false, true, $"the agent left conflict markers in {FileListText.FilesNamed(left)}");
                 }
             }
             else
@@ -256,7 +263,7 @@ public sealed class AgentStepRunner(
         // FAIL fails the run outright rather than going round the Check loop. A Check whose words
         // were lost has none either, so the loop does not send it round.
         var checkVerdict = !wordsLost && step.Kind == RunStepKind.Check && watched.Outcome == AgentOutcome.Succeeded
-            ? CheckVerdictOf(watched.Message)
+            ? ReplyJudge.CheckVerdictOf(watched.Message)
             : null;
 
         // The run handed over carries this step already marked with its outcome, built here from
@@ -273,7 +280,7 @@ public sealed class AgentStepRunner(
         // is not optional: written any earlier, the file would be a change in the working copy, and
         // the tool would believe the agent had edited something when it had not.
         var recordDetail = outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
-            ? Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false)
+            ? StepSentence.Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false)
                 + (wordsLost
                     ? " Its words could not be written to its file, so no later step could read them."
                     : "")
@@ -322,7 +329,7 @@ public sealed class AgentStepRunner(
             ? DiffSize.Nothing
             : await commits.MeasureAsync(directory, stepBase, commit, stoppingToken);
 
-        var detail = Explain(step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix);
+        var detail = StepSentence.Explain(step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix);
 
         // The words file is the handover, so losing it is part of what happened rather than only a
         // log line: the board's sentence is the one place a person looks mid-run.
@@ -359,10 +366,10 @@ public sealed class AgentStepRunner(
                 : null,
             CheckVerdict = unsealed ? null : checkVerdict,
             Flag = (step.Kind == RunStepKind.Review || usesFix) && succeeded
-                ? FlagOf(watched.Message)
+                ? ReplyJudge.FlagOf(watched.Message)
                 : null,
             HadNoProgress = step.Kind == RunStepKind.Review && succeeded && reviewBefore
-                && NoProgressIn(watched.Message),
+                && ReplyJudge.NoProgressIn(watched.Message),
         };
     }
 
@@ -388,487 +395,6 @@ public sealed class AgentStepRunner(
             RanWith = ranWith,
             Detail = detail ?? step.Detail,
         });
-
-    /// <summary>
-    /// The prompt this step sends, gathering the material it needs out of git.
-    /// </summary>
-    /// <remarks>
-    /// Everything a step is handed came from a file out of a commit, so a run restarted between two
-    /// steps reads the same words as one that never stopped. A Review step is handed the plan — the
-    /// most recent earlier Plan step's file — and the whole change as a diff from the commit the run
-    /// started on. A Check step is handed the same plan, so it can run the plan's own proof (#219).
-    /// An Edit step directly after a Review answers it, handed the review as the
-    /// previous step's words and the same plan — or, when that review left no words, nothing at
-    /// all, which the caller turns into a stopped run rather than a prompt. An Edit step directly
-    /// after a Check is handed that check's words, and is stopped the same way when there are none.
-    /// A Review or Fix the review loop inserted is also handed the loop's earlier rounds, and a
-    /// Review the workflow wrote the nearest earlier Review.
-    /// Every other step is handed the nearest earlier agent step's file, and nothing when there is
-    /// none. Every step, whatever its kind, is also handed what the person said at the nearest
-    /// earlier gate, in a slot of its own: the agent step's slot is labelled as the plan for an
-    /// Edit, so the answer put there would replace the plan rather than sit beside it.
-    /// </remarks>
-    /// <returns>
-    /// The prompt, and whether this step answers a review or a check that left no words for it to
-    /// answer.
-    /// </returns>
-    private async Task<(string Prompt, bool NothingToAnswer)> PromptAsync(
-        Run run,
-        int position,
-        TaskBrief brief,
-        string directory,
-        RunStepKind? afterAgentStep,
-        CancellationToken cancellationToken,
-        IReadOnlyList<string>? conflicted = null)
-    {
-        var step = run.Steps[position];
-
-        // The nearest earlier agent step, except that a Fix answering a review skips an added Fix
-        // between them (see <see cref="AnsweredBy"/>). A person's step is not searched for here on
-        // purpose; it has its own lookup below. A plan step is handed no agent step's words, so it
-        // does not even ask.
-        var handed = AnsweredBy(run, position);
-
-        // #99's lookup, one performer over: the nearest earlier step a person performed whose answer
-        // is still their latest word. Only that gate's answer is handed on as the person's answer,
-        // never an older gate's beside it or in its place. An older decision in the review loop is
-        // still in the thread, labelled as what was said then.
-        var (gate, answer) = await LatestPersonWordAsync(run, position, directory, cancellationToken);
-
-        // A Resolve is handed the files the base merge conflicted in and nothing else: it resolves
-        // conflicts, it does not answer a review or fix a check.
-        if (conflicted is not null)
-        {
-            return (
-                AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-                    "",
-                    AfterAgentStep: afterAgentStep,
-                    Answer: answer,
-                    Conflicted: conflicted)),
-                false);
-        }
-
-        var previous = "";
-
-        if (step.Kind != RunStepKind.Plan && handed is { } previousStep)
-        {
-            previous = previousStep.Step.Commit is { Length: > 0 }
-                ? await WordsOfAsync(run, previousStep.Step, directory, cancellationToken)
-                : "";
-        }
-
-        // An ordinary step takes the words as they are. A fix never sees the placeholder: when the
-        // review it answers left nothing behind, the caller stops the run rather than sending it.
-        var handedOver = previous.Length > 0 ? previous : "(No words from the step before this one.)";
-
-        var answeringReview = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
-
-        if (step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Check)
-        {
-            return (
-                AgentPrompts.For(
-                    step.Kind,
-                    brief,
-                    new AgentPrompts.PromptInput(handedOver, AfterAgentStep: afterAgentStep, Answer: answer)),
-                previous.Length == 0);
-        }
-
-        // A Check is handed the plan so it can run the plan's own proof, not only the build and
-        // suite (#219). It is still an ordinary lookup, so a run restarted before it reads the same
-        // words.
-        if (step.Kind == RunStepKind.Check)
-        {
-            var checkPlan = await PlanAsync(run, position, directory, cancellationToken);
-
-            return (
-                AgentPrompts.For(
-                    step.Kind,
-                    brief,
-                    new AgentPrompts.PromptInput(
-                        previous,
-                        checkPlan.Length > 0 ? checkPlan : "(No plan was recorded for this run.)",
-                        AfterAgentStep: afterAgentStep,
-                        Answer: answer)),
-                false);
-        }
-
-        if (step.Kind != RunStepKind.Review && !answeringReview)
-        {
-            return (
-                AgentPrompts.For(
-                    step.Kind,
-                    brief,
-                    new AgentPrompts.PromptInput(previous, AfterAgentStep: afterAgentStep, Answer: answer)),
-                false);
-        }
-
-        var plan = await PlanAsync(run, position, directory, cancellationToken);
-
-        // The loop's earlier rounds. The step handed over as the previous step's words, and the
-        // gate's answer, already travel under headings of their own, and carrying the same text
-        // twice would pay for it twice and describe it two contradictory ways.
-        var thread = await ThreadAsync(
-            run,
-            position,
-            handed?.Position,
-            answer.Length > 0 ? gate?.Position : null,
-            directory,
-            cancellationToken);
-
-        if (answeringReview)
-        {
-            return (
-                AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-                    handedOver,
-                    plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
-                    AfterAgentStep: afterAgentStep,
-                    Thread: thread,
-                    Answer: answer)),
-                previous.Length == 0);
-        }
-
-        var change = run.BaseCommit is { } started
-            ? await commits.DiffAsync(directory, started, cancellationToken)
-            : null;
-
-        return (
-            AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
-                handedOver,
-                plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
-                change switch
-                {
-                    null => "(The commit this run started from is unknown, so the change could not be"
-                        + " listed — read the working copy directly.)",
-                    "" => "(Nothing has changed since this run started.)",
-                    _ => change,
-                },
-                afterAgentStep,
-                thread,
-                answer)),
-            false);
-    }
-
-    /// <summary>
-    /// The earlier steps of the review loop this step belongs to, oldest first, each labelled and
-    /// read out of the commit that sealed it (#212). Empty when there are none.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A step the review loop added walks back through the steps the loop added before it — every
-    /// Fix, Review and decision — and stops at the first step it did not, which is taken too when
-    /// it is the Review that started the loop. A step the workflow wrote is no round of any loop,
-    /// so the walk does not start, and the next loop down a list a person wrote begins a thread of
-    /// its own.
-    /// </para>
-    /// <para>
-    /// A Review the workflow wrote is handed the nearest earlier Review instead, as it always was,
-    /// so a list a person wrote with two Reviews in it still has its second restate the first. As
-    /// before, a Review that left no commit is not handed at all.
-    /// </para>
-    /// <para>
-    /// A thread of nothing but a decision says nothing new: its answer, if any, is handed above,
-    /// and a step that runs at all was continued. It is handed as no thread at all, so the loop's
-    /// first Fix after a decision on the workflow's own review keeps the first round's prompt.
-    /// </para>
-    /// <para>
-    /// Every step stays a fresh session (ADR-008 §5–6): this is a file the tool assembles from the
-    /// run's sealed files, final replies only, never a session carried on.
-    /// </para>
-    /// </remarks>
-    /// <param name="handed">The step whose words this step is handed as the previous step's; left out.</param>
-    /// <param name="gate">The gate whose answer this step is handed; its words are not repeated.</param>
-    private async Task<IReadOnlyList<AgentPrompts.ThreadEntry>> ThreadAsync(
-        Run run,
-        int position,
-        int? handed,
-        int? gate,
-        string directory,
-        CancellationToken cancellationToken)
-    {
-        var step = run.Steps[position];
-        var earlier = new List<(int Position, RunStep Step)>();
-
-        if (step.Origin == RunStepOrigin.ReviewLoop)
-        {
-            var walk = position - 1;
-
-            // A locked-files decision between two of the loop's steps is not part of the thread.
-            for (; walk >= 0 && run.Steps[walk].Origin is RunStepOrigin.ReviewLoop or RunStepOrigin.LockedFiles; walk--)
-            {
-                if (run.Steps[walk].Origin == RunStepOrigin.ReviewLoop)
-                {
-                    earlier.Insert(0, (walk, run.Steps[walk]));
-                }
-            }
-
-            if (walk >= 0 && run.Steps[walk].Kind == RunStepKind.Review)
-            {
-                earlier.Insert(0, (walk, run.Steps[walk]));
-            }
-        }
-        else if (step.Kind == RunStepKind.Review
-            && LastBefore(run, position, before => before.Kind == RunStepKind.Review) is { } reviewed
-            && reviewed.Step.Commit is { Length: > 0 })
-        {
-            earlier.Add(reviewed);
-        }
-
-        var entries = earlier.Where(entry => entry.Position != handed).ToList();
-
-        if (entries.All(entry => entry.Step.Performer == RunPerformer.Person))
-        {
-            return [];
-        }
-
-        var thread = new List<AgentPrompts.ThreadEntry>();
-        var pauses = LoopRules.PausesOf(run);
-
-        foreach (var (at, said) in entries)
-        {
-            thread.Add(new AgentPrompts.ThreadEntry(
-                LabelOf(said, pauses.FirstOrDefault(pause => pause.Position == at)?.Answer),
-                at == gate
-                    ? "(Handed to you above, as the person's answer.)"
-                    : await ThreadWordsAsync(run, at, said, directory, cancellationToken)));
-        }
-
-        return thread;
-    }
-
-    /// <summary>Which step of the loop an entry in the thread was, as the agent reads it.</summary>
-    private static string LabelOf(RunStep step, DecideAnswer? answer) => step switch
-    {
-        { Kind: RunStepKind.Approve } =>
-            $"Decision after round {step.Round ?? 0}"
-            + answer switch
-            {
-                DecideAnswer.ContinueWithFeedback => ": the person chose Continue with feedback",
-                DecideAnswer.ContinueWithoutResolution => ": the person chose Continue without resolution",
-                _ => "",
-            },
-        { Origin: RunStepOrigin.Workflow, Kind: RunStepKind.Review } => "Review, round 0 (the workflow's own)",
-        { Kind: RunStepKind.Review } => $"Review, round {step.Round ?? 0}",
-        { Kind: RunStepKind.Edit } => $"Fix, round {step.Round ?? 0}",
-        _ => $"{step.Kind}, round {step.Round ?? 0}",
-    };
-
-    /// <summary>
-    /// An earlier step's words for the thread, or one sentence saying why there are none.
-    /// </summary>
-    /// <remarks>
-    /// <b>Never throws</b>, except when the step is being cancelled: reading never blocks a step
-    /// (#153), and a thread missing one entry's words is still worth handing on.
-    /// <para>
-    /// A file that is not in its commit reads as nothing rather than throwing
-    /// (<see cref="IStepCommits.FileAsync"/>). An agent's file is never empty — a silent agent's
-    /// says so — so nothing from one is a lost file, logged and named as one. A person may answer
-    /// with nothing, so nothing from a decision is their answer.
-    /// </para>
-    /// </remarks>
-    private async Task<string> ThreadWordsAsync(
-        Run run,
-        int position,
-        RunStep step,
-        string directory,
-        CancellationToken cancellationToken)
-    {
-        if (step.Commit is not { Length: > 0 })
-        {
-            return "(This step left no words.)";
-        }
-
-        try
-        {
-            var words = await WordsOfAsync(run, step, directory, cancellationToken);
-
-            if (words.Length > 0)
-            {
-                return words;
-            }
-
-            if (step.Performer == RunPerformer.Person)
-            {
-                return "(The person gave no words.)";
-            }
-
-            return Unreadable(null);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return Unreadable(ex);
-        }
-
-        string Unreadable(Exception? ex)
-        {
-            logger.LogWarning(
-                ex,
-                "Run {RunId} could not read {Step}'s words for the review thread; it is handed on without them",
-                run.Id,
-                step.Name);
-
-            return "(Its words could not be read.)";
-        }
-    }
-
-    /// <summary>
-    /// The nearest earlier step that matches, with its position, or null when there is none.
-    /// </summary>
-    /// <remarks>
-    /// The position travels with the step because the position, not the name, is what identifies a
-    /// step — two steps in one run can share a name (ADR-004) — and it is half of the step's file
-    /// name.
-    /// </remarks>
-    private static (int Position, RunStep Step)? LastBefore(
-        Run run,
-        int position,
-        Func<RunStep, bool> matches)
-    {
-        for (var earlier = position - 1; earlier >= 0; earlier--)
-        {
-            if (matches(run.Steps[earlier]))
-            {
-                return (earlier, run.Steps[earlier]);
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The most recent earlier Plan step's words, read out of the commit that sealed its file, or
-    /// nothing when there is no such plan or its commit could not be written. An older plan is not
-    /// this run's plan, and its words would be presented as though it were.
-    /// </summary>
-    /// <remarks>
-    /// Shared by a Review, a Fix and a Check: all three judge or run the change against the plan,
-    /// and all three must read the same one. A Check is handed it so it can run the plan's own
-    /// proof (#219); a Review and a Fix always were.
-    /// </remarks>
-    private async Task<string> PlanAsync(
-        Run run,
-        int position,
-        string directory,
-        CancellationToken cancellationToken)
-    {
-        if (LastBefore(run, position, earlier => earlier.Kind == RunStepKind.Plan) is not { } planned)
-        {
-            return "";
-        }
-
-        return planned.Step.Commit is { Length: > 0 }
-            ? await WordsOfAsync(run, planned.Step, directory, cancellationToken)
-            : "";
-    }
-
-    /// <summary>
-    /// The earlier agent step an Edit step answers, and the one whose words it is handed. For every
-    /// other kind this is simply the nearest earlier agent step.
-    /// </summary>
-    /// <remarks>
-    /// Normally a fix sits directly after the Review it answers, so the nearest earlier agent step
-    /// <em>is</em> the Review. A Fix that raised a flag and was continued from breaks that:
-    /// the new Fix is inserted after the flagging Fix, so the nearest earlier agent step is that
-    /// Fix — itself a Fix, an Edit the review loop added — while the Review the new Fix must still
-    /// answer, and whose Must fix findings it must still be handed, sits one step further back. Only
-    /// an added Fix is skipped for that reason: a workflow Edit is never skipped, so a workflow Edit
-    /// directly after a Review still answers that Review.
-    /// </remarks>
-    private static (int Position, RunStep Step)? AnsweredBy(Run run, int position)
-    {
-        var answers = run.Steps[position].Kind == RunStepKind.Edit;
-
-        return LastBefore(
-            run,
-            position,
-            earlier => earlier.Performer == RunPerformer.Agent
-                && !(answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow }));
-    }
-
-    /// <summary>
-    /// The nearest earlier step a person performed whose answer is still their latest word, and that
-    /// answer, or null and nothing when there is no such step.
-    /// </summary>
-    /// <remarks>
-    /// A decision the person answered Continue without resolution with no words is skipped: it
-    /// accepts the run as it is rather than saying anything, so the step keeps the gate before it as
-    /// the person's latest word. Every other answer — an ordinary gate's, even a wordless one, and a
-    /// Continue with feedback's — stops the walk, because the person did say something there.
-    /// </remarks>
-    private async Task<((int Position, RunStep Step)? Gate, string Words)> LatestPersonWordAsync(
-        Run run,
-        int position,
-        string directory,
-        CancellationToken cancellationToken)
-    {
-        for (var at = position - 1; at >= 0; at--)
-        {
-            var earlier = run.Steps[at];
-
-            // A locked-files decision is about which files the run keeps, not about the work.
-            if (earlier.Performer != RunPerformer.Person || earlier.Origin == RunStepOrigin.LockedFiles)
-            {
-                continue;
-            }
-
-            var words = await AnswerAsync(run, (at, earlier), directory, cancellationToken);
-
-            if (earlier is { Kind: RunStepKind.Approve, Decision: DecideAnswer.ContinueWithoutResolution }
-                && words.Length == 0)
-            {
-                continue;
-            }
-
-            return ((at, earlier), words);
-        }
-
-        return (null, "");
-    }
-
-    /// <summary>
-    /// What a person said at a gate, read whole out of the commit that sealed its file, or nothing
-    /// when there was no gate before this step or its answer was never sealed.
-    /// </summary>
-    /// <remarks>
-    /// <b>Never throws</b>, except when the step is being cancelled. Reading never blocks a step
-    /// (#153): an answer that could not be read is logged, and the step runs without it rather
-    /// than failing over words it was only being handed. An empty answer is not a failed read —
-    /// a person may send one — so it is handed on as nothing, without a warning.
-    /// </remarks>
-    private async Task<string> AnswerAsync(
-        Run run,
-        (int Position, RunStep Step)? gate,
-        string directory,
-        CancellationToken cancellationToken)
-    {
-        if (gate is not { } answered || answered.Step.Commit is not { Length: > 0 })
-        {
-            return "";
-        }
-
-        try
-        {
-            return await WordsOfAsync(run, answered.Step, directory, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(
-                ex,
-                "Run {RunId} could not read the answer given at {Step}; the step runs without it",
-                run.Id,
-                answered.Step.Name);
-
-            return "";
-        }
-    }
-
-    /// <summary>An earlier step's words, read out of the commit that sealed its file.</summary>
-    private async Task<string> WordsOfAsync(
-        Run run,
-        RunStep step,
-        string directory,
-        CancellationToken cancellationToken) =>
-        await commits.FileAsync(
-            directory, step.Commit!, StepFiles.PathOf(run, step.Id, step), cancellationToken);
 
     /// <summary>
     /// Writes the step's words to its file, so the commit about to be written can seal them.
@@ -906,433 +432,6 @@ public sealed class AgentStepRunner(
 
             return false;
         }
-    }
-
-    /// <summary>Everything worth keeping from one agent run.</summary>
-    private sealed record Watched
-    {
-        public AgentOutcome Outcome { get; init; } = AgentOutcome.Failed;
-
-        public string Message { get; init; } = "";
-
-        public TimeSpan Duration { get; init; }
-
-        public int Turns { get; init; }
-
-        public decimal? SizeInDollars { get; init; }
-
-        public AgentUsage? Usage { get; init; }
-
-        /// <summary>How many tool calls were denied. Expected, and only interesting in bulk.</summary>
-        public int Refusals { get; init; }
-
-        public double? AllowanceUsed { get; init; }
-
-        /// <summary>
-        /// The agent's own id for this conversation, read off whichever of its first and last
-        /// events carried one.
-        /// </summary>
-        public string? SessionId { get; init; }
-
-        /// <summary>The model the agent said it was running, read off its first event.</summary>
-        public string? Model { get; init; }
-    }
-
-    private async Task<Watched> WatchAsync(
-        IAgentHarness agent,
-        string runId,
-        int position,
-        string step,
-        string directory,
-        string prompt,
-        string? model,
-        CancellationToken cancellationToken)
-    {
-        var outcome = AgentOutcome.Failed;
-        var message = "";
-        var duration = TimeSpan.Zero;
-        var turns = 0;
-        decimal? size = null;
-        AgentUsage? usage = null;
-        var refusals = 0;
-        double? allowance = null;
-        string? sessionId = null;
-        string? ranModel = null;
-
-        try
-        {
-            await foreach (var next in agent.RunAsync(
-                new AgentRunRequest { WorkingDirectory = directory, Prompt = prompt, Model = model },
-                cancellationToken))
-            {
-                // Every event, not only the three kinds below that this step's own verdict needs.
-                // Until this existed that was the whole gap: a run's narration was translated into
-                // this project's own words and then read by nobody but this switch.
-                events.Publish(runId, position, step, next);
-
-                switch (next)
-                {
-                    case AgentRunStarted started:
-                        sessionId ??= started.SessionId;
-                        ranModel ??= started.Model is { Length: > 0 } said ? said : null;
-                        break;
-
-                    case AgentRefused:
-                        refusals++;
-                        break;
-
-                    case AgentAllowance used:
-                        allowance = used.FiveHourUsed ?? allowance;
-                        break;
-
-                    case AgentRunFinished finished:
-                        outcome = finished.Outcome;
-                        message = finished.Text;
-                        duration = finished.Duration;
-                        turns = finished.Turns;
-                        size = finished.SizeInDollars;
-                        usage = finished.Usage;
-                        sessionId ??= finished.SessionId;
-                        break;
-                }
-            }
-        }
-        catch (ProcessRunException ex)
-        {
-            // The agent could not be started at all. There was no run, so there is nothing to
-            // report except why.
-            logger.LogError(ex, "The agent could not be started.");
-
-            // Published as well as logged, so opening this step shows why nothing happened rather
-            // than an empty transcript. AgentTrouble already exists for exactly this situation.
-            events.Publish(runId, position, step, new AgentTrouble(ex.Message));
-
-            return new Watched
-            {
-                Outcome = AgentOutcome.CouldNotRun,
-                Message = ex.Message,
-            };
-        }
-
-        return new Watched
-        {
-            Outcome = outcome,
-            Message = message.Trim(),
-            Duration = duration,
-            Turns = turns,
-            SizeInDollars = size,
-            Usage = usage,
-            Refusals = refusals,
-            AllowanceUsed = allowance,
-            SessionId = sessionId,
-            Model = ranModel,
-        };
-    }
-
-    /// <summary>Never throws but for cancellation: a bookkeeping row must not change what a step did.</summary>
-    private void RecordCost(Run run, int position, RunStep step, StepRanWith ranWith, Watched watched)
-    {
-        try
-        {
-            costs!.Record(new StepCost
-            {
-                RunId = run.Id,
-                PositionWhenWritten = position,
-                StepId = step.Id,
-                Attempt = step.Attempt,
-                Kind = step.Kind,
-                Name = step.Name,
-                Origin = step.Origin,
-                Round = step.Round,
-                Agent = step.Agent ?? run.Agent,
-                Program = ranWith.Program,
-                Model = ranWith.Model,
-                Effort = ranWith.Effort,
-                Outcome = watched.Outcome,
-                FinishedAt = DateTimeOffset.UtcNow,
-                Duration = watched.Duration,
-                Turns = watched.Turns,
-                SizeInDollars = watched.SizeInDollars,
-                Usage = watched.Usage,
-            });
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(
-                ex, "Run {RunId} could not record the cost of its step at position {Position}", run.Id, position);
-        }
-    }
-
-    /// <summary>What a step's own rules make of the run.</summary>
-    private sealed record Verdict(bool Succeeded, bool StageEverything, string? Because);
-
-    /// <summary>
-    /// Whether the step did its job, which is not the same question as whether the agent finished.
-    /// </summary>
-    /// <remarks>
-    /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
-    /// change only if the working copy actually differs — unless it is a fix answering a review or
-    /// a check, which may correctly find nothing to fix. A check is a pass only if the agent said
-    /// so in the one word it was asked for. A review is a review if the reviewer gave one of its
-    /// three verdicts — and whichever it gave, the review succeeded.
-    /// </remarks>
-    private static Verdict Judge(RunStepKind kind, Watched watched, bool touchedFiles, bool mayChangeNothing)
-    {
-        if (watched.Outcome != AgentOutcome.Succeeded)
-        {
-            // A failed run still commits, so the failure can be examined rather than guessed at.
-            // A plan, a review or a check stages nothing even then: all were told not to edit, and
-            // sweeping up files they were not supposed to create would hide the fact that they did.
-            return new Verdict(false, kind is not (RunStepKind.Plan or RunStepKind.Review or RunStepKind.Check), null);
-        }
-
-        return kind switch
-        {
-            RunStepKind.Plan => new Verdict(
-                watched.Message.Length > 0,
-                false,
-                watched.Message.Length > 0 ? null : "the agent produced no plan"),
-
-            RunStepKind.Edit when touchedFiles => new Verdict(true, true, null),
-
-            // A fix may correctly find nothing to fix, but only an agent that said something can
-            // claim it: one that exits succeeded with no closing words at all did not answer the
-            // review or the check, and reading that as "nothing to fix" is how a finding reaches a
-            // pull request unaddressed. Plan guards its own empty result the same way.
-            RunStepKind.Edit when mayChangeNothing && watched.Message.Length > 0 => new Verdict(true, true, null),
-
-            RunStepKind.Edit when mayChangeNothing => new Verdict(false, true, "the agent said nothing"),
-
-            RunStepKind.Edit => new Verdict(false, true, "the agent finished but changed no files"),
-
-            RunStepKind.Check => CheckVerdictOf(watched.Message) switch
-            {
-                CheckVerdict.Pass => new Verdict(true, false, null),
-                CheckVerdict.Fail => new Verdict(false, false, FailBecause(watched.Message)),
-                CheckVerdict.Blocked => new Verdict(false, false, BlockedBecause(watched.Message)),
-                _ => new Verdict(false, false, "the agent did not say whether the check passed"),
-            },
-
-            RunStepKind.Review when ReviewReply.VerdictOf(watched.Message) is not null =>
-                new Verdict(true, false, null),
-
-            RunStepKind.Review when string.IsNullOrWhiteSpace(watched.Message) =>
-                new Verdict(false, false, "the reviewer said nothing"),
-
-            RunStepKind.Review => new Verdict(
-                false,
-                false,
-                "the reviewer answered, but the tool could not read a verdict from its answer"),
-
-            _ => new Verdict(false, false, "this step is not the agent's to run"),
-        };
-    }
-
-    /// <summary>
-    /// Whether the check reported a pass, a failure, a block, or none of the three.
-    /// </summary>
-    /// <remarks>
-    /// Null is a real answer and is treated as a failure on purpose. An agent that ignored the one
-    /// instruction it was given about its reply has not demonstrated a passing build, and quietly
-    /// reading that as success is how a broken change reaches a pull request.
-    /// </remarks>
-    private static CheckVerdict? CheckVerdictOf(string message)
-    {
-        foreach (var line in message.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
-        {
-            if (line.StartsWith("PASS", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Pass;
-            if (line.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Fail;
-            if (line.StartsWith("BLOCKED", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Blocked;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The reason a check's BLOCKED line gives, read after the word, or <c>it gave no reason</c>
-    /// when the line names none.
-    /// </summary>
-    /// <remarks>Cut at 200 characters, as <see cref="FailBecause"/> cuts a FAIL's reason.</remarks>
-    private static string BlockedBecause(string message)
-    {
-        var line = message
-            .Split('\n')
-            .Select(l => l.Trim())
-            .FirstOrDefault(l => l.StartsWith("BLOCKED", StringComparison.OrdinalIgnoreCase));
-
-        var why = line is null ? "" : line["BLOCKED".Length..].TrimStart(':', ' ').Trim();
-
-        return why.Length == 0 ? "it gave no reason" : why.Shortened();
-    }
-
-    /// <summary>
-    /// What a check's FAIL names as the failure: the words after <c>FAIL</c> on the verdict line,
-    /// or the line after it, or the reply's first line when the FAIL line is all it wrote.
-    /// </summary>
-    /// <remarks>
-    /// The prompt puts the failing thing on the line after the verdict, but a reply may name it on
-    /// the verdict line itself instead. When it does not, the next line may be item 3 or 4 rather
-    /// than the missing item 2, so a line that is those items is not read as the reason. Nor is a
-    /// line with no words in it, such as a code fence or a rule, which would leave the board
-    /// reading a lone period.
-    /// </remarks>
-    private static string FailBecause(string message)
-    {
-        var lines = message
-            .Split('\n')
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 0)
-            .ToList();
-
-        var verdict = lines.FindIndex(l => l.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase));
-        if (verdict < 0) return FirstLine(message);
-
-        if (NamesTheFailure(lines[verdict], out var onVerdictLine))
-        {
-            return onVerdictLine.Shortened();
-        }
-
-        if (verdict + 1 < lines.Count && !NamesALaterItem(lines[verdict + 1]))
-        {
-            var why = Unmarked(lines[verdict + 1]);
-            if (why.Any(char.IsLetterOrDigit))
-            {
-                return why.Shortened();
-            }
-        }
-
-        return FirstLine(message);
-    }
-
-    /// <summary>
-    /// Whether a FAIL line names the failure itself, and the words it names.
-    /// </summary>
-    /// <remarks>
-    /// A line is a FAIL when it starts with <c>FAIL</c>, so it may be <c>FAILED</c> or <c>FAIL.</c>
-    /// whose tail is the rest of the verdict word rather than a failure. Only the end of the word
-    /// or a separator after it, followed by real words, makes the rest the failure.
-    /// </remarks>
-    private static bool NamesTheFailure(string line, out string why)
-    {
-        var rest = line["FAIL".Length..];
-        why = "";
-
-        if (rest.Length > 0 && rest[0] is not (':' or ' ' or '-' or '—' or '–'))
-        {
-            return false;
-        }
-
-        why = rest.TrimStart(':', ' ', '-', '—', '–').Trim();
-        return why.Any(char.IsLetterOrDigit);
-    }
-
-    /// <summary>
-    /// Whether a reply line is one of the Check reply's later items — a numbered command line, the
-    /// <c>Left out:</c> line or the <c>Verify:</c> line — rather than a missing item 2.
-    /// </summary>
-    /// <remarks>
-    /// The numbered line and the Verify line are read the way <see cref="VerifyOf"/> reads them, so
-    /// a dressed <c>**Verify**:</c> or a <c>(3)</c> counts here too, and a reason that opens with a
-    /// version such as "10.0.100" is not taken for item 10.
-    /// </remarks>
-    private static bool NamesALaterItem(string raw)
-    {
-        var line = raw.Trim();
-
-        if (NumberedItem.IsMatch(line)
-            && int.TryParse(string.Concat(line.TrimStart('(').TakeWhile(char.IsAsciiDigit)), out var item)
-            && item >= 3)
-        {
-            return true;
-        }
-
-        return VerifyLine.IsMatch(line)
-            || Unmarked(line).StartsWith("Left out:", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// The flag a reply raised, read off a line on its own the way
-    /// <see cref="ReviewReply.VerdictOf"/> reads a verdict: <c>FLAG: scope: one question</c> becomes
-    /// a flag whose category is <c>scope</c> and whose question is the words after it. An unknown
-    /// category is read as <c>ambiguous</c>, and the question is kept.
-    /// </summary>
-    /// <remarks>
-    /// The flag sits in a numbered list of what to reply with, so a reply may number it, bullet it
-    /// or wrap it in bold or backticks; those marks are not part of the line, and a flag written
-    /// with them must still stop the loop at a decision. The same list tempts a reply to fill in
-    /// every item, so <c>FLAG: none</c> is a step saying it is not stuck, and stopping on it would
-    /// halt a healthy loop to ask the person a question nobody asked.
-    /// </remarks>
-    private static Flag? FlagOf(string message)
-    {
-        foreach (var line in message.Split('\n').Select(Unmarked))
-        {
-            if (!line.StartsWith("FLAG:", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var rest = line["FLAG:".Length..].Trim().Trim('*', '`').Trim();
-
-            if (SaysNothing(rest))
-            {
-                continue;
-            }
-
-            var colon = rest.IndexOf(':');
-
-            if (colon < 0)
-            {
-                return new Flag { Category = "ambiguous", Question = rest };
-            }
-
-            var category = FlagCategories.Read(rest[..colon].Trim());
-            var question = rest[(colon + 1)..].Trim();
-
-            return new Flag { Category = category, Question = question };
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// A reply line without the list number, bullet, bold or backticks a reply may put around it.
-    /// </summary>
-    private static string Unmarked(string raw)
-    {
-        var line = raw.Trim();
-        var digits = line.TakeWhile(char.IsAsciiDigit).Count();
-
-        if (digits > 0 && line.Length > digits && line[digits] is '.' or ')')
-        {
-            line = line[(digits + 1)..];
-        }
-        else if (line.Length > 1 && line[0] is '-' or '+' or '>' && line[1] == ' ')
-        {
-            line = line[1..];
-        }
-
-        return line.Trim().Trim('*', '`').Trim();
-    }
-
-    /// <summary>Whether the words after <c>FLAG:</c> say there is nothing to flag.</summary>
-    private static bool SaysNothing(string rest) =>
-        rest.TrimEnd('.').Trim().ToLowerInvariant() is "" or "none" or "n/a" or "no" or "nothing" or "no flag";
-
-    /// <summary>
-    /// Whether a review marked one of its Must fix findings with <c>(again)</c>, saying it repeats
-    /// a finding that was under Must fix earlier in the review thread it was handed (#212, #309).
-    /// Read off the marker's own text, so the exact form is what counts rather than a guess at
-    /// what the reviewer meant.
-    /// </summary>
-    private static bool NoProgressIn(string message)
-    {
-        // The mark only means anything on a Must fix finding, and a repeat review is told to put it
-        // at the end of one. Reading the whole reply would also match "(again)" in an Optional
-        // finding, an assumption or a scope note, and a passing review would then stop the loop at
-        // a decision as though it had made no progress.
-        return StepReply.MustFixFindingsOf(message)
-            .Any(finding => finding.Contains("(again)", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -1435,8 +534,8 @@ public sealed class AgentStepRunner(
         int position,
         RunStep step,
         string stepBase,
-        Watched watched,
-        Verdict verdict,
+        WatchedAgent watched,
+        StepJudgement verdict,
         CheckVerdict? checkVerdict,
         string wordsFile,
         string directory,
@@ -1507,8 +606,8 @@ public sealed class AgentStepRunner(
         string stepBase,
         string directory,
         TaskBrief brief,
-        Watched watched,
-        Verdict verdict,
+        WatchedAgent watched,
+        StepJudgement verdict,
         string description,
         string commit,
         IReadOnlyList<string> held,
@@ -1674,182 +773,4 @@ public sealed class AgentStepRunner(
 
         return $"{card}{title}";
     }
-
-    /// <summary>The sentence the board shows. No jargon, no stack traces, no raw output.</summary>
-    private static string Explain(
-        RunStep step,
-        Watched watched,
-        Verdict verdict,
-        CheckVerdict? checkVerdict,
-        DiffSize size,
-        string? commit,
-        bool changedNothing,
-        bool answersReview)
-    {
-        var recorded = commit is null ? "" : $" Recorded as {commit[..7]}.";
-
-        if (watched.Outcome == AgentOutcome.OutOfAllowance)
-        {
-            return "Interrupted because the account's allowance ran out. Nothing is wrong with the"
-                + $" work; retry the run once the allowance resets.{recorded}";
-        }
-
-        if (watched.Outcome == AgentOutcome.CouldNotRun)
-        {
-            return $"The agent could not be started: {watched.Message}";
-        }
-
-        if (watched.Outcome == AgentOutcome.TimedOut)
-        {
-            return $"The agent was stopped after {watched.Duration.TotalMinutes:0} minutes without finishing.";
-        }
-
-        if (checkVerdict == CheckVerdict.Blocked)
-        {
-            var why = verdict.Because ?? "it gave no reason";
-
-            return "The check was blocked by something outside the change:"
-                + $" {AsSentence(why)}{recorded}";
-        }
-
-        if (!verdict.Succeeded)
-        {
-            var because = verdict.Because ?? FirstLine(watched.Message);
-
-            return $"The {step.Name.ToLowerInvariant()} step failed: {AsSentence(because)}{recorded}";
-        }
-
-        return step.Kind switch
-        {
-            RunStepKind.Plan =>
-                $"Read the card and wrote a plan in {watched.Duration.TotalSeconds:0}s.{recorded}",
-
-            // A fix that changed no files of its own leaves a commit carrying only the run's own
-            // bookkeeping, so reporting a size would describe the tool's files rather than the
-            // work. The card's sentence is only printed when the fixer's own reply claimed it,
-            // because a fix may change nothing and still decline a finding. Only a fix answering a
-            // review is asked for those words; after a failed Check its reason is the news (#477).
-            RunStepKind.Edit when changedNothing && answersReview && SaysNothingToFix(watched.Message) =>
-                $"Nothing to fix.{recorded}",
-
-            RunStepKind.Edit when changedNothing =>
-                $"Changed nothing in {watched.Duration.TotalSeconds:0}s. It said:"
-                + $" {AsSentence(FirstLine(watched.Message))}{recorded}",
-
-            RunStepKind.Edit =>
-                $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
-
-            RunStepKind.Review =>
-                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {ReviewReply.VerdictOf(watched.Message)?.ToString().ToUpperInvariant()}.{recorded}",
-
-            // A passing Check carries its own Verify line, so the pull request never reads "passed"
-            // over a plan's check that was not run.
-            _ => size.IsNothing
-                ? $"The build and tests passed.{VerifyOf(watched.Message)}{recorded}"
-                : $"The build and tests passed, after also changing {size.Describe()}."
-                    + $"{VerifyOf(watched.Message)}{recorded}",
-        };
-    }
-
-    /// <summary>
-    /// The Check reply's "Verify:" line as a sentence with a leading space, or " Verify: not
-    /// reported." when the reply has no readable one.
-    /// </summary>
-    /// <remarks>
-    /// The reply is asked for as a numbered list, and agents dress the line up, so it is read past a
-    /// list number, bullet, heading mark, and bold or code marks around the word: "4. Verify:",
-    /// "- **Verify:**", "**Verify**:" and "### Verify:" all count. When the line comes more than
-    /// once the last one wins, because the reply puts Verify last. A Verify line with nothing after
-    /// it takes the next line, unless that line is the next numbered item.
-    /// <para>
-    /// A pass with no readable Verify line says so rather than reading as a plain pass, so the
-    /// pull request never reads "passed" over a plan's check it cannot vouch for.
-    /// </para>
-    /// </remarks>
-    private static string VerifyOf(string message)
-    {
-        var lines = message.Split('\n').Select(l => l.Trim()).ToArray();
-        string? said = null;
-
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var verify = VerifyLine.Match(lines[i]);
-
-            if (!verify.Success)
-            {
-                continue;
-            }
-
-            var value = WithoutMarks(verify.Groups["said"].Value);
-
-            if (value.Length == 0 && i + 1 < lines.Length && !NumberedItem.IsMatch(lines[i + 1]))
-            {
-                value = WithoutMarks(lines[i + 1].TrimStart('-', '*', '•', ' '));
-            }
-
-            if (value.Length > 0)
-            {
-                said = value;
-            }
-        }
-
-        if (said is null)
-        {
-            return " Verify: not reported.";
-        }
-
-        var line = "Verify: " + said;
-        return " " + AsSentence(line.Shortened());
-    }
-
-    /// <summary>
-    /// A line that is only list, heading, bold or code marks, then the word Verify, then a colon.
-    /// </summary>
-    /// <remarks>
-    /// Nothing but marks may come before the word, so a sentence that mentions "Verify:" midway,
-    /// or a line such as "4.5 seconds", is not taken for it.
-    /// </remarks>
-    private static readonly Regex VerifyLine = new(
-        @"^[\s\d.()\-*•#>`_]*verify[\s*_`]*:(?<said>.*)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    /// <summary>A line that starts the next numbered item, such as "5." or "(5)".</summary>
-    private static readonly Regex NumberedItem = new(@"^\(?\d+[.)]\s");
-
-    /// <summary>The text with the bold and code marks left around it taken off.</summary>
-    private static string WithoutMarks(string text) =>
-        text.Trim().Trim('*', '`').TrimStart('_').Trim();
-
-    private static string FirstLine(string message)
-    {
-        var line = message
-            .Split('\n')
-            .Select(l => l.Trim())
-            .FirstOrDefault(l => l.Length > 0) ?? "the agent gave no reason";
-
-        return line.Shortened();
-    }
-
-    /// <summary>
-    /// The line as a sentence, with a period only when it does not already end in a period or an
-    /// ellipsis.
-    /// </summary>
-    /// <remarks>
-    /// The agent's own line usually ends in a period, and a cut <see cref="FirstLine"/> ends in an
-    /// ellipsis, so adding one unconditionally would print ".." or "….".
-    /// </remarks>
-    private static string AsSentence(string line) =>
-        line.EndsWith('.') || line.EndsWith('…') ? line : line + ".";
-
-    /// <summary>
-    /// Whether the fixer's own reply said there was nothing to fix.
-    /// </summary>
-    /// <remarks>
-    /// The prompt asks for exactly those words when there are no Must fix findings, and for one
-    /// line per finding otherwise, so the claim is read from the reply's first line. Searching the
-    /// whole reply would also match a decline reason that happens to mention fixing nothing, and
-    /// the board would then print "Nothing to fix." over a finding the fixer declined.
-    /// </remarks>
-    private static bool SaysNothingToFix(string message) =>
-        FirstLine(message).StartsWith("Nothing to fix", StringComparison.OrdinalIgnoreCase);
 }

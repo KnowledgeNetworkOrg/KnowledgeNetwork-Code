@@ -25,6 +25,8 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
 
     private ILogger<AgentStepRunner> logger = NullLogger<AgentStepRunner>.Instance;
 
+    private ILoggerFactory loggerFactory = NullLoggerFactory.Instance;
+
     private IStepCosts? costs;
 
     private IOptions<DiagnosticsOptions>? diagnostics;
@@ -50,6 +52,13 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
     public AgentStepRunnerBuilder WithLogger(ILogger<AgentStepRunner> logger)
     {
         this.logger = logger;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithLoggerFactory(ILoggerFactory loggerFactory)
+    {
+        this.loggerFactory = loggerFactory;
 
         return this;
     }
@@ -83,5 +92,5 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
     }
 
     public AgentStepRunner Build() =>
-        new(agents, commits, record, events, logger, costs, diagnostics, baseMerge, lockedFilesGuard);
+        new(agents, commits, record, events, logger, loggerFactory, costs, diagnostics, baseMerge, lockedFilesGuard);
 }

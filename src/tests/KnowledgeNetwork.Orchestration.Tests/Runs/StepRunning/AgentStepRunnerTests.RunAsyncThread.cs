@@ -431,13 +431,13 @@ public sealed partial class AgentStepRunnerTests
         run = await RanAsync(repository, run, 7, ScriptedAgent.Saying("1. fixed"));
         run = run.WithStep(6, step => step with { Commit = null });
 
-        var log = new RecordingLogger<AgentStepRunner>();
+        var factory = new RecordingLoggerFactory();
         var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
 
         var reviewed = await new AgentStepRunnerBuilder(
             new TestAgentRegistry(reviewer),
             new CommitsThatLoseAFile(repository.Commits, StepFiles.PathOf(run, run.Steps[5].Id, run.Steps[5])))
-            .WithLogger(log)
+            .WithLoggerFactory(factory)
             .Build()
             .RunAsync(run, 8, Brief);
 
@@ -451,7 +451,7 @@ public sealed partial class AgentStepRunnerTests
         prompt.ShouldContain("(This step left no words.)", Case.Sensitive);
         prompt.ShouldNotContain("Said by the review that sealed nothing.", Case.Sensitive);
 
-        log.Entries.ShouldContain(entry =>
+        factory.EntriesOf<StepInstructions>().ShouldContain(entry =>
             entry.Level == LogLevel.Warning && entry.Message.Contains("for the review thread"));
     }
 
@@ -491,13 +491,13 @@ public sealed partial class AgentStepRunnerTests
             "REVISE\n\nMust fix:\n1. src/Reader.cs:3 still allocates."));
         run = await RanAsync(repository, run, 7, ScriptedAgent.Saying("1. fixed"));
 
-        var log = new RecordingLogger<AgentStepRunner>();
+        var factory = new RecordingLoggerFactory();
         var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
 
         var reviewed = await new AgentStepRunnerBuilder(
             new TestAgentRegistry(reviewer),
             new CommitsThatCannotReadAnswers(repository.Commits))
-            .WithLogger(log)
+            .WithLoggerFactory(factory)
             .Build()
             .RunAsync(run, 8, Brief);
 
@@ -510,7 +510,7 @@ public sealed partial class AgentStepRunnerTests
         prompt.ShouldNotContain("Keep the old reader.", Case.Sensitive);
         prompt.ShouldContain("src/Reader.cs:3 still allocates.", Case.Sensitive);
 
-        log.Entries.ShouldContain(entry =>
+        factory.EntriesOf<StepInstructions>().ShouldContain(entry =>
             entry.Level == LogLevel.Warning && entry.Message.Contains("for the review thread"));
     }
 
@@ -1007,13 +1007,13 @@ public sealed partial class AgentStepRunnerTests
             .RunAsync(run, 1, Brief);
         var approved = await AnsweredAsync(repository, After(run, (1, planned)), 2, "Keep the old reader.");
 
-        var log = new RecordingLogger<AgentStepRunner>();
+        var factory = new RecordingLoggerFactory();
         var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
 
         var runner = new AgentStepRunnerBuilder(
             new TestAgentRegistry(editor),
             new CommitsThatCannotReadAnswers(repository.Commits))
-            .WithLogger(log)
+            .WithLoggerFactory(factory)
             .Build();
 
         var edited = await runner.RunAsync(approved, 3, Brief);
@@ -1021,7 +1021,7 @@ public sealed partial class AgentStepRunnerTests
         edited.Succeeded.ShouldBeTrue();
         editor.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Edit(Brief, "1. Buffer the reads.\nAssumptions: none"));
 
-        log.Entries.ShouldContain(entry =>
+        factory.EntriesOf<StepInstructions>().ShouldContain(entry =>
             entry.Level == LogLevel.Warning && entry.Message.Contains("could not read the answer"));
     }
 
