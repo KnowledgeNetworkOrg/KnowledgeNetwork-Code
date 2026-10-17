@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Globalization;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
@@ -210,13 +208,11 @@ public sealed class RunCoordinator(
     IMachinePower power,
     IOptionsMonitor<RunOptions> runOptions,
     TimeProvider time,
-    ILogger<RunCoordinator> logger) : IRunCoordinator, IDisposable
+    ILogger<RunCoordinator> logger,
+    ILoggerFactory loggerFactory) : IRunCoordinator, IDisposable
 {
     /// <summary>Prepare is always the first step; ADR-004 fixes it there, as it fixes land last.</summary>
     private const int PreparePosition = 0;
-
-    /// <summary>How often the silence watch looks at a running agent's step.</summary>
-    private static readonly TimeSpan SilencePoll = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// How long a merge or a discard waits for an ended run's pass to finish unwinding. A pass
@@ -279,6 +275,25 @@ public sealed class RunCoordinator(
     /// </summary>
     private IDisposable? _limitChanged;
 
+    private readonly DraftPullRequestUpkeep _draftPullRequests = new(
+        runs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
+
+    private readonly StepMoveRecording _stepMoves =
+        new(runs, events, loggerFactory.CreateLogger<StepMoveRecording>());
+
+    private readonly SilenceWatchLoop _silenceLoop =
+        new(runs, events, power, time, loggerFactory.CreateLogger<SilenceWatchLoop>());
+
+    private readonly UnownedFolderSweep _sweep =
+        new(runs, workspaces, loggerFactory.CreateLogger<UnownedFolderSweep>());
+
+    private readonly PublishedWorkUndo _publishedWork = new(
+        runs, pullRequests, branches, board, loggerFactory.CreateLogger<PublishedWorkUndo>());
+
+    private readonly RetryCommits _retryCommits = new(commits, baseMerge);
+
+    private readonly LoopDecisionLog _loopLog = new(loggerFactory.CreateLogger<LoopDecisionLog>());
+
     /// <summary>
     /// How many runs may be under way at once. A limit below 1 read from the file counts as 1: with
     /// none, no run would ever start.
@@ -317,28 +332,22 @@ public sealed class RunCoordinator(
         public bool Settled { get; set; }
     }
 
-    /// <summary>
-    /// The most models a refusal names. opencode can offer hundreds, and a sentence that lists them
-    /// all is no longer one a person reads.
-    /// </summary>
-    private const int ModelsNamed = 8;
-
     public async Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {
         var list = workflows.Steps();
 
-        if (Unrunnable(list) is { } refusal)
+        if (RunStartChecks.Unrunnable(list) is { } refusal)
         {
             throw new ArgumentException(refusal);
         }
 
-        var agent = Named(request.Agent) ?? "claude";
-        var reviewer = Named(request.Reviewer);
+        var agent = AgentAndModelChoice.Named(request.Agent) ?? "claude";
+        var reviewer = AgentAndModelChoice.Named(request.Reviewer);
 
         // A step may name its own agent (ADR-006), and that name must be one this tool can run
         // before a run exists, in the same sentence as the run's own. A step that names none is
         // not an error: the choice made at start is stamped on it below.
-        var stepAgents = list.Select(step => Named(step.Agent)).OfType<string>().ToList();
+        var stepAgents = list.Select(step => AgentAndModelChoice.Named(step.Agent)).OfType<string>().ToList();
         string?[] named = [agent, reviewer, .. stepAgents];
 
         foreach (var name in named)
@@ -353,22 +362,22 @@ public sealed class RunCoordinator(
         // Asked only once every name is known, because asking starts each agent's own program.
         var listed = await agentModels.ListAsync(cancellationToken);
 
-        var writing = Chosen(agent, Named(request.Model), listed);
-        var reviewing = Chosen(
-            reviewer ?? OtherThan(writing.Agent, listed), Named(request.ReviewerModel), listed);
+        var writing = AgentAndModelChoice.Chosen(agent, AgentAndModelChoice.Named(request.Model), listed);
+        var reviewing = AgentAndModelChoice.Chosen(
+            reviewer ?? AgentAndModelChoice.OtherThan(writing.Agent, listed), AgentAndModelChoice.Named(request.ReviewerModel), listed);
 
         // A step that names its own agent keeps its model unchecked: that is the workflow's
         // configuration, and #162 does not second-guess a configured one. Its agent still has to be
         // able to run at all.
         foreach (var name in stepAgents)
         {
-            Available(name, listed);
+            AgentAndModelChoice.Available(name, listed);
         }
 
         // A step that names only a model takes its agent from the choice above, so nobody ever
         // configured that pairing: it is judged like a model chosen at start, and stored as that
         // agent spells it. Stamped here, before a run exists, because a refusal comes from it.
-        var steps = list.Select(step => Stamped(step, writing, reviewing, reviewer, listed)).ToList();
+        var steps = list.Select(step => AgentAndModelChoice.Stamped(step, writing, reviewing, reviewer, listed)).ToList();
 
         // A card run again while an earlier run of it is still on the board sits where that run
         // moved it, so the column Discard puts it back in is the earliest run's — even if the
@@ -383,7 +392,7 @@ public sealed class RunCoordinator(
         // The loops' limits are the person's settings as they stand now, and the run keeps them: a
         // setting changed later never moves the limit under a run already going, nor under its retry.
         var limits = runOptions.CurrentValue;
-        var numbered = Workflow.NewSteps(steps.Select(step => Limited(step, limits)));
+        var numbered = Workflow.NewSteps(steps.Select(step => AgentAndModelChoice.Limited(step, limits)));
 
         var run = new Run
         {
@@ -664,7 +673,7 @@ public sealed class RunCoordinator(
                     try
                     {
                         // Null when the run was discarded or cancelled since it was read.
-                        if (Moving(waiting.Id, PreparePosition, StepEvent.Start) is null)
+                        if (_stepMoves.Moving(waiting.Id, PreparePosition, StepEvent.Start) is null)
                         {
                             continue;
                         }
@@ -796,255 +805,6 @@ public sealed class RunCoordinator(
     private bool PersonCancelled(CancellationToken token) =>
         token.IsCancellationRequested && !_stopping.IsCancellationRequested;
 
-    /// <summary>An agent and the model it runs with, as chosen when a run starts.</summary>
-    private sealed record AgentChoice(string Agent, string? Model);
-
-    /// <summary>A name as given, or null when it is blank and so means "not chosen".</summary>
-    private static string? Named(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
-
-    /// <summary>
-    /// The agent and model a run was asked for, with an omitted model taken as the agent's default.
-    /// </summary>
-    /// <exception cref="ArgumentException">The agent is not available, or does not offer the model.</exception>
-    private static AgentChoice Chosen(string agent, string? model, IReadOnlyList<AgentEntry> listed)
-    {
-        var entry = Available(agent, listed);
-
-        if (model is null)
-        {
-            return new AgentChoice(entry.Name, Named(entry.DefaultModel));
-        }
-
-        return Offered(entry, model) is { } offered
-            ? new AgentChoice(entry.Name, offered)
-            : throw new ArgumentException(
-                $"Agent '{entry.Name}' does not offer the model '{model}'. Its models: {ModelsOf(entry)}.");
-    }
-
-    /// <summary>
-    /// The agent's own spelling of a model it offers, or null when it offers none such. Matched
-    /// without case so "Opus" finds "opus".
-    /// </summary>
-    private static string? Offered(AgentEntry entry, string model) =>
-        entry.Models.FirstOrDefault(name => string.Equals(name, model, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>The agent's entry in the listing, when it can be run on this machine.</summary>
-    /// <exception cref="ArgumentException">It cannot, said with the listing's own reason.</exception>
-    private static AgentEntry Available(string agent, IReadOnlyList<AgentEntry> listed)
-    {
-        var entry = listed.FirstOrDefault(
-            candidate => string.Equals(candidate.Name, agent, StringComparison.OrdinalIgnoreCase));
-
-        return entry switch
-        {
-            { Available: true } => entry,
-            { } unavailable => throw new ArgumentException(
-                $"Agent '{unavailable.Name}' is not available. {unavailable.UnavailableReason}"),
-            null => throw new ArgumentException(
-                $"Agent '{agent}' is not available. This tool could not ask it for its models."),
-        };
-    }
-
-    /// <summary>
-    /// The reviewer when none was named: the other agent, so the review is independent of the
-    /// writing, or the same agent when no other is available (ADR-008 §6). The same agent is still
-    /// a fresh session, because every step is one.
-    /// </summary>
-    private static string OtherThan(string agent, IReadOnlyList<AgentEntry> listed) =>
-        listed.FirstOrDefault(entry =>
-            entry.Available && !string.Equals(entry.Name, agent, StringComparison.OrdinalIgnoreCase))?.Name
-        ?? agent;
-
-    private static string ModelsOf(AgentEntry entry) =>
-        entry.Models.Count <= ModelsNamed
-            ? string.Join(", ", entry.Models)
-            : $"{string.Join(", ", entry.Models.Take(ModelsNamed))} and {entry.Models.Count - ModelsNamed} more";
-
-    /// <summary>
-    /// A workflow step with the choice made at start written onto it: the reviewer on a Review, the
-    /// agent on every other agent step. The choice lives on the steps (ADR-006), so the run's table
-    /// needs nothing new.
-    /// </summary>
-    /// <remarks>
-    /// The step's own name wins. A model belongs to its agent, so a step that names its own agent
-    /// keeps its own model too, unchecked, and a null one there means that agent's configured
-    /// default rather than a model chosen for a different agent. A step that names only a model
-    /// keeps that model and takes the chosen agent, which must offer it; it is stored as that agent
-    /// spells it, as a model chosen at start is, because an agent may not take "OpenCode/Big-Pickle"
-    /// for "opencode/big-pickle".
-    /// </remarks>
-    /// <param name="reviewer">The reviewer the person named, or null when it was picked for them.</param>
-    /// <exception cref="ArgumentException">
-    /// The step names only a model, and the agent it takes does not offer it.
-    /// </exception>
-    /// <summary>
-    /// A workflow step with the loops' limits from the person's settings: the rounds a Review's loop
-    /// goes, the fixes a failing Check gets, and the tries at a merge conflict before Land (ADR-013,
-    /// addendum of 2026-10-13 on loop limits).
-    /// </summary>
-    private static WorkflowStep Limited(WorkflowStep step, RunOptions limits) => step.Kind switch
-    {
-        // A Review the workflow gives no limit starts no loop, and the setting does not give it one.
-        RunStepKind.Review when step.MaxFixes is not null => step with { MaxFixes = limits.ReviewRounds },
-        RunStepKind.Check => step with { MaxFixes = limits.CheckFixes },
-        RunStepKind.Land => step with { MaxFixes = limits.ConflictRounds },
-        _ => step,
-    };
-
-    private static WorkflowStep Stamped(
-        WorkflowStep step,
-        AgentChoice writing,
-        AgentChoice reviewing,
-        string? reviewer,
-        IReadOnlyList<AgentEntry> listed)
-    {
-        if (ChoiceFor(step, writing, reviewing) is not { } choice)
-        {
-            return step;
-        }
-
-        if (Named(step.Model) is not { } model)
-        {
-            return step with { Agent = choice.Agent, Model = choice.Model };
-        }
-
-        var entry = Available(choice.Agent, listed);
-
-        if (Offered(entry, model) is { } offered)
-        {
-            return step with { Agent = choice.Agent, Model = offered };
-        }
-
-        var review = step.Kind == RunStepKind.Review;
-
-        throw new ArgumentException(
-            $"Step '{step.Name}' names the model '{model}' but no agent, so it would run under "
-            + (review ? $"the reviewer, '{entry.Name}'" : $"'{entry.Name}'")
-            + $", which does not offer that model. Its models: {ModelsOf(entry)}."
-            + (review && reviewer is null ? PickedBecause(writing, reviewing, listed) : ""));
-    }
-
-    /// <summary>
-    /// Why a reviewer nobody named is the one it is, said after a refusal that names it, because
-    /// the person never chose that agent and may not know where it came from.
-    /// </summary>
-    private static string PickedBecause(
-        AgentChoice writing, AgentChoice reviewing, IReadOnlyList<AgentEntry> listed)
-    {
-        if (!string.Equals(reviewing.Agent, writing.Agent, StringComparison.OrdinalIgnoreCase))
-        {
-            return " No reviewer was chosen, so the review goes to the agent that is not writing the change.";
-        }
-
-        // The reviewer fell back to the writer, so the agent that would have reviewed is named with
-        // its own reason, in the sentence a refusal of that agent would use.
-        var missing = listed
-            .Where(entry => !entry.Available
-                && !string.Equals(entry.Name, writing.Agent, StringComparison.OrdinalIgnoreCase))
-            .Select(entry => $" Agent '{entry.Name}' is not available."
-                + (Named(entry.UnavailableReason) is { } reason ? $" {reason}" : ""));
-
-        return " No reviewer was chosen and no other agent is available, so the writing agent reviews too."
-            + string.Concat(missing);
-    }
-
-    /// <summary>
-    /// The choice made at start that a step takes: the reviewer's on a Review, the writer's on every
-    /// other agent step. Null for a step that is not an agent's or names its own agent.
-    /// </summary>
-    private static AgentChoice? ChoiceFor(WorkflowStep step, AgentChoice writing, AgentChoice reviewing)
-    {
-        if (step.Performer != RunPerformer.Agent || Named(step.Agent) is not null)
-        {
-            return null;
-        }
-
-        return step.Kind == RunStepKind.Review ? reviewing : writing;
-    }
-
-    /// <summary>
-    /// Why a list of steps cannot be run at all, or null when it can.
-    /// </summary>
-    /// <remarks>
-    /// Checked once, at start, before a run exists. Prepare must come first because every other
-    /// step works inside the copy it makes, and land last because it is what publishes the work.
-    /// An approve step is performed by a person and is not refused: the run stops there and waits
-    /// until an answer arrives. The first review or approve step must not come right after prepare
-    /// either, because the draft pull request opens once the step before it has been pushed (#144)
-    /// and prepare pushes nothing. The list's stages must never move backwards and must end in Delivery,
-    /// so the board only ever shows a run moving left to right — since a default stage is never
-    /// earlier than the step before it, only an explicitly given stage can trip either of those.
-    /// Anything else about a list is the business of whoever edits it.
-    /// </remarks>
-    private static string? Unrunnable(IReadOnlyList<WorkflowStep> list)
-    {
-        if (list.Count == 0)
-        {
-            return "This list of steps is empty. A run needs at least a prepare step first and a land step last.";
-        }
-
-        if (list[0].Kind != RunStepKind.Prepare)
-        {
-            return "A run's first step must be a prepare step, because every other step works inside the copy it makes.";
-        }
-
-        if (list[^1].Kind != RunStepKind.Land)
-        {
-            return "A run's last step must be a land step, because nothing else publishes the work.";
-        }
-
-        if (BoundaryIn(list.Select(step => step.Kind)) == 1)
-        {
-            return "This list's first review or approve step comes right after prepare, and nothing "
-                + "has been pushed for a draft pull request to point at. A step that writes a "
-                + "commit must come before it.";
-        }
-
-        var stages = Workflow.DefaultStages(list.Select(step => (step.Kind, step.Stage)));
-
-        for (var position = 1; position < stages.Count; position++)
-        {
-            if (stages[position] < stages[position - 1])
-            {
-                return "This list's steps move backwards on the board: a step's stage must never "
-                    + "come before the stage of the step before it, so a run only ever moves forward.";
-            }
-        }
-
-        if (stages[^1] != RunStage.Delivery)
-        {
-            return "A run's last step must sit in the Delivery stage, because that is where the board shows a finished run.";
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Where a run's first review or approve step sits, or null when its list has neither.
-    /// </summary>
-    /// <remarks>
-    /// The point the run's pull request opens as a draft before (#144): the step before this one
-    /// has been pushed, so there is a branch for the draft to point at, and a person waiting at a
-    /// gate has the run's account in front of them. Taken from the run's own list, which is the
-    /// snapshot it started with (ADR-004), and never judged per step.
-    /// </remarks>
-    private static int? BoundaryIn(IEnumerable<RunStepKind> kinds)
-    {
-        var position = 0;
-
-        foreach (var kind in kinds)
-        {
-            if (kind is RunStepKind.Review or RunStepKind.Approve)
-            {
-                return position;
-            }
-
-            position++;
-        }
-
-        return null;
-    }
-
     public IReadOnlyList<Run> All() => runs.All();
 
     public Run? Find(string id) => runs.Find(id);
@@ -1156,7 +916,7 @@ public sealed class RunCoordinator(
 
         if (undoPublished)
         {
-            await UndoPublishedAsync(run);
+            await _publishedWork.UndoPublishedAsync(run, _stopping.Token);
 
             // The undo was cut short, so the run is kept for a Discard after the restart to finish.
             if (_stopping.IsCancellationRequested)
@@ -1239,93 +999,6 @@ public sealed class RunCoordinator(
         }
     }
 
-    /// <summary>
-    /// Closes an ended run's open pull request, deletes its branch, and puts its card back where it
-    /// started — unless the pull request was merged, which leaves all of it alone.
-    /// </summary>
-    /// <remarks>
-    /// Each failure is logged and the rest carries on: a run that cannot be cleared from the board
-    /// is worse than a branch left behind.
-    /// </remarks>
-    private async Task UndoPublishedAsync(Run run)
-    {
-        if (run.PullRequestNumber is { } number)
-        {
-            PullRequestState state;
-
-            try
-            {
-                state = await pullRequests.StateAsync(run.Repository, number, _stopping.Token);
-            }
-            catch (Exception ex)
-            {
-                // Unread, a merged pull request cannot be told from an open one.
-                logger.LogWarning(ex, "Could not read the state of pull request #{Number} for run {RunId}", number, run.Id);
-
-                return;
-            }
-
-            if (state is PullRequestState.Merged)
-            {
-                logger.LogInformation(
-                    "Run {RunId}'s pull request #{Number} was merged, so nothing it published is touched.",
-                    run.Id, number);
-
-                return;
-            }
-
-            if (state is PullRequestState.Open)
-            {
-                try
-                {
-                    await pullRequests.CloseAsync(run.Repository, number, _stopping.Token);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Could not close pull request #{Number} for run {RunId}", number, run.Id);
-                }
-            }
-        }
-
-        if (run.Branch is { Length: > 0 } branch)
-        {
-            try
-            {
-                await branches.DeleteAsync(run.Repository, branch, _stopping.Token);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Could not delete branch {Branch} for run {RunId}", branch, run.Id);
-            }
-        }
-
-        if (run is { ItemId: { Length: > 0 } itemId, StartedFromStatus: { Length: > 0 } status })
-        {
-            // Another run of the card is under way, and the card is where that one put it. Only one
-            // under way counts: an ended one may never move the card, and two ended runs discarded
-            // at once both move it to the same inherited column.
-            if (runs.All().Any(other => other.Id != run.Id && other.ItemId == itemId && !other.State.IsEnded()))
-            {
-                logger.LogInformation(
-                    "Run {RunId}'s card is left where it is: another run of it is under way.", run.Id);
-
-                return;
-            }
-
-            try
-            {
-                if (!await board.MoveAsync(itemId, status, _stopping.Token))
-                {
-                    logger.LogWarning("Could not move the card for run {RunId} back to {Status}: the board has no such column", run.Id, status);
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Could not move the card for run {RunId} back to {Status}", run.Id, status);
-            }
-        }
-    }
-
     /// <summary>The one sentence a run that cannot be discarded is told, for the caller to hand on.</summary>
     private static DiscardResult DiscardRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
@@ -1378,7 +1051,7 @@ public sealed class RunCoordinator(
             // nothing is cancelled. This request already holds the run's one writer slot.
             if (deciding && answer == DecideAnswer.Pause)
             {
-                if (Moving(id, position, StepEvent.Pause) is null)
+                if (_stepMoves.Moving(id, position, StepEvent.Pause) is null)
                 {
                     return runs.Find(id) is null
                         ? null
@@ -1446,7 +1119,7 @@ public sealed class RunCoordinator(
 
             try
             {
-                recorded = Moving(
+                recorded = _stepMoves.Moving(
                     id,
                     position,
                     answered,
@@ -1481,7 +1154,7 @@ public sealed class RunCoordinator(
 
             if (decision is { Change: not null } decided && choice is { } logged)
             {
-                LogAfterAnswer(id, logged, decided);
+                _loopLog.LogAfterAnswer(id, logged, decided);
             }
 
             // The answer is a step that wrote a commit, so the draft's account is one step stale
@@ -1496,7 +1169,7 @@ public sealed class RunCoordinator(
                 attempt,
                 async () =>
                 {
-                    await KeepPullRequestCurrentAsync(id, position);
+                    await _draftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
                     await ContinueAsync(id, position + 1, attempt);
                 });
 
@@ -1657,11 +1330,11 @@ public sealed class RunCoordinator(
             // Straight to the draft rather than through the failure path's rule, which spares a
             // draft at landing: a cancel never reaches a landing that has started.
             var cancelled = started ? RunEdits.CancelledByAPerson : RunEdits.CancelledBeforeItStarted;
-            var detail = MayHoldUnrecordedPullRequest(run, position)
-                ? await CloseUnrecordedAsync(run, cancelled)
-                : await CloseDraftAsync(run, cancelled);
+            var detail = DraftPullRequestUpkeep.MayHoldUnrecordedPullRequest(run, position)
+                ? await _draftPullRequests.CloseUnrecordedAsync(run, cancelled, _stopping.Token)
+                : await _draftPullRequests.CloseDraftAsync(run, cancelled, _stopping.Token);
 
-            if (Moving(
+            if (_stepMoves.Moving(
                     id,
                     position,
                     StepEvent.Cancel,
@@ -1768,12 +1441,12 @@ public sealed class RunCoordinator(
                 // What the ended attempt left is committed, never discarded.
                 if (await commits.AnythingChangedAsync(directory, _stopping.Token))
                 {
-                    await CommitLeftBehindAsync(run, position, step, directory, attempt);
+                    await _retryCommits.CommitLeftBehindAsync(run, position, step, directory, attempt, _stopping.Token);
                 }
 
                 if (wentBack)
                 {
-                    await GoBackAsync(run, position, step, directory, name, attempt);
+                    await _retryCommits.GoBackAsync(run, position, step, directory, name, attempt, _stopping.Token);
                 }
 
                 head = step.Performer == RunPerformer.Person
@@ -1790,7 +1463,7 @@ public sealed class RunCoordinator(
             }
 
             // The attempt goes up and the step's fields are cleared; a person's step goes back to Waiting.
-            if (Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
+            if (_stepMoves.Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
             {
                 return RetryRefused(
                     "The run could not be moved back to the step, so it was not retried. What it "
@@ -1817,7 +1490,7 @@ public sealed class RunCoordinator(
                 // A fresh run stands with only the steps before the ended one behind it, so the
                 // draft is offered at the last step before the boundary, not the ended step itself:
                 // otherwise retrying a step before the boundary would open a draft too early.
-                await KeepPullRequestCurrentAsync(id, position - 1);
+                await _draftPullRequests.KeepPullRequestCurrentAsync(id, position - 1, _stopping.Token);
             }
 
             await reporter.ReportAsync(moved, RunMoment.Started, _stopping.Token);
@@ -1892,7 +1565,7 @@ public sealed class RunCoordinator(
 
             // The decision goes back to waiting already reached, so its three choices are offered
             // again. No pass starts: the run holds no slot while paused, and still holds none.
-            if (Moving(id, position, StepEvent.Resume) is null)
+            if (_stepMoves.Moving(id, position, StepEvent.Resume) is null)
             {
                 return ResumeRefused("The run could not be moved back to its decision, so it was not resumed.");
             }
@@ -1914,191 +1587,11 @@ public sealed class RunCoordinator(
         }
     }
 
-    /// <summary>
-    /// Restores the starting point's files and marks the go-back with a commit whose tree equals it.
-    /// Nothing is reset and nothing is force-pushed.
-    /// </summary>
-    private async Task GoBackAsync(Run run, int position, RunStep step, string directory, string name, int attempt)
-    {
-        var tip = await commits.HeadAsync(directory, _stopping.Token);
-
-        await commits.RestoreAsync(directory, step.StartCommit!, _stopping.Token);
-
-        try
-        {
-            await commits.WriteAsync(
-                new StepCommitRequest
-                {
-                    Directory = directory,
-                    Subject = $"Retry {name} {AgentStepRunner.Card(run)} — attempt {attempt + 1}",
-                    StageEverything = true,
-                    Trailers = RetryTrailers(run, step.Id, position, name, step.StartCommit!, attempt + 1),
-                },
-                _stopping.Token);
-        }
-        catch
-        {
-            // Put the files back as the ended attempt left them, or the next retry would commit
-            // this restore as that attempt's leftovers.
-            await commits.RestoreAsync(directory, tip, CancellationToken.None);
-
-            throw;
-        }
-
-        if (run.Branch is { Length: > 0 } branch)
-        {
-            // A push that fails is logged inside PushAsync and does not stop the retry.
-            await commits.PushAsync(directory, branch, _stopping.Token);
-        }
-    }
-
-    /// <summary>
-    /// Commits what the ended attempt left in the working copy, marked with the step's own ending:
-    /// the outcome word for its state, and this attempt's number and cause.
-    /// </summary>
-    private async Task CommitLeftBehindAsync(
-        Run run,
-        int position,
-        RunStep step,
-        string directory,
-        int attempt)
-    {
-        var outcome = step.State switch
-        {
-            RunStepState.Failed => StepOutcome.Failed,
-            RunStepState.Interrupted => StepOutcome.Interrupted,
-            _ => StepOutcome.Cancelled,
-        };
-
-        var name = Name(step);
-
-        // A Resolve killed mid-merge leaves the merge open. Closing it first keeps this commit from
-        // concluding the merge, which would fold the base branch into the branch as its ancestor.
-        await baseMerge.CloseAnyAsync(directory, _stopping.Token);
-
-        var stepBase = await commits.HeadAsync(directory, _stopping.Token);
-
-        await commits.WriteAsync(
-            new StepCommitRequest
-            {
-                Directory = directory,
-                Subject = $"Left behind by {name} {AgentStepRunner.Card(run)} — attempt {attempt}",
-                StageEverything = true,
-                Trailers = StepTrailers.For(
-                    run,
-                    name,
-                    step.Id,
-                    position,
-                    stepBase,
-                    outcome,
-                    attempt: attempt,
-                    cause: StepTrailers.CauseOf(attempt)),
-            },
-            _stopping.Token);
-
-        if (run.Branch is { Length: > 0 } branch)
-        {
-            await commits.PushAsync(directory, branch, _stopping.Token);
-        }
-    }
-
-    /// <summary>
-    /// The trailers on the commit that marks a retry. Written directly rather than through
-    /// <see cref="StepTrailers.For"/> because it is not the end of a step and has no outcome.
-    /// </summary>
-    private static IReadOnlyList<KeyValuePair<string, string>> RetryTrailers(
-        Run run,
-        int id,
-        int position,
-        string step,
-        string stepBase,
-        int attempt)
-    {
-        var trailers = new List<KeyValuePair<string, string>>
-        {
-            new("Run-Id", run.Id),
-            new("Step", step),
-            new("Step-Id", id.ToString(CultureInfo.InvariantCulture)),
-            new("Step-Position", position.ToString(CultureInfo.InvariantCulture)),
-            new("Step-Base", stepBase),
-        };
-
-        if (run.CardNumber is { } number)
-        {
-            trailers.Add(new KeyValuePair<string, string>("Card", $"{run.Repository}#{number}"));
-        }
-
-        if (run.ItemId is { Length: > 0 } itemId)
-        {
-            trailers.Add(new KeyValuePair<string, string>("Board-Item", itemId));
-        }
-
-        trailers.Add(new KeyValuePair<string, string>("Attempt", attempt.ToString(CultureInfo.InvariantCulture)));
-        trailers.Add(new KeyValuePair<string, string>("Cause", "person"));
-
-        return trailers;
-    }
-
     /// <summary>The one sentence a run that cannot be retried is told, for the caller to hand on.</summary>
     private static RetryResult RetryRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
     /// <summary>The one sentence a run that cannot be resumed is told, for the caller to hand on.</summary>
     private static ResumeResult ResumeRefused(string detail) => new() { Succeeded = false, Detail = detail };
-
-    private void LogAfterAnswer(string runId, DecideAnswer answer, LoopDecision decision)
-    {
-        switch (decision.Loop)
-        {
-            case RunStepOrigin.ReviewLoop when answer == DecideAnswer.ContinueWithoutResolution:
-                logger.LogInformation("Run {RunId} continued without resolution, with its review's open findings.", runId);
-                break;
-
-            case RunStepOrigin.ReviewLoop:
-                logger.LogInformation("Run {RunId} carries on from the decision with a Fix and a Review.", runId);
-                break;
-
-            case RunStepOrigin.CheckLoop when answer == DecideAnswer.ContinueWithoutResolution:
-                logger.LogInformation("Run {RunId} continued without resolution, without a passing check.", runId);
-                break;
-
-            case RunStepOrigin.CheckLoop when decision.Change?.Added is [{ Kind: RunStepKind.Check }]:
-                logger.LogInformation("Run {RunId} checks again after a blocked check, with no fix.", runId);
-                break;
-
-            case RunStepOrigin.CheckLoop:
-                logger.LogInformation("Run {RunId} carries on from the check decision with a Fix and a Check.", runId);
-                break;
-
-            case RunStepOrigin.LandLoop when answer == DecideAnswer.ContinueWithoutResolution:
-                logger.LogInformation("Run {RunId} continued without resolution, landing without the base merged in.", runId);
-                break;
-
-            case RunStepOrigin.LandLoop:
-                logger.LogInformation("Run {RunId} resolves its conflict again from the decision.", runId);
-                break;
-
-            case RunStepOrigin.LockedFiles:
-                logger.LogInformation("Run {RunId} carries on with its change to locked files {Answer}.", runId, answer == DecideAnswer.Allow ? "allowed" : "dropped");
-                break;
-        }
-    }
-
-    private void LogAfterStep(string runId, RunStep step, LoopDecision decision)
-    {
-        if (decision.Outcome == LoopOutcome.AskThePerson)
-        {
-            logger.LogInformation(
-                "Run {RunId} decides at a Decide step after {Position}.", runId, decision.Change!.InsertAfterPosition);
-        }
-        else if (decision.Outcome == LoopOutcome.Again && decision.Loop == RunStepOrigin.CheckLoop)
-        {
-            logger.LogInformation("Run {RunId} fixes what {Step} found and checks again.", runId, step.Name);
-        }
-        else if (decision.Outcome == LoopOutcome.Again)
-        {
-            logger.LogInformation("Run {RunId} adds a Fix and another review after {Step}.", runId, step.Name);
-        }
-    }
 
     /// <summary>The step a run is sitting at when a person owes it an answer, or null.</summary>
     /// <remarks>
@@ -2299,12 +1792,12 @@ public sealed class RunCoordinator(
                 if (step.State == RunStepState.Running
                     && step.Performer is RunPerformer.Tool or RunPerformer.Agent)
                 {
-                    Moving(run.Id, position, StepEvent.Interrupt, "The tool was stopped before this step finished.");
+                    _stepMoves.Moving(run.Id, position, StepEvent.Interrupt, "The tool was stopped before this step finished.");
                 }
                 else if (step.State == RunStepState.Waiting
                     && step.Performer is RunPerformer.Tool or RunPerformer.Agent)
                 {
-                    Moving(run.Id, position, StepEvent.Interrupt, "The tool stopped before this step began.");
+                    _stepMoves.Moving(run.Id, position, StepEvent.Interrupt, "The tool stopped before this step began.");
                 }
                 else if (step.State == RunStepState.Waiting
                     && step.Performer == RunPerformer.Person
@@ -2317,30 +1810,9 @@ public sealed class RunCoordinator(
             events.Close(run.Id);
         }
 
-        await SweepUnownedAsync(cancellationToken);
+        await _sweep.SweepUnownedAsync(cancellationToken);
 
         StartWaitingRuns();
-    }
-
-    /// <summary>
-    /// Removes working copies no stored run owns, before any queued run is started, so the sweep
-    /// cannot race a folder a just-started run is making.
-    /// </summary>
-    /// <remarks>
-    /// Nothing about the sweep may stop the tool from starting, so a failure is only logged.
-    /// </remarks>
-    private async Task SweepUnownedAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            var owned = new HashSet<string>(runs.Directories(), StringComparer.OrdinalIgnoreCase);
-
-            await workspaces.SweepAsync(owned, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Unowned working copies could not be swept at startup");
-        }
     }
 
     /// <summary>
@@ -2546,7 +2018,7 @@ public sealed class RunCoordinator(
 
                 // Null when the run was discarded mid-run, and there is nothing left to report into,
                 // or when the move was refused, which is logged.
-                if (Moving(runId, position, StepEvent.Start, startCommit: startCommit) is not { } started)
+                if (_stepMoves.Moving(runId, position, StepEvent.Start, startCommit: startCommit) is not { } started)
                 {
                     return;
                 }
@@ -2577,7 +2049,7 @@ public sealed class RunCoordinator(
 
             var watch = new SilenceWatch(noteMinutes, stopMinutes, events.Published(runId), power.Read());
 
-            var watching = WatchSilenceAsync(runId, position, noteMinutes, watch, silenced, until.Token);
+            var watching = _silenceLoop.WatchSilenceAsync(runId, position, noteMinutes, watch, silenced, until.Token);
 
             AgentStepResult result;
 
@@ -2611,7 +2083,7 @@ public sealed class RunCoordinator(
                 await StopAsync(
                     runId,
                     position,
-                    $"No word from the agent for {Minutes(stopMinutes)}, so this step was stopped.",
+                    $"No word from the agent for {SilenceWatchLoop.Minutes(stopMinutes)}, so this step was stopped.",
                     @event: StepEvent.Interrupt,
                     slept: power.Read().SleptSince(asleep));
 
@@ -2639,7 +2111,7 @@ public sealed class RunCoordinator(
                 await StopAsync(
                     runId,
                     position,
-                    $"No word from the agent for {Minutes(stopMinutes)}, so this step was stopped.",
+                    $"No word from the agent for {SilenceWatchLoop.Minutes(stopMinutes)}, so this step was stopped.",
                     @event: StepEvent.Interrupt,
                     slept: power.Read().SleptSince(asleep));
 
@@ -2676,7 +2148,7 @@ public sealed class RunCoordinator(
 
             try
             {
-                ended = Moving(
+                ended = _stepMoves.Moving(
                     runId,
                     position,
                     decision.EndsAsFixRequested ? StepEvent.RequestFix : StepEvent.Finish,
@@ -2721,13 +2193,13 @@ public sealed class RunCoordinator(
 
             if (decision.Change is not null)
             {
-                LogAfterStep(runId, step, decision);
+                _loopLog.LogAfterStep(runId, step, decision);
             }
 
             // After the write: a review that ends the run has its findings in the pull request's
             // description already, and an open draft shows the failing Check or the pause before the
             // run stops on it (#195).
-            await KeepPullRequestCurrentAsync(runId, position);
+            await _draftPullRequests.KeepPullRequestCurrentAsync(runId, position, _stopping.Token);
 
             // A decision is reached only once the pull request shows why the run stopped, so a person
             // cannot answer it while the update is still running (#194).
@@ -2750,63 +2222,6 @@ public sealed class RunCoordinator(
             position++;
         }
     }
-
-    /// <summary>
-    /// Watches one agent step for silence while it runs: says so on the step once the note length
-    /// passes, clears it when the agent speaks, and stops the step at the stop length.
-    /// </summary>
-    /// <remarks>
-    /// Ends quietly when the step is over — the caller cancels <paramref name="until"/> — and never
-    /// throws, so a watcher that went wrong cannot end a step that was otherwise fine.
-    /// </remarks>
-    private async Task WatchSilenceAsync(
-        string runId,
-        int position,
-        int noteMinutes,
-        SilenceWatch watch,
-        CancellationTokenSource silenced,
-        CancellationToken until)
-    {
-        try
-        {
-            while (!until.IsCancellationRequested)
-            {
-                await Task.Delay(SilencePoll, time, until);
-
-                switch (watch.Look(events.Published(runId), power.Read()))
-                {
-                    case SilenceVerdict.Note:
-                        runs.Update(
-                            runId,
-                            run => run.WithStep(
-                                position,
-                                step => step with { Detail = $"No word from the agent for {Minutes(noteMinutes)}." }));
-
-                        break;
-
-                    case SilenceVerdict.Unnoted:
-                        runs.Update(runId, run => run.WithStep(position, step => step with { Detail = null }));
-
-                        break;
-
-                    case SilenceVerdict.Stop:
-                        await silenced.CancelAsync();
-
-                        return;
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not watch for silence at step {Position}", runId, position);
-        }
-    }
-
-    /// <summary>How many minutes, as a person reads it.</summary>
-    private static string Minutes(int count) => count == 1 ? "1 minute" : $"{count} minutes";
 
     /// <summary>
     /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
@@ -2908,7 +2323,7 @@ public sealed class RunCoordinator(
 
         // The outside world catches up after the write, so a person waiting at the decision reads
         // its reason in the pull request's account of the run (#194, #268).
-        await KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition);
+        await _draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, _stopping.Token);
 
         // A decision is reached only once the pull request shows why the run stopped, so a person
         // cannot answer it while the update is still running (#194).
@@ -2972,7 +2387,7 @@ public sealed class RunCoordinator(
                 return;
             }
 
-            if (Moving(runId, land, StepEvent.Start, startCommit: startCommit) is { } started)
+            if (_stepMoves.Moving(runId, land, StepEvent.Start, startCommit: startCommit) is { } started)
             {
                 finished = started;
             }
@@ -3023,7 +2438,7 @@ public sealed class RunCoordinator(
 
         var landCommit = await LandedAtAsync(finished);
 
-        var landed = Moving(
+        var landed = _stepMoves.Moving(
             runId,
             land,
             StepEvent.Finish,
@@ -3042,7 +2457,7 @@ public sealed class RunCoordinator(
             // Landing built the description while its own step was still running, so the run block
             // it left names the landing step as running. Rebuilt here from the finished run, so a
             // computer with no record draws the landing step done with its sentence.
-            await RefreshDescriptionAsync(landed, number);
+            await _draftPullRequests.RefreshDescriptionAsync(landed, number, _stopping.Token);
 
             await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
         }
@@ -3052,155 +2467,6 @@ public sealed class RunCoordinator(
         // The run is over. A tab still watching its transcript needs to be told so, rather than
         // sit open waiting for a live tail that will now never arrive.
         events.Close(runId);
-    }
-
-    /// <summary>
-    /// Keeps the run's draft pull request in step with the run, after a step that wrote a commit:
-    /// opens the draft once the step before the boundary has been pushed, and rebuilds its
-    /// description while it is open.
-    /// </summary>
-    /// <remarks>
-    /// A run with no review or approve step has no draft and never gets one — its pull request
-    /// opens at landing, exactly as it did before #144. Nothing here can fail the run: a GitHub
-    /// that refused is tried again after the next step, and landing opens the pull request itself
-    /// if the draft never made it.
-    /// </remarks>
-    private async Task KeepPullRequestCurrentAsync(string runId, int position)
-    {
-        if (runs.Find(runId) is not { } run)
-        {
-            return;
-        }
-
-        if (run.PullRequestNumber is { } number)
-        {
-            await RefreshDescriptionAsync(run, number);
-
-            return;
-        }
-
-        if (BoundaryIn(run.Steps.Select(step => step.Kind)) is not { } boundary
-            || position + 1 < boundary)
-        {
-            return;
-        }
-
-        await OpenDraftAsync(run);
-    }
-
-    /// <summary>
-    /// Opens the run's pull request as a draft, pointing at the branch the step before the
-    /// boundary just pushed.
-    /// </summary>
-    /// <remarks>
-    /// Stored on the run the moment it exists, so the board shows it while the run is under way.
-    /// A draft that could not be opened is logged rather than failed: the run's own step
-    /// succeeded, and the next step tries again.
-    /// </remarks>
-    private async Task OpenDraftAsync(Run run)
-    {
-        if (run is not
-            {
-                Directory: { Length: > 0 } directory,
-                Branch: { Length: > 0 } branch,
-                BaseBranch: { Length: > 0 } baseBranch,
-                BaseCommit: { Length: > 0 } baseCommit,
-            })
-        {
-            return;
-        }
-
-        try
-        {
-            // Find or open: a stop between creating the pull request and writing its number down
-            // must not leave the retry opening a second one (#194).
-            if (await pullRequests.FindOpenAsync(run.Repository, branch, _stopping.Token) is { } adopted)
-            {
-                // Saved before anything else is asked of GitHub, so a body that could not be
-                // updated, or a stop in between, still leaves the run holding the draft and able
-                // to close it.
-                Holding(run.Id, adopted);
-
-                // It keeps whatever body it was opened with until this; this is the run's account
-                // of itself as it stands.
-                await RefreshDescriptionAsync(runs.Find(run.Id) ?? run, adopted.Number);
-
-                return;
-            }
-
-            var size = await commits.MeasureAsync(directory, baseCommit, "HEAD", _stopping.Token);
-
-            var opened = await pullRequests.OpenAsync(
-                new NewPullRequest
-                {
-                    Repository = run.Repository,
-                    Head = branch,
-                    Base = baseBranch,
-                    Title = PullRequestWords.Title(run),
-                    Body = await pullRequestWords.BodyAsync(run, size, _stopping.Token),
-                    Draft = true,
-                },
-                _stopping.Token);
-
-            logger.LogInformation("Run {RunId} opened draft pull request #{Number}", run.Id, opened.Number);
-
-            Holding(run.Id, opened);
-        }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-        {
-            // The tool is stopping. Nothing is owed to GitHub from here.
-        }
-        catch (Exception ex)
-        {
-            // Broad on purpose: this runs between two of the run's own steps, and a run must never
-            // stall because the draft could not be opened. The step that just finished is already
-            // recorded, and the next step tries again.
-            logger.LogWarning(ex, "Run {RunId} could not open its draft pull request", run.Id);
-        }
-    }
-
-    /// <summary>Saves the pull request a run now holds.</summary>
-    private void Holding(string runId, PullRequest pullRequest) =>
-        runs.Update(runId, current => current with
-        {
-            PullRequestNumber = pullRequest.Number,
-            PullRequestUrl = pullRequest.Url,
-        });
-
-    /// <summary>
-    /// Rebuilds the description of the run's draft pull request, out of the run's facts and its
-    /// files as they stand.
-    /// </summary>
-    /// <remarks>
-    /// The description is the account of the run so far, so it is rebuilt after every step that
-    /// wrote a commit rather than only at the end (#144): at an approval gate the person reads
-    /// the plan and the reviews as they stand. A read or a write that failed is logged and the
-    /// step's own work is untouched — the next step rebuilds it again.
-    /// </remarks>
-    private async Task RefreshDescriptionAsync(Run run, int number)
-    {
-        if (run is not { Directory: { Length: > 0 } directory, BaseCommit: { Length: > 0 } baseCommit })
-        {
-            return;
-        }
-
-        try
-        {
-            var size = await commits.MeasureAsync(directory, baseCommit, "HEAD", _stopping.Token);
-            var body = await pullRequestWords.BodyAsync(run, size, _stopping.Token);
-
-            await pullRequests.UpdateBodyAsync(run.Repository, number, body, _stopping.Token);
-        }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-        {
-            // The tool is stopping. Nothing is owed to GitHub from here.
-        }
-        catch (Exception ex)
-        {
-            // Broad for the same reason opening the draft is: a step that succeeded is never
-            // undone by a description that could not be rebuilt, and the next step rebuilds it.
-            logger.LogWarning(ex, "Run {RunId} could not rebuild its pull request description", run.Id);
-        }
     }
 
     /// <summary>
@@ -3231,7 +2497,7 @@ public sealed class RunCoordinator(
             _workspaces[runId] = workspace;
 
             // Null when the run was discarded while it copied, or the move was refused, which is logged.
-            return Moving(
+            return _stepMoves.Moving(
                 runId,
                 PreparePosition,
                 StepEvent.Finish,
@@ -3289,7 +2555,7 @@ public sealed class RunCoordinator(
     /// ran out, or because a silent step was stopped is worse than leaving it where its owner put
     /// it, so that moment is unmapped by default. It is never told while the tool is stopping: a
     /// machine switching off is not the run failing, as <see cref="EndInterruptedRunsAsync"/> also
-    /// holds. <see cref="CloseDraftIfAnyAsync"/> leaves the draft open for any event but
+    /// holds. <see cref="DraftPullRequestUpkeep.CloseDraftIfAnyAsync"/> leaves the draft open for any event but
     /// <see cref="StepEvent.Fail"/>.
     /// </remarks>
     private async Task StopAsync(
@@ -3306,9 +2572,9 @@ public sealed class RunCoordinator(
     {
         try
         {
-            detail = await CloseDraftIfAnyAsync(runId, position, detail, @event) + SleepClause(slept);
+            detail = await _draftPullRequests.CloseDraftIfAnyAsync(runId, position, detail, @event, _stopping.Token) + SleepClause(slept);
 
-            var stopped = Moving(
+            var stopped = _stepMoves.Moving(
                 runId,
                 position,
                 @event,
@@ -3328,7 +2594,7 @@ public sealed class RunCoordinator(
                 && position < stopped.Steps.Count - 1
                 && !_stopping.IsCancellationRequested)
             {
-                await RefreshDescriptionAsync(stopped, number);
+                await _draftPullRequests.RefreshDescriptionAsync(stopped, number, _stopping.Token);
             }
 
             // An allowance ending is not the card failing: the work is left where it is and the
@@ -3393,182 +2659,6 @@ public sealed class RunCoordinator(
         return hours > 0
             ? $" The machine slept for {hours}h {rest}m during this step."
             : $" The machine slept for {rest}m during this step.";
-    }
-
-    /// <summary>
-    /// Closes the draft a run opened, when a <see cref="StepEvent.Fail"/> ends it before landing;
-    /// any other ending leaves the draft open and says so in the step's own sentence.
-    /// </summary>
-    /// <remarks>
-    /// A run that failed would otherwise leave a pull request nobody will finish asking to be
-    /// reviewed (#144). An ending at landing is the one exception: the draft is where the run's work
-    /// is visible from, and landing's own sentence already says what is and is not published, so it is
-    /// left for the person to look at. An interrupt or an allowance ending leaves the draft open for a
-    /// retry to pick up where it was (#197).
-    /// </remarks>
-    /// <returns>The detail to record, with a sentence about the draft when there was one.</returns>
-    private async Task<string> CloseDraftIfAnyAsync(string runId, int position, string detail, StepEvent @event)
-    {
-        if (runs.Find(runId) is not { } run || position >= run.Steps.Count - 1)
-        {
-            return detail;
-        }
-
-        if (@event != StepEvent.Fail)
-        {
-            return run.PullRequestNumber is not null
-                ? $"{detail} Its draft pull request was left open."
-                : detail;
-        }
-
-        return await CloseDraftAsync(run, detail);
-    }
-
-    /// <summary>
-    /// Whether a run cancelled at this position may have opened a pull request it never wrote
-    /// down: it holds no number, and it is past the step whose push opens the draft, or it has no
-    /// draft and its Land has run before.
-    /// </summary>
-    /// <remarks>
-    /// Opening a pull request is "find or open" (#194), so a retry or the next step adopts one whose
-    /// number was lost when gh failed after GitHub had made it. A cancel ends the run instead, so it
-    /// looks for itself. Without a draft only Land opens one, so only a resumed Land, or a step its
-    /// trial put in front of it, is looked for: a first Land costs no lookup.
-    /// </remarks>
-    private static bool MayHoldUnrecordedPullRequest(Run run, int position) =>
-        run.PullRequestNumber is null
-        && (BoundaryIn(run.Steps.Select(step => step.Kind)) is { } boundary
-            ? position >= boundary
-            : run.Steps[^1].Attempt > 1);
-
-    /// <summary>
-    /// Closes the pull request of a cancelled run, looking for it by the run's branch when the run
-    /// holds no number, and says so after the sentence given.
-    /// </summary>
-    /// <remarks>
-    /// A resumed Land waits and may be cancelled (#270), and so may a Resolve its trial put in front
-    /// of it. The Land that failed may have opened its pull request without writing the number
-    /// down; a retry that went on would have adopted it, so the cancel looks for it rather than
-    /// leaving it open. Found, it is saved on the run as a retry would have saved it. A lookup that
-    /// fails is said in words and the cancel goes on: it never refuses.
-    /// </remarks>
-    private async Task<string> CloseUnrecordedAsync(Run run, string detail)
-    {
-        if (run.Branch is not { Length: > 0 } branch)
-        {
-            return detail;
-        }
-
-        if (_stopping.IsCancellationRequested)
-        {
-            return $"{detail} Whether its branch has an open pull request could not be checked.";
-        }
-
-        try
-        {
-            if (await pullRequests.FindOpenAsync(run.Repository, branch, _stopping.Token) is not { } found)
-            {
-                return detail;
-            }
-
-            Holding(run.Id, found);
-
-            // Found rather than opened as a draft: at Land it was opened ready.
-            return await CloseDraftAsync(runs.Find(run.Id) ?? run, detail, "pull request");
-        }
-        catch (Exception ex)
-        {
-            // Broad on purpose, as for the close itself: the cancel is recorded whatever GitHub says.
-            logger.LogWarning(ex, "Run {RunId} could not look for a pull request on its branch", run.Id);
-
-            return $"{detail} Whether its branch has an open pull request could not be checked.";
-        }
-    }
-
-    /// <summary>
-    /// Closes the run's draft pull request, when it has one, and says so after the sentence given.
-    /// </summary>
-    /// <remarks>
-    /// Shared by a failure and a cancel: neither opens a pull request, and a draft left open would
-    /// be one nobody will finish asking to be reviewed.
-    /// </remarks>
-    private async Task<string> CloseDraftAsync(Run run, string detail, string what = "draft pull request")
-    {
-        if (run.PullRequestNumber is not { } number)
-        {
-            return detail;
-        }
-
-        // The tool is stopping, so a close attempted here could only be cancelled on the way to
-        // GitHub and recorded as a close that failed. Saying the draft was left open is the truth
-        // — and it is what a restart says too: EndInterruptedRunsAsync leaves drafts where they are.
-        if (_stopping.IsCancellationRequested)
-        {
-            return $"{detail} Its draft pull request was left open.";
-        }
-
-        try
-        {
-            await pullRequests.CloseAsync(run.Repository, number, _stopping.Token);
-        }
-        catch (Exception ex)
-        {
-            // Broad on purpose: this runs on the way to recording a failure or a cancel, and either
-            // must be recorded whatever the draft does. A close that did not happen is said in words.
-            logger.LogWarning(ex, "Run {RunId} could not close its draft pull request #{Number}", run.Id, number);
-
-            return $"{detail} Its draft pull request could not be closed.";
-        }
-
-        return $"{detail} The draft pull request was closed.";
-    }
-
-    /// <summary>
-    /// Moves a step through the store, and says so when the move is refused rather than throwing.
-    /// </summary>
-    /// <remarks>
-    /// A refused move on a run that has already ended lost a race to a cancel, a failure or an
-    /// interrupt, and is logged quietly. Any other refusal is a bug somewhere: it is logged as an
-    /// error, and the run's transcript is closed. A run discarded while it worked is no error at all.
-    /// </remarks>
-    /// <returns>The run as stored after the move, or null when it was refused or the run is gone.</returns>
-    private Run? Moving(
-        string runId,
-        int position,
-        StepEvent @event,
-        string? detail = null,
-        string? startCommit = null,
-        Func<Run, Run>? otherChanges = null)
-    {
-        switch (runs.Move(runId, position, @event, detail, startCommit, otherChanges))
-        {
-            case MoveResult.Moved moved:
-                return moved.Run;
-
-            case MoveResult.Refused refused when refused.Run.State.IsEnded():
-                logger.LogInformation(
-                    "Run {RunId} had already ended, so step {Position} was not moved by {Event}: {Detail}",
-                    runId, position, @event, refused.Detail);
-
-                return null;
-
-            case MoveResult.Refused refused:
-                logger.LogError(
-                    "Run {RunId} could not move step {Position} by {Event}, because it is {State}: {Detail}",
-                    runId, position, @event, refused.State, refused.Detail);
-
-                // Nothing in this process will move the run again, so a watching tab is told so
-                // rather than left waiting for an end that never arrives.
-                events.Close(runId);
-
-                return null;
-
-            case MoveResult.NoSuchRun:
-                return null;
-
-            default:
-                throw new UnreachableException();
-        }
     }
 
     /// <summary>
@@ -3637,7 +2727,7 @@ public sealed class RunCoordinator(
         }
     }
 
-    private static string Name(RunStep step) => step.Name.ToLowerInvariant();
+    internal static string Name(RunStep step) => step.Name.ToLowerInvariant();
 
     public void Dispose()
     {

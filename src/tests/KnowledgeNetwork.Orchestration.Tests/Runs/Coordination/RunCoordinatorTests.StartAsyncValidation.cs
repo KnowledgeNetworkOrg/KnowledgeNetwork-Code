@@ -439,13 +439,13 @@ public sealed partial class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var events = new PretendEventHub();
-            var logger = new RecordingLogger<RunCoordinator>();
+            var factory = new RecordingLoggerFactory();
 
             using var coordinator = new RunCoordinatorBuilder(new RefusingStore(store, position: 2, StepEvent.Start))
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithWorkflows(NoReviewList())
                 .WithEvents(events)
-                .WithLogger(logger)
+                .WithLoggerFactory(factory)
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -453,7 +453,7 @@ public sealed partial class RunCoordinatorTests
 
             State(stuck, "Edit").ShouldBe(RunStepState.Waiting);
             store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten >= 2);
-            logger.Entries.ShouldContain(entry => entry.Level == LogLevel.Error && entry.Message.Contains("could not move step 2"));
+            factory.EntriesOf<StepMoveRecording>().ShouldContain(entry => entry.Level == LogLevel.Error && entry.Message.Contains("could not move step 2"));
 
             await Cleared(coordinator, started.Id);
         });

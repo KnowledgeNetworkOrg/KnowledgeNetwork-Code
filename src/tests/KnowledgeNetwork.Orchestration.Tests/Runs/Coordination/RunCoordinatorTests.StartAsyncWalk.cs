@@ -103,9 +103,12 @@ public sealed partial class RunCoordinatorTests
 
         await WithFreshStore(async store =>
         {
+            var factory = new RecordingLoggerFactory();
+            factory.Use<LoopDecisionLog>(logger);
+
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithLogger(logger)
+                .WithLoggerFactory(factory)
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -128,7 +131,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>A logger that throws the first time a message containing the given words is logged.</summary>
-    private sealed class ThrowingOnceLogger(string words) : ILogger<RunCoordinator>
+    private sealed class ThrowingOnceLogger(string words) : ILogger
     {
         private int _thrown;
 

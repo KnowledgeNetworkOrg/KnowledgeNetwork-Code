@@ -1,0 +1,63 @@
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using Microsoft.Extensions.Logging;
+
+namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
+
+/// <summary>Logs what a loop decided, after an answer and after a step.</summary>
+public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
+{
+    internal void LogAfterAnswer(string runId, DecideAnswer answer, LoopDecision decision)
+    {
+        switch (decision.Loop)
+        {
+            case RunStepOrigin.ReviewLoop when answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution, with its review's open findings.", runId);
+                break;
+
+            case RunStepOrigin.ReviewLoop:
+                logger.LogInformation("Run {RunId} carries on from the decision with a Fix and a Review.", runId);
+                break;
+
+            case RunStepOrigin.CheckLoop when answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution, without a passing check.", runId);
+                break;
+
+            case RunStepOrigin.CheckLoop when decision.Change?.Added is [{ Kind: RunStepKind.Check }]:
+                logger.LogInformation("Run {RunId} checks again after a blocked check, with no fix.", runId);
+                break;
+
+            case RunStepOrigin.CheckLoop:
+                logger.LogInformation("Run {RunId} carries on from the check decision with a Fix and a Check.", runId);
+                break;
+
+            case RunStepOrigin.LandLoop when answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution, landing without the base merged in.", runId);
+                break;
+
+            case RunStepOrigin.LandLoop:
+                logger.LogInformation("Run {RunId} resolves its conflict again from the decision.", runId);
+                break;
+
+            case RunStepOrigin.LockedFiles:
+                logger.LogInformation("Run {RunId} carries on with its change to locked files {Answer}.", runId, answer == DecideAnswer.Allow ? "allowed" : "dropped");
+                break;
+        }
+    }
+
+    internal void LogAfterStep(string runId, RunStep step, LoopDecision decision)
+    {
+        if (decision.Outcome == LoopOutcome.AskThePerson)
+        {
+            logger.LogInformation(
+                "Run {RunId} decides at a Decide step after {Position}.", runId, decision.Change!.InsertAfterPosition);
+        }
+        else if (decision.Outcome == LoopOutcome.Again && decision.Loop == RunStepOrigin.CheckLoop)
+        {
+            logger.LogInformation("Run {RunId} fixes what {Step} found and checks again.", runId, step.Name);
+        }
+        else if (decision.Outcome == LoopOutcome.Again)
+        {
+            logger.LogInformation("Run {RunId} adds a Fix and another review after {Step}.", runId, step.Name);
+        }
+    }
+}

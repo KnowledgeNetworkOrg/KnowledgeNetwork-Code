@@ -45,6 +45,8 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
     private ILogger<RunCoordinator>? logger;
 
+    private ILoggerFactory? loggerFactory;
+
     private IAgentHarnessRegistry? agents;
 
     private IAgentModels? agentModels;
@@ -129,6 +131,13 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
     public RunCoordinatorBuilder WithLogger(ILogger<RunCoordinator> logger)
     {
         this.logger = logger;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithLoggerFactory(ILoggerFactory loggerFactory)
+    {
+        this.loggerFactory = loggerFactory;
 
         return this;
     }
@@ -222,6 +231,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             power ?? new PretendMachinePower(),
             runOptions ?? new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 5 }),
             time ?? TimeProvider.System,
-            logger ?? NullLogger<RunCoordinator>.Instance);
+            logger ?? NullLogger<RunCoordinator>.Instance,
+            loggerFactory ?? NullLoggerFactory.Instance);
     }
 }
