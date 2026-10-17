@@ -1,6 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
-using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;

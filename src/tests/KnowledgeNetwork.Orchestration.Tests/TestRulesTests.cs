@@ -57,7 +57,7 @@ public sealed partial class TestRulesTests
                 "Startup/",
                 "Workspaces/",
                 "ShorteningTests.cs",
-                "TestRulesTests.cs",
+                "TestRulesTests*",
             ]),
 
         new(

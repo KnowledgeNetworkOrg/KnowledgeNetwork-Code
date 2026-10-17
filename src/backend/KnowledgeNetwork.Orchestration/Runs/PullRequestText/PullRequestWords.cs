@@ -3,7 +3,6 @@ using System.Text;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
-using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.Runs.PullRequestText;
@@ -657,7 +656,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
             if (step.FilesCommittedApart.Count > 0)
             {
-                line += $" It left {AgentStepRunner.FilesNamed(step.FilesCommittedApart)}.";
+                line += $" It left {FileListText.FilesNamed(step.FilesCommittedApart)}.";
             }
 
             named.Add(line);

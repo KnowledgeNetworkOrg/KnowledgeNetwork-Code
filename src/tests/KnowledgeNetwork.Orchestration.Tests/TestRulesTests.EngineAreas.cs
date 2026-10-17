@@ -1,0 +1,491 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Shouldly;
+
+namespace KnowledgeNetwork.Orchestration.Tests;
+
+/// <summary>
+/// The run engine's areas, and the orchestration project's namespaces, kept in the shape epic #484
+/// laid out rather than only written down in a document.
+/// </summary>
+public sealed partial class TestRulesTests
+{
+    /// <summary>
+    /// Each area of the engine and what it may use. Locked to the order epic #484 lays out, so the
+    /// table a test reads is the table a person reads.
+    /// </summary>
+    private static readonly (string Area, string[] MayUse)[] EngineAreaRules =
+    [
+        ("RunModel", []),
+        ("BranchRecord", ["RunModel"]),
+        ("StepMoves", ["RunModel"]),
+        ("Storage", ["RunModel", "StepMoves"]),
+        ("LiveUpdates", ["RunModel"]),
+        ("PullRequestText", ["RunModel", "BranchRecord"]),
+        ("StepRunning", ["RunModel", "BranchRecord", "StepMoves", "Storage", "LiveUpdates", "PullRequestText"]),
+        ("Coordination", ["RunModel", "BranchRecord", "StepMoves", "Storage", "LiveUpdates", "PullRequestText", "StepRunning"]),
+    ];
+
+    private static readonly string[] EngineAreas = EngineAreaRules.Select(rule => rule.Area).ToArray();
+
+    [Fact]
+    public void EngineFiles_Always_UseOnlyTheAreasBelowTheirOwn()
+    {
+        var root = RepositoryRoot();
+        var engine = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration/Runs");
+        const string below = "src/backend/KnowledgeNetwork.Orchestration/Runs/";
+        var offenders = new List<string>();
+
+        foreach (var path in RepositoryFiles(root, engine)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal)))
+        {
+            var within = path[below.Length..];
+            var folder = within.Contains('/') ? within[..within.IndexOf('/')] : null;
+
+            if (folder is null)
+            {
+                offenders.Add($"{path}: sits directly in Runs/, outside every area");
+                continue;
+            }
+
+            var rule = EngineAreaRules.FirstOrDefault(rule => rule.Area == folder);
+
+            if (rule.Area is null)
+            {
+                offenders.Add($"{path}: sits in {folder}/, which is not an area");
+                continue;
+            }
+
+            var mayUse = rule.MayUse.Append(rule.Area).ToList();
+
+            offenders.AddRange(EngineAreasNamedIn(File.ReadAllText(Path.Combine(root, path)), mayUse)
+                .Select(use => $"{path}:{use.Line}: uses {use.Area}"));
+        }
+
+        var project = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration");
+
+        foreach (var path in RepositoryFiles(root, project)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal)))
+        {
+            var lines = File.ReadAllLines(Path.Combine(root, path));
+
+            for (var line = 0; line < lines.Length; line++)
+            {
+                if (lines[line].TrimStart().StartsWith("global using", StringComparison.Ordinal)
+                    && EngineAreasNamedIn(lines[line], []).Count > 0)
+                {
+                    offenders.Add($"{path}:{line + 1}: a global using names an engine area");
+                }
+            }
+        }
+
+        AssertNone(offenders, "A file of the run engine may use only the areas below its own. These do not:");
+    }
+
+    [Fact]
+    public void ToolFiles_Always_SitInTheFolderOfTheirNamespace()
+    {
+        var root = RepositoryRoot();
+        var project = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration");
+
+        var offenders = RepositoryFiles(root, project)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
+            .Select(path => (
+                Path: path,
+                Declared: DeclaredNamespace().Match(File.ReadAllText(Path.Combine(root, path))) is { Success: true } declared
+                    ? declared.Groups[1].Value
+                    : null))
+            .Where(found => found.Declared != ToolNamespaceFor(found.Path))
+            .Select(found => $"{found.Path} declares {found.Declared ?? "no namespace"}, but its folder makes that {ToolNamespaceFor(found.Path)}");
+
+        AssertNone(offenders, "Each file of the orchestration project declares the namespace its folder names. These do not:");
+    }
+
+    [Fact]
+    public void EngineAreas_UpwardUse_ReportsIt()
+    {
+        string[] lines =
+        [
+            "using KnowledgeNetwork.Orchestration.Runs.StepRunning;",
+            "using static KnowledgeNetwork.Orchestration.Runs.Storage;",
+            "using Alias = KnowledgeNetwork.Orchestration.Runs.LiveUpdates;",
+            "var a = KnowledgeNetwork.Orchestration.Runs.Coordination.RunCoordinator;",
+            "var b = global::KnowledgeNetwork.Orchestration.Runs.BranchRecord.StepFiles;",
+            "var c = Runs.StepMoves.MoveResult;",
+            "var d = PullRequestText.PullRequestWords;",
+        ];
+
+        var uses = EngineAreasNamedIn(string.Join('\n', lines), ["RunModel"]);
+
+        uses.ShouldContain((1, "StepRunning"));
+        uses.ShouldContain((2, "Storage"));
+        uses.ShouldContain((3, "LiveUpdates"));
+        uses.ShouldContain((4, "Coordination"));
+        uses.ShouldContain((5, "BranchRecord"));
+        uses.ShouldContain((6, "StepMoves"));
+        uses.ShouldContain((7, "PullRequestText"));
+        uses.Count.ShouldBe(7);
+    }
+
+    [Fact]
+    public void EngineAreas_UseInCommentsAndStrings_ReportsNothing()
+    {
+        string[] lines =
+        [
+            "// using KnowledgeNetwork.Orchestration.Runs.StepRunning;",
+            "/// <see cref=\"Runs.Storage.SqliteRunStore\"/>",
+            "/* Runs.LiveUpdates.RunEventHub */",
+            "var a = \"Runs.Coordination.RunCoordinator\";",
+            "var b = @\"Runs.StepMoves.MoveResult\";",
+            "var c = $\"Runs.PullRequestText.{Name}\";",
+            "var d = \"\"\"Runs.BranchRecord.StepFiles\"\"\";",
+            "var e = \"\"\"",
+            "Runs.BranchRecord.StepFiles",
+            "\"\"\";",
+            "var f = 'R';",
+        ];
+
+        EngineAreasNamedIn(string.Join('\n', lines), []).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void EngineAreas_UseAfterCommentOrString_ReportsIt()
+    {
+        string[] lines =
+        [
+            "var a = \"x\"; var b = StepRunning.AgentStepRunner.Card;",
+            "var c = @\"\"\"quoted\"\" text\"; var d = Storage.SqliteRunStore.Open;",
+            "var e = @\"\"\"\"; var f = LiveUpdates.RunEventHub;",
+            "var g = $@\"\"\"{x}\"\" \"; var h = Coordination.RunCoordinator;",
+            "#region Don't",
+            "var i = BranchRecord.StepFiles;",
+            "var j = \"\"\"",
+            "text",
+            "\"\"\"; var k = StepMoves.MoveResult;",
+            "var l = '\"'; var m = PullRequestText.PullRequestWords;",
+        ];
+
+        var uses = EngineAreasNamedIn(string.Join('\n', lines), ["RunModel"]);
+
+        uses.ShouldContain((1, "StepRunning"));
+        uses.ShouldContain((2, "Storage"));
+        uses.ShouldContain((3, "LiveUpdates"));
+        uses.ShouldContain((4, "Coordination"));
+        uses.ShouldContain((6, "BranchRecord"));
+        uses.ShouldContain((9, "StepMoves"));
+        uses.ShouldContain((10, "PullRequestText"));
+        uses.Count.ShouldBe(7);
+    }
+
+    [Fact]
+    public void EngineAreas_UseBelowTheArea_ReportsNothing()
+    {
+        EngineAreasNamedIn(
+            "using KnowledgeNetwork.Orchestration.Runs.RunModel;",
+            ["RunModel"]).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// The other areas a file's code names, each with the line it names it on. A file's own area and
+    /// the areas in <paramref name="mayUse"/> are left out. Comments and strings are removed first,
+    /// so a name a person reads but the compiler does not is not a use.
+    /// </summary>
+    private static IReadOnlyList<(int Line, string Area)> EngineAreasNamedIn(
+        string text,
+        IReadOnlyList<string> mayUse)
+    {
+        var lines = WithoutCommentsOrStrings(text).Split('\n');
+        var used = new List<(int Line, string Area)>();
+
+        foreach (var area in EngineAreas)
+        {
+            if (mayUse.Contains(area))
+            {
+                continue;
+            }
+
+            var written = new Regex($@"(?<!\w)Runs\.{area}(?![A-Za-z0-9_])", RegexOptions.CultureInvariant);
+            var plain = new Regex($@"(?<![.\w]){area}\.", RegexOptions.CultureInvariant);
+
+            for (var line = 0; line < lines.Length; line++)
+            {
+                if (written.IsMatch(lines[line]) || plain.IsMatch(lines[line]))
+                {
+                    used.Add((line + 1, area));
+                }
+            }
+        }
+
+        return used;
+    }
+
+    /// <summary>
+    /// The namespace a file of the orchestration project declares: the project's own, then the
+    /// folders below it. A file at the top of the project declares the project's own namespace.
+    /// </summary>
+    private static string ToolNamespaceFor(string relativePath)
+    {
+        const string project = "src/backend/KnowledgeNetwork.Orchestration/";
+        var folders = relativePath[project.Length..].Split('/')[..^1];
+
+        return folders.Length == 0 ? ToolNamespace : $"{ToolNamespace}.{string.Join('.', folders)}";
+    }
+
+    /// <summary>
+    /// The text with its comments and its string, character and verbatim literals blanked out, and
+    /// newlines kept, so a line number still names the same line. An interpolated string's holes go
+    /// with it, nested strings and all.
+    /// </summary>
+    private static string WithoutCommentsOrStrings(string text)
+    {
+        var blanked = new StringBuilder(text.Length);
+        var i = 0;
+
+        while (i < text.Length)
+        {
+            var c = text[i];
+
+            if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
+            {
+                var end = i;
+                while (end < text.Length && text[end] != '\n')
+                {
+                    end++;
+                }
+
+                Blank(blanked, text, i, end);
+                i = end;
+                continue;
+            }
+
+            if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
+            {
+                var close = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                var end = close < 0 ? text.Length : close + 2;
+                Blank(blanked, text, i, end);
+                i = end;
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                var end = EndOfCharacter(text, i);
+                Blank(blanked, text, i, end);
+                i = end;
+                continue;
+            }
+
+            if (TryEndOfString(text, i, out var stringEnd))
+            {
+                Blank(blanked, text, i, stringEnd);
+                i = stringEnd;
+                continue;
+            }
+
+            blanked.Append(c);
+            i++;
+        }
+
+        return blanked.ToString();
+    }
+
+    private static void Blank(StringBuilder blanked, string text, int from, int to)
+    {
+        for (var i = from; i < to; i++)
+        {
+            blanked.Append(text[i] is '\n' or '\r' ? text[i] : ' ');
+        }
+    }
+
+    /// <summary>Whether a string literal starts at <paramref name="start"/>, and where it ends.</summary>
+    private static bool TryEndOfString(string text, int start, out int end)
+    {
+        end = start;
+        var i = start;
+        var dollars = 0;
+
+        while (i < text.Length && text[i] == '$')
+        {
+            dollars++;
+            i++;
+        }
+
+        var verbatim = false;
+
+        if (i < text.Length && text[i] == '@')
+        {
+            verbatim = true;
+            i++;
+
+            while (i < text.Length && text[i] == '$')
+            {
+                dollars++;
+                i++;
+            }
+        }
+
+        if (i >= text.Length || text[i] != '"')
+        {
+            return false;
+        }
+
+        var quotes = 0;
+        while (i + quotes < text.Length && text[i + quotes] == '"')
+        {
+            quotes++;
+        }
+
+        // A verbatim string is never raw: @"""a"" b" opens with an escaped quote.
+        end = quotes >= 3 && !verbatim
+            ? EndOfRawString(text, i, quotes)
+            : dollars > 0
+                ? EndOfInterpolatedString(text, i, verbatim)
+                : EndOfQuotedString(text, i, verbatim);
+
+        return true;
+    }
+
+    private static int EndOfCharacter(string text, int quote)
+    {
+        for (var i = quote + 1; i < text.Length; i++)
+        {
+            // A character literal never spans a line, so a lone ' (as in #region Don't) ends here.
+            if (text[i] == '\n')
+            {
+                return i;
+            }
+
+            if (text[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+
+            if (text[i] == '\'')
+            {
+                return i + 1;
+            }
+        }
+
+        return text.Length;
+    }
+
+    private static int EndOfRawString(string text, int openQuote, int quotes)
+    {
+        for (var i = openQuote + quotes; i < text.Length; i++)
+        {
+            if (text[i] != '"')
+            {
+                continue;
+            }
+
+            var run = 0;
+            while (i + run < text.Length && text[i + run] == '"')
+            {
+                run++;
+            }
+
+            if (run >= quotes)
+            {
+                return i + run;
+            }
+
+            i += run - 1;
+        }
+
+        return text.Length;
+    }
+
+    private static int EndOfQuotedString(string text, int openQuote, bool verbatim)
+    {
+        for (var i = openQuote + 1; i < text.Length; i++)
+        {
+            if (!verbatim && text[i] == '\\')
+            {
+                i++;
+                continue;
+            }
+
+            if (text[i] != '"')
+            {
+                continue;
+            }
+
+            if (verbatim && i + 1 < text.Length && text[i + 1] == '"')
+            {
+                i++;
+                continue;
+            }
+
+            return i + 1;
+        }
+
+        return text.Length;
+    }
+
+    private static int EndOfInterpolatedString(string text, int openQuote, bool verbatim)
+    {
+        var depth = 0;
+
+        for (var i = openQuote + 1; i < text.Length; i++)
+        {
+            var c = text[i];
+
+            if (depth > 0)
+            {
+                if (TryEndOfString(text, i, out var nested))
+                {
+                    i = nested - 1;
+                    continue;
+                }
+
+                if (c == '\'')
+                {
+                    i = EndOfCharacter(text, i) - 1;
+                    continue;
+                }
+
+                if (c == '{')
+                {
+                    depth++;
+                }
+                else if (c == '}')
+                {
+                    depth--;
+                }
+
+                continue;
+            }
+
+            if (!verbatim && c == '\\')
+            {
+                i++;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                if (verbatim && i + 1 < text.Length && text[i + 1] == '"')
+                {
+                    i++;
+                    continue;
+                }
+
+                return i + 1;
+            }
+
+            if (c == '{')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '{')
+                {
+                    i++;
+                    continue;
+                }
+
+                depth++;
+            }
+        }
+
+        return text.Length;
+    }
+}

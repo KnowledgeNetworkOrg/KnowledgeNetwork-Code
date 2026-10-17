@@ -187,7 +187,10 @@ form. Its comments follow the same rule as any other code's.
   cover every test folder but `Support/`, so a new folder of tests is added to the list;
 - a step runner or a coordinator made with `new AgentStepRunner(` or `new RunCoordinator(`
   anywhere but the builders;
-- an entry of `.kncode/locked-files` that names no file.
+- an entry of `.kncode/locked-files` that names no file;
+- a file of the run engine that uses an area above its own. The areas, and what each may use,
+  are listed in the test;
+- a file of the orchestration project whose namespace is not its folder.
 
 The test of these rules is itself the one exception, because it tests the suite rather than a
 class.

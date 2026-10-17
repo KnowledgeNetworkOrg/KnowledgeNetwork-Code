@@ -1,6 +1,4 @@
 using System.Globalization;
-using KnowledgeNetwork.Orchestration.Runs.Coordination;
-using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 
 namespace KnowledgeNetwork.Orchestration.Runs.RunModel;
 
@@ -435,7 +433,7 @@ public static class LoopRules
             Name = DecisionName,
             Kind = RunStepKind.Approve,
             Performer = RunPerformer.Person,
-            Detail = $"This step changed {(held.Count == 1 ? "a locked file" : "locked files")}: {FilesNamed(held)}. "
+            Detail = $"This step changed {(held.Count == 1 ? "a locked file" : "locked files")}: {FileListText.FilesNamed(held)}. "
                 + "Allow keeps the change; Drop puts the files back as they were before the step.",
             Origin = RunStepOrigin.LockedFiles,
         };
@@ -484,7 +482,7 @@ public static class LoopRules
             land - 1,
             Land.Name,
             $"The branch still conflicts with {run.BaseBranch} after "
-                + $"{RoundsOf(limit, sentenceCase: false)} of resolving it: {FilesNamed(conflicted)}.",
+                + $"{RoundsOf(limit, sentenceCase: false)} of resolving it: {FileListText.FilesNamed(conflicted)}.",
             highest);
     }
 
@@ -857,14 +855,6 @@ public static class LoopRules
 
     public static bool IsResolve(RunStep step) =>
         step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
-
-    /// <summary>A list of file names, at most five, then how many were left unnamed.</summary>
-    private static string FilesNamed(IReadOnlyList<string> files)
-    {
-        var named = string.Join(", ", files.Take(5));
-
-        return files.Count > 5 ? $"{named}, and {files.Count - 5} more" : named;
-    }
 
     /// <summary>A number of rounds as a sentence begins it, as "Five rounds".</summary>
     private static string RoundsOf(int count, bool sentenceCase = true)
