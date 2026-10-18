@@ -101,6 +101,17 @@ public sealed class CoordinatorParts
             Landing,
             CommitPoints,
             loggerFactory.CreateLogger<RunWalking>());
+
+        Cancelling = new(
+            runs,
+            steps,
+            StepMoves,
+            DraftPullRequests,
+            events,
+            Live,
+            loggerFactory.CreateLogger<RunCancelling>());
+
+        Restart = new(runs, StepMoves, events, Sweep);
     }
 
     internal DraftPullRequestUpkeep DraftPullRequests { get; }
@@ -130,4 +141,8 @@ public sealed class CoordinatorParts
     internal RunLanding Landing { get; }
 
     internal RunWalking Walking { get; }
+
+    internal RunCancelling Cancelling { get; }
+
+    internal RestartVisit Restart { get; }
 }

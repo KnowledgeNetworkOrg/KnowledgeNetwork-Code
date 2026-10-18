@@ -298,7 +298,7 @@ export const gateOf = (run: Run): number | null => {
 }
 
 /**
- * The server's own rule (`RunCoordinator.Uncancellable`): any run not ended whose last step has not
+ * The server's own rule (`RunCancelling.Uncancellable`): any run not ended whose last step has not
  * started. That includes a paused run and one stuck between steps (C4), which Discard refuses.
  */
 export const cancellable = (run: Run) => !ended(run.state) && run.steps.at(-1)?.state === 'Waiting'
