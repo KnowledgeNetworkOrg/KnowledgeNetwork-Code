@@ -2,7 +2,11 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.StepRunning;
@@ -52,6 +56,38 @@ public sealed class BaseMergeTests
         conflicted.ShouldBe(["README.md"]);
         (await repository.Commits.HeadAsync(repository.Directory)).ShouldBe(head);
         (await MergeInProgressAsync(repository)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task TrialAsync_NetworkTimeoutSet_FetchesWithIt()
+    {
+        // The fetch of main takes the one network time limit, so the setting's own value must be
+        // what git is given. The fetch is the trial's first git call, and throwing stops it there.
+        var git = Substitute.For<IGitRunner>();
+        git.RunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .ThrowsAsync(new GitCommandException("the fetch failed"));
+
+        var merge = new BaseMerge(
+            git,
+            Options.Create(new WorkspaceOptions { NetworkTimeoutSeconds = 123 }),
+            NullLogger<BaseMerge>.Instance);
+
+        var run = RunBuilder.WithSteps()
+            .InDirectory("somewhere")
+            .CutFrom("main", "9f3b0cb")
+            .Build();
+
+        await Should.ThrowAsync<GitCommandException>(() => merge.TrialAsync(run));
+
+        await git.Received(1).RunAsync(
+            "somewhere",
+            Arg.Is<IReadOnlyList<string>>(args => args[0] == "fetch"),
+            TimeSpan.FromSeconds(123),
+            Arg.Any<CancellationToken>());
     }
 
     [NeedsGitFact]
@@ -223,6 +259,7 @@ public sealed class BaseMergeTests
     private static BaseMerge Merge(TempOriginRepository? repository) =>
         new(
             repository?.Git ?? new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
+            Options.Create(new WorkspaceOptions()),
             NullLogger<BaseMerge>.Instance);
 
     private static Run RunFor(TempOriginRepository repository) =>

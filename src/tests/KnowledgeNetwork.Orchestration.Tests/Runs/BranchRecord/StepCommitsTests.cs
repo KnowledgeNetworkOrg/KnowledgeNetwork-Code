@@ -1,5 +1,11 @@
+using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.BranchRecord;
@@ -164,6 +170,45 @@ public sealed class StepCommitsTests
         var pushed = await repository.Commits.PushAsync(repository.Path, "main");
 
         pushed.ShouldBeFalse();
+    }
+
+    [NeedsGitFact]
+    public async Task PushOrThrowAsync_NoRemote_Throws()
+    {
+        // The partner of PushAsync_NoRemote_ReportsFailure: landing needs the failure raised, not
+        // swallowed, because a push that did not happen means nothing was published.
+        using var repository = await TempRepository.NewAsync();
+
+        await Should.ThrowAsync<GitCommandException>(
+            () => repository.Commits.PushOrThrowAsync(repository.Path, "main"));
+    }
+
+    [Fact]
+    public async Task PushAsync_NetworkTimeoutSet_PushesWithIt()
+    {
+        // The setting is the one time limit for a push, so the value it holds must be what git is
+        // given.
+        var git = Substitute.For<IGitRunner>();
+        git.RunAsync(
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ProcessResult(0, "", ""));
+
+        var commits = new StepCommits(
+            git,
+            Options.Create(new WorkspaceOptions { NetworkTimeoutSeconds = 123 }),
+            NullLogger<StepCommits>.Instance);
+
+        (await commits.PushAsync("somewhere", "run/31-the-agent-steps-0badcafe")).ShouldBeTrue();
+
+        await git.Received(1).RunAsync(
+            "somewhere",
+            Arg.Is<IReadOnlyList<string>>(args => args.SequenceEqual(
+                new[] { "push", "--set-upstream", "origin", "run/31-the-agent-steps-0badcafe" })),
+            TimeSpan.FromSeconds(123),
+            Arg.Any<CancellationToken>());
     }
 
     [NeedsGitFact]
@@ -341,7 +386,7 @@ public sealed class StepCommitsTests
         // matching nothing — which without this would take the record of the step down with it.
         using var repository = await TempRepository.NewAsync();
         var log = new RecordingLogger<StepCommits>();
-        var commits = new StepCommits(repository.Git, log);
+        var commits = new StepCommits(repository.Git, Options.Create(new WorkspaceOptions()), log);
 
         await commits.WriteAsync(new StepCommitRequest
         {

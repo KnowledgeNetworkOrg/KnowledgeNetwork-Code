@@ -3,6 +3,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -22,7 +23,8 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
 
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .WithBaseMerge(new BaseMerge(
+                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
             .Build()
             .RunAsync(
                 RunBuilder.WithSteps(
@@ -54,7 +56,8 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Editing("README.md", "both\n", "Resolved.");
 
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .WithBaseMerge(new BaseMerge(
+                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
             .Build()
             .RunAsync(
                 RunBuilder.WithSteps(
@@ -92,7 +95,8 @@ public sealed partial class AgentStepRunnerTests
             "README.md", "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> origin/main\n", "Left it in.");
 
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .WithBaseMerge(new BaseMerge(
+                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
             .Build()
             .RunAsync(
                 RunBuilder.WithSteps(
@@ -133,7 +137,8 @@ public sealed partial class AgentStepRunnerTests
         var agent = ScriptedAgent.Saying("This agent must not run.");
 
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
-            .WithBaseMerge(new BaseMerge(repository.Git, NullLogger<BaseMerge>.Instance))
+            .WithBaseMerge(new BaseMerge(
+                    repository.Git, Options.Create(new WorkspaceOptions()), NullLogger<BaseMerge>.Instance))
             .Build()
             .RunAsync(
                 RunBuilder.WithSteps(

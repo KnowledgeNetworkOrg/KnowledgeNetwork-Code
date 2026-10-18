@@ -110,6 +110,18 @@ public sealed class IStepCommitsTests
     }
 
     [Fact]
+    public async Task PushOrThrowAsync_NotOverridden_PassesToInner()
+    {
+        var inner = Substitute.For<IStepCommits>();
+
+        var commits = new PassThrough(inner);
+
+        await commits.PushOrThrowAsync("somewhere", "run/31-the-agent-steps-0badcafe", Token);
+
+        await inner.Received(1).PushOrThrowAsync("somewhere", "run/31-the-agent-steps-0badcafe", Token);
+    }
+
+    [Fact]
     public async Task PushAsync_NotOverridden_PassesToInner()
     {
         var inner = Substitute.For<IStepCommits>();

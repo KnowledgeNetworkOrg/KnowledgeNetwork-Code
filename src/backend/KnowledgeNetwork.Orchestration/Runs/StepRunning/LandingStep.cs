@@ -60,13 +60,6 @@ public sealed class LandingStep(
     PullRequestWords pullRequestWords,
     ILogger<LandingStep> logger) : ILandingStep
 {
-    /// <summary>
-    /// Longer than an ordinary git command, because this one talks to GitHub. A run's branch
-    /// carries only its own commits onto a repository that already holds everything underneath
-    /// them, so this is generous rather than necessary.
-    /// </summary>
-    private static readonly TimeSpan PushTimeout = TimeSpan.FromMinutes(5);
-
     public async Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
     {
         if (run.Directory is not { Length: > 0 } directory
@@ -119,13 +112,7 @@ public sealed class LandingStep(
 
         try
         {
-            // --set-upstream so that anyone opening the working copy by hand afterwards finds a
-            // branch that knows where it belongs.
-            await git.RunAsync(
-                directory,
-                ["push", "--set-upstream", "origin", branch],
-                PushTimeout,
-                cancellationToken);
+            await commits.PushOrThrowAsync(directory, branch, cancellationToken);
         }
         catch (GitCommandException ex)
         {

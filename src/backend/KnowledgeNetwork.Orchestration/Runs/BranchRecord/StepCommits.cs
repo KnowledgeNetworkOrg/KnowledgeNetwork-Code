@@ -1,5 +1,7 @@
 using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 
@@ -158,6 +160,16 @@ public interface IStepCommits
     Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Pushes a working copy's branch to <c>origin</c>, letting a failure through.
+    /// </summary>
+    /// <remarks>
+    /// <b>Throws.</b> Landing must know a push did not happen, because nothing was published when
+    /// it did not. <see cref="PushAsync"/> is the one that never does.
+    /// </remarks>
+    /// <exception cref="GitCommandException">git could not push the branch, or ran past the network time limit.</exception>
+    Task PushOrThrowAsync(string directory, string branch, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Pushes a working copy's branch to <c>origin</c>, so the branch on GitHub is never far
     /// behind what is on disk.
     /// </summary>
@@ -171,10 +183,11 @@ public interface IStepCommits
     Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default);
 }
 
-public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : IStepCommits
+public sealed class StepCommits(
+    IGitRunner git,
+    IOptions<WorkspaceOptions> options,
+    ILogger<StepCommits> logger) : IStepCommits
 {
-    private static readonly TimeSpan PushTimeout = TimeSpan.FromMinutes(5);
-
     /// <summary>
     /// Everything except the tool's own bookkeeping folder, as git spells a pathspec.
     /// </summary>
@@ -429,6 +442,20 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
         await git.TryRunAsync(directory, ["merge", "--quit"], cancellationToken: cancellationToken);
     }
 
+    public async Task PushOrThrowAsync(
+        string directory,
+        string branch,
+        CancellationToken cancellationToken = default)
+    {
+        // --set-upstream so that anyone opening the working copy by hand afterwards finds a
+        // branch that knows where it belongs.
+        await git.RunAsync(
+            directory,
+            ["push", "--set-upstream", "origin", branch],
+            options.Value.NetworkTimeout,
+            cancellationToken);
+    }
+
     public async Task<bool> PushAsync(
         string directory,
         string branch,
@@ -436,11 +463,7 @@ public sealed class StepCommits(IGitRunner git, ILogger<StepCommits> logger) : I
     {
         try
         {
-            await git.RunAsync(
-                directory,
-                ["push", "--set-upstream", "origin", branch],
-                PushTimeout,
-                cancellationToken);
+            await PushOrThrowAsync(directory, branch, cancellationToken);
 
             return true;
         }

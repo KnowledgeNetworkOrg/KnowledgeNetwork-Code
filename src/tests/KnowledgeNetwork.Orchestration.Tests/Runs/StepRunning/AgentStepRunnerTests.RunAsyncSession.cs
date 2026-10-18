@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -300,6 +301,7 @@ public sealed partial class AgentStepRunnerTests
                 new KnowledgeNetwork.Orchestration.Git.GitRunner(
                     new KnowledgeNetwork.Orchestration.Processes.ProcessRunner(),
                     NullLogger<KnowledgeNetwork.Orchestration.Git.GitRunner>.Instance),
+                Options.Create(new WorkspaceOptions()),
                 NullLogger<StepCommits>.Instance))
             .Build();
 

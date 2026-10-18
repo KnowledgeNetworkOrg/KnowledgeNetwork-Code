@@ -1,6 +1,8 @@
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs.StepRunning;
 
@@ -55,11 +57,11 @@ public interface IBaseMerge
     IReadOnlyList<string> MarkersIn(string directory, IReadOnlyList<string> files);
 }
 
-public sealed class BaseMerge(IGitRunner git, ILogger<BaseMerge> logger) : IBaseMerge
+public sealed class BaseMerge(
+    IGitRunner git,
+    IOptions<WorkspaceOptions> options,
+    ILogger<BaseMerge> logger) : IBaseMerge
 {
-    /// <summary>The same patience a fetch of a large repository gets as a push does.</summary>
-    private static readonly TimeSpan FetchTimeout = TimeSpan.FromMinutes(5);
-
     public async Task<IReadOnlyList<string>> TrialAsync(
         Run run,
         CancellationToken cancellationToken = default)
@@ -194,7 +196,7 @@ public sealed class BaseMerge(IGitRunner git, ILogger<BaseMerge> logger) : IBase
         await git.RunAsync(
             run.Directory!,
             ["fetch", "origin", run.BaseBranch!],
-            FetchTimeout,
+            options.Value.NetworkTimeout,
             cancellationToken);
     }
 

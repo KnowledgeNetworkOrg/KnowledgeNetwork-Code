@@ -54,6 +54,28 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_PushFails_ReportsItAndPublishesNothing()
+    {
+        // Origin points at a folder that is not there, so the push cannot reach GitHub while
+        // measuring still works. Landing must fail on that and open nothing.
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        await repository.Git.RunAsync(
+            repository.Directory,
+            ["remote", "set-url", "origin", Path.Combine(repository.Directory, "no-such-remote")]);
+
+        var github = new PretendPullRequests();
+        var result = await Land(repository, github);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldStartWith(
+            "The branch could not be pushed to GitHub, so nothing was published.", Case.Sensitive);
+        github.Asked.ShouldBeNull();
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_StepFilesHoldAssumptions_ListsThemInPullRequest()
     {
         // A step's words live in its own file now, sealed by its commit, so the list a reviewer

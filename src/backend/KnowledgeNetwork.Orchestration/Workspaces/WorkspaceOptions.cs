@@ -20,13 +20,15 @@ public sealed class WorkspaceOptions
     public string Root { get; set; } = "";
 
     /// <summary>
-    /// How long anything that touches the network — the first clone of a repository, a refresh,
-    /// checking out a working copy — may take before it is abandoned.
+    /// How long anything that touches the network may take before it is abandoned: the first clone
+    /// of a repository, a refresh, setting the remote's default branch, checking out and removing a
+    /// working copy, pushing a run's branch, and fetching main before a merge check.
     /// </summary>
     /// <remarks>
     /// Far longer than the default for a local git command, because a first clone of a large
     /// repository legitimately takes minutes. The point of the limit is only that a stalled
-    /// download eventually fails instead of holding a run open forever.
+    /// download eventually fails instead of holding a run open forever. A push of a run's own
+    /// commits is normally quick, so the limit matters only when the network stalls.
     /// </remarks>
     public int NetworkTimeoutSeconds { get; set; } = 600;
 

@@ -3,6 +3,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -49,7 +50,7 @@ public sealed partial class AgentStepRunnerTests
         // one thing not to cooperate. Either way the step's own result must not change.
         using var repository = await TempRepository.NewAsync();
         var pushLog = new RecordingLogger<StepCommits>();
-        var commits = new StepCommits(repository.Git, pushLog);
+        var commits = new StepCommits(repository.Git, Options.Create(new WorkspaceOptions()), pushLog);
 
         var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), commits).Build();

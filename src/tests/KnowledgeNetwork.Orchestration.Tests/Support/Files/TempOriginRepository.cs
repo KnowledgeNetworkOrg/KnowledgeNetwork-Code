@@ -1,7 +1,9 @@
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Support.Files;
 
@@ -40,7 +42,8 @@ internal sealed class TempOriginRepository : IDisposable
 
     public IGitRunner Git { get; }
 
-    public IStepCommits Commits => new StepCommits(Git, NullLogger<StepCommits>.Instance);
+    public IStepCommits Commits =>
+        new StepCommits(Git, Options.Create(new WorkspaceOptions()), NullLogger<StepCommits>.Instance);
 
     /// <summary>The commit the run's branch was cut from.</summary>
     public string BaseCommit { get; private set; } = "";
