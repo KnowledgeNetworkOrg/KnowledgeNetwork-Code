@@ -110,7 +110,7 @@ public interface IPullRequestClient
 
     /// <summary>
     /// Reads whether a run's pull request is open, closed or merged, so Discard never undoes a
-    /// merged one.
+    /// merged one and Merge never merges twice.
     /// </summary>
     /// <exception cref="GitHubCliException">GitHub refused, or the CLI could not be run.</exception>
     Task<PullRequestState> StateAsync(string repository, int number, CancellationToken cancellationToken = default);

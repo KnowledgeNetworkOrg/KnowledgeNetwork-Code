@@ -347,6 +347,8 @@ public sealed partial class RunCoordinatorTests
     public async Task StartAsync_CloseRefusedAfterTheReviewFailed_StillRebuildsTheDescription()
     {
         // A draft GitHub would not close is still the run's account, so it must still say what failed.
+        // The open draft also makes the cleanup's Discard keep the run rather than forget it, so this
+        // reads what was published before any discard, like the landing-failed test.
         const string sentence = "The review step failed: the reviewer said nothing. Recorded as e8577c5.";
 
         var pullRequests = new PretendPullRequests { RefuseClose = "GraphQL: Could not close the pull request." };
@@ -361,7 +363,8 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Plan,
                 RunStepKind.Edit,
                 RunStepKind.Review,
-                RunStepKind.Land)));
+                RunStepKind.Land)),
+            discard: false);
 
         run.State.ShouldBe(RunState.Failed);
         pullRequests.Closed.ShouldBeNull();

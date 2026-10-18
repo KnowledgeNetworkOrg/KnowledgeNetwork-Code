@@ -70,9 +70,10 @@ public interface IRunCoordinator
     /// Forgets a run, undoes what it published, and deletes its working copy.
     /// </summary>
     /// <remarks>
-    /// Refused until the run has come to rest (#89). Takes no caller token for the undo, for the
-    /// reason <see cref="MergeAsync"/> takes none: a browser hanging up mid-undo must not leave the
-    /// run forgotten with its pull request still open.
+    /// Refused until the run has come to rest (#89), and refused while its pull request may still be
+    /// open on GitHub (#513), so the run is kept to discard again. Takes no caller token for the
+    /// undo, for the reason <see cref="MergeAsync"/> takes none: a browser hanging up mid-undo must
+    /// not leave the run forgotten with its pull request still open.
     /// </remarks>
     /// <param name="stopWaiting">Ends only the wait for a pass to unwind, before anything is undone.</param>
     /// <returns>Null if there is no such run; otherwise whether it was discarded.</returns>
@@ -457,8 +458,8 @@ public sealed class RunCoordinator(
 
     /// <summary>The discard itself, with the run's one-writer slot already held by the caller.</summary>
     /// <param name="undoPublished">
-    /// False only for <see cref="MergeAsync"/>, which knows it just merged, so nothing rests on
-    /// GitHub already reading the pull request as merged.
+    /// False only for <see cref="MergeAsync"/>, which has just merged the pull request or read it as
+    /// merged, so there is nothing to undo and no need to read its state again.
     /// </param>
     private async Task<DiscardResult?> DiscardHeldAsync(
         string id, bool undoPublished, CancellationToken stopWaiting = default)
@@ -482,12 +483,17 @@ public sealed class RunCoordinator(
 
         if (undoPublished)
         {
-            await _parts.PublishedWork.UndoPublishedAsync(run, _stopping.Token);
+            var undo = await _parts.PublishedWork.UndoPublishedAsync(run, _stopping.Token);
 
             // The undo was cut short, so the run is kept for a Discard after the restart to finish.
             if (_stopping.IsCancellationRequested)
             {
                 return DiscardRefused("The tool is stopping, so the run is kept to be discarded once it starts again.");
+            }
+
+            if (!undo.DealtWith)
+            {
+                return DiscardRefused("The pull request could not be closed on GitHub, so the run was kept. Try discarding again.");
             }
         }
 
@@ -1076,32 +1082,68 @@ public sealed class RunCoordinator(
             return new MergeResult { Succeeded = false, Detail = "This run is still stopping, so try again in a moment." };
         }
 
-        // The one irreversible act, and the only thing here allowed to fail loudly: if GitHub
-        // refuses, the run is left exactly as it was, pull request open and all. Tied to the tool
-        // stopping rather than to the caller, because a browser that hangs up mid-merge must not
-        // cancel a merge GitHub may already have done — that would leave the card unmoved and the
-        // run uncleared, with the pull request closed as merged.
-        //
-        // A refusal for a conflict is the one the person can act on, so it is said in a sentence
-        // about the conflict rather than left as gh's own command-line wording (#167). Every other
-        // refusal is still thrown. gh says "is not mergeable: …" for a missing review or a branch
-        // behind its base too, so only the ending it gives a conflict is matched.
+        // GitHub may have merged the pull request while the tool's own call gave up, so what GitHub
+        // has is read first.
+        PullRequestState state;
+
         try
         {
-            await pullRequests.MergeAsync(run.Repository, number, _stopping.Token);
+            state = await pullRequests.StateAsync(run.Repository, number, _stopping.Token);
         }
-        catch (GitHubCliException ex) when (
-            ex.Message.Contains("merge commit cannot be cleanly created", StringComparison.OrdinalIgnoreCase))
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
-            logger.LogInformation(
-                "Run {RunId} could not merge pull request #{Number}: it conflicts with {Base}.",
-                id, number, run.BaseBranch);
+            // The tool is stopping, not GitHub going quiet, so it goes up as it did before this read.
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not read the state of pull request #{Number} for run {RunId}", number, id);
 
             return new MergeResult
             {
                 Succeeded = false,
-                Detail = $"GitHub cannot merge this pull request because it conflicts with {run.BaseBranch}.",
+                Detail = "GitHub could not be asked whether the pull request is merged, so nothing was done. Try again.",
             };
+        }
+
+        if (state is PullRequestState.Closed)
+        {
+            return new MergeResult
+            {
+                Succeeded = false,
+                Detail = "The pull request was closed on GitHub without being merged, so there is nothing to merge. Reopen it there, or discard the run.",
+            };
+        }
+
+        if (state is PullRequestState.Open)
+        {
+            // The one irreversible act, and the only thing here allowed to fail loudly: if GitHub
+            // refuses, the run is left exactly as it was, pull request open and all. Tied to the tool
+            // stopping rather than to the caller, because a browser that hangs up mid-merge must not
+            // cancel a merge GitHub may already have done — that would leave the card unmoved and the
+            // run uncleared, with the pull request closed as merged.
+            //
+            // A refusal for a conflict is the one the person can act on, so it is said in a sentence
+            // about the conflict rather than left as gh's own command-line wording (#167). Every other
+            // refusal is still thrown. gh says "is not mergeable: …" for a missing review or a branch
+            // behind its base too, so only the ending it gives a conflict is matched.
+            try
+            {
+                await pullRequests.MergeAsync(run.Repository, number, _stopping.Token);
+            }
+            catch (GitHubCliException ex) when (
+                ex.Message.Contains("merge commit cannot be cleanly created", StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogInformation(
+                    "Run {RunId} could not merge pull request #{Number}: it conflicts with {Base}.",
+                    id, number, run.BaseBranch);
+
+                return new MergeResult
+                {
+                    Succeeded = false,
+                    Detail = $"GitHub cannot merge this pull request because it conflicts with {run.BaseBranch}.",
+                };
+            }
         }
 
         // Told while the run still exists, because the reporter reads the run to find its card.
@@ -1110,6 +1152,8 @@ public sealed class RunCoordinator(
 
         // The work is on the base branch now, and the run has nothing left to look at, so it and
         // its working copy go. Discard's undo is skipped: what it would undo is what was just merged.
+        // Its result is ignored: the writer is held here, and the run was already seen to have ended
+        // and stopped, so the discard cannot refuse.
         await DiscardHeldAsync(id, undoPublished: false);
 
         logger.LogInformation("Run {RunId} merged pull request #{Number} and was discarded.", id, number);

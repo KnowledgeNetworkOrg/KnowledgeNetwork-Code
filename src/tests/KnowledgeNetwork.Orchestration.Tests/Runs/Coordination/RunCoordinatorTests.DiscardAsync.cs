@@ -561,11 +561,11 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>
-    /// Unread, a merged pull request cannot be told from an open one, so nothing is undone, and the
-    /// run is still forgotten.
+    /// Unread, a merged pull request cannot be told from an open one, so nothing is undone and the
+    /// run is kept. Once GitHub answers, a second discard closes the pull request and clears it.
     /// </summary>
     [Fact]
-    public async Task DiscardAsync_StateUnreadable_UndoesNothingAndStillForgets()
+    public async Task DiscardAsync_StateUnreadable_UndoesNothingAndKeepsTheRun()
     {
         await WithFreshStore(async store =>
         {
@@ -585,13 +585,130 @@ public sealed partial class RunCoordinatorTests
 
             StoredRuns.AddWithMoves(store, run);
 
-            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+            var refused = await coordinator.DiscardAsync(run.Id);
+
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("could not be closed", Case.Sensitive);
 
             pullRequests.Closed.ShouldBeNull();
             branches.Deleted.ShouldBeEmpty();
             board.Moves.ShouldBeEmpty();
+            store.Find(run.Id).ShouldNotBeNull();
+            workspaces.Released.ShouldBeEmpty();
+
+            pullRequests.RefuseState = null;
+
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Closed.ShouldBe(("someone/some-repo", 50));
             store.Find(run.Id).ShouldBeNull();
             workspaces.Released.ShouldHaveSingleItem();
+        });
+    }
+
+    /// <summary>
+    /// The pull request is open but GitHub refuses the close, so the work may still be out there and
+    /// the run is kept rather than forgotten.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_CloseFails_KeepsTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests
+            {
+                State = PullRequestState.Open,
+                RefuseClose = "GitHub said no.",
+            };
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+            var workspaces = new PretendWorkspaces();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var refused = await coordinator.DiscardAsync(run.Id);
+
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("could not be closed", Case.Sensitive);
+            store.Find(run.Id).ShouldNotBeNull();
+            workspaces.Released.ShouldBeEmpty();
+            branches.Deleted.ShouldBeEmpty();
+            board.Moves.ShouldBeEmpty();
+        });
+    }
+
+    /// <summary>
+    /// A host that cannot be reached is the network, not GitHub saying the pull request is gone, so
+    /// the run is kept: "could not resolve" alone must not read as gone.
+    /// </summary>
+    [Fact]
+    public async Task DiscardAsync_HostUnreachable_KeepsTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests
+            {
+                RefuseState = "error connecting to api.github.com: Could not resolve host: api.github.com",
+            };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var refused = await coordinator.DiscardAsync(run.Id);
+
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            store.Find(run.Id).ShouldNotBeNull();
+        });
+    }
+
+    /// <summary>
+    /// GitHub's answer that the pull request, or its repository, is not there means nothing is left
+    /// open, so the run is cleared like any other undo. The answers are gh's own, checked by hand.
+    /// </summary>
+    [Theory]
+    [InlineData("GraphQL: Could not resolve to a PullRequest with the number of 50. (repository.pullRequest)")]
+    [InlineData("GraphQL: Could not resolve to a Repository with the name 'someone/some-repo'. (repository)")]
+    public async Task DiscardAsync_PullRequestGoneFromGitHub_ClearsTheRun(string answer)
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { RefuseState = answer };
+            var branches = new PretendBranches();
+            var board = new PretendBoardWriter();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithPullRequests(pullRequests)
+                .WithBranches(branches)
+                .WithBoard(board)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Closed.ShouldBeNull();
+            branches.Deleted.ShouldHaveSingleItem();
+            board.Moves.ShouldHaveSingleItem();
+            store.Find(run.Id).ShouldBeNull();
         });
     }
 
@@ -682,34 +799,15 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>
-    /// A run that cannot be cleared from the board is worse than a branch left behind, so a close,
-    /// branch deletion or card move that throws lets the steps after it run, and the run still goes.
+    /// A run that cannot be cleared from the board is worse than a branch left behind, so a branch
+    /// deletion or card move that throws lets the steps after it run, and the run still goes.
     /// </summary>
     [Fact]
     public async Task DiscardAsync_AStandInThrows_CarriesOnAndForgets()
     {
         await WithFreshStore(async store =>
         {
-            var branches = new PretendBranches();
             var board = new PretendBoardWriter();
-
-            using (var coordinator = new RunCoordinatorBuilder(store)
-                .WithPullRequests(new PretendPullRequests { RefuseClose = "GitHub said no." })
-                .WithBranches(branches)
-                .WithBoard(board)
-                .Build())
-            {
-                var run = FinishedRunWithCard("aaaaaa01");
-
-                StoredRuns.AddWithMoves(store, run);
-
-                (await coordinator.DiscardAsync(run.Id))!.Succeeded.ShouldBeTrue();
-                branches.Deleted.ShouldHaveSingleItem();
-                board.Moves.ShouldHaveSingleItem();
-                store.Find(run.Id).ShouldBeNull();
-            }
-
-            board = new PretendBoardWriter();
 
             using (var coordinator = new RunCoordinatorBuilder(store)
                 .WithBranches(new PretendBranches("GitHub said no."))

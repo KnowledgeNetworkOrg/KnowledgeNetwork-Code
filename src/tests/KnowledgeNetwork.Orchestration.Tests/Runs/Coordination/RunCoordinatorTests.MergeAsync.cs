@@ -45,11 +45,107 @@ public sealed partial class RunCoordinatorTests
 
             (await coordinator.MergeAsync(run.Id))!.Succeeded.ShouldBeTrue();
 
-            pullRequests.Calls.ShouldBe(["merge"]);
+            pullRequests.Calls.ShouldBe(["state", "merge"]);
             reporter.Told.ShouldContain(RunMoment.PullRequestMerged);
             branches.Deleted.ShouldBeEmpty();
             board.Moves.ShouldBeEmpty();
             store.Find(run.Id).ShouldBeNull();
+        });
+    }
+
+    /// <summary>
+    /// GitHub may already have merged the pull request while the tool's own call gave up, so Merge
+    /// reads the state and finishes without merging a second time.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_AlreadyMergedOnGitHub_FinishesWithoutMergingAgain()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { State = PullRequestState.Merged };
+            var reporter = new PretendReporter();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            (await coordinator.MergeAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            pullRequests.Calls.ShouldBe(["state"]);
+            pullRequests.Merged.ShouldBeNull();
+            reporter.Told.ShouldContain(RunMoment.PullRequestMerged);
+            store.Find(run.Id).ShouldBeNull();
+        });
+    }
+
+    /// <summary>
+    /// A pull request closed on GitHub without being merged has nothing to merge, so Merge refuses
+    /// and leaves the run as it was.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_ClosedOnGitHub_RefusesAndChangesNothing()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { State = PullRequestState.Closed };
+            var reporter = new PretendReporter();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var result = await coordinator.MergeAsync(run.Id);
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("closed on GitHub without being merged", Case.Sensitive);
+
+            pullRequests.Merged.ShouldBeNull();
+            reporter.Told.ShouldBeEmpty();
+            store.Find(run.Id)!.State.ShouldBe(RunState.Finished);
+        });
+    }
+
+    /// <summary>
+    /// A GitHub that cannot say whether the pull request is merged leaves Merge with nothing safe to
+    /// do, so it refuses and keeps the run.
+    /// </summary>
+    [Fact]
+    public async Task MergeAsync_StateCannotBeRead_RefusesAndChangesNothing()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests { RefuseState = "GitHub could not be reached." };
+            var reporter = new PretendReporter();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithReporter(reporter)
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var run = FinishedRunWithCard();
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var result = await coordinator.MergeAsync(run.Id);
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldContain("GitHub could not be asked", Case.Sensitive);
+
+            pullRequests.Merged.ShouldBeNull();
+            reporter.Told.ShouldBeEmpty();
+            store.Find(run.Id).ShouldNotBeNull();
         });
     }
 

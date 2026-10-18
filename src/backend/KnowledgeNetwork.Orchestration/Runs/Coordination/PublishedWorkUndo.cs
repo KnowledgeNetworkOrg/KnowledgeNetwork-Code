@@ -18,25 +18,32 @@ public sealed class PublishedWorkUndo(
     /// started — unless the pull request was merged, which leaves all of it alone.
     /// </summary>
     /// <remarks>
-    /// Each failure is logged and the rest carries on: a run that cannot be cleared from the board
-    /// is worse than a branch left behind.
+    /// A pull request that cannot be read or closed stops the undo, so the run is kept and a Discard
+    /// can try again. Each other failure is logged and the rest carries on: a run that cannot be
+    /// cleared from the board is worse than a branch left behind.
     /// </remarks>
-    internal async Task UndoPublishedAsync(Run run, CancellationToken token)
+    internal async Task<UndoResult> UndoPublishedAsync(Run run, CancellationToken token)
     {
         if (run.PullRequestNumber is { } number)
         {
-            PullRequestState state;
+            PullRequestState? state = null;
 
             try
             {
                 state = await pullRequests.StateAsync(run.Repository, number, token);
+            }
+            catch (GitHubCliException ex) when (PullRequestGone(ex))
+            {
+                logger.LogInformation(
+                    "Pull request #{Number} for run {RunId} is no longer on GitHub, so nothing is open there.",
+                    number, run.Id);
             }
             catch (Exception ex)
             {
                 // Unread, a merged pull request cannot be told from an open one.
                 logger.LogWarning(ex, "Could not read the state of pull request #{Number} for run {RunId}", number, run.Id);
 
-                return;
+                return new UndoResult { DealtWith = false };
             }
 
             if (state is PullRequestState.Merged)
@@ -45,7 +52,7 @@ public sealed class PublishedWorkUndo(
                     "Run {RunId}'s pull request #{Number} was merged, so nothing it published is touched.",
                     run.Id, number);
 
-                return;
+                return new UndoResult { DealtWith = true };
             }
 
             if (state is PullRequestState.Open)
@@ -57,6 +64,8 @@ public sealed class PublishedWorkUndo(
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "Could not close pull request #{Number} for run {RunId}", number, run.Id);
+
+                    return new UndoResult { DealtWith = false };
                 }
             }
         }
@@ -83,7 +92,7 @@ public sealed class PublishedWorkUndo(
                 logger.LogInformation(
                     "Run {RunId}'s card is left where it is: another run of it is under way.", run.Id);
 
-                return;
+                return new UndoResult { DealtWith = true };
             }
 
             try
@@ -98,5 +107,21 @@ public sealed class PublishedWorkUndo(
                 logger.LogWarning(ex, "Could not move the card for run {RunId} back to {Status}", run.Id, status);
             }
         }
+
+        return new UndoResult { DealtWith = true };
     }
+
+    /// <summary>Whether a refusal is GitHub saying the pull request, or its repository, is not there.</summary>
+    /// <remarks>
+    /// Matched on gh's full phrases, never "could not resolve" alone: "Could not resolve host" is a
+    /// network failure, and the run must be kept then. Checked by hand on 2026-10-18: a missing
+    /// pull request answers "GraphQL: Could not resolve to a PullRequest with the number of 999999.
+    /// (repository.pullRequest)", and a missing repository "GraphQL: Could not resolve to a
+    /// Repository with the name 'KnowledgeNetworkOrg/no-such-repo-xyz'. (repository)". A private
+    /// repository the token can no longer see answers the second too, so it counts as gone and the
+    /// run is cleared; that is accepted.
+    /// </remarks>
+    private static bool PullRequestGone(GitHubCliException ex) =>
+        ex.Message.Contains("Could not resolve to a PullRequest", StringComparison.OrdinalIgnoreCase)
+        || ex.Message.Contains("Could not resolve to a Repository", StringComparison.OrdinalIgnoreCase);
 }

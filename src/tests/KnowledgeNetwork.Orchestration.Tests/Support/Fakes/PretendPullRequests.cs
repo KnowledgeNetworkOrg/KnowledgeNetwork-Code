@@ -63,7 +63,7 @@ internal sealed class PretendPullRequests : IPullRequestClient
     public string? RefuseClose { get; init; }
 
     /// <summary>Set to make reading the state fail, for a GitHub that cannot be reached.</summary>
-    public string? RefuseState { get; init; }
+    public string? RefuseState { get; set; }
 
     /// <summary>Run while the state is being read, so a test can hold a discard open.</summary>
     public Func<Task>? WhenStateAsked { get; init; }
