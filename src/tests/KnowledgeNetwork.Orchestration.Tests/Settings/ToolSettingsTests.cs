@@ -1,6 +1,6 @@
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
-using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
 using Shouldly;
 

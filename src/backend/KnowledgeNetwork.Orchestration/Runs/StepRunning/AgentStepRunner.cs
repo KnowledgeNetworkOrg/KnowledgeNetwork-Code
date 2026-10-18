@@ -20,7 +20,8 @@ public interface IAgentStepRunner
     /// </param>
     /// <param name="cancellationToken">Ends the agent: a person's cancel or the application stopping.</param>
     /// <param name="stoppingToken">
-    /// The only token the step's commit and push see. A git process cut off part-way keeps running
+    /// The only token the step's commit and push see, besides the after-step limit
+    /// (<see cref="RunOptions.AfterStepLimitMinutes"/>). A git process cut off part-way keeps running
     /// and holds the index lock, so a cancel lets the step finish recording.
     /// </param>
     Task<AgentStepResult> RunAsync(
@@ -66,7 +67,9 @@ public sealed class AgentStepRunner(
     IStepCosts? costs = null,
     IOptions<DiagnosticsOptions>? diagnostics = null,
     IBaseMerge? baseMerge = null,
-    ILockedFilesGuard? lockedFiles = null) : IAgentStepRunner
+    ILockedFilesGuard? lockedFiles = null,
+    IOptionsMonitor<RunOptions>? runOptions = null,
+    TimeProvider? time = null) : IAgentStepRunner
 {
     private readonly StepInstructions instructions = new(commits, loggerFactory.CreateLogger<StepInstructions>());
 
@@ -199,178 +202,220 @@ public sealed class AgentStepRunner(
             throw;
         }
 
-        // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
-        // it ran with say the same words.
-        var description = await agent.DescribeAsync(stoppingToken);
+        var limit = (runOptions?.CurrentValue ?? new RunOptions()).AfterStepLimit;
 
-        var ranWith = new StepRanWith
-        {
-            Program = description,
-            Model = watched.Model ?? step.Model,
-            Effort = agent.Effort,
-        };
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time ?? TimeProvider.System);
+        using var after = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timed.Token);
 
-        // A step that failed, timed out or ran out of allowance still spent (#197).
-        if (diagnostics?.Value.RecordRunActivity == true
-            && costs is not null
-            && watched.Outcome != AgentOutcome.CouldNotRun)
+        // Filled in once the agent is described, so a step cut off after that still records which
+        // agent and model it ran with.
+        StepRanWith? ranWithOnceKnown = null;
+
+        try
         {
-            costRecording.RecordCost(run, position, step, ranWith, watched);
+            return await FinishAsync();
+        }
+        catch (OperationCanceledException) when (timed.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Run {RunId} ran out of time after its {Step} step", run.Id, step.Name);
+
+            // A merge left open would be swept into the next commit of any step and become a merge
+            // of its own, exactly as for a failure while the agent ran.
+            if (isResolve)
+            {
+                await baseMerge!.AbortAsync(directory, CancellationToken.None);
+            }
+
+            return new AgentStepResult
+            {
+                Succeeded = false,
+                Detail = "The work after the agent finished ran out of time after "
+                    + $"{RunOptions.AsMinutes(limit)}. Retry it to try again.",
+                Outcome = AgentOutcome.Failed,
+                SessionId = watched.SessionId,
+                RanWith = ranWithOnceKnown,
+            };
         }
 
-        var touchedFiles = await commits.AnythingChangedAsync(directory, stoppingToken);
-
-        // The step's own words, written after the question above and before the commit below:
-        // written any earlier they would look like a change the agent made, and written any later
-        // there would be no commit to carry them. The file is also staged with the commit, the way
-        // the record is.
-        var wordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith });
-
-        var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, stoppingToken);
-
-        var judged = ReplyJudge.Judge(step.Kind, watched, touchedFiles, mayChangeNothing);
-
-        // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
-        // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
-        // other way the agent can stop leaves the merge open too, so it is undone before the step
-        // ends — a retry then runs the Resolve again from a fresh merge.
-        if (isResolve)
+        async Task<AgentStepResult> FinishAsync()
         {
-            if (watched.Outcome == AgentOutcome.Succeeded)
+            var afterToken = after.Token;
+
+            // Asked for once and used twice: the commit's Agent trailer and the step's own record of what
+            // it ran with say the same words.
+            var description = await agent.DescribeAsync(afterToken);
+
+            var ranWith = new StepRanWith
             {
-                var left = baseMerge!.MarkersIn(directory, conflicted!);
+                Program = description,
+                Model = watched.Model ?? step.Model,
+                Effort = agent.Effort,
+            };
 
-                if (left.Count > 0)
+            ranWithOnceKnown = ranWith;
+
+            // A step that failed, timed out or ran out of allowance still spent (#197).
+            if (diagnostics?.Value.RecordRunActivity == true
+                && costs is not null
+                && watched.Outcome != AgentOutcome.CouldNotRun)
+            {
+                costRecording.RecordCost(run, position, step, ranWith, watched);
+            }
+
+            var touchedFiles = await commits.AnythingChangedAsync(directory, afterToken);
+
+            // The step's own words, written after the question above and before the commit below:
+            // written any earlier they would look like a change the agent made, and written any later
+            // there would be no commit to carry them. The file is also staged with the commit, the way
+            // the record is.
+            var wordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith });
+
+            var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, afterToken);
+
+            var judged = ReplyJudge.Judge(step.Kind, watched, touchedFiles, mayChangeNothing);
+
+            // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
+            // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
+            // other way the agent can stop leaves the merge open too, so it is undone before the step
+            // ends — a retry then runs the Resolve again from a fresh merge.
+            if (isResolve)
+            {
+                if (watched.Outcome == AgentOutcome.Succeeded)
                 {
-                    await baseMerge.AbortAsync(directory, stoppingToken);
+                    var left = baseMerge!.MarkersIn(directory, conflicted!);
 
-                    judged = new StepJudgement(false, true, $"the agent left conflict markers in {FileListText.FilesNamed(left)}");
+                    if (left.Count > 0)
+                    {
+                        await baseMerge.AbortAsync(directory, afterToken);
+
+                        judged = new StepJudgement(false, true, $"the agent left conflict markers in {FileListText.FilesNamed(left)}");
+                    }
+                }
+                else
+                {
+                    await baseMerge!.AbortAsync(directory, afterToken);
                 }
             }
-            else
+
+            // A Review or a Check hands its words to the next step, so losing the file fails it: the
+            // failure is charged to the step that lost them, and an ordinary retry re-runs that step.
+            var wordsLost = !wroteWords && step.Kind is RunStepKind.Review or RunStepKind.Check;
+
+            var verdict = wordsLost ? judged with { Succeeded = false } : judged;
+
+            // Only an agent that finished has a verdict: one that crashed or timed out after printing
+            // FAIL fails the run outright rather than going round the Check loop. A Check whose words
+            // were lost has none either, so the loop does not send it round.
+            var checkVerdict = !wordsLost && step.Kind == RunStepKind.Check && watched.Outcome == AgentOutcome.Succeeded
+                ? ReplyJudge.CheckVerdictOf(watched.Message)
+                : null;
+
+            // The run handed over carries this step already marked with its outcome, built here from
+            // the verdict rather than read back from the store, so the page shows the step being
+            // committed as succeeded, fix requested, failed, or interrupted when the allowance ran out,
+            // rather than still running. Which ending is fix requested is the check loop's to say, the
+            // same as when the coordinator moves the step.
+            var outcome = verdict.Succeeded ? RunStepState.Succeeded
+                : LoopRules.EndsAsFixRequested(step, checkVerdict) ? RunStepState.FixRequested
+                : watched.Outcome == AgentOutcome.OutOfAllowance ? RunStepState.Interrupted
+                : RunStepState.Failed;
+
+            // The record is written after the question above and before the commit below, and the order
+            // is not optional: written any earlier, the file would be a change in the working copy, and
+            // the tool would believe the agent had edited something when it had not.
+            var recordDetail = outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
+                ? StepSentence.Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false)
+                    + (wordsLost
+                        ? " Its words could not be written to its file, so no later step could read them."
+                        : "")
+                : null;
+
+            await record.WriteAsync(
+                Marked(run, position, outcome, ranWith, recordDetail),
+                directory,
+                afterToken);
+
+            IReadOnlyList<string> held = verdict.StageEverything
+                ? await HeldAsync(run, brief, directory, afterToken)
+                : [];
+
+            var commit = await RecordAsync(
+                description, run, position, step, stepBase, watched, verdict, checkVerdict, wordsFile, directory, held, afterToken);
+
+            // A Review or a Check was told only to read, so anything else it left behind is committed
+            // apart rather than swept into the next step's commit (ADR-013 §5). The commit apart becomes
+            // this step's recorded commit, which is what Drop reads the held files back from.
+            IReadOnlyList<string> filesCommittedApart = [];
+
+            if (commit is not null && step.Kind is RunStepKind.Review or RunStepKind.Check)
             {
-                await baseMerge!.AbortAsync(directory, stoppingToken);
+                (commit, held, filesCommittedApart) = await CommitApartAsync(
+                    run, position, step, stepBase, directory, brief, watched, verdict, description,
+                    commit, held, afterToken);
             }
+
+            // A lost commit leaves a Review's or a Check's words nowhere the next step can read them,
+            // and nothing is committed, so there is nothing on the branch to correct.
+            var unsealed = commit is null && step.Kind is RunStepKind.Review or RunStepKind.Check;
+            var succeeded = verdict.Succeeded && !unsealed;
+
+            // The push happens whether the step succeeded or failed, so the branch on GitHub is never
+            // more than one step behind the working copy. A step whose commit could not be written has
+            // nothing to push, and a push that fails does not fail the step — it is only logged, inside
+            // the push method itself, and the next push carries what this one could not. A commit that
+            // holds locked files waits for the person: the push of their answer carries it.
+            if (commit is not null && held.Count == 0 && run.Branch is { Length: > 0 } branch)
+            {
+                await commits.PushAsync(directory, branch, afterToken);
+            }
+
+            var size = commit is null
+                ? DiffSize.Nothing
+                : await commits.MeasureAsync(directory, stepBase, commit, afterToken);
+
+            var detail = StepSentence.Explain(step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix);
+
+            // The words file is the handover, so losing it is part of what happened rather than only a
+            // log line: the board's sentence is the one place a person looks mid-run.
+            if (wordsLost)
+            {
+                detail += " Its words could not be written to its file, so no later step could read them.";
+            }
+            else if (unsealed)
+            {
+                detail += " Its words could not be sealed by a commit, so no later step could read them.";
+            }
+            else if (!wroteWords)
+            {
+                detail += " Its words could not be written to its file.";
+            }
+
+            if (commit is null)
+            {
+                held = [];
+            }
+
+            return new AgentStepResult
+            {
+                Succeeded = succeeded,
+                Held = held,
+                FilesCommittedApart = filesCommittedApart,
+                Detail = detail,
+                Commit = commit,
+                SessionId = watched.SessionId,
+                RanWith = ranWith,
+                Outcome = watched.Outcome,
+                Verdict = step.Kind == RunStepKind.Review && succeeded
+                    ? ReviewReply.VerdictOf(watched.Message)
+                    : null,
+                CheckVerdict = unsealed ? null : checkVerdict,
+                Flag = (step.Kind == RunStepKind.Review || usesFix) && succeeded
+                    ? ReplyJudge.FlagOf(watched.Message)
+                    : null,
+                HadNoProgress = step.Kind == RunStepKind.Review && succeeded && reviewBefore
+                    && ReplyJudge.NoProgressIn(watched.Message),
+            };
         }
-
-        // A Review or a Check hands its words to the next step, so losing the file fails it: the
-        // failure is charged to the step that lost them, and an ordinary retry re-runs that step.
-        var wordsLost = !wroteWords && step.Kind is RunStepKind.Review or RunStepKind.Check;
-
-        var verdict = wordsLost ? judged with { Succeeded = false } : judged;
-
-        // Only an agent that finished has a verdict: one that crashed or timed out after printing
-        // FAIL fails the run outright rather than going round the Check loop. A Check whose words
-        // were lost has none either, so the loop does not send it round.
-        var checkVerdict = !wordsLost && step.Kind == RunStepKind.Check && watched.Outcome == AgentOutcome.Succeeded
-            ? ReplyJudge.CheckVerdictOf(watched.Message)
-            : null;
-
-        // The run handed over carries this step already marked with its outcome, built here from
-        // the verdict rather than read back from the store, so the page shows the step being
-        // committed as succeeded, fix requested, failed, or interrupted when the allowance ran out,
-        // rather than still running. Which ending is fix requested is the check loop's to say, the
-        // same as when the coordinator moves the step.
-        var outcome = verdict.Succeeded ? RunStepState.Succeeded
-            : LoopRules.EndsAsFixRequested(step, checkVerdict) ? RunStepState.FixRequested
-            : watched.Outcome == AgentOutcome.OutOfAllowance ? RunStepState.Interrupted
-            : RunStepState.Failed;
-
-        // The record is written after the question above and before the commit below, and the order
-        // is not optional: written any earlier, the file would be a change in the working copy, and
-        // the tool would believe the agent had edited something when it had not.
-        var recordDetail = outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
-            ? StepSentence.Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false)
-                + (wordsLost
-                    ? " Its words could not be written to its file, so no later step could read them."
-                    : "")
-            : null;
-
-        await record.WriteAsync(
-            Marked(run, position, outcome, ranWith, recordDetail),
-            directory,
-            stoppingToken);
-
-        IReadOnlyList<string> held = verdict.StageEverything
-            ? await HeldAsync(run, brief, directory, stoppingToken)
-            : [];
-
-        var commit = await RecordAsync(
-            description, run, position, step, stepBase, watched, verdict, checkVerdict, wordsFile, directory, held, stoppingToken);
-
-        // A Review or a Check was told only to read, so anything else it left behind is committed
-        // apart rather than swept into the next step's commit (ADR-013 §5). The commit apart becomes
-        // this step's recorded commit, which is what Drop reads the held files back from.
-        IReadOnlyList<string> filesCommittedApart = [];
-
-        if (commit is not null && step.Kind is RunStepKind.Review or RunStepKind.Check)
-        {
-            (commit, held, filesCommittedApart) = await CommitApartAsync(
-                run, position, step, stepBase, directory, brief, watched, verdict, description,
-                commit, held, stoppingToken);
-        }
-
-        // A lost commit leaves a Review's or a Check's words nowhere the next step can read them,
-        // and nothing is committed, so there is nothing on the branch to correct.
-        var unsealed = commit is null && step.Kind is RunStepKind.Review or RunStepKind.Check;
-        var succeeded = verdict.Succeeded && !unsealed;
-
-        // The push happens whether the step succeeded or failed, so the branch on GitHub is never
-        // more than one step behind the working copy. A step whose commit could not be written has
-        // nothing to push, and a push that fails does not fail the step — it is only logged, inside
-        // the push method itself, and the next push carries what this one could not. A commit that
-        // holds locked files waits for the person: the push of their answer carries it.
-        if (commit is not null && held.Count == 0 && run.Branch is { Length: > 0 } branch)
-        {
-            await commits.PushAsync(directory, branch, stoppingToken);
-        }
-
-        var size = commit is null
-            ? DiffSize.Nothing
-            : await commits.MeasureAsync(directory, stepBase, commit, stoppingToken);
-
-        var detail = StepSentence.Explain(step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix);
-
-        // The words file is the handover, so losing it is part of what happened rather than only a
-        // log line: the board's sentence is the one place a person looks mid-run.
-        if (wordsLost)
-        {
-            detail += " Its words could not be written to its file, so no later step could read them.";
-        }
-        else if (unsealed)
-        {
-            detail += " Its words could not be sealed by a commit, so no later step could read them.";
-        }
-        else if (!wroteWords)
-        {
-            detail += " Its words could not be written to its file.";
-        }
-
-        if (commit is null)
-        {
-            held = [];
-        }
-
-        return new AgentStepResult
-        {
-            Succeeded = succeeded,
-            Held = held,
-            FilesCommittedApart = filesCommittedApart,
-            Detail = detail,
-            Commit = commit,
-            SessionId = watched.SessionId,
-            RanWith = ranWith,
-            Outcome = watched.Outcome,
-            Verdict = step.Kind == RunStepKind.Review && succeeded
-                ? ReviewReply.VerdictOf(watched.Message)
-                : null,
-            CheckVerdict = unsealed ? null : checkVerdict,
-            Flag = (step.Kind == RunStepKind.Review || usesFix) && succeeded
-                ? ReplyJudge.FlagOf(watched.Message)
-                : null,
-            HadNoProgress = step.Kind == RunStepKind.Review && succeeded && reviewBefore
-                && ReplyJudge.NoProgressIn(watched.Message),
-        };
     }
 
     /// <summary>

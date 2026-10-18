@@ -1,6 +1,6 @@
 using System.Reflection;
 using KnowledgeNetwork.Orchestration.Board;
-using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
@@ -193,6 +193,40 @@ public sealed class SettingsStoreTests
         var read = store.Read().Runs;
 
         (read.ReviewRounds, read.CheckFixes, read.ConflictRounds).ShouldBe((8, 4, 2));
+    }
+
+    [Fact]
+    public async Task SaveAsync_StepLimitsSet_KeepsThem()
+    {
+        // Copied by hand like every other field, so one the store forgets never reaches the file and
+        // the page's next save writes the default over it.
+        using var folder = new TempFolder();
+
+        var runs = new FixedOptions<RunOptions>(new RunOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            runs);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Runs = new RunOptions
+            {
+                RunsAtOnce = 2,
+                PrepareLimitMinutes = 40,
+                LandLimitMinutes = 50,
+                AfterStepLimitMinutes = 35,
+            },
+        });
+
+        (stored.Runs.PrepareLimitMinutes, stored.Runs.LandLimitMinutes, stored.Runs.AfterStepLimitMinutes)
+            .ShouldBe((40, 50, 35));
+
+        runs.CurrentValue = stored.Runs;
+        var read = store.Read().Runs;
+
+        (read.PrepareLimitMinutes, read.LandLimitMinutes, read.AfterStepLimitMinutes).ShouldBe((40, 50, 35));
     }
 
     [Fact]

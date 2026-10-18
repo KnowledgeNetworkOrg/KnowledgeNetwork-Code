@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs.StepRunning;
 
@@ -58,6 +59,8 @@ public sealed class LandingStep(
     IRunRecordFile record,
     IPullRequestClient pullRequests,
     PullRequestWords pullRequestWords,
+    IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
     ILogger<LandingStep> logger) : ILandingStep
 {
     public async Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
@@ -81,52 +84,76 @@ public sealed class LandingStep(
                 + "The branch is on GitHub without a pull request.");
         }
 
-        DiffSize size;
+        var limit = runOptions.CurrentValue.LandLimit;
+
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time);
+        using var publishing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timed.Token);
+
+        var attempted = new AttemptedPullRequest(run.PullRequestNumber, run.PullRequestUrl);
 
         try
         {
-            // Asked of the working copy rather than inferred from what the agent said. What a run
-            // changed cannot be read off an agent's output — whether a model edits through the
-            // shell or through the file tools is the model's own habit — so the guard that stops
-            // an empty pull request has to be a real question put to git.
-            //
-            // Measured from the merge base with the base branch, so a base merged into the branch
-            // by a Resolve is not counted as this run's own change. Without a merge that base is
-            // the commit the run started from, so nothing changes.
-            var from = await MergeBaseAsync(directory, baseBranch, baseCommit, cancellationToken);
+            DiffSize size;
 
-            size = await commits.MeasureAsync(directory, from, "HEAD", cancellationToken);
+            try
+            {
+                // Asked of the working copy rather than inferred from what the agent said. What a run
+                // changed cannot be read off an agent's output — whether a model edits through the
+                // shell or through the file tools is the model's own habit — so the guard that stops
+                // an empty pull request has to be a real question put to git.
+                //
+                // Measured from the merge base with the base branch, so a base merged into the branch
+                // by a Resolve is not counted as this run's own change. Without a merge that base is
+                // the commit the run started from, so nothing changes.
+                var from = await MergeBaseAsync(directory, baseBranch, baseCommit, publishing.Token);
+
+                size = await commits.MeasureAsync(directory, from, "HEAD", publishing.Token);
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not be measured before landing", run.Id);
+
+                return Failed(
+                    $"What this run changed could not be worked out, so nothing was published. {ex.Explanation}");
+            }
+
+            if (size.IsNothing)
+            {
+                return await NothingToPublishAsync(run, publishing.Token);
+            }
+
+            try
+            {
+                await commits.PushOrThrowAsync(directory, branch, publishing.Token);
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not push {Branch}", run.Id, branch);
+
+                return Failed(
+                    $"The branch could not be pushed to GitHub, so nothing was published. {ex.Explanation}");
+            }
+
+            // A draft the run opened while it was working is the pull request this run carries; a run
+            // with no review or approve step in its list opened none, and asks for one now.
+            return run.PullRequestNumber is { } draft
+                ? await MarkReadyAsync(
+                    run, directory, branch, size, draft, run.PullRequestUrl, publishing.Token, cancellationToken)
+                : await OpenAsync(
+                    run, directory, branch, baseBranch, size, attempted, publishing.Token, cancellationToken);
         }
-        catch (GitCommandException ex)
+        catch (OperationCanceledException) when (timed.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Run {RunId} could not be measured before landing", run.Id);
+            logger.LogWarning("Run {RunId} ran out of time landing", run.Id);
 
             return Failed(
-                $"What this run changed could not be worked out, so nothing was published. {ex.Explanation}");
+                $"Landing ran out of time after {RunOptions.AsMinutes(limit)}. Retry it to try again.")
+                with
+                {
+                    PullRequestNumber = attempted.Number,
+                    PullRequestUrl = attempted.Url,
+                };
         }
-
-        if (size.IsNothing)
-        {
-            return await NothingToPublishAsync(run, cancellationToken);
-        }
-
-        try
-        {
-            await commits.PushOrThrowAsync(directory, branch, cancellationToken);
-        }
-        catch (GitCommandException ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not push {Branch}", run.Id, branch);
-
-            return Failed(
-                $"The branch could not be pushed to GitHub, so nothing was published. {ex.Explanation}");
-        }
-
-        // A draft the run opened while it was working is the pull request this run carries; a run
-        // with no review or approve step in its list opened none, and asks for one now.
-        return run.PullRequestNumber is { } draft
-            ? await MarkReadyAsync(run, directory, branch, size, draft, run.PullRequestUrl, cancellationToken)
-            : await OpenAsync(run, directory, branch, baseBranch, size, cancellationToken);
     }
 
     /// <summary>
@@ -194,6 +221,7 @@ public sealed class LandingStep(
         DiffSize size,
         int number,
         string? url,
+        CancellationToken publishingToken,
         CancellationToken cancellationToken)
     {
         try
@@ -201,8 +229,8 @@ public sealed class LandingStep(
             await pullRequests.UpdateBodyAsync(
                 run.Repository,
                 number,
-                await pullRequestWords.BodyAsync(run, size, cancellationToken),
-                cancellationToken);
+                await pullRequestWords.BodyAsync(run, size, publishingToken),
+                publishingToken);
         }
         catch (GitHubCliException ex)
         {
@@ -211,7 +239,7 @@ public sealed class LandingStep(
 
         try
         {
-            await pullRequests.MarkReadyAsync(run.Repository, number, cancellationToken);
+            await pullRequests.MarkReadyAsync(run.Repository, number, publishingToken);
         }
         catch (GitHubCliException ex)
         {
@@ -252,6 +280,8 @@ public sealed class LandingStep(
         string branch,
         string baseBranch,
         DiffSize size,
+        AttemptedPullRequest attempted,
+        CancellationToken publishingToken,
         CancellationToken cancellationToken)
     {
         // Find or open: a stop between creating the pull request and writing its number down must
@@ -260,7 +290,7 @@ public sealed class LandingStep(
 
         try
         {
-            found = await pullRequests.FindOpenAsync(run.Repository, branch, cancellationToken);
+            found = await pullRequests.FindOpenAsync(run.Repository, branch, publishingToken);
         }
         catch (GitHubCliException ex)
         {
@@ -275,7 +305,11 @@ public sealed class LandingStep(
         // account in and ask for review, rather than reporting an opening that never happened (#194).
         if (found is { } adopted)
         {
-            return await MarkReadyAsync(run, directory, branch, size, adopted.Number, adopted.Url, cancellationToken);
+            attempted.Number = adopted.Number;
+            attempted.Url = adopted.Url;
+
+            return await MarkReadyAsync(
+                run, directory, branch, size, adopted.Number, adopted.Url, publishingToken, cancellationToken);
         }
 
         PullRequest opened;
@@ -289,9 +323,9 @@ public sealed class LandingStep(
                     Head = branch,
                     Base = baseBranch,
                     Title = PullRequestWords.Title(run),
-                    Body = await pullRequestWords.BodyAsync(run, size, cancellationToken),
+                    Body = await pullRequestWords.BodyAsync(run, size, publishingToken),
                 },
-                cancellationToken);
+                publishingToken);
         }
         catch (GitHubCliException ex)
         {
@@ -304,6 +338,9 @@ public sealed class LandingStep(
                 $"The branch {branch} is on GitHub, but the pull request could not be opened, so "
                 + $"nobody has been asked to review it: {ex.Message}");
         }
+
+        attempted.Number = opened.Number;
+        attempted.Url = opened.Url;
 
         // Only now, with the pull request open and already carrying the whole account of the run.
         await ClearRecordAsync(run, directory, branch, opened.Number, cancellationToken);
@@ -432,6 +469,17 @@ public sealed class LandingStep(
         return result.Succeeded && result.StandardOutput.Trim() is { Length: > 0 } found
             ? found
             : baseCommit;
+    }
+
+    /// <summary>
+    /// The pull request a landing attempt has reached, so a limit that ends it can still carry the
+    /// number a Discard needs to close.
+    /// </summary>
+    private sealed class AttemptedPullRequest(int? number = null, string? url = null)
+    {
+        public int? Number { get; set; } = number;
+
+        public string? Url { get; set; } = url;
     }
 
     private static LandingResult Failed(string detail) => new() { Succeeded = false, Detail = detail };

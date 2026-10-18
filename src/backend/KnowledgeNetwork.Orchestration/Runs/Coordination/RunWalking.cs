@@ -26,6 +26,7 @@ public sealed class RunWalking(
     LiveAttempts live,
     IMachinePower power,
     IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
     StepStopping stepStopping,
     RunWorkspaces workspaces,
     RunLanding landing,
@@ -454,7 +455,22 @@ public sealed class RunWalking(
             // After the write: a review that ends the run has its findings in the pull request's
             // description already, and an open draft shows the failing Check or the pause before the
             // run stops on it (#195).
-            await draftPullRequests.KeepPullRequestCurrentAsync(runId, position, stopping);
+            var upkeepLimit = runOptions.CurrentValue.AfterStepLimit;
+
+            using (var upkeepTimed = new CancellationTokenSource(TimeSpan.FromMinutes(upkeepLimit), time))
+            using (var upkeep = CancellationTokenSource.CreateLinkedTokenSource(stopping, upkeepTimed.Token))
+            {
+                await draftPullRequests.KeepPullRequestCurrentAsync(runId, position, upkeep.Token);
+
+                // The upkeep treats a cancelled token as a quiet stop, so only here can its limit be seen.
+                if (upkeepTimed.IsCancellationRequested && !stopping.IsCancellationRequested)
+                {
+                    logger.LogWarning(
+                        "Run {RunId} ran out of time keeping its pull request current after {Step}",
+                        runId,
+                        step.Name);
+                }
+            }
 
             // A decision is reached only once the pull request shows why the run stopped, so a person
             // cannot answer it while the update is still running (#194).

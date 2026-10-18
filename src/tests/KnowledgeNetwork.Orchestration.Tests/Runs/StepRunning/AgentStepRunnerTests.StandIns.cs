@@ -23,6 +23,22 @@ public sealed partial class AgentStepRunnerTests
             throw new GitCommandException("git could not be started", GitFailure.CouldNotRunGit);
     }
 
+    /// <summary>Commits that work, except that the step's own commit waits until its token ends.</summary>
+    private sealed class HoldingCommits(IStepCommits inner, TaskCompletionSource holding)
+        : DelegatingStepCommits(inner)
+    {
+        public override async Task<string> WriteAsync(
+            StepCommitRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            holding.TrySetResult();
+
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+
+            return await Inner.WriteAsync(request, cancellationToken);
+        }
+    }
+
     /// <summary>Commits that work, except that a push is only remembered rather than sent.</summary>
     /// <remarks>
     /// A test repository has no remote, so whether a push was asked for is the question that can be

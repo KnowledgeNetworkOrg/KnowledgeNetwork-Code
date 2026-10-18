@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 
@@ -16,6 +17,8 @@ public sealed class RunWorkspaces(
     IWorkspaceProvider workspaces,
     StepMoveRecording stepMoves,
     StepStopping stepStopping,
+    IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
     ILogger<RunWorkspaces> logger)
 {
     /// <summary>Prepare is always the first step; ADR-004 fixes it there, as it fixes land last.</summary>
@@ -40,6 +43,11 @@ public sealed class RunWorkspaces(
     /// <returns>Whether the run should carry on.</returns>
     internal async Task<bool> PrepareAsync(string runId, CancellationToken stopping)
     {
+        var limit = runOptions.CurrentValue.PrepareLimit;
+
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, timed.Token);
+
         try
         {
             var current = runs.Find(runId);
@@ -57,7 +65,7 @@ public sealed class RunWorkspaces(
                     CardNumber = current.CardNumber,
                     CardTitle = current.CardTitle,
                 },
-                stopping);
+                linked.Token);
 
             _workspaces[runId] = workspace;
 
@@ -75,6 +83,17 @@ public sealed class RunWorkspaces(
                     BaseBranch = workspace.BaseBranch,
                     BaseCommit = workspace.BaseCommit,
                 }) is not null;
+        }
+        catch (OperationCanceledException) when (timed.IsCancellationRequested && !stopping.IsCancellationRequested)
+        {
+            logger.LogWarning("Run {RunId} ran out of time preparing its working copy", runId);
+
+            await stepStopping.StopAsync(
+                runId,
+                PreparePosition,
+                $"Preparing the working copy ran out of time after {RunOptions.AsMinutes(limit)}. "
+                    + "Run the card again.",
+                stopping);
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {

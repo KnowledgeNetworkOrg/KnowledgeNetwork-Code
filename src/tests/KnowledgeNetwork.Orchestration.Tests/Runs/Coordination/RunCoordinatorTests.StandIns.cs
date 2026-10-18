@@ -622,7 +622,7 @@ public sealed partial class RunCoordinatorTests
             Handed = cancellationToken;
             _creating.TrySetResult();
 
-            await _released.Task;
+            await _released.Task.WaitAsync(cancellationToken);
 
             return await _inner.CreateAsync(request, cancellationToken);
         }

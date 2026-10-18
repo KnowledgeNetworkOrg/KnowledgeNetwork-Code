@@ -1,6 +1,6 @@
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
-using KnowledgeNetwork.Orchestration.Runs.Coordination;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -65,6 +65,9 @@ public sealed class SettingsStore(
             ReviewRounds = runs.CurrentValue.ReviewRounds,
             CheckFixes = runs.CurrentValue.CheckFixes,
             ConflictRounds = runs.CurrentValue.ConflictRounds,
+            PrepareLimitMinutes = runs.CurrentValue.PrepareLimitMinutes,
+            LandLimitMinutes = runs.CurrentValue.LandLimitMinutes,
+            AfterStepLimitMinutes = runs.CurrentValue.AfterStepLimitMinutes,
         },
     };
 
@@ -114,6 +117,9 @@ public sealed class SettingsStore(
             ReviewRounds = settings.Runs.ReviewRounds,
             CheckFixes = settings.Runs.CheckFixes,
             ConflictRounds = settings.Runs.ConflictRounds,
+            PrepareLimitMinutes = settings.Runs.PrepareLimitMinutes,
+            LandLimitMinutes = settings.Runs.LandLimitMinutes,
+            AfterStepLimitMinutes = settings.Runs.AfterStepLimitMinutes,
         },
     };
 }

@@ -98,6 +98,18 @@ internal sealed class PretendPullRequests : IPullRequestClient
     /// </summary>
     public Func<Task>? WhenUpdated { get; init; }
 
+    /// <summary>
+    /// Run at the moment the pull request is asked for, with the token, so a test can hold it open
+    /// until a time limit ends the wait.
+    /// </summary>
+    public Func<CancellationToken, Task>? WhenAskedWithToken { get; init; }
+
+    /// <summary>
+    /// Run at the moment a draft is asked to be marked ready, with the token, so a test can hold it
+    /// open until a time limit ends the wait.
+    /// </summary>
+    public Func<CancellationToken, Task>? WhenReady { get; init; }
+
     /// <summary>The token opening was handed.</summary>
     public CancellationToken OpenedWith { get; private set; }
 
@@ -130,6 +142,11 @@ internal sealed class PretendPullRequests : IPullRequestClient
             await look();
         }
 
+        if (WhenAskedWithToken is { } hold)
+        {
+            await hold(cancellationToken);
+        }
+
         if (Refuse is { } why)
         {
             throw new GitHubCliException(why);
@@ -159,12 +176,17 @@ internal sealed class PretendPullRequests : IPullRequestClient
         Updated.Add((repository, number, body));
     }
 
-    public Task MarkReadyAsync(
+    public async Task MarkReadyAsync(
         string repository,
         int number,
         CancellationToken cancellationToken = default)
     {
         Calls.Add("ready");
+
+        if (WhenReady is { } hold)
+        {
+            await hold(cancellationToken);
+        }
 
         if (RefuseReady is { } why)
         {
@@ -172,8 +194,6 @@ internal sealed class PretendPullRequests : IPullRequestClient
         }
 
         Ready = (repository, number);
-
-        return Task.CompletedTask;
     }
 
     public Task CloseAsync(

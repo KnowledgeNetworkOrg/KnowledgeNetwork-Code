@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.StepRunning;
@@ -532,6 +533,45 @@ public sealed class LandingStepTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_PublishingRunsOutOfTime_FailsWithTheSentenceAndKeepsTheNumber()
+    {
+        using var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.CommitAsync("Change #35", "Landing.cs", "// the change\n");
+
+        var clock = new FakeTimeProvider();
+        var readying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var github = new PretendPullRequests
+        {
+            Found = new PullRequest(50, "https://github.com/someone/some-repo/pull/50"),
+            WhenReady = async token =>
+            {
+                readying.TrySetResult();
+
+                await Task.Delay(Timeout.Infinite, token);
+            },
+        };
+
+        var landing = Land(
+            repository,
+            github,
+            options: new RunOptions { LandLimitMinutes = 45 },
+            time: clock);
+
+        await readying.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        clock.Advance(TimeSpan.FromMinutes(45));
+
+        var result = await landing.WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldBe("Landing ran out of time after 45 minutes. Retry it to try again.");
+        result.PullRequestNumber.ShouldBe(50);
+        result.PullRequestUrl.ShouldBe("https://github.com/someone/some-repo/pull/50");
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_LookingForAnOpenPullRequestRefused_OpensNoneAndSaysTheWorkIsOnGitHub()
     {
         // Opening without looking could make a second pull request for the same branch, so a find
@@ -896,7 +936,9 @@ public sealed class LandingStepTests
         TempOriginRepository repository,
         IPullRequestClient github,
         Func<Run, Run>? adjust = null,
-        IStepCommits? commits = null)
+        IStepCommits? commits = null,
+        RunOptions? options = null,
+        TimeProvider? time = null)
     {
         var run = NewRun(repository);
         var stepCommits = commits ?? repository.Commits;
@@ -907,6 +949,8 @@ public sealed class LandingStepTests
             Record,
             github,
             new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
+            new FixedOptions<RunOptions>(options ?? new RunOptions()),
+            time ?? TimeProvider.System,
             NullLogger<LandingStep>.Instance);
 
         return await landing.RunAsync(adjust is null ? run : adjust(run));

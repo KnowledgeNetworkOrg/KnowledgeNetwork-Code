@@ -68,7 +68,7 @@ public sealed class CoordinatorParts
         CommitPoints = new(commits, loggerFactory.CreateLogger<StepCommitPoints>());
 
         Workspaces = new(
-            runs, workspaces, StepMoves, Stopping, loggerFactory.CreateLogger<RunWorkspaces>());
+            runs, workspaces, StepMoves, Stopping, runOptions, time, loggerFactory.CreateLogger<RunWorkspaces>());
 
         Landing = new(
             landing,
@@ -96,6 +96,7 @@ public sealed class CoordinatorParts
             Live,
             power,
             runOptions,
+            time,
             Stopping,
             Workspaces,
             Landing,

@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using Microsoft.Extensions.Logging;
@@ -34,6 +35,10 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
     private IBaseMerge? baseMerge;
 
     private ILockedFilesGuard? lockedFilesGuard;
+
+    private IOptionsMonitor<RunOptions> runOptions = new FixedOptions<RunOptions>(new RunOptions());
+
+    private TimeProvider time = TimeProvider.System;
 
     public AgentStepRunnerBuilder WithRecordFile(IRunRecordFile record)
     {
@@ -91,6 +96,32 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
         return this;
     }
 
+    public AgentStepRunnerBuilder WithRunOptions(IOptionsMonitor<RunOptions> runOptions)
+    {
+        this.runOptions = runOptions;
+
+        return this;
+    }
+
+    public AgentStepRunnerBuilder WithTime(TimeProvider time)
+    {
+        this.time = time;
+
+        return this;
+    }
+
     public AgentStepRunner Build() =>
-        new(agents, commits, record, events, logger, loggerFactory, costs, diagnostics, baseMerge, lockedFilesGuard);
+        new(
+            agents,
+            commits,
+            record,
+            events,
+            logger,
+            loggerFactory,
+            costs,
+            diagnostics,
+            baseMerge,
+            lockedFilesGuard,
+            runOptions,
+            time);
 }
