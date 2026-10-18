@@ -1,0 +1,132 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
+
+namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
+
+/// <summary>
+/// Each run's attempt while it is under way in this process, and the guard that lets one person
+/// action at a time change a run.
+/// </summary>
+public sealed class LiveAttempts(IRunStore runs, TimeProvider time)
+{
+    /// <summary>
+    /// Runs being answered, cancelled, retried, resumed, merged or discarded right now.
+    /// </summary>
+    /// <remarks>
+    /// A set rather than a count, because one writer at a time is the whole rule. The entry goes as
+    /// soon as the act is done, so a retry after a refused one is not blocked by the one before it.
+    /// </remarks>
+    private readonly ConcurrentDictionary<string, byte> _writing =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The attempt each run under way in this process is making, by run id.</summary>
+    private readonly ConcurrentDictionary<string, LiveAttempt> _attempts =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// How long a merge or a discard waits for an ended run's pass to finish unwinding. A pass
+    /// rebuilding its description and telling the board takes a few seconds; one stuck for longer
+    /// is refused rather than held.
+    /// </summary>
+    private static readonly TimeSpan UnwindWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>Makes the run's attempt and records it.</summary>
+    internal LiveAttempt Begin(string runId, CancellationToken token) =>
+        _attempts[runId] = new LiveAttempt(token);
+
+    internal bool TryGet(string runId, [MaybeNullWhen(false)] out LiveAttempt attempt) =>
+        _attempts.TryGetValue(runId, out attempt);
+
+    /// <summary>Takes the run's one-writer slot, or false when another action holds it.</summary>
+    internal bool TryHoldWriter(string runId) => _writing.TryAdd(runId, 0);
+
+    internal void ReleaseWriter(string runId) => _writing.TryRemove(runId, out _);
+
+    /// <summary>
+    /// The run's attempt in this process, made afresh when there is none: a run waiting at a
+    /// person's step across a restart has lost the one it had.
+    /// </summary>
+    internal LiveAttempt AttemptFor(string runId, CancellationToken token) =>
+        _attempts.GetOrAdd(runId, static (_, stopping) => new LiveAttempt(stopping), token);
+
+    /// <summary>
+    /// Disposes an attempt's source once its work is at rest and the run has ended or gone.
+    /// </summary>
+    /// <remarks>
+    /// Never when the coordinator is disposed, and never while a cancel is under way, which settles the
+    /// attempt itself. A run waiting at a person's step keeps its attempt, because the answer
+    /// carries on under the same token and a cancel there still has to reach it.
+    /// </remarks>
+    internal void SettleIfEnded(string runId, LiveAttempt attempt)
+    {
+        lock (attempt)
+        {
+            if (attempt.Cancelling || attempt.Settled)
+            {
+                return;
+            }
+
+            if (runs.Find(runId) is { } run && !run.State.IsEnded())
+            {
+                return;
+            }
+
+            Settle(runId, attempt);
+        }
+    }
+
+    /// <summary>Forgets an attempt and disposes its source. Called with the attempt's lock held.</summary>
+    internal void Settle(string runId, LiveAttempt attempt)
+    {
+        attempt.Settled = true;
+        _attempts.TryRemove(new KeyValuePair<string, LiveAttempt>(runId, attempt));
+        attempt.Source.Dispose();
+    }
+
+    /// <summary>
+    /// Whether a person's cancel, rather than the tool stopping, is what cancelled a run's token.
+    /// </summary>
+    /// <remarks>
+    /// Asked wherever a run's work gives up. A cancel records its own ending once the work is at
+    /// rest, so the work records nothing; the tool stopping is not a decision about a run, and the
+    /// work records the step it cut off as interrupted.
+    /// </remarks>
+    internal bool PersonCancelled(CancellationToken token, CancellationToken stopping) =>
+        token.IsCancellationRequested && !stopping.IsCancellationRequested;
+
+    /// <summary>
+    /// Whether an ended run's pass is still unwinding: its failure is recorded, but the draft is not
+    /// yet closed nor the board told.
+    /// </summary>
+    internal bool IsStopping(string id) => _attempts.TryGetValue(id, out var attempt) && !attempt.Work.IsCompleted;
+
+    /// <summary>
+    /// Waits for an ended run's pass to unwind, up to <see cref="UnwindWait"/>: a finished run still
+    /// rebuilds its description after landing, and a Merge clicked then would otherwise be refused.
+    /// </summary>
+    internal async Task UnwoundAsync(string id, CancellationToken stopWaiting, CancellationToken token)
+    {
+        if (!_attempts.TryGetValue(id, out var attempt) || attempt.Work.IsCompleted)
+        {
+            return;
+        }
+
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(stopWaiting, token);
+
+        try
+        {
+            // Never faults: Launch logs whatever the work let escape.
+            await attempt.Work.WaitAsync(UnwindWait, time, either.Token);
+        }
+        catch (TimeoutException)
+        {
+            // Still unwinding, so the caller refuses as before.
+        }
+        catch (OperationCanceledException) when (either.IsCancellationRequested)
+        {
+            // Given up on, or the tool is stopping; the caller sees the pass still running.
+        }
+    }
+}

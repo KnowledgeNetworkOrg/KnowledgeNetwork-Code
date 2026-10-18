@@ -884,7 +884,7 @@ both.
   where an entry was lost or changed.
 - **`StepMoves` and `StepCosts` gain `StepId`**, the step's `Id` when the row is written, and
   their `Position` is renamed `PositionWhenWritten`, so nobody joins on it by mistake. A reader
-  finds a row's step by `StepId`: `RunCoordinator.HoldingRuns` finds the step an allowance ending
+  finds a row's step by `StepId`: `RunQueueing.HoldingRuns` finds the step an allowance ending
   holds the queue for, and makes no hold when no step in the list has that `Id`. The walk still
   goes by position (#75).
 - **The database refuses rewrites.** The fresh start creates four triggers:

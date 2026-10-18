@@ -218,13 +218,6 @@ public sealed class RunCoordinator(
     private const int PreparePosition = 0;
 
     /// <summary>
-    /// How long a merge or a discard waits for an ended run's pass to finish unwinding. A pass
-    /// rebuilding its description and telling the board takes a few seconds; one stuck for longer
-    /// is refused rather than held.
-    /// </summary>
-    private static readonly TimeSpan UnwindWait = TimeSpan.FromSeconds(10);
-
-    /// <summary>
     /// Working copies, kept beside the runs rather than inside them. Releasing one needs details
     /// — which shared clone it hangs off — that nobody looking at a run should have to see.
     /// </summary>
@@ -232,40 +225,18 @@ public sealed class RunCoordinator(
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Runs being answered, cancelled, retried, resumed, merged or discarded right now.
-    /// </summary>
-    /// <remarks>
-    /// A set rather than a count, because one writer at a time is the whole rule. The entry goes as
-    /// soon as the act is done, so a retry after a refused one is not blocked by the one before it.
-    /// </remarks>
-    private readonly ConcurrentDictionary<string, byte> _writing =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
     /// Steps outlive the web request that asked for them, so they must not be cancelled when it
     /// ends. They are cancelled when the application stops, or when a person cancels their run
-    /// through the run's own <see cref="Attempt"/>.
+    /// through the run's own <see cref="LiveAttempt"/>.
     /// </summary>
     private readonly CancellationTokenSource _stopping = new();
-
-    /// <summary>The attempt each run under way in this process is making, by run id.</summary>
-    private readonly ConcurrentDictionary<string, Attempt> _attempts =
-        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
     private int _passes;
 
-    /// <summary>
-    /// Taken by whatever decides whether a run starts or waits, so two decisions cannot both take
-    /// the last place and a new run cannot jump one that is waiting. Nothing inside it awaits.
-    /// </summary>
-    private readonly object _queue = new();
+    private readonly LiveAttempts _live = new(runs, time);
 
-    /// <summary>
-    /// Listens for the limit changing, so raising it starts the runs that were waiting. Made on the
-    /// first need, under <see cref="_queue"/>, and disposed with the coordinator.
-    /// </summary>
-    private IDisposable? _limitChanged;
+    private readonly RunQueueing _queueing = new(runs, runOptions, loggerFactory.CreateLogger<RunQueueing>());
 
     private readonly DraftPullRequestUpkeep _draftPullRequests = new(
         runs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
@@ -285,44 +256,6 @@ public sealed class RunCoordinator(
     private readonly RetryCommits _retryCommits = new(commits, baseMerge);
 
     private readonly LoopDecisionLog _loopLog = new(loggerFactory.CreateLogger<LoopDecisionLog>());
-
-    /// <summary>
-    /// How many runs may hold a place at once. A limit below 1 read from the file counts as 1: with
-    /// none, no run would ever start.
-    /// </summary>
-    private int RunsAtOnce => Math.Max(1, runOptions.CurrentValue.RunsAtOnce);
-
-    /// <summary>
-    /// One attempt at a run while it is under way in this process: its own cancellation source, the
-    /// background work it is doing, and whether a person is cancelling it.
-    /// </summary>
-    /// <remarks>
-    /// The source is linked to <see cref="_stopping"/>, so the tool stopping still reaches every
-    /// run while a cancel reaches only its own. The token is read once, here, and handed on as a
-    /// value, because a run still unwinding reads it and a disposed source's token throws (#160).
-    /// <see cref="Cancelling"/> and <see cref="Settled"/> change only under a lock on the attempt.
-    /// </remarks>
-    private sealed class Attempt
-    {
-        public Attempt(CancellationToken stopping)
-        {
-            Source = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-            Token = Source.Token;
-        }
-
-        public CancellationTokenSource Source { get; }
-
-        public CancellationToken Token { get; }
-
-        /// <summary>The run's background work, or a finished task when it is waiting for a person.</summary>
-        public Task Work { get; set; } = Task.CompletedTask;
-
-        /// <summary>A person is cancelling this attempt, so landing must not start.</summary>
-        public bool Cancelling { get; set; }
-
-        /// <summary>The attempt is over and its source disposed, so nothing may cancel it now.</summary>
-        public bool Settled { get; set; }
-    }
 
     public async Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {
@@ -401,43 +334,41 @@ public sealed class RunCoordinator(
             NextStepId = numbered.Count + 1,
         };
 
-        Run queued;
+        return _queueing.StartOrQueue(run, StartFresh, TryStartQueued, _stopping.Token);
+    }
 
-        lock (_queue)
+    /// <summary>Makes a fresh attempt for a run the queue is starting, and launches its work.</summary>
+    private void StartFresh(string runId)
+    {
+        var attempt = _live.Begin(runId, _stopping.Token);
+
+        Launch(runId, attempt, () => WorkAsync(runId, attempt));
+    }
+
+    /// <summary>Starts a waiting run under its one-writer slot, or leaves it alone.</summary>
+    private bool TryStartQueued(string runId)
+    {
+        if (!_live.TryHoldWriter(runId))
         {
-            var stored = runs.All();
-
-            // A run already waiting counts even when there is room: it asked first, and a new run
-            // never jumps the queue. A held queue starts nothing, whatever room there is.
-            if (HoldingRuns(stored).Count == 0 && !stored.Any(IsQueued) && PlacesTaken(stored) < RunsAtOnce)
-            {
-                // Stored with every step waiting; the store starts Prepare in the same write, so a
-                // run is never briefly shown as idle before its first step is picked up.
-                var started = runs.Add(run);
-
-                logger.LogInformation(
-                    "Run {RunId} started for {Repository} card {Card}",
-                    started.Id, started.Repository, started.CardNumber?.ToString() ?? "(draft)");
-
-                var attempt = _attempts[started.Id] = new Attempt(_stopping.Token);
-
-                Launch(started.Id, attempt, () => WorkAsync(started.Id, attempt));
-
-                return started;
-            }
-
-            WatchLimit();
-
-            queued = runs.Add(run, start: false);
-
-            logger.LogInformation("Run {RunId} waits to start.", queued.Id);
+            return false;
         }
 
-        // The queue is offered its room again on every run that joins it, so one earlier offer that
-        // failed or skipped a run cannot leave runs waiting beside free places until a run ends.
-        StartWaitingRuns();
+        try
+        {
+            // Null when the run was discarded or cancelled since it was read.
+            if (_stepMoves.Moving(runId, PreparePosition, StepEvent.Start) is null)
+            {
+                return false;
+            }
 
-        return runs.Find(queued.Id) ?? queued;
+            StartFresh(runId);
+
+            return true;
+        }
+        finally
+        {
+            _live.ReleaseWriter(runId);
+        }
     }
 
     /// <summary>
@@ -455,7 +386,7 @@ public sealed class RunCoordinator(
     /// work ends, the queue is offered its room.
     /// </para>
     /// </remarks>
-    private void Launch(string runId, Attempt attempt, Func<Task> work)
+    private void Launch(string runId, LiveAttempt attempt, Func<Task> work)
     {
         Interlocked.Increment(ref _passes);
 
@@ -479,7 +410,7 @@ public sealed class RunCoordinator(
             {
                 Interlocked.Decrement(ref _passes);
 
-                SettleIfEnded(runId, attempt);
+                _live.SettleIfEnded(runId, attempt);
 
                 StartWaitingRuns();
             }
@@ -504,7 +435,7 @@ public sealed class RunCoordinator(
     /// failure must not fault the task a cancel awaits.
     /// </para>
     /// </remarks>
-    private async Task FailUnrecordedAsync(string runId, Attempt attempt, Exception ex)
+    private async Task FailUnrecordedAsync(string runId, LiveAttempt attempt, Exception ex)
     {
         if (attempt.Token.IsCancellationRequested)
         {
@@ -528,177 +459,7 @@ public sealed class RunCoordinator(
         }
     }
 
-    /// <summary>Whether a run is stored and has not been started: its Prepare has not begun.</summary>
-    private static bool IsQueued(Run run) => run.State == RunState.Queued;
-
-    /// <summary>Whether a run holds a place under the limit: it has started and not ended.</summary>
-    private static bool HoldsAPlace(Run run) => !IsQueued(run) && !run.State.IsEnded();
-
-    /// <summary>How many stored runs hold a place under the limit.</summary>
-    private static int PlacesTaken(IReadOnlyList<Run> stored) => stored.Count(HoldsAPlace);
-
-    /// <summary>The waiting runs in the order they will start: asked for first, started first.</summary>
-    private static List<Run> QueuedOldestFirst(IReadOnlyList<Run> stored) =>
-        [.. stored.Where(IsQueued).OrderBy(run => run.StartedAt).ThenBy(run => run.Id, StringComparer.Ordinal)];
-
-    /// <summary>A step whose allowance ending is holding the queue.</summary>
-    private sealed record Hold(string RunId, int StepId);
-
-    /// <summary>
-    /// The last move of an interrupted run, read once for the step and attempt that ended it.
-    /// </summary>
-    /// <remarks>
-    /// An interrupted run makes no move until it is retried, which starts a new attempt, so the
-    /// move read for one ending stays true for as long as that ending stands. Without this, every
-    /// look at the queue would read the whole history of every interrupted run again.
-    /// </remarks>
-    private sealed record Ending(int Position, int Attempt, StepMove? Last);
-
-    /// <summary>The interrupted runs' endings already read, by run id.</summary>
-    private readonly ConcurrentDictionary<string, Ending> _endings =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The steps holding the queue: a run is interrupted, its last move says the allowance ran out,
-    /// and no person has released the queue since that move.
-    /// </summary>
-    /// <remarks>
-    /// Read from the run's last move rather than from its step, because the move is the record that
-    /// the allowance, and not the tool stopping, ended it. A run retried or discarded stops being
-    /// interrupted or stops existing, which is what ends its hold.
-    /// </remarks>
-    private List<Hold> HoldingRuns(IReadOnlyList<Run> stored)
-    {
-        var holds = new List<Hold>();
-        var interrupted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var run in stored)
-        {
-            if (run.State != RunState.Interrupted || run.CurrentPosition is not { } position)
-            {
-                continue;
-            }
-
-            interrupted.Add(run.Id);
-
-            var attempt = run.Steps[position].Attempt;
-
-            if (!_endings.TryGetValue(run.Id, out var ending)
-                || ending.Position != position
-                || ending.Attempt != attempt)
-            {
-                var moves = runs.Moves(run.Id);
-
-                ending = _endings[run.Id] = new Ending(position, attempt, moves.Count == 0 ? null : moves[^1]);
-            }
-
-            if (ending.Last is not { Event: StepEvent.RunOutOfAllowance } last)
-            {
-                continue;
-            }
-
-            // A hold on a step no longer in the list could never be released, and would stop the queue for good.
-            if (PositionOf(run, last.StepId) is not { } heldAt)
-            {
-                continue;
-            }
-
-            if (run.Steps[heldAt].QueueReleasedAt is not { } released || released < last.MovedAt)
-            {
-                holds.Add(new Hold(run.Id, last.StepId));
-            }
-        }
-
-        // A run retried or discarded since is no longer interrupted, and its ending is forgotten.
-        foreach (var id in _endings.Keys)
-        {
-            if (!interrupted.Contains(id))
-            {
-                _endings.TryRemove(id, out _);
-            }
-        }
-
-        return holds;
-    }
-
-    /// <summary>Listens for the limit changing, once. Called with <see cref="_queue"/> held.</summary>
-    private void WatchLimit() => _limitChanged ??= runOptions.OnChange(_ => StartWaitingRuns());
-
-    /// <summary>
-    /// Starts the waiting runs there is room for, the longest-waiting first.
-    /// </summary>
-    /// <remarks>
-    /// Asked whenever room may have appeared or a hold may have ended: a pass ending, a cancel, a
-    /// release, a discard, the visit after a restart, a retry, a resume, and the limit being raised.
-    /// It never throws, because most of those are the tail of other work that must not fail for it.
-    /// Each run is started under its <see cref="_writing"/> slot, so a cancel cannot land between
-    /// the start and the launch; a run a person is cancelling is skipped, and the cancel decides its
-    /// fate.
-    /// </remarks>
-    private void StartWaitingRuns()
-    {
-        try
-        {
-            lock (_queue)
-            {
-                if (_stopping.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                WatchLimit();
-
-                var stored = runs.All();
-
-                if (HoldingRuns(stored).Count > 0)
-                {
-                    return;
-                }
-
-                // Counted once from the stored runs, then kept by hand: a run started below is
-                // written as working, but the snapshot read above does not show it.
-                var places = PlacesTaken(stored);
-
-                foreach (var waiting in QueuedOldestFirst(stored))
-                {
-                    if (places >= RunsAtOnce)
-                    {
-                        break;
-                    }
-
-                    if (!_writing.TryAdd(waiting.Id, 0))
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        // Null when the run was discarded or cancelled since it was read.
-                        if (_stepMoves.Moving(waiting.Id, PreparePosition, StepEvent.Start) is null)
-                        {
-                            continue;
-                        }
-
-                        var attempt = _attempts[waiting.Id] = new Attempt(_stopping.Token);
-
-                        Launch(waiting.Id, attempt, () => WorkAsync(waiting.Id, attempt));
-
-                        places++;
-
-                        logger.LogInformation("Run {RunId} leaves the queue.", waiting.Id);
-                    }
-                    finally
-                    {
-                        _writing.TryRemove(waiting.Id, out _);
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Runs waiting to start could not be looked at");
-        }
-    }
+    private void StartWaitingRuns() => _queueing.StartWaitingRuns(TryStartQueued, _stopping.Token);
 
     /// <summary>
     /// How many runs have background work under way in this process. Nothing in the coordinator
@@ -707,113 +468,9 @@ public sealed class RunCoordinator(
     /// </summary>
     public int PassesUnderWay => Volatile.Read(ref _passes);
 
-    public RunQueue Queue()
-    {
-        var stored = runs.All();
+    public RunQueue Queue() => _queueing.Queue();
 
-        return new RunQueue
-        {
-            RunsAtOnce = RunsAtOnce,
-            Working = PlacesTaken(stored),
-            Held = HoldingRuns(stored).Count > 0,
-            Waiting = [.. QueuedOldestFirst(stored).Select(run => run.Id)],
-        };
-    }
-
-    public bool ReleaseQueue()
-    {
-        lock (_queue)
-        {
-            var holds = HoldingRuns(runs.All());
-
-            if (holds.Count == 0)
-            {
-                return false;
-            }
-
-            var releasedAt = DateTimeOffset.UtcNow;
-
-            foreach (var hold in holds)
-            {
-                runs.Update(hold.RunId, current =>
-                    PositionOf(current, hold.StepId) is { } position
-                        ? current.WithStep(position, step => step with { QueueReleasedAt = releasedAt })
-                        : current);
-            }
-        }
-
-        logger.LogInformation("The queue was released by a person.");
-
-        StartWaitingRuns();
-
-        return true;
-    }
-
-    /// <summary>The position of the step an identity names, or null when the run no longer holds it.</summary>
-    private static int? PositionOf(Run run, int stepId)
-    {
-        for (var position = 0; position < run.Steps.Count; position++)
-        {
-            if (run.Steps[position].Id == stepId)
-            {
-                return position;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The run's attempt in this process, made afresh when there is none: a run waiting at a
-    /// person's step across a restart has lost the one it had.
-    /// </summary>
-    private Attempt AttemptFor(string runId) =>
-        _attempts.GetOrAdd(runId, static (_, stopping) => new Attempt(stopping), _stopping.Token);
-
-    /// <summary>
-    /// Disposes an attempt's source once its work is at rest and the run has ended or gone.
-    /// </summary>
-    /// <remarks>
-    /// Never in <see cref="Dispose"/>, and never while a cancel is under way, which settles the
-    /// attempt itself. A run waiting at a person's step keeps its attempt, because the answer
-    /// carries on under the same token and a cancel there still has to reach it.
-    /// </remarks>
-    private void SettleIfEnded(string runId, Attempt attempt)
-    {
-        lock (attempt)
-        {
-            if (attempt.Cancelling || attempt.Settled)
-            {
-                return;
-            }
-
-            if (runs.Find(runId) is { } run && !run.State.IsEnded())
-            {
-                return;
-            }
-
-            Settle(runId, attempt);
-        }
-    }
-
-    /// <summary>Forgets an attempt and disposes its source. Called with the attempt's lock held.</summary>
-    private void Settle(string runId, Attempt attempt)
-    {
-        attempt.Settled = true;
-        _attempts.TryRemove(new KeyValuePair<string, Attempt>(runId, attempt));
-        attempt.Source.Dispose();
-    }
-
-    /// <summary>
-    /// Whether a person's cancel, rather than the tool stopping, is what cancelled a run's token.
-    /// </summary>
-    /// <remarks>
-    /// Asked wherever a run's work gives up. A cancel records its own ending once the work is at
-    /// rest, so the work records nothing; the tool stopping is not a decision about a run, and the
-    /// work records the step it cut off as interrupted.
-    /// </remarks>
-    private bool PersonCancelled(CancellationToken token) =>
-        token.IsCancellationRequested && !_stopping.IsCancellationRequested;
+    public bool ReleaseQueue() => _queueing.ReleaseQueue(TryStartQueued, _stopping.Token);
 
     public IReadOnlyList<Run> All() => runs.All();
 
@@ -882,7 +539,7 @@ public sealed class RunCoordinator(
     public async Task<DiscardResult?> DiscardAsync(string id, CancellationToken stopWaiting = default)
     {
         // Held for the whole undo.
-        if (!_writing.TryAdd(id, 0))
+        if (!_live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -895,7 +552,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _writing.TryRemove(id, out _);
+            _live.ReleaseWriter(id);
         }
     }
 
@@ -917,9 +574,9 @@ public sealed class RunCoordinator(
             return DiscardRefused("This run has not ended, so cancel it first, then discard it.");
         }
 
-        await UnwoundAsync(id, stopWaiting);
+        await _live.UnwoundAsync(id, stopWaiting, _stopping.Token);
 
-        if (IsStopping(id))
+        if (_live.IsStopping(id))
         {
             return DiscardRefused("This run is still stopping, so try again in a moment.");
         }
@@ -958,13 +615,13 @@ public sealed class RunCoordinator(
         runs.Remove(id);
 
         // Work under way settles its own attempt; a run waiting at a gate has none left to do it.
-        if (_attempts.TryGetValue(id, out var attempt))
+        if (_live.TryGet(id, out var attempt))
         {
             lock (attempt)
             {
                 if (!attempt.Settled && !attempt.Cancelling && attempt.Work.IsCompleted)
                 {
-                    Settle(id, attempt);
+                    _live.Settle(id, attempt);
                 }
             }
         }
@@ -975,40 +632,6 @@ public sealed class RunCoordinator(
         return new DiscardResult { Succeeded = true, Detail = "The run was discarded." };
     }
 
-    /// <summary>
-    /// Whether an ended run's pass is still unwinding: its failure is recorded, but the draft is not
-    /// yet closed nor the board told.
-    /// </summary>
-    private bool IsStopping(string id) => _attempts.TryGetValue(id, out var attempt) && !attempt.Work.IsCompleted;
-
-    /// <summary>
-    /// Waits for an ended run's pass to unwind, up to <see cref="UnwindWait"/>: a finished run still
-    /// rebuilds its description after landing, and a Merge clicked then would otherwise be refused.
-    /// </summary>
-    private async Task UnwoundAsync(string id, CancellationToken stopWaiting)
-    {
-        if (!_attempts.TryGetValue(id, out var attempt) || attempt.Work.IsCompleted)
-        {
-            return;
-        }
-
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(stopWaiting, _stopping.Token);
-
-        try
-        {
-            // Never faults: Launch logs whatever the work let escape.
-            await attempt.Work.WaitAsync(UnwindWait, time, either.Token);
-        }
-        catch (TimeoutException)
-        {
-            // Still unwinding, so the caller refuses as before.
-        }
-        catch (OperationCanceledException) when (either.IsCancellationRequested)
-        {
-            // Given up on, or the tool is stopping; the caller sees the pass still running.
-        }
-    }
-
     /// <summary>The one sentence a run that cannot be discarded is told, for the caller to hand on.</summary>
     private static DiscardResult DiscardRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
@@ -1017,7 +640,7 @@ public sealed class RunCoordinator(
         // One writer per run. The window disables its box once an answer is sent, and this makes the
         // endpoint itself refuse a second answer that races the first, or a cancel, rather than
         // letting two commits and two continuations run over each other in one working copy.
-        if (!_writing.TryAdd(id, 0))
+        if (!_live.TryHoldWriter(id))
         {
             return Refused("This run is already being answered or cancelled.");
         }
@@ -1073,7 +696,7 @@ public sealed class RunCoordinator(
                 return new AnswerResult { Succeeded = true, Detail = "The run was paused." };
             }
 
-            var attempt = AttemptFor(id);
+            var attempt = _live.AttemptFor(id, _stopping.Token);
 
             PersonStepResult result;
 
@@ -1189,7 +812,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _writing.TryRemove(id, out _);
+            _live.ReleaseWriter(id);
         }
     }
 
@@ -1197,7 +820,7 @@ public sealed class RunCoordinator(
     {
         // The same one-writer slot an answer takes, so a cancel never races an answer being sealed
         // into the same working copy.
-        if (!_writing.TryAdd(id, 0))
+        if (!_live.TryHoldWriter(id))
         {
             return runs.Find(id) is null ? null : CancelRefused("This run is already being answered or cancelled.");
         }
@@ -1208,7 +831,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _writing.TryRemove(id, out _);
+            _live.ReleaseWriter(id);
 
             // A waiting run is skipped by the queue while it is being cancelled. When the cancel was
             // refused, nothing else would offer it a place again until a run ends. When it succeeded,
@@ -1237,7 +860,7 @@ public sealed class RunCoordinator(
             return CancelRefused(early);
         }
 
-        var attempt = AttemptFor(id);
+        var attempt = _live.AttemptFor(id, _stopping.Token);
         string? refusal;
 
         // Asked again under the lock landing starts under, so a cancel either comes before landing
@@ -1256,7 +879,7 @@ public sealed class RunCoordinator(
             {
                 // An attempt made just now for a run that ended in the meantime: no work of its own
                 // will ever finish to settle it.
-                Settle(id, attempt);
+                _live.Settle(id, attempt);
             }
         }
 
@@ -1280,7 +903,7 @@ public sealed class RunCoordinator(
         {
             lock (attempt)
             {
-                Settle(id, attempt);
+                _live.Settle(id, attempt);
             }
         }
     }
@@ -1375,7 +998,7 @@ public sealed class RunCoordinator(
     {
         // The same one-writer slot an answer and a cancel take, so a retry never races one of
         // them, or another retry, in the same working copy.
-        if (!_writing.TryAdd(id, 0))
+        if (!_live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -1439,7 +1062,7 @@ public sealed class RunCoordinator(
 
             // The last pass in this process may still be unwinding, and its failure report could
             // reach the board after this retry reports Started.
-            if (_attempts.TryGetValue(id, out var resting) && !resting.Work.IsCompleted)
+            if (_live.TryGet(id, out var resting) && !resting.Work.IsCompleted)
             {
                 return RetryRefused("This run's last attempt is still coming to rest, so it cannot be retried yet.");
             }
@@ -1521,7 +1144,7 @@ public sealed class RunCoordinator(
                 };
             }
 
-            var next = _attempts[id] = new Attempt(_stopping.Token);
+            var next = _live.Begin(id, _stopping.Token);
 
             Launch(id, next, () => ContinueAsync(id, position, next));
 
@@ -1540,14 +1163,14 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _writing.TryRemove(id, out _);
+            _live.ReleaseWriter(id);
         }
     }
 
     public async Task<ResumeResult?> ResumeAsync(string id)
     {
         // The same one-writer slot an answer, a cancel and a retry take.
-        if (!_writing.TryAdd(id, 0))
+        if (!_live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -1596,7 +1219,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _writing.TryRemove(id, out _);
+            _live.ReleaseWriter(id);
         }
     }
 
@@ -1639,7 +1262,7 @@ public sealed class RunCoordinator(
     {
         // The slot a discard takes, so a discard cannot read the pull request as open and undo it
         // while this merges it.
-        if (!_writing.TryAdd(id, 0))
+        if (!_live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -1652,7 +1275,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _writing.TryRemove(id, out _);
+            _live.ReleaseWriter(id);
         }
     }
 
@@ -1690,9 +1313,9 @@ public sealed class RunCoordinator(
         }
 
         // Checked before merging, so the discard after the merge is never refused.
-        await UnwoundAsync(id, stopWaiting);
+        await _live.UnwoundAsync(id, stopWaiting, _stopping.Token);
 
-        if (IsStopping(id))
+        if (_live.IsStopping(id))
         {
             return new MergeResult { Succeeded = false, Detail = "This run is still stopping, so try again in a moment." };
         }
@@ -1793,7 +1416,7 @@ public sealed class RunCoordinator(
     {
         foreach (var run in runs.All())
         {
-            if (IsQueued(run))
+            if (RunQueueing.IsQueued(run))
             {
                 continue;
             }
@@ -1836,7 +1459,7 @@ public sealed class RunCoordinator(
     /// is handed what the last one produced — and because a run that is abandoned halfway needs
     /// exactly one thing to stop.
     /// </remarks>
-    private async Task WorkAsync(string runId, Attempt attempt)
+    private async Task WorkAsync(string runId, LiveAttempt attempt)
     {
         if (runs.Find(runId) is { } starting)
         {
@@ -1862,7 +1485,7 @@ public sealed class RunCoordinator(
     /// after a person's answer both come through here, so the two cannot drift apart. Reading the
     /// card again rather than keeping a brief in memory is what makes that true across a restart.
     /// </remarks>
-    private async Task ContinueAsync(string runId, int from, Attempt attempt)
+    private async Task ContinueAsync(string runId, int from, LiveAttempt attempt)
     {
         var run = runs.Find(runId);
 
@@ -1878,7 +1501,7 @@ public sealed class RunCoordinator(
         {
             brief = await briefs.BuildAsync(run, attempt.Token);
         }
-        catch (Exception) when (PersonCancelled(attempt.Token))
+        catch (Exception) when (_live.PersonCancelled(attempt.Token, _stopping.Token))
         {
             // The cancel records the step this was about to take.
             return;
@@ -1942,7 +1565,7 @@ public sealed class RunCoordinator(
     /// The cancel records the rest once this has come to rest.
     /// </para>
     /// </remarks>
-    private async Task RunStepsAsync(string runId, int from, TaskBrief brief, Attempt attempt)
+    private async Task RunStepsAsync(string runId, int from, TaskBrief brief, LiveAttempt attempt)
     {
         var run = runs.Find(runId);
 
@@ -1958,7 +1581,7 @@ public sealed class RunCoordinator(
 
         while (position < run.Steps.Count)
         {
-            if (PersonCancelled(attempt.Token))
+            if (_live.PersonCancelled(attempt.Token, _stopping.Token))
             {
                 return;
             }
@@ -2012,7 +1635,7 @@ public sealed class RunCoordinator(
 
                 // The read is the one wait between the check above and the start, so a cancel that
                 // arrived during it still lands on this step before it began.
-                if (PersonCancelled(attempt.Token))
+                if (_live.PersonCancelled(attempt.Token, _stopping.Token))
                 {
                     return;
                 }
@@ -2102,7 +1725,7 @@ public sealed class RunCoordinator(
 
                 return;
             }
-            catch (Exception) when (PersonCancelled(attempt.Token))
+            catch (Exception) when (_live.PersonCancelled(attempt.Token, _stopping.Token))
             {
                 return;
             }
@@ -2247,7 +1870,7 @@ public sealed class RunCoordinator(
     /// the base again at its own start.
     /// </remarks>
     /// <returns>Whether the walk carries on, which it does only to run an inserted Resolve.</returns>
-    private async Task<bool> LandOrResolveAsync(string runId, Run run, Attempt attempt)
+    private async Task<bool> LandOrResolveAsync(string runId, Run run, LiveAttempt attempt)
     {
         var land = run.Steps.Count - 1;
 
@@ -2301,7 +1924,7 @@ public sealed class RunCoordinator(
 
             return false;
         }
-        catch (Exception) when (PersonCancelled(attempt.Token))
+        catch (Exception) when (_live.PersonCancelled(attempt.Token, _stopping.Token))
         {
             return false;
         }
@@ -2366,7 +1989,7 @@ public sealed class RunCoordinator(
     /// before this. Landing checks that for itself as well — it is the one step that makes work
     /// public, so it does not take its caller's word for whether it should.
     /// </remarks>
-    private async Task LandAsync(string runId, Attempt attempt)
+    private async Task LandAsync(string runId, LiveAttempt attempt)
     {
         if (runs.Find(runId) is not { } walked)
         {
@@ -2682,7 +2305,7 @@ public sealed class RunCoordinator(
     /// Never throws: a failed read must not fail a step it would not have failed before, and a
     /// cancel or a shutdown during it is met by the caller, which then never starts the step.
     /// </remarks>
-    private async Task<string?> StartingPointAsync(Run run, Attempt attempt)
+    private async Task<string?> StartingPointAsync(Run run, LiveAttempt attempt)
     {
         if (run.Directory is not { Length: > 0 } directory)
         {
@@ -2748,7 +2371,7 @@ public sealed class RunCoordinator(
         // still reads _stopping.Token on its way out, which throws on a disposed source (#160). A
         // source with no timer and no linked tokens holds nothing that needs freeing. No run's own
         // source is disposed here either, for the same reason: each goes once its work is at rest.
-        _limitChanged?.Dispose();
+        _queueing.Dispose();
         _stopping.Cancel();
     }
 }
