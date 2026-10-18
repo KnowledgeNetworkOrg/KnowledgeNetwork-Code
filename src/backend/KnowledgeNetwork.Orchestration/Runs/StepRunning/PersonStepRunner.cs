@@ -1,4 +1,3 @@
-using System.Security;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -241,18 +240,13 @@ public sealed class PersonStepRunner(
         string directory,
         CancellationToken cancellationToken)
     {
-        var path = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar));
-
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
-            await File.WriteAllTextAsync(path, words, cancellationToken);
+            await StepFiles.WriteAsync(directory, relative, words, cancellationToken);
 
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or ArgumentException or NotSupportedException or SecurityException)
+        catch (Exception ex) when (DiskErrors.Includes(ex))
         {
             logger.LogWarning(
                 ex, "Run {RunId} could not write the person's answer to {Path}", run.Id, relative);

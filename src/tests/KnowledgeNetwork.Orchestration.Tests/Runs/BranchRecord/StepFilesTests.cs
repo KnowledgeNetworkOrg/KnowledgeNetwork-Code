@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Tests.Support.Files;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.BranchRecord;
@@ -116,6 +117,36 @@ public sealed class StepFilesTests
     public void FolderOf_Always_SitsBesideTheRunsRecord()
     {
         StepFiles.FolderOf(Run()).ShouldBe(".kncode/runs/a3f21b9c");
+    }
+
+    [Fact]
+    public async Task WriteAsync_FolderMissing_MakesItAndWritesTheText()
+    {
+        using var folder = new TempFolder();
+        var path = ".kncode/runs/a3f21b9c/002-plan-claude.md";
+
+        await StepFiles.WriteAsync(folder.Path, path, "1. Read the card.", CancellationToken.None);
+
+        var written = Path.Combine(folder.Path, ".kncode", "runs", "a3f21b9c", "002-plan-claude.md");
+
+        (await File.ReadAllTextAsync(written)).ShouldBe("1. Read the card.");
+    }
+
+    [Fact]
+    public async Task WriteAsync_FolderStandsWhereTheFileGoes_ThrowsADiskError()
+    {
+        // A folder standing where the file goes is the portable way to make a write fail. The write
+        // does not catch it — what a failed write means differs by caller — so it reaches here.
+        using var folder = new TempFolder();
+        var path = ".kncode/runs/a3f21b9c/002-plan-claude.md";
+
+        Directory.CreateDirectory(Path.Combine(
+            folder.Path, ".kncode", "runs", "a3f21b9c", "002-plan-claude.md"));
+
+        var thrown = await Should.ThrowAsync<Exception>(
+            () => StepFiles.WriteAsync(folder.Path, path, "1. Read the card.", CancellationToken.None));
+
+        DiskErrors.Includes(thrown).ShouldBeTrue();
     }
 
     private static RunStep Step(RunStepKind kind, string name, RunPerformer performer) =>

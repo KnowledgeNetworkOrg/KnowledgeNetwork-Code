@@ -173,7 +173,7 @@ public sealed class BaseMerge(
 
         foreach (var file in files)
         {
-            var path = Path.Combine(directory, file.Replace('/', Path.DirectorySeparatorChar));
+            var path = GitPaths.OnDisk(directory, file);
 
             if (!File.Exists(path))
             {

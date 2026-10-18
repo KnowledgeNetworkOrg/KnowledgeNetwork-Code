@@ -1,4 +1,3 @@
-using System.Security;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
@@ -458,19 +457,14 @@ public sealed class AgentStepRunner(
         string directory,
         CancellationToken cancellationToken)
     {
-        var path = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar));
-
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
-            await File.WriteAllTextAsync(
-                path, message.Length > 0 ? message : "The agent said nothing.", cancellationToken);
+            await StepFiles.WriteAsync(
+                directory, relative, message.Length > 0 ? message : "The agent said nothing.", cancellationToken);
 
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or ArgumentException or NotSupportedException or SecurityException)
+        catch (Exception ex) when (DiskErrors.Includes(ex))
         {
             logger.LogWarning(
                 ex, "Run {RunId} could not write the step's words to {Path}", run.Id, relative);

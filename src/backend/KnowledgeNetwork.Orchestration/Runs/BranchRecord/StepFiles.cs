@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 
 namespace KnowledgeNetwork.Orchestration.Runs.BranchRecord;
@@ -33,6 +34,26 @@ public static class StepFiles
     /// </remarks>
     public static string PathOf(Run run, int id, string stepName, string performer) =>
         $"{FolderOf(run)}/{Number(id)}-{Slug(stepName)}-{Slug(performer)}.md";
+
+    /// <summary>
+    /// Writes a step's words file, making its folder first. Throws what the file calls throw.
+    /// </summary>
+    /// <remarks>
+    /// The write itself, with no catch: what a failed write means differs by caller, so each caller
+    /// decides.
+    /// </remarks>
+    public static async Task WriteAsync(
+        string directory,
+        string path,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        var full = GitPaths.OnDisk(directory, path);
+
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+
+        await File.WriteAllTextAsync(full, text, cancellationToken);
+    }
 
     /// <summary>
     /// A step's lasting identity zero-padded to three digits. It is the number the step was given

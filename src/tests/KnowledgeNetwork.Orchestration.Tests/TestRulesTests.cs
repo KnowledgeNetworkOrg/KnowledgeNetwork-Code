@@ -57,6 +57,8 @@ public sealed partial class TestRulesTests
                 "Startup/",
                 "Workspaces/",
                 "ShorteningTests.cs",
+                "DiskErrorsTests.cs",
+                "Git/",
                 "TestRulesTests*",
             ]),
 

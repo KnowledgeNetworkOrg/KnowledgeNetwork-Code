@@ -1,4 +1,3 @@
-using System.Security;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
@@ -441,15 +440,14 @@ public sealed class LandingStep(
                 Directory.Delete(folder, recursive: true);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or ArgumentException or NotSupportedException or SecurityException)
+        catch (Exception ex) when (DiskErrors.Includes(ex))
         {
             logger.LogWarning(ex, "Run {RunId} could not clear its step files away", run.Id);
         }
     }
 
     private static string FolderPath(Run run, string directory) =>
-        Path.Combine(directory, StepFiles.FolderOf(run).Replace('/', Path.DirectorySeparatorChar));
+        GitPaths.OnDisk(directory, StepFiles.FolderOf(run));
 
     /// <summary>
     /// The commit the branch and the base branch last shared, or the stored base commit when git

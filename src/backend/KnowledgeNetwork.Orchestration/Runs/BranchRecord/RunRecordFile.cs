@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security;
 using System.Text;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging;
@@ -77,7 +76,7 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
             // it for longer than one step.
             await File.WriteAllTextAsync(file, Render(run), cancellationToken);
         }
-        catch (Exception ex) when (IsFilesystem(ex))
+        catch (Exception ex) when (DiskErrors.Includes(ex))
         {
             logger.LogWarning(ex, "Run {RunId} could not write its record to {File}", run.Id, file);
         }
@@ -96,7 +95,7 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
             // that is not there, which means the same thing to everyone above: nothing to remove.
             File.Delete(file);
         }
-        catch (Exception ex) when (IsFilesystem(ex))
+        catch (Exception ex) when (DiskErrors.Includes(ex))
         {
             logger.LogWarning(ex, "Run {RunId} could not remove its record at {File}", run.Id, file);
         }
@@ -106,20 +105,6 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
 
     private static string FullPath(Run run, string directory) =>
         Path.Combine(directory, Folder, "runs", $"{run.Id}.md");
-
-    /// <summary>
-    /// Every fault <c>File.WriteAllText</c> and <c>File.Delete</c> document, and nothing else.
-    /// </summary>
-    /// <remarks>
-    /// Cancellation is deliberately not in the list. A step being cancelled is not a filesystem
-    /// error, and swallowing it here would leave the run working after it had been told to stop.
-    /// </remarks>
-    private static bool IsFilesystem(Exception ex) =>
-        ex is IOException
-            or UnauthorizedAccessException
-            or ArgumentException
-            or NotSupportedException
-            or SecurityException;
 
     /// <summary>
     /// The whole page, built from the run record and nothing else — no git, no agent output.
