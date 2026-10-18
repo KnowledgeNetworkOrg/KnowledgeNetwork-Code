@@ -1,0 +1,133 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Power;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.StepRunning;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Workspaces;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
+
+/// <summary>
+/// Makes the coordinator's parts, in the order each needs the ones before it.
+/// </summary>
+/// <remarks>
+/// A field initialiser on the coordinator cannot name another field (CS0236), so a part that needs
+/// another part could not be made there. This class has an ordinary constructor, and the
+/// coordinator makes it in one field initialiser that names only its own parameters.
+/// </remarks>
+public sealed class CoordinatorParts
+{
+    public CoordinatorParts(
+        IRunStore runs,
+        IWorkspaceProvider workspaces,
+        ITaskBriefBuilder briefs,
+        IAgentStepRunner steps,
+        ILandingStep landing,
+        IBaseMerge baseMerge,
+        IPullRequestClient pullRequests,
+        IBranchClient branches,
+        IStepCommits commits,
+        PullRequestWords pullRequestWords,
+        IRunStatusReporter reporter,
+        IBoardStatusWriter board,
+        IRunEventHub events,
+        IMachinePower power,
+        IOptionsMonitor<RunOptions> runOptions,
+        TimeProvider time,
+        ILoggerFactory loggerFactory)
+    {
+        DraftPullRequests = new(
+            runs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
+
+        StepMoves = new(runs, events, loggerFactory.CreateLogger<StepMoveRecording>());
+
+        SilenceLoop = new(runs, events, power, time, loggerFactory.CreateLogger<SilenceWatchLoop>());
+
+        Sweep = new(runs, workspaces, loggerFactory.CreateLogger<UnownedFolderSweep>());
+
+        PublishedWork = new(
+            runs, pullRequests, branches, board, loggerFactory.CreateLogger<PublishedWorkUndo>());
+
+        RetryCommits = new(commits, baseMerge);
+
+        LoopLog = new(loggerFactory.CreateLogger<LoopDecisionLog>());
+
+        Live = new(runs, time);
+
+        Queueing = new(runs, runOptions, loggerFactory.CreateLogger<RunQueueing>());
+
+        Stopping = new(
+            runs, StepMoves, DraftPullRequests, reporter, events, loggerFactory.CreateLogger<StepStopping>());
+
+        CommitPoints = new(commits, loggerFactory.CreateLogger<StepCommitPoints>());
+
+        Workspaces = new(
+            runs, workspaces, StepMoves, Stopping, loggerFactory.CreateLogger<RunWorkspaces>());
+
+        Landing = new(
+            landing,
+            baseMerge,
+            runs,
+            StepMoves,
+            DraftPullRequests,
+            reporter,
+            events,
+            Live,
+            Stopping,
+            CommitPoints,
+            loggerFactory.CreateLogger<RunLanding>());
+
+        Walking = new(
+            runs,
+            briefs,
+            steps,
+            SilenceLoop,
+            LoopLog,
+            StepMoves,
+            DraftPullRequests,
+            reporter,
+            events,
+            Live,
+            power,
+            runOptions,
+            Stopping,
+            Workspaces,
+            Landing,
+            CommitPoints,
+            loggerFactory.CreateLogger<RunWalking>());
+    }
+
+    internal DraftPullRequestUpkeep DraftPullRequests { get; }
+
+    internal StepMoveRecording StepMoves { get; }
+
+    internal SilenceWatchLoop SilenceLoop { get; }
+
+    internal UnownedFolderSweep Sweep { get; }
+
+    internal PublishedWorkUndo PublishedWork { get; }
+
+    internal RetryCommits RetryCommits { get; }
+
+    internal LoopDecisionLog LoopLog { get; }
+
+    internal LiveAttempts Live { get; }
+
+    internal RunQueueing Queueing { get; }
+
+    internal StepStopping Stopping { get; }
+
+    internal StepCommitPoints CommitPoints { get; }
+
+    internal RunWorkspaces Workspaces { get; }
+
+    internal RunLanding Landing { get; }
+
+    internal RunWalking Walking { get; }
+}

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
@@ -214,16 +213,6 @@ public sealed class RunCoordinator(
     ILogger<RunCoordinator> logger,
     ILoggerFactory loggerFactory) : IRunCoordinator, IDisposable
 {
-    /// <summary>Prepare is always the first step; ADR-004 fixes it there, as it fixes land last.</summary>
-    private const int PreparePosition = 0;
-
-    /// <summary>
-    /// Working copies, kept beside the runs rather than inside them. Releasing one needs details
-    /// — which shared clone it hangs off — that nobody looking at a run should have to see.
-    /// </summary>
-    private readonly ConcurrentDictionary<string, Workspace> _workspaces =
-        new(StringComparer.OrdinalIgnoreCase);
-
     /// <summary>
     /// Steps outlive the web request that asked for them, so they must not be cancelled when it
     /// ends. They are cancelled when the application stops, or when a person cancels their run
@@ -231,31 +220,24 @@ public sealed class RunCoordinator(
     /// </summary>
     private readonly CancellationTokenSource _stopping = new();
 
-    /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
-    private int _passes;
-
-    private readonly LiveAttempts _live = new(runs, time);
-
-    private readonly RunQueueing _queueing = new(runs, runOptions, loggerFactory.CreateLogger<RunQueueing>());
-
-    private readonly DraftPullRequestUpkeep _draftPullRequests = new(
-        runs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
-
-    private readonly StepMoveRecording _stepMoves =
-        new(runs, events, loggerFactory.CreateLogger<StepMoveRecording>());
-
-    private readonly SilenceWatchLoop _silenceLoop =
-        new(runs, events, power, time, loggerFactory.CreateLogger<SilenceWatchLoop>());
-
-    private readonly UnownedFolderSweep _sweep =
-        new(runs, workspaces, loggerFactory.CreateLogger<UnownedFolderSweep>());
-
-    private readonly PublishedWorkUndo _publishedWork = new(
-        runs, pullRequests, branches, board, loggerFactory.CreateLogger<PublishedWorkUndo>());
-
-    private readonly RetryCommits _retryCommits = new(commits, baseMerge);
-
-    private readonly LoopDecisionLog _loopLog = new(loggerFactory.CreateLogger<LoopDecisionLog>());
+    private readonly CoordinatorParts _parts = new(
+        runs,
+        workspaces,
+        briefs,
+        steps,
+        landing,
+        baseMerge,
+        pullRequests,
+        branches,
+        commits,
+        pullRequestWords,
+        reporter,
+        board,
+        events,
+        power,
+        runOptions,
+        time,
+        loggerFactory);
 
     public async Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {
@@ -334,21 +316,26 @@ public sealed class RunCoordinator(
             NextStepId = numbered.Count + 1,
         };
 
-        return _queueing.StartOrQueue(run, StartFresh, TryStartQueued, _stopping.Token);
+        return _parts.Queueing.StartOrQueue(run, StartFresh, TryStartQueued, _stopping.Token);
     }
 
     /// <summary>Makes a fresh attempt for a run the queue is starting, and launches its work.</summary>
     private void StartFresh(string runId)
     {
-        var attempt = _live.Begin(runId, _stopping.Token);
+        var attempt = _parts.Live.Begin(runId, _stopping.Token);
 
-        Launch(runId, attempt, () => WorkAsync(runId, attempt));
+        _parts.Walking.Launch(
+            runId,
+            attempt,
+            () => _parts.Walking.WorkAsync(runId, attempt, _stopping.Token),
+            StartWaitingRuns,
+            _stopping.Token);
     }
 
     /// <summary>Starts a waiting run under its one-writer slot, or leaves it alone.</summary>
     private bool TryStartQueued(string runId)
     {
-        if (!_live.TryHoldWriter(runId))
+        if (!_parts.Live.TryHoldWriter(runId))
         {
             return false;
         }
@@ -356,7 +343,7 @@ public sealed class RunCoordinator(
         try
         {
             // Null when the run was discarded or cancelled since it was read.
-            if (_stepMoves.Moving(runId, PreparePosition, StepEvent.Start) is null)
+            if (_parts.StepMoves.Moving(runId, RunWorkspaces.PreparePosition, StepEvent.Start) is null)
             {
                 return false;
             }
@@ -367,110 +354,22 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _live.ReleaseWriter(runId);
+            _parts.Live.ReleaseWriter(runId);
         }
     }
 
-    /// <summary>
-    /// Starts a run's background work under its attempt, and settles the attempt once that work is
-    /// at rest and the run has ended.
-    /// </summary>
-    /// <remarks>
-    /// The work always begins, even when a cancel or the tool stopping got there first: it meets
-    /// the cancelled token itself and records the step it was about to take (STEP_MOVES_SPEC.md §4,
-    /// C3), and after an answer it applies a decision's choice before anything else. A task cancelled
-    /// before it began would skip both.
-    /// <para>
-    /// A run's place is taken when it starts and given back when it ends, not by the pass. An
-    /// answer's run already holds its place; a retry starts even when every place is taken. When the
-    /// work ends, the queue is offered its room.
-    /// </para>
-    /// </remarks>
-    private void Launch(string runId, LiveAttempt attempt, Func<Task> work)
-    {
-        Interlocked.Increment(ref _passes);
-
-        attempt.Work = Task.Run(async () =>
-        {
-            try
-            {
-                await work();
-            }
-            catch (Exception ex)
-            {
-                // The work records its own failures on a step, so one that reaches here escaped the
-                // bookkeeping itself. Nothing else awaits this task but a cancel, so it is said here
-                // rather than lost — and the run is failed at the step it rests on rather than left
-                // with nothing running and nothing to answer.
-                logger.LogError(ex, "Run {RunId} ended its work with an error that no step recorded", runId);
-
-                await FailUnrecordedAsync(runId, attempt, ex);
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _passes);
-
-                _live.SettleIfEnded(runId, attempt);
-
-                StartWaitingRuns();
-            }
-        });
-    }
-
-    /// <summary>
-    /// Ends a run whose background work threw outside any step, at the step it was sitting at, so it
-    /// does not rest between two steps with nothing running and nothing to report.
-    /// </summary>
-    /// <remarks>
-    /// Safe since #194: a step's ending and the loop's change to the list are one write, so the
-    /// step the run rests on is the one the loop chose, and a retry from it skips nothing.
-    /// <para>
-    /// A cancel or the tool stopping is left to its own path — the cancel records itself once the
-    /// work is at rest, and a restart ends the run as interrupted. A person's step already reached
-    /// is left waiting: the run is not stuck, it is waiting to be answered. A run that has already
-    /// ended, or gone, is left alone.
-    /// </para>
-    /// <para>
-    /// <b>Never throws</b>: it is the last line of a background task, and a failure to record the
-    /// failure must not fault the task a cancel awaits.
-    /// </para>
-    /// </remarks>
-    private async Task FailUnrecordedAsync(string runId, LiveAttempt attempt, Exception ex)
-    {
-        if (attempt.Token.IsCancellationRequested)
-        {
-            return;
-        }
-
-        try
-        {
-            if (runs.Find(runId) is not { CurrentPosition: { } position } run
-                || run.State.IsEnded()
-                || run.Steps[position] is { Performer: RunPerformer.Person, StartedAt: not null })
-            {
-                return;
-            }
-
-            await StopAsync(runId, position, $"The run failed between its steps: {ex.Message}");
-        }
-        catch (Exception recording)
-        {
-            logger.LogError(recording, "Run {RunId} failed, and its step could not be recorded either", runId);
-        }
-    }
-
-    private void StartWaitingRuns() => _queueing.StartWaitingRuns(TryStartQueued, _stopping.Token);
+    private void StartWaitingRuns() => _parts.Queueing.StartWaitingRuns(TryStartQueued, _stopping.Token);
 
     /// <summary>
     /// How many runs have background work under way in this process. Nothing in the coordinator
     /// reads it to decide anything; it is for tests, to know when the background work has come to
     /// rest.
     /// </summary>
-    public int PassesUnderWay => Volatile.Read(ref _passes);
+    public int PassesUnderWay => _parts.Walking.PassesUnderWay;
 
-    public RunQueue Queue() => _queueing.Queue();
+    public RunQueue Queue() => _parts.Queueing.Queue();
 
-    public bool ReleaseQueue() => _queueing.ReleaseQueue(TryStartQueued, _stopping.Token);
+    public bool ReleaseQueue() => _parts.Queueing.ReleaseQueue(TryStartQueued, _stopping.Token);
 
     public IReadOnlyList<Run> All() => runs.All();
 
@@ -539,7 +438,7 @@ public sealed class RunCoordinator(
     public async Task<DiscardResult?> DiscardAsync(string id, CancellationToken stopWaiting = default)
     {
         // Held for the whole undo.
-        if (!_live.TryHoldWriter(id))
+        if (!_parts.Live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -552,7 +451,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _live.ReleaseWriter(id);
+            _parts.Live.ReleaseWriter(id);
         }
     }
 
@@ -574,16 +473,16 @@ public sealed class RunCoordinator(
             return DiscardRefused("This run has not ended, so cancel it first, then discard it.");
         }
 
-        await _live.UnwoundAsync(id, stopWaiting, _stopping.Token);
+        await _parts.Live.UnwoundAsync(id, stopWaiting, _stopping.Token);
 
-        if (_live.IsStopping(id))
+        if (_parts.Live.IsStopping(id))
         {
             return DiscardRefused("This run is still stopping, so try again in a moment.");
         }
 
         if (undoPublished)
         {
-            await _publishedWork.UndoPublishedAsync(run, _stopping.Token);
+            await _parts.PublishedWork.UndoPublishedAsync(run, _stopping.Token);
 
             // The undo was cut short, so the run is kept for a Discard after the restart to finish.
             if (_stopping.IsCancellationRequested)
@@ -592,7 +491,7 @@ public sealed class RunCoordinator(
             }
         }
 
-        var workspace = _workspaces.TryRemove(id, out var held) ? held : RebuildWorkspace(run);
+        var workspace = _parts.Workspaces.Take(run);
 
         if (workspace is not null)
         {
@@ -615,13 +514,13 @@ public sealed class RunCoordinator(
         runs.Remove(id);
 
         // Work under way settles its own attempt; a run waiting at a gate has none left to do it.
-        if (_live.TryGet(id, out var attempt))
+        if (_parts.Live.TryGet(id, out var attempt))
         {
             lock (attempt)
             {
                 if (!attempt.Settled && !attempt.Cancelling && attempt.Work.IsCompleted)
                 {
-                    _live.Settle(id, attempt);
+                    _parts.Live.Settle(id, attempt);
                 }
             }
         }
@@ -640,7 +539,7 @@ public sealed class RunCoordinator(
         // One writer per run. The window disables its box once an answer is sent, and this makes the
         // endpoint itself refuse a second answer that races the first, or a cancel, rather than
         // letting two commits and two continuations run over each other in one working copy.
-        if (!_live.TryHoldWriter(id))
+        if (!_parts.Live.TryHoldWriter(id))
         {
             return Refused("This run is already being answered or cancelled.");
         }
@@ -684,7 +583,7 @@ public sealed class RunCoordinator(
             // nothing is cancelled. This request already holds the run's one writer slot.
             if (deciding && answer == DecideAnswer.Pause)
             {
-                if (_stepMoves.Moving(id, position, StepEvent.Pause) is null)
+                if (_parts.StepMoves.Moving(id, position, StepEvent.Pause) is null)
                 {
                     return runs.Find(id) is null
                         ? null
@@ -696,7 +595,7 @@ public sealed class RunCoordinator(
                 return new AnswerResult { Succeeded = true, Detail = "The run was paused." };
             }
 
-            var attempt = _live.AttemptFor(id, _stopping.Token);
+            var attempt = _parts.Live.AttemptFor(id, _stopping.Token);
 
             PersonStepResult result;
 
@@ -752,7 +651,7 @@ public sealed class RunCoordinator(
 
             try
             {
-                recorded = _stepMoves.Moving(
+                recorded = _parts.StepMoves.Moving(
                     id,
                     position,
                     answered,
@@ -787,7 +686,7 @@ public sealed class RunCoordinator(
 
             if (decision is { Change: not null } decided && choice is { } logged)
             {
-                _loopLog.LogAfterAnswer(id, logged, decided);
+                _parts.LoopLog.LogAfterAnswer(id, logged, decided);
             }
 
             // The answer is a step that wrote a commit, so the draft's account is one step stale
@@ -797,14 +696,16 @@ public sealed class RunCoordinator(
             // A restart closed every transcript, and this answer's next pass would publish into one.
             events.Reopen(id);
 
-            Launch(
+            _parts.Walking.Launch(
                 id,
                 attempt,
                 async () =>
                 {
-                    await _draftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
-                    await ContinueAsync(id, position + 1, attempt);
-                });
+                    await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
+                    await _parts.Walking.ContinueAsync(id, position + 1, attempt, _stopping.Token);
+                },
+                StartWaitingRuns,
+                _stopping.Token);
 
             logger.LogInformation("Run {RunId} was answered at {Step}.", id, run.Steps[position].Name);
 
@@ -812,7 +713,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _live.ReleaseWriter(id);
+            _parts.Live.ReleaseWriter(id);
         }
     }
 
@@ -820,7 +721,7 @@ public sealed class RunCoordinator(
     {
         // The same one-writer slot an answer takes, so a cancel never races an answer being sealed
         // into the same working copy.
-        if (!_live.TryHoldWriter(id))
+        if (!_parts.Live.TryHoldWriter(id))
         {
             return runs.Find(id) is null ? null : CancelRefused("This run is already being answered or cancelled.");
         }
@@ -831,7 +732,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _live.ReleaseWriter(id);
+            _parts.Live.ReleaseWriter(id);
 
             // A waiting run is skipped by the queue while it is being cancelled. When the cancel was
             // refused, nothing else would offer it a place again until a run ends. When it succeeded,
@@ -860,7 +761,7 @@ public sealed class RunCoordinator(
             return CancelRefused(early);
         }
 
-        var attempt = _live.AttemptFor(id, _stopping.Token);
+        var attempt = _parts.Live.AttemptFor(id, _stopping.Token);
         string? refusal;
 
         // Asked again under the lock landing starts under, so a cancel either comes before landing
@@ -879,7 +780,7 @@ public sealed class RunCoordinator(
             {
                 // An attempt made just now for a run that ended in the meantime: no work of its own
                 // will ever finish to settle it.
-                _live.Settle(id, attempt);
+                _parts.Live.Settle(id, attempt);
             }
         }
 
@@ -903,7 +804,7 @@ public sealed class RunCoordinator(
         {
             lock (attempt)
             {
-                _live.Settle(id, attempt);
+                _parts.Live.Settle(id, attempt);
             }
         }
     }
@@ -966,10 +867,10 @@ public sealed class RunCoordinator(
             // draft at landing: a cancel never reaches a landing that has started.
             var cancelled = started ? RunEdits.CancelledByAPerson : RunEdits.CancelledBeforeItStarted;
             var detail = DraftPullRequestUpkeep.MayHoldUnrecordedPullRequest(run, position)
-                ? await _draftPullRequests.CloseUnrecordedAsync(run, cancelled, _stopping.Token)
-                : await _draftPullRequests.CloseDraftAsync(run, cancelled, _stopping.Token);
+                ? await _parts.DraftPullRequests.CloseUnrecordedAsync(run, cancelled, _stopping.Token)
+                : await _parts.DraftPullRequests.CloseDraftAsync(run, cancelled, _stopping.Token);
 
-            if (_stepMoves.Moving(
+            if (_parts.StepMoves.Moving(
                     id,
                     position,
                     StepEvent.Cancel,
@@ -998,7 +899,7 @@ public sealed class RunCoordinator(
     {
         // The same one-writer slot an answer and a cancel take, so a retry never races one of
         // them, or another retry, in the same working copy.
-        if (!_live.TryHoldWriter(id))
+        if (!_parts.Live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -1045,7 +946,7 @@ public sealed class RunCoordinator(
                 return RetryRefused("This run's working copy is gone, so run the card again.");
             }
 
-            if ((_workspaces.TryGetValue(id, out var held) ? held : RebuildWorkspace(run)) is null)
+            if (_parts.Workspaces.Find(run) is null)
             {
                 return RetryRefused("This run's working copy cannot be rebuilt, so run the card again.");
             }
@@ -1062,7 +963,7 @@ public sealed class RunCoordinator(
 
             // The last pass in this process may still be unwinding, and its failure report could
             // reach the board after this retry reports Started.
-            if (_live.TryGet(id, out var resting) && !resting.Work.IsCompleted)
+            if (_parts.Live.TryGet(id, out var resting) && !resting.Work.IsCompleted)
             {
                 return RetryRefused("This run's last attempt is still coming to rest, so it cannot be retried yet.");
             }
@@ -1076,12 +977,12 @@ public sealed class RunCoordinator(
                 // What the ended attempt left is committed, never discarded.
                 if (await commits.AnythingChangedAsync(directory, _stopping.Token))
                 {
-                    await _retryCommits.CommitLeftBehindAsync(run, position, step, directory, attempt, _stopping.Token);
+                    await _parts.RetryCommits.CommitLeftBehindAsync(run, position, step, directory, attempt, _stopping.Token);
                 }
 
                 if (wentBack)
                 {
-                    await _retryCommits.GoBackAsync(run, position, step, directory, name, attempt, _stopping.Token);
+                    await _parts.RetryCommits.GoBackAsync(run, position, step, directory, name, attempt, _stopping.Token);
                 }
 
                 head = step.Performer == RunPerformer.Person
@@ -1098,7 +999,7 @@ public sealed class RunCoordinator(
             }
 
             // The attempt goes up and the step's fields are cleared; a person's step goes back to Waiting.
-            if (_stepMoves.Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
+            if (_parts.StepMoves.Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
             {
                 return RetryRefused(
                     "The run could not be moved back to the step, so it was not retried. What it "
@@ -1125,7 +1026,7 @@ public sealed class RunCoordinator(
                 // A fresh run stands with only the steps before the ended one behind it, so the
                 // draft is offered at the last step before the boundary, not the ended step itself:
                 // otherwise retrying a step before the boundary would open a draft too early.
-                await _draftPullRequests.KeepPullRequestCurrentAsync(id, position - 1, _stopping.Token);
+                await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position - 1, _stopping.Token);
             }
 
             await reporter.ReportAsync(moved, RunMoment.Started, _stopping.Token);
@@ -1144,9 +1045,14 @@ public sealed class RunCoordinator(
                 };
             }
 
-            var next = _live.Begin(id, _stopping.Token);
+            var next = _parts.Live.Begin(id, _stopping.Token);
 
-            Launch(id, next, () => ContinueAsync(id, position, next));
+            _parts.Walking.Launch(
+                id,
+                next,
+                () => _parts.Walking.ContinueAsync(id, position, next, _stopping.Token),
+                StartWaitingRuns,
+                _stopping.Token);
 
             // Retrying the run that held the queue ends the hold, and the retried run takes a place
             // even when none is free: a retry never queues.
@@ -1163,14 +1069,14 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _live.ReleaseWriter(id);
+            _parts.Live.ReleaseWriter(id);
         }
     }
 
     public async Task<ResumeResult?> ResumeAsync(string id)
     {
         // The same one-writer slot an answer, a cancel and a retry take.
-        if (!_live.TryHoldWriter(id))
+        if (!_parts.Live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -1200,7 +1106,7 @@ public sealed class RunCoordinator(
 
             // The decision goes back to waiting already reached, so its three choices are offered
             // again. No pass starts: the run kept its place while paused, and keeps it.
-            if (_stepMoves.Moving(id, position, StepEvent.Resume) is null)
+            if (_parts.StepMoves.Moving(id, position, StepEvent.Resume) is null)
             {
                 return ResumeRefused("The run could not be moved back to its decision, so it was not resumed.");
             }
@@ -1219,7 +1125,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _live.ReleaseWriter(id);
+            _parts.Live.ReleaseWriter(id);
         }
     }
 
@@ -1262,7 +1168,7 @@ public sealed class RunCoordinator(
     {
         // The slot a discard takes, so a discard cannot read the pull request as open and undo it
         // while this merges it.
-        if (!_live.TryHoldWriter(id))
+        if (!_parts.Live.TryHoldWriter(id))
         {
             return runs.Find(id) is null
                 ? null
@@ -1275,7 +1181,7 @@ public sealed class RunCoordinator(
         }
         finally
         {
-            _live.ReleaseWriter(id);
+            _parts.Live.ReleaseWriter(id);
         }
     }
 
@@ -1313,9 +1219,9 @@ public sealed class RunCoordinator(
         }
 
         // Checked before merging, so the discard after the merge is never refused.
-        await _live.UnwoundAsync(id, stopWaiting, _stopping.Token);
+        await _parts.Live.UnwoundAsync(id, stopWaiting, _stopping.Token);
 
-        if (_live.IsStopping(id))
+        if (_parts.Live.IsStopping(id))
         {
             return new MergeResult { Succeeded = false, Detail = "This run is still stopping, so try again in a moment." };
         }
@@ -1366,34 +1272,6 @@ public sealed class RunCoordinator(
     }
 
     /// <summary>
-    /// The handle to a run's working copy, rebuilt from what was stored when it was made.
-    /// </summary>
-    /// <remarks>
-    /// Handles are held in memory, so a run started before the tool last restarted has none here,
-    /// while its folder is still on disk. Null when the run never got a working copy — it failed
-    /// at <c>prepare</c> — or when its stored repository name is unusable, which is logged: the
-    /// run is still forgotten either way.
-    /// </remarks>
-    private Workspace? RebuildWorkspace(Run run)
-    {
-        if (run is not { Directory: { } directory, Branch: { } branch, BaseBranch: { } baseBranch, BaseCommit: { } baseCommit })
-        {
-            return null;
-        }
-
-        try
-        {
-            return workspaces.Rebuild(run.Repository, directory, branch, baseBranch, baseCommit, run.StartedAt);
-        }
-        catch (WorkspaceException ex)
-        {
-            logger.LogWarning(ex, "Could not rebuild the working copy for run {RunId}", run.Id);
-
-            return null;
-        }
-    }
-
-    /// <summary>
     /// Ends every run a restart left mid-step or between two steps, as interrupted.
     /// </summary>
     /// <remarks>
@@ -1428,12 +1306,12 @@ public sealed class RunCoordinator(
                 if (step.State == RunStepState.Running
                     && step.Performer is RunPerformer.Tool or RunPerformer.Agent)
                 {
-                    _stepMoves.Moving(run.Id, position, StepEvent.Interrupt, "The tool was stopped before this step finished.");
+                    _parts.StepMoves.Moving(run.Id, position, StepEvent.Interrupt, "The tool was stopped before this step finished.");
                 }
                 else if (step.State == RunStepState.Waiting
                     && step.Performer is RunPerformer.Tool or RunPerformer.Agent)
                 {
-                    _stepMoves.Moving(run.Id, position, StepEvent.Interrupt, "The tool stopped before this step began.");
+                    _parts.StepMoves.Moving(run.Id, position, StepEvent.Interrupt, "The tool stopped before this step began.");
                 }
                 else if (step.State == RunStepState.Waiting
                     && step.Performer == RunPerformer.Person
@@ -1446,921 +1324,9 @@ public sealed class RunCoordinator(
             events.Close(run.Id);
         }
 
-        await _sweep.SweepUnownedAsync(cancellationToken);
+        await _parts.Sweep.SweepUnownedAsync(cancellationToken);
 
         StartWaitingRuns();
-    }
-
-    /// <summary>
-    /// A newly started run: a working copy first, then its steps.
-    /// </summary>
-    /// <remarks>
-    /// One background task rather than one per step, because the steps are strictly sequential — each one
-    /// is handed what the last one produced — and because a run that is abandoned halfway needs
-    /// exactly one thing to stop.
-    /// </remarks>
-    private async Task WorkAsync(string runId, LiveAttempt attempt)
-    {
-        if (runs.Find(runId) is { } starting)
-        {
-            // Before the copy rather than after it. Somebody watching the project board should see
-            // the card taken the moment the tool takes it, not minutes later when a first clone of
-            // a large repository has finally finished.
-            await reporter.ReportAsync(starting, RunMoment.Started, _stopping.Token);
-        }
-
-        if (!await PrepareAsync(runId))
-        {
-            return;
-        }
-
-        await ContinueAsync(runId, PreparePosition + 1, attempt);
-    }
-
-    /// <summary>
-    /// Walks a run's steps from a position, then lands.
-    /// </summary>
-    /// <remarks>
-    /// The one path from a working copy to a pull request: a run started fresh and a run carried on
-    /// after a person's answer both come through here, so the two cannot drift apart. Reading the
-    /// card again rather than keeping a brief in memory is what makes that true across a restart.
-    /// </remarks>
-    private async Task ContinueAsync(string runId, int from, LiveAttempt attempt)
-    {
-        var run = runs.Find(runId);
-
-        if (run is null)
-        {
-            // Discarded before this was reached. There is nothing left to report into.
-            return;
-        }
-
-        TaskBrief brief;
-
-        try
-        {
-            brief = await briefs.BuildAsync(run, attempt.Token);
-        }
-        catch (Exception) when (_live.PersonCancelled(attempt.Token, _stopping.Token))
-        {
-            // The cancel records the step this was about to take.
-            return;
-        }
-        catch (Exception) when (_stopping.IsCancellationRequested)
-        {
-            // The tool stopping, not an unreadable card (STEP_MOVES_SPEC.md §4, C3). The brief is
-            // built after every loop has added its steps, so this is the step the run would really
-            // have taken next.
-            logger.LogInformation("Run {RunId} stopped with the tool while its brief was built.", runId);
-
-            await InterruptBeforeAsync(runId, from);
-
-            return;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Run {RunId} could not read its card", runId);
-
-            // Charged to the step the run was about to take, which is the one that reads the card.
-            await StopAsync(runId, from, $"The card could not be read: {ex.Message}");
-
-            return;
-        }
-
-        await RunStepsAsync(runId, from, brief, attempt);
-    }
-
-    /// <summary>
-    /// Records the tool stopping before a step began: a tool's or an agent's step is interrupted,
-    /// and a person's step is marked reached, exactly as walking to it would have, so it can be
-    /// answered after the restart.
-    /// </summary>
-    private async Task InterruptBeforeAsync(string runId, int position)
-    {
-        if (runs.Find(runId) is not { } run || position >= run.Steps.Count)
-        {
-            return;
-        }
-
-        if (run.Steps[position].Performer == RunPerformer.Person)
-        {
-            runs.Update(runId, current => current.Waiting(position));
-
-            return;
-        }
-
-        await StopAsync(runId, position, "The tool stopped before this step began.", @event: StepEvent.Interrupt);
-    }
-
-    /// <summary>
-    /// The agent's and the person's steps, in order, then landing.
-    /// </summary>
-    /// <remarks>
-    /// A person's step is where the run stops: the step is left waiting and the run idle, and
-    /// nothing here picks it up again — only <see cref="AnswerAsync"/> does that, and a machine
-    /// never answers its own gate.
-    /// <para>
-    /// A person's cancel is the other thing that stops it. A step whose agent it ended records
-    /// nothing; one whose agent had finished records its result, and the run stops before the next.
-    /// The cancel records the rest once this has come to rest.
-    /// </para>
-    /// </remarks>
-    private async Task RunStepsAsync(string runId, int from, TaskBrief brief, LiveAttempt attempt)
-    {
-        var run = runs.Find(runId);
-
-        if (run is null)
-        {
-            return;
-        }
-
-        // Every step between the first, prepare, and the last, land, is decided by its kind. The
-        // loops insert steps after the one that just ran (ADR-008), so the end of the list
-        // is read from the run as it stands after each step, never from the list it started with.
-        var position = from;
-
-        while (position < run.Steps.Count)
-        {
-            if (_live.PersonCancelled(attempt.Token, _stopping.Token))
-            {
-                return;
-            }
-
-            // Land is the last step. The base branch is tried before it is reached: a conflict
-            // inserts a Resolve at this very position, and the walk carries on from it; otherwise
-            // the run lands.
-            if (position == run.Steps.Count - 1)
-            {
-                if (!await LandOrResolveAsync(runId, run, attempt))
-                {
-                    return;
-                }
-
-                if (runs.Find(runId) is not { } afterTrial)
-                {
-                    return;
-                }
-
-                run = afterTrial;
-
-                continue;
-            }
-
-            if (run.Steps[position].Performer == RunPerformer.Person)
-            {
-                logger.LogInformation(
-                    "Run {RunId} waits at {Step} for a person.", runId, run.Steps[position].Name);
-
-                runs.Update(runId, current => current.Waiting(position));
-
-                return;
-            }
-
-            // A step already Running at the position the walk begins from was started by a retry
-            // (never a Land, which a retry sends back to waiting):
-            // its starting point is recorded and it was already moved, so it is run as it stands
-            // rather than read for a starting point and started again. Nothing else reaches a
-            // running step here — a fresh run and an answer both continue from a waiting step.
-            RunStep step;
-            Run current;
-
-            if (run.Steps[position].State == RunStepState.Running)
-            {
-                current = run;
-                step = run.Steps[position];
-            }
-            else
-            {
-                var startCommit = await StartingPointAsync(run, attempt);
-
-                // The read is the one wait between the check above and the start, so a cancel that
-                // arrived during it still lands on this step before it began.
-                if (_live.PersonCancelled(attempt.Token, _stopping.Token))
-                {
-                    return;
-                }
-
-                // So does the tool stopping, which also cut the read short. Starting the step anyway
-                // would record it with no starting point, and nothing could retry it from one.
-                if (_stopping.IsCancellationRequested)
-                {
-                    logger.LogInformation(
-                        "Run {RunId} stopped with the tool before {Step} began.", runId, run.Steps[position].Name);
-
-                    await InterruptBeforeAsync(runId, position);
-
-                    return;
-                }
-
-                // Null when the run was discarded mid-run, and there is nothing left to report into,
-                // or when the move was refused, which is logged.
-                if (_stepMoves.Moving(runId, position, StepEvent.Start, startCommit: startCommit) is not { } started)
-                {
-                    return;
-                }
-
-                current = started;
-                step = started.Steps[position];
-            }
-
-            if (step.Kind is not (RunStepKind.Plan or RunStepKind.Edit or RunStepKind.Check or RunStepKind.Review))
-            {
-                // Refused here, once the run is under way, rather than at start: the list was
-                // runnable in shape, and failing the step says exactly where it stopped.
-                await StopAsync(runId, position, $"This tool cannot run a step of kind {step.Kind} yet.");
-
-                return;
-            }
-
-            // A sleep during this step is measured from here, so a step that ran while the machine
-            // slept says so rather than reading as a slow agent. Prepare and Land never reach here.
-            var asleep = power.Read();
-
-            var options = runOptions.CurrentValue;
-            var noteMinutes = options.SilenceNoteMinutes;
-            var stopMinutes = options.SilenceStopMinutes;
-
-            using var silenced = CancellationTokenSource.CreateLinkedTokenSource(attempt.Token);
-            using var until = new CancellationTokenSource();
-
-            var watch = new SilenceWatch(noteMinutes, stopMinutes, events.Published(runId), power.Read());
-
-            var watching = _silenceLoop.WatchSilenceAsync(runId, position, noteMinutes, watch, silenced, until.Token);
-
-            AgentStepResult result;
-
-            try
-            {
-                try
-                {
-                    result = await steps.RunAsync(current, position, brief, silenced.Token, _stopping.Token);
-                }
-                finally
-                {
-                    // Before the step's ending is recorded, or a poll could write over its sentence.
-                    await until.CancelAsync();
-
-                    await watching;
-                }
-            }
-            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-            {
-                await StopAsync(
-                    runId,
-                    position,
-                    "The application stopped before the step finished.",
-                    @event: StepEvent.Interrupt,
-                    slept: power.Read().SleptSince(asleep));
-
-                return;
-            }
-            catch (Exception) when (watch.Stopped)
-            {
-                await StopAsync(
-                    runId,
-                    position,
-                    $"No word from the agent for {SilenceWatchLoop.Minutes(stopMinutes)}, so this step was stopped.",
-                    @event: StepEvent.Interrupt,
-                    slept: power.Read().SleptSince(asleep));
-
-                return;
-            }
-            catch (Exception) when (_live.PersonCancelled(attempt.Token, _stopping.Token))
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Run {RunId} failed during {Step}", runId, step.Name);
-
-                await StopAsync(
-                    runId,
-                    position,
-                    $"The {Name(step)} step could not be run: {ex.Message}",
-                    slept: power.Read().SleptSince(asleep));
-
-                return;
-            }
-
-            if (watch.Stopped)
-            {
-                await StopAsync(
-                    runId,
-                    position,
-                    $"No word from the agent for {SilenceWatchLoop.Minutes(stopMinutes)}, so this step was stopped.",
-                    @event: StepEvent.Interrupt,
-                    slept: power.Read().SleptSince(asleep));
-
-                return;
-            }
-
-            // The loop that owns this step decides what its ending means, and why a Check it ends as
-            // fix requested is not Failed (ADR-008 §3).
-            var decision = LoopRules.AfterStepEnded(current, position, result);
-
-            if (!result.Succeeded && decision.Outcome == LoopOutcome.Passes)
-            {
-                logger.LogInformation("Run {RunId} stopped at {Step}: {Detail}", runId, step.Name, result.Detail);
-
-                await StopAsync(
-                    runId,
-                    position,
-                    result.Detail,
-                    result.Commit,
-                    result.SessionId,
-                    result.RanWith,
-                    result.Outcome == AgentOutcome.OutOfAllowance
-                        ? StepEvent.RunOutOfAllowance
-                        : StepEvent.Fail,
-                    slept: power.Read().SleptSince(asleep),
-                    filesCommittedApart: result.FilesCommittedApart);
-
-                return;
-            }
-
-            // The loop's change is written with the ending that decided it, so a run stopped
-            // between two steps has the whole list the loop chose (#194, #268).
-            Run? ended;
-
-            try
-            {
-                ended = _stepMoves.Moving(
-                    runId,
-                    position,
-                    decision.EndsAsFixRequested ? StepEvent.RequestFix : StepEvent.Finish,
-                    (decision.SentenceAdded is { } sentence ? $"{result.Detail} {sentence}" : result.Detail)
-                        + SleepClause(power.Read().SleptSince(asleep)),
-                    otherChanges: run =>
-                    {
-                        var recorded = run.Recording(
-                            position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict,
-                            result.FilesCommittedApart);
-
-                        return decision.Change is { } change ? recorded.Applying(change) : recorded;
-                    });
-            }
-            catch (InvalidOperationException ex)
-            {
-                // One write, so a change that no longer fits the list leaves the step running.
-                // Recording the ending alone stops the run rather than leaving it for the next
-                // start to guess at (#194, #268).
-                logger.LogError(
-                    ex, "Run {RunId} could not write {Step}'s ending with its loop's change", runId, step.Name);
-
-                await StopAsync(
-                    runId,
-                    position,
-                    $"{result.Detail} The run's list changed while it worked, so what follows could "
-                        + "not be written.",
-                    result.Commit,
-                    result.SessionId,
-                    result.RanWith,
-                    slept: power.Read().SleptSince(asleep),
-                    alsoChanging: run => run.Recording(position, null, null, checkVerdict: result.CheckVerdict),
-                    filesCommittedApart: result.FilesCommittedApart);
-
-                return;
-            }
-
-            if (ended is null)
-            {
-                return;
-            }
-
-            if (decision.Change is not null)
-            {
-                _loopLog.LogAfterStep(runId, step, decision);
-            }
-
-            // After the write: a review that ends the run has its findings in the pull request's
-            // description already, and an open draft shows the failing Check or the pause before the
-            // run stops on it (#195).
-            await _draftPullRequests.KeepPullRequestCurrentAsync(runId, position, _stopping.Token);
-
-            // A decision is reached only once the pull request shows why the run stopped, so a person
-            // cannot answer it while the update is still running (#194).
-            if (decision.Change is { AddsADecision: true } reached)
-            {
-                runs.Update(runId, current => current.Waiting(reached.InsertAfterPosition + 1));
-            }
-
-            if (decision.Outcome == LoopOutcome.AskThePerson)
-            {
-                return;
-            }
-
-            if (runs.Find(runId) is not { } walked)
-            {
-                return;
-            }
-
-            run = walked;
-            position++;
-        }
-    }
-
-    /// <summary>
-    /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
-    /// conflicts and rounds are left, and stops at a decision when they are used up (ADR-008 §3, #167).
-    /// </summary>
-    /// <remarks>
-    /// The merge is tried on the machine rather than asked of GitHub, which computes
-    /// <c>mergeable</c> in the background and can still read "unknown". A trial always aborts its
-    /// merge, so no merge commit is added to a branch that does not need one; the Resolve merges
-    /// the base again at its own start.
-    /// </remarks>
-    /// <returns>Whether the walk carries on, which it does only to run an inserted Resolve.</returns>
-    private async Task<bool> LandOrResolveAsync(string runId, Run run, LiveAttempt attempt)
-    {
-        var land = run.Steps.Count - 1;
-
-        // Every path reaches Land waiting, a retried one included (#270). One that did not would
-        // have its Start refused and sit running where no cancel reaches it, so it fails, said.
-        if (run.Steps[land].State != RunStepState.Waiting)
-        {
-            await StopAsync(
-                runId,
-                land,
-                $"Land was {run.Steps[land].State} when the run reached it, not waiting, so nothing was "
-                    + "published. Retry it to try again.");
-
-            return false;
-        }
-
-        // A Land the person continued without resolution runs without a trial.
-        if (!LoopRules.TriesBeforeLand(run))
-        {
-            await LandAsync(runId, attempt);
-
-            return false;
-        }
-
-        IReadOnlyList<string> conflicted;
-
-        try
-        {
-            conflicted = await baseMerge.TrialAsync(run, attempt.Token);
-        }
-        catch (GitCommandException ex)
-        {
-            // The same shape as a failed push: nothing was published, and a retry tries again.
-            logger.LogWarning(ex, "Run {RunId} could not check its branch against {Base}", runId, run.BaseBranch);
-
-            await StopAsync(
-                runId,
-                land,
-                $"Whether this branch conflicts with {run.BaseBranch} could not be checked, so "
-                    + $"nothing was published. {ex.Explanation}");
-
-            return false;
-        }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-        {
-            // The tool stopping cut the trial short. Recording the Land as interrupted here keeps the
-            // run retryable, exactly as the stop just before Land does when there is no trial.
-            logger.LogInformation("Run {RunId} stopped with the tool while it checked its branch.", runId);
-
-            await InterruptBeforeAsync(runId, land);
-
-            return false;
-        }
-        catch (Exception) when (_live.PersonCancelled(attempt.Token, _stopping.Token))
-        {
-            return false;
-        }
-
-        var decision = LoopRules.AfterTrial(run, conflicted);
-
-        if (decision.Change is not { } change)
-        {
-            await LandAsync(runId, attempt);
-
-            return false;
-        }
-
-        try
-        {
-            runs.Update(runId, current => current.Applying(change));
-        }
-        catch (InvalidOperationException ex)
-        {
-            // Nothing else in this process would move the run again, so it is failed at Land
-            // rather than left sitting until the next start (#194).
-            logger.LogError(ex, "Run {RunId} could not write what its trial merge decided", runId);
-
-            await StopAsync(
-                runId,
-                land,
-                "The run's list changed while its branch was checked against "
-                    + $"{run.BaseBranch}, so what follows could not be written. Nothing was published.");
-
-            return false;
-        }
-
-        // The outside world catches up after the write, so a person waiting at the decision reads
-        // its reason in the pull request's account of the run (#194, #268).
-        await _draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, _stopping.Token);
-
-        // A decision is reached only once the pull request shows why the run stopped, so a person
-        // cannot answer it while the update is still running (#194).
-        if (change.AddsADecision)
-        {
-            runs.Update(runId, current => current.Waiting(change.InsertAfterPosition + 1));
-        }
-
-        if (decision.Outcome == LoopOutcome.Again)
-        {
-            logger.LogInformation(
-                "Run {RunId} resolves its conflict with {Base} before landing.", runId, run.BaseBranch);
-
-            return true;
-        }
-
-        logger.LogInformation("Run {RunId} decides at a Decide step after {Position}.", runId, change.InsertAfterPosition);
-
-        return false;
-    }
-
-    /// <summary>
-    /// The <c>land</c> step: pushes the branch and opens the pull request.
-    /// </summary>
-    /// <remarks>
-    /// Reached only when every step before it succeeded, because a failure returns out of the run
-    /// before this. Landing checks that for itself as well — it is the one step that makes work
-    /// public, so it does not take its caller's word for whether it should.
-    /// </remarks>
-    private async Task LandAsync(string runId, LiveAttempt attempt)
-    {
-        if (runs.Find(runId) is not { } walked)
-        {
-            // Discarded while the agent steps were running. Nothing left to publish or report to.
-            return;
-        }
-
-        var land = walked.Steps.Count - 1;
-
-        // Read before the lock, since nothing may be awaited inside one.
-        var startCommit = await StartingPointAsync(walked, attempt);
-
-        // The tool stopping cut the read short, and landing is left to begin after the restart.
-        if (_stopping.IsCancellationRequested)
-        {
-            logger.LogInformation("Run {RunId} stopped with the tool before it landed.", runId);
-
-            await InterruptBeforeAsync(runId, land);
-
-            return;
-        }
-
-        Run finished;
-
-        // Land is always the last step. It starts under the lock a cancel takes to check that it
-        // has not, so a cancel that got there first keeps landing from ever starting.
-        lock (attempt)
-        {
-            if (attempt.Cancelling)
-            {
-                return;
-            }
-
-            if (_stepMoves.Moving(runId, land, StepEvent.Start, startCommit: startCommit) is { } started)
-            {
-                finished = started;
-            }
-            else
-            {
-                return;
-            }
-        }
-
-        LandingResult result;
-
-        try
-        {
-            result = await landing.RunAsync(finished, attempt.Token);
-        }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-        {
-            await StopAsync(
-                runId, land, "The application stopped before the work could be published.", @event: StepEvent.Interrupt);
-
-            return;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Run {RunId} failed while landing", runId);
-
-            await StopAsync(runId, land, $"The work could not be published: {ex.Message}");
-
-            return;
-        }
-
-        if (!result.Succeeded)
-        {
-            logger.LogInformation("Run {RunId} could not land: {Detail}", runId, result.Detail);
-
-            // A pull request landing found but could not finish is saved with the ending, or the
-            // board loses its link and Discard cannot close it (#194).
-            await StopAsync(
-                runId,
-                land,
-                result.Detail,
-                alsoChanging: result.PullRequestNumber is { } adopted
-                    ? run => run with { PullRequestNumber = adopted, PullRequestUrl = result.PullRequestUrl }
-                    : null);
-
-            return;
-        }
-
-        var landCommit = await LandedAtAsync(finished);
-
-        var landed = _stepMoves.Moving(
-            runId,
-            land,
-            StepEvent.Finish,
-            result.Detail,
-            otherChanges: run => (run with
-            {
-                PullRequestNumber = result.PullRequestNumber,
-                PullRequestUrl = result.PullRequestUrl,
-            })
-            .Recording(land, landCommit, sessionId: null));
-
-        // Only when there is something to review. A run that correctly published nothing has not
-        // produced anything for a person to look at, so saying it had would be a lie on the board.
-        if (landed is not null && result.PullRequestNumber is { } number)
-        {
-            // Landing built the description while its own step was still running, so the run block
-            // it left names the landing step as running. Rebuilt here from the finished run, so a
-            // computer with no record draws the landing step done with its sentence.
-            await _draftPullRequests.RefreshDescriptionAsync(landed, number, _stopping.Token);
-
-            await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
-        }
-
-        logger.LogInformation("Run {RunId} finished. {Detail}", runId, result.Detail);
-
-        // The run is over. A tab still watching its transcript needs to be told so, rather than
-        // sit open waiting for a live tail that will now never arrive.
-        events.Close(runId);
-    }
-
-    /// <summary>
-    /// The <c>prepare</c> step: a fresh copy of the repository, on a branch of its own.
-    /// </summary>
-    /// <returns>Whether the run should carry on.</returns>
-    private async Task<bool> PrepareAsync(string runId)
-    {
-        try
-        {
-            var current = runs.Find(runId);
-
-            if (current is null)
-            {
-                // Discarded while the step was queued. Nothing to prepare, nowhere to report to.
-                return false;
-            }
-
-            var workspace = await workspaces.CreateAsync(
-                new WorkspaceRequest
-                {
-                    Repository = current.Repository,
-                    CardNumber = current.CardNumber,
-                    CardTitle = current.CardTitle,
-                },
-                _stopping.Token);
-
-            _workspaces[runId] = workspace;
-
-            // Null when the run was discarded while it copied, or the move was refused, which is logged.
-            return _stepMoves.Moving(
-                runId,
-                PreparePosition,
-                StepEvent.Finish,
-                $"Copied the repository and cut {workspace.Branch} from {workspace.BaseBranch} "
-                + $"at {workspace.BaseCommit[..7]}.",
-                otherChanges: run => run with
-                {
-                    Branch = workspace.Branch,
-                    Directory = workspace.Directory,
-                    BaseBranch = workspace.BaseBranch,
-                    BaseCommit = workspace.BaseCommit,
-                }) is not null;
-        }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-        {
-            await StopAsync(
-                runId, PreparePosition, "The application stopped before the copy finished.", @event: StepEvent.Interrupt);
-        }
-        catch (GitCommandException ex)
-        {
-            // Its Explanation, not its Message. The message is the command line and git's own
-            // words; the explanation is the sentence written for whoever is looking at the board,
-            // which is the only audience a failed step has.
-            logger.LogWarning(ex, "Run {RunId} could not be prepared", runId);
-
-            await StopAsync(runId, PreparePosition, ex.Explanation);
-        }
-        catch (WorkspaceException ex)
-        {
-            // This one is written as a sentence to begin with, because it is only ever raised for
-            // a request that was wrong before anything was attempted.
-            logger.LogWarning(ex, "Run {RunId} could not be prepared", runId);
-
-            await StopAsync(runId, PreparePosition, ex.Message);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Run {RunId} could not be prepared", runId);
-
-            await StopAsync(runId, PreparePosition, $"Preparing the working copy failed: {ex.Message}");
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Ends a run at a step, by <see cref="StepEvent.Fail"/>, by <see cref="StepEvent.Interrupt"/>
-    /// when the tool stopping or the silence watch ended it, or by
-    /// <see cref="StepEvent.RunOutOfAllowance"/> when the account's allowance ran out. The steps
-    /// after it stay waiting.
-    /// </summary>
-    /// <remarks>
-    /// Only <see cref="StepEvent.Fail"/> tells the project board. It is told only if somebody asked
-    /// for that — moving a card backwards because a machine had a bad minute, because an allowance
-    /// ran out, or because a silent step was stopped is worse than leaving it where its owner put
-    /// it, so that moment is unmapped by default. It is never told while the tool is stopping: a
-    /// machine switching off is not the run failing, as <see cref="EndInterruptedRunsAsync"/> also
-    /// holds. <see cref="DraftPullRequestUpkeep.CloseDraftIfAnyAsync"/> leaves the draft open for any event but
-    /// <see cref="StepEvent.Fail"/>.
-    /// </remarks>
-    private async Task StopAsync(
-        string runId,
-        int position,
-        string detail,
-        string? commit = null,
-        string? sessionId = null,
-        StepRanWith? ranWith = null,
-        StepEvent @event = StepEvent.Fail,
-        TimeSpan slept = default,
-        Func<Run, Run>? alsoChanging = null,
-        IReadOnlyList<string>? filesCommittedApart = null)
-    {
-        try
-        {
-            detail = await _draftPullRequests.CloseDraftIfAnyAsync(runId, position, detail, @event, _stopping.Token) + SleepClause(slept);
-
-            var stopped = _stepMoves.Moving(
-                runId,
-                position,
-                @event,
-                detail,
-                otherChanges: run =>
-                    (alsoChanging?.Invoke(run) ?? run)
-                        .Recording(position, commit, sessionId, ranWith, filesCommittedApart: filesCommittedApart));
-
-            if (stopped is null)
-            {
-                return;
-            }
-
-            // The last rebuild came before this step, so the draft would still say it had not run.
-            // Not at landing, as with the close, nor while stopping, when it could only be cancelled.
-            if (stopped.PullRequestNumber is { } number
-                && position < stopped.Steps.Count - 1
-                && !_stopping.IsCancellationRequested)
-            {
-                await _draftPullRequests.RefreshDescriptionAsync(stopped, number, _stopping.Token);
-            }
-
-            // An allowance ending is not the card failing: the work is left where it is and the
-            // board is not told, so a person can retry it once the window resets (#197).
-            if (@event == StepEvent.RunOutOfAllowance)
-            {
-                logger.LogInformation(
-                    "Run {RunId} ran out of allowance at {Step}, so the board was not told.",
-                    runId,
-                    stopped.Steps[position].Name);
-
-                return;
-            }
-
-            // The same reason the draft is left open: a report sent now could only be cancelled on
-            // its way to GitHub.
-            if (_stopping.IsCancellationRequested)
-            {
-                logger.LogInformation(
-                    "Run {RunId} stopped with the tool, so the board was not told.", runId);
-
-                return;
-            }
-
-            if (@event != StepEvent.Fail)
-            {
-                logger.LogInformation(
-                    "Run {RunId} was interrupted at step {Position}, so the board was not told.",
-                    runId,
-                    position);
-
-                return;
-            }
-
-            await reporter.ReportAsync(stopped, RunMoment.Failed, _stopping.Token);
-        }
-        finally
-        {
-            // Every path that ends a run passes through here or through the successful landing, so
-            // this is the one place a run that ends early closes the transcript out — whatever
-            // happened on the way, or a watching tab waits forever for an end that never arrives.
-            events.Close(runId);
-        }
-    }
-
-    /// <summary>
-    /// The sentence a step's ending carries when the machine slept during it, so the step's time
-    /// does not read as a slow agent. Empty under a minute, because that is shorter than any sleep
-    /// a person would have noticed.
-    /// </summary>
-    private static string SleepClause(TimeSpan slept)
-    {
-        if (slept < TimeSpan.FromMinutes(1))
-        {
-            return string.Empty;
-        }
-
-        var minutes = (long)slept.TotalMinutes;
-        var hours = minutes / 60;
-        var rest = minutes % 60;
-
-        return hours > 0
-            ? $" The machine slept for {hours}h {rest}m during this step."
-            : $" The machine slept for {rest}m during this step.";
-    }
-
-    /// <summary>
-    /// The commit the run's working copy stands at, recorded as a step's starting point when it
-    /// starts (<c>STEP_MOVES_SPEC.md</c> §3), or null when it cannot be read.
-    /// </summary>
-    /// <remarks>
-    /// Never throws: a failed read must not fail a step it would not have failed before, and a
-    /// cancel or a shutdown during it is met by the caller, which then never starts the step.
-    /// </remarks>
-    private async Task<string?> StartingPointAsync(Run run, LiveAttempt attempt)
-    {
-        if (run.Directory is not { Length: > 0 } directory)
-        {
-            logger.LogWarning("Run {RunId} has no working copy to read a starting point from", run.Id);
-
-            return null;
-        }
-
-        try
-        {
-            return await commits.HeadAsync(directory, attempt.Token);
-        }
-        catch (Exception) when (attempt.Token.IsCancellationRequested)
-        {
-            // A cancel or the tool stopping, which the caller meets next; no fault in the copy.
-            return null;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not read its working copy's commit to start from", run.Id);
-
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// The commit the working copy stands at once landing has published, recorded on Land's
-    /// ending (<c>STEP_MOVES_SPEC.md</c> §3), or null when it cannot be read.
-    /// </summary>
-    /// <remarks>
-    /// Asked of the working copy rather than taken from anything landing returned, because landing
-    /// itself does not always push — a run that changed nothing does not, and by the time it does
-    /// the branch is usually already at this commit from the last step's own push.
-    /// <para>
-    /// Never throws, and never cut short by the tool stopping: the work is already public, and a
-    /// read that failed now would leave Land running with its pull request unrecorded.
-    /// </para>
-    /// </remarks>
-    private async Task<string?> LandedAtAsync(Run run)
-    {
-        if (run.Directory is not { Length: > 0 } directory)
-        {
-            return null;
-        }
-
-        try
-        {
-            return await commits.HeadAsync(directory, CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not read the commit it landed at", run.Id);
-
-            return null;
-        }
     }
 
     internal static string Name(RunStep step) => step.Name.ToLowerInvariant();
@@ -2371,7 +1337,7 @@ public sealed class RunCoordinator(
         // still reads _stopping.Token on its way out, which throws on a disposed source (#160). A
         // source with no timer and no linked tokens holds nothing that needs freeing. No run's own
         // source is disposed here either, for the same reason: each goes once its work is at rest.
-        _queueing.Dispose();
+        _parts.Queueing.Dispose();
         _stopping.Cancel();
     }
 }

@@ -67,7 +67,7 @@ public sealed partial class RunCoordinatorTests
         {
             var reporter = new PretendReporter();
             var events = new PretendEventHub();
-            var logger = new RecordingLogger<RunCoordinator>();
+            var factory = new RecordingLoggerFactory();
 
             var steps = new PretendSteps(step => step == "Edit"
                 ? new AgentStepResult
@@ -84,7 +84,7 @@ public sealed partial class RunCoordinatorTests
                 .WithWorkflows(NoReviewList())
                 .WithReporter(reporter)
                 .WithEvents(events)
-                .WithLogger(logger)
+                .WithLoggerFactory(factory)
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -92,7 +92,7 @@ public sealed partial class RunCoordinatorTests
 
             // Started is the only thing the board was told: an allowance ending is not the card failing.
             reporter.Told.ShouldBe(new[] { RunMoment.Started });
-            logger.Entries.ShouldContain(entry => entry.Message.Contains("ran out of allowance at")
+            factory.EntriesOf<StepStopping>().ShouldContain(entry => entry.Message.Contains("ran out of allowance at")
                     && entry.Message.Contains("so the board was not told"));
 
             await coordinator.DiscardAsync(started.Id);

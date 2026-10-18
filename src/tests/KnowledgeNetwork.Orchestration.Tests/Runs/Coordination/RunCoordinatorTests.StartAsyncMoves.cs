@@ -356,7 +356,7 @@ public sealed partial class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var events = new PretendEventHub();
-            var logger = new RecordingLogger<RunCoordinator>();
+            var factory = new RecordingLoggerFactory();
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
@@ -364,7 +364,7 @@ public sealed partial class RunCoordinatorTests
                 .WithReporter(new PretendReporter())
                 .WithEvents(events)
                 .WithCommits(new HeadsThatStop(5, () => throw new InvalidOperationException("git could not be run.")))
-                .WithLogger(logger)
+                .WithLoggerFactory(factory)
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -374,7 +374,7 @@ public sealed partial class RunCoordinatorTests
             landed.PullRequestNumber.ShouldBe(50);
             Step(landed, "Land").Commit.ShouldBeNull();
             Tuples(store.Moves(started.Id))[^1].ShouldBe((4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
-            logger.Entries.ShouldContain(entry => entry.Message.Contains("could not read the commit it landed at"));
+            factory.EntriesOf<StepCommitPoints>().ShouldContain(entry => entry.Message.Contains("could not read the commit it landed at"));
         });
     }
 

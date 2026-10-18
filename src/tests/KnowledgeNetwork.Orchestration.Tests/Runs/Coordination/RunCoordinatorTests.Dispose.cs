@@ -102,7 +102,7 @@ public sealed partial class RunCoordinatorTests
         {
             var reporter = new PretendReporter();
             var events = new PretendEventHub();
-            var logger = new RecordingLogger<RunCoordinator>();
+            var factory = new RecordingLoggerFactory();
 
             RunCoordinator? coordinator = null;
 
@@ -122,7 +122,7 @@ public sealed partial class RunCoordinatorTests
                 .WithAgentSteps(steps)
                 .WithReporter(reporter)
                 .WithEvents(events)
-                .WithLogger(logger)
+                .WithLoggerFactory(factory)
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -140,7 +140,7 @@ public sealed partial class RunCoordinatorTests
             // A machine stopping is not the person's run failing, and a report sent with a
             // cancelled token could only be cancelled on its way to GitHub.
             reporter.Told.ShouldNotContain(RunMoment.Failed);
-            logger.Entries.ShouldContain(entry => entry.Message.Contains("so the board was not told"));
+            factory.EntriesOf<StepStopping>().ShouldContain(entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
@@ -151,7 +151,7 @@ public sealed partial class RunCoordinatorTests
         {
             var reporter = new PretendReporter();
             var events = new PretendEventHub();
-            var logger = new RecordingLogger<RunCoordinator>();
+            var factory = new RecordingLoggerFactory();
 
             RunCoordinator? coordinator = null;
 
@@ -160,7 +160,7 @@ public sealed partial class RunCoordinatorTests
                 .WithLanding(new StoppingLanding(() => coordinator!.Dispose()))
                 .WithReporter(reporter)
                 .WithEvents(events)
-                .WithLogger(logger)
+                .WithLoggerFactory(factory)
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -172,7 +172,7 @@ public sealed partial class RunCoordinatorTests
             Tuples(store.Moves(started.Id))[^1].ShouldBe((stopped.Steps.Count - 1, RunStepState.Running, StepEvent.Interrupt, RunStepState.Interrupted));
 
             reporter.Told.ShouldNotContain(RunMoment.Failed);
-            logger.Entries.ShouldContain(entry => entry.Message.Contains("so the board was not told"));
+            factory.EntriesOf<StepStopping>().ShouldContain(entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
@@ -185,7 +185,7 @@ public sealed partial class RunCoordinatorTests
         {
             var reporter = new PretendReporter();
             var events = new PretendEventHub();
-            var logger = new RecordingLogger<RunCoordinator>();
+            var factory = new RecordingLoggerFactory();
 
             RunCoordinator? coordinator = null;
 
@@ -193,7 +193,7 @@ public sealed partial class RunCoordinatorTests
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithReporter(reporter)
                 .WithEvents(events)
-                .WithLogger(logger)
+                .WithLoggerFactory(factory)
                 .WithBaseMerge(new StoppingBaseMerge(() => coordinator!.Dispose()))
                 .Build();
 
@@ -206,7 +206,7 @@ public sealed partial class RunCoordinatorTests
             Tuples(store.Moves(started.Id))[^1].ShouldBe((stopped.Steps.Count - 1, RunStepState.Waiting, StepEvent.Interrupt, RunStepState.Interrupted));
 
             reporter.Told.ShouldNotContain(RunMoment.Failed);
-            logger.Entries.ShouldContain(entry => entry.Message.Contains("so the board was not told"));
+            factory.EntriesOf<StepStopping>().ShouldContain(entry => entry.Message.Contains("so the board was not told"));
         });
     }
 
