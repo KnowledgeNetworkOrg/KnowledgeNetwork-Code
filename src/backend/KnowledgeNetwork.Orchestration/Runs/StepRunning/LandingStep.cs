@@ -405,7 +405,7 @@ public sealed class LandingStep(
 
                     StageEverything = false,
                     AlsoStage = cleared,
-                    Trailers = [new("Run-Id", run.Id), new("Outcome", "succeeded")],
+                    Trailers = StepTrailers.ForRunCommit(run),
                 },
                 cancellationToken);
 

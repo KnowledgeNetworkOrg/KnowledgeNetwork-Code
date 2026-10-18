@@ -1,4 +1,3 @@
-using System.Globalization;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
@@ -28,7 +27,7 @@ public sealed class RetryCommits(
                     Directory = directory,
                     Subject = $"Retry {name} {AgentStepRunner.Card(run)} — attempt {attempt + 1}",
                     StageEverything = true,
-                    Trailers = RetryTrailers(run, step.Id, position, name, step.StartCommit!, attempt + 1),
+                    Trailers = StepTrailers.ForRetry(run, name, step.Id, position, step.StartCommit!, attempt + 1),
                 },
                 token);
         }
@@ -97,42 +96,5 @@ public sealed class RetryCommits(
         {
             await commits.PushAsync(directory, branch, token);
         }
-    }
-
-    /// <summary>
-    /// The trailers on the commit that marks a retry. Written directly rather than through
-    /// <see cref="StepTrailers.For"/> because it is not the end of a step and has no outcome.
-    /// </summary>
-    private static IReadOnlyList<KeyValuePair<string, string>> RetryTrailers(
-        Run run,
-        int id,
-        int position,
-        string step,
-        string stepBase,
-        int attempt)
-    {
-        var trailers = new List<KeyValuePair<string, string>>
-        {
-            new("Run-Id", run.Id),
-            new("Step", step),
-            new("Step-Id", id.ToString(CultureInfo.InvariantCulture)),
-            new("Step-Position", position.ToString(CultureInfo.InvariantCulture)),
-            new("Step-Base", stepBase),
-        };
-
-        if (run.CardNumber is { } number)
-        {
-            trailers.Add(new KeyValuePair<string, string>("Card", $"{run.Repository}#{number}"));
-        }
-
-        if (run.ItemId is { Length: > 0 } itemId)
-        {
-            trailers.Add(new KeyValuePair<string, string>("Board-Item", itemId));
-        }
-
-        trailers.Add(new KeyValuePair<string, string>("Attempt", attempt.ToString(CultureInfo.InvariantCulture)));
-        trailers.Add(new KeyValuePair<string, string>("Cause", "person"));
-
-        return trailers;
     }
 }
