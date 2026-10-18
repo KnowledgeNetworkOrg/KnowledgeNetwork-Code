@@ -264,13 +264,12 @@ public sealed class BoardStatusWriter(
         }
         else if (clears)
         {
-            await gh.RunAsync(
+            await gh.GraphQlAsync(
+                ClearMutationTemplate,
                 [
-                    "api", "graphql",
-                    "-f", $"project={field.ProjectId}",
-                    "-f", $"item={itemId}",
-                    "-f", $"field={field.FieldId}",
-                    "-f", $"query={ClearMutationTemplate}",
+                    GraphQlVariable.Text("project", field.ProjectId),
+                    GraphQlVariable.Text("item", itemId),
+                    GraphQlVariable.Text("field", field.FieldId),
                 ],
                 cancellationToken);
 
@@ -302,12 +301,11 @@ public sealed class BoardStatusWriter(
 
         try
         {
-            await gh.RunAsync(
+            await gh.GraphQlAsync(
+                ArchiveMutationTemplate,
                 [
-                    "api", "graphql",
-                    "-f", $"project={field.ProjectId}",
-                    "-f", $"item={itemId}",
-                    "-f", $"query={ArchiveMutationTemplate}",
+                    GraphQlVariable.Text("project", field.ProjectId),
+                    GraphQlVariable.Text("item", itemId),
                 ],
                 cancellationToken);
         }
@@ -327,22 +325,20 @@ public sealed class BoardStatusWriter(
         string? afterItemId,
         CancellationToken cancellationToken)
     {
-        List<string> args =
+        List<GraphQlVariable> variables =
         [
-            "api", "graphql",
-            "-f", $"project={field.ProjectId}",
-            "-f", $"item={itemId}",
-            "-f", $"query={PositionMutationTemplate}",
+            GraphQlVariable.Text("project", field.ProjectId),
+            GraphQlVariable.Text("item", itemId),
         ];
 
         if (!string.IsNullOrWhiteSpace(afterItemId))
         {
-            args.AddRange(["-f", $"after={afterItemId}"]);
+            variables.Add(GraphQlVariable.Text("after", afterItemId));
         }
 
         try
         {
-            await gh.RunAsync(args, cancellationToken);
+            await gh.GraphQlAsync(PositionMutationTemplate, variables, cancellationToken);
         }
         // Two cards are named here, so only the id in GitHub's sentence says which one is gone. A
         // NOT_FOUND naming neither, such as the project's, stays GitHub's own failure.
@@ -371,14 +367,13 @@ public sealed class BoardStatusWriter(
         BoardStatusOption option,
         CancellationToken cancellationToken)
     {
-        await gh.RunAsync(
+        await gh.GraphQlAsync(
+            MutationTemplate,
             [
-                "api", "graphql",
-                "-f", $"project={field.ProjectId}",
-                "-f", $"item={itemId}",
-                "-f", $"field={field.FieldId}",
-                "-f", $"option={option.Id}",
-                "-f", $"query={MutationTemplate}",
+                GraphQlVariable.Text("project", field.ProjectId),
+                GraphQlVariable.Text("item", itemId),
+                GraphQlVariable.Text("field", field.FieldId),
+                GraphQlVariable.Text("option", option.Id),
             ],
             cancellationToken);
 
@@ -428,12 +423,9 @@ public sealed class BoardStatusWriter(
 
         try
         {
-            json = await gh.RunAsync(
-                [
-                    "api", "graphql",
-                    "-f", $"item={itemId}",
-                    "-f", $"query={ItemQueryTemplate}",
-                ],
+            json = await gh.GraphQlAsync(
+                ItemQueryTemplate,
+                [GraphQlVariable.Text("item", itemId)],
                 cancellationToken);
         }
         catch (GitHubCliException ex) when (ex.NotFound)

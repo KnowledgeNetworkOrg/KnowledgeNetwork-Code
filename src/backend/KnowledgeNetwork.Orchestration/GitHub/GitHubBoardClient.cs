@@ -352,22 +352,21 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
         string? after,
         CancellationToken cancellationToken)
     {
-        // -f keeps a value a string; -F lets gh infer the type, which is what makes $number an Int.
-        var args = new List<string>
+        var variables = new List<GraphQlVariable>
         {
-            "api", "graphql",
-            "-f", $"login={login}",
-            "-F", $"number={projectNumber}",
-            "-f", $"query={QueryTemplate.Replace("__OWNER_ROOT__", ownerRoot)}",
+            GraphQlVariable.Text("login", login),
+            GraphQlVariable.Number("number", projectNumber),
         };
 
         if (!string.IsNullOrEmpty(after))
         {
-            args.Add("-f");
-            args.Add($"after={after}");
+            variables.Add(GraphQlVariable.Text("after", after));
         }
 
-        var json = await gh.RunAsync(args, cancellationToken);
+        var json = await gh.GraphQlAsync(
+            QueryTemplate.Replace("__OWNER_ROOT__", ownerRoot),
+            variables,
+            cancellationToken);
 
         try
         {

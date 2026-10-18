@@ -149,13 +149,12 @@ public sealed class GitHubIssueReader(IGhCliRunner gh, ILogger<GitHubIssueReader
             throw new GitHubCliException($"GitHub has no issue #{number}: {repository} is not owner/name.");
         }
 
-        var json = await gh.RunAsync(
+        var json = await gh.GraphQlAsync(
+            CardQuery,
             [
-                "api", "graphql",
-                "-f", $"owner={parts[0]}",
-                "-f", $"name={parts[1]}",
-                "-F", $"number={number}",
-                "-f", $"query={CardQuery}",
+                GraphQlVariable.Text("owner", parts[0]),
+                GraphQlVariable.Text("name", parts[1]),
+                GraphQlVariable.Number("number", number),
             ],
             cancellationToken);
 
