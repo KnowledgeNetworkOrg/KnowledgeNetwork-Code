@@ -92,6 +92,12 @@ public sealed partial class WorkspaceProvider(
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The suffix of the sibling a clone is made in and then moved onto the cache path, so a clone
+    /// cut off partway leaves nothing under the cache path for the next run to fetch into.
+    /// </summary>
+    private const string CloningSuffix = ".cloning";
+
     private WorkspaceOptions Options => options.Value;
 
     public async Task<Workspace> CreateAsync(
@@ -409,6 +415,17 @@ public sealed partial class WorkspaceProvider(
             DeleteDirectory(cache);
         }
 
+        var staging = cache + CloningSuffix;
+
+        if (Directory.Exists(staging))
+        {
+            // A clone cut off partway leaves this sibling behind, and git will not clone into a
+            // folder that is not empty, so left alone every later attempt to clone this repository
+            // would fail.
+            logger.LogWarning("Removing an incomplete clone of {Repository} at {Staging}", repository, staging);
+            DeleteDirectory(staging);
+        }
+
         var parent = Path.GetDirectoryName(cache)
             ?? throw new WorkspaceException($"'{cache}' has no parent folder to clone into.");
 
@@ -422,9 +439,13 @@ public sealed partial class WorkspaceProvider(
         // no purpose.
         await git.RunAsync(
             parent,
-            ["clone", "--no-checkout", CloneUrl(repository), cache],
+            ["clone", "--no-checkout", CloneUrl(repository), staging],
             Options.NetworkTimeout,
             cancellationToken);
+
+        // Moved into place only once git has exited successfully, so the cache path is never a
+        // half-made clone.
+        Directory.Move(staging, cache);
     }
 
     /// <summary>

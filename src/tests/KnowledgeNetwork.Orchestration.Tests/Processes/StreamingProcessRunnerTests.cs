@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Tests.Support.Fakes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
@@ -237,7 +238,7 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         }
 
         processId.ShouldBeGreaterThan(0);
-        (await HasStopped(processId)).ShouldBeTrue("the abandoned program was still running");
+        (await StoppedProcess.HasStopped(processId)).ShouldBeTrue("the abandoned program was still running");
     }
 
     [NeedsNodeFact]
@@ -359,31 +360,5 @@ public sealed class StreamingProcessRunnerTests(FakeAgentRun run) : IClassFixtur
         {
             workspace.Dispose();
         }
-    }
-
-    private static async Task<bool> HasStopped(int processId)
-    {
-        // Killing a process tree is not instant, so give it a moment rather than racing it.
-        for (var attempt = 0; attempt < 50; attempt++)
-        {
-            try
-            {
-                using var found = Process.GetProcessById(processId);
-
-                if (found.HasExited)
-                {
-                    return true;
-                }
-            }
-            catch (ArgumentException)
-            {
-                // No such process: it is gone.
-                return true;
-            }
-
-            await Task.Delay(100);
-        }
-
-        return false;
     }
 }

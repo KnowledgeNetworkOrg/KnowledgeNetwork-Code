@@ -58,6 +58,15 @@ public sealed class ProcessRunException(string message, Exception? inner = null)
 /// </remarks>
 public interface IProcessRunner
 {
+    /// <summary>
+    /// Runs the program and collects everything it wrote.
+    /// </summary>
+    /// <remarks>
+    /// Either way of stopping ends the program: the request's own time limit kills the process
+    /// tree and throws <see cref="ProcessRunException"/>, while a cancelled
+    /// <paramref name="cancellationToken"/> kills it and lets
+    /// <see cref="OperationCanceledException"/> reach the caller unchanged.
+    /// </remarks>
     Task<ProcessResult> RunAsync(ProcessRequest request, CancellationToken cancellationToken = default);
 }
 
@@ -133,6 +142,11 @@ public sealed class ProcessRunner : IProcessRunner
             throw new ProcessRunException(
                 $"'{request.FileName}' did not finish within " +
                 $"{request.Timeout.TotalSeconds:0} seconds.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            TryKill(process);
+            throw;
         }
 
         return new ProcessResult(process.ExitCode, await stdoutTask, await stderrTask);

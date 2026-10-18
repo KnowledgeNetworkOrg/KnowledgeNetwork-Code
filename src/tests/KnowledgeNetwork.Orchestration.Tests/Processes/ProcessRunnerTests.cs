@@ -39,4 +39,96 @@ public sealed class ProcessRunnerTests
             folder.Dispose();
         }
     }
+
+    [NeedsNodeFact]
+    public async Task RunAsync_CallerCancels_KillsTheProgramAndThrows()
+    {
+        // A caller that stops caring must not leave the program running. The program records its id
+        // and then waits for ever, so cancelling the token is the only thing that can end it.
+        using var folder = new TempFolder("kn-process-");
+        var pidFile = Path.Combine(folder.Path, "pid.txt");
+
+        using var cancelling = new CancellationTokenSource();
+
+        var running = new ProcessRunner().RunAsync(
+            new ProcessRequest
+            {
+                FileName = "node",
+                Arguments =
+                [
+                    "-e",
+                    "require('fs').writeFileSync(process.argv[1], String(process.pid)); " +
+                    "setInterval(() => {}, 1000)",
+                    pidFile,
+                ],
+                Timeout = TimeSpan.FromSeconds(60),
+            },
+            cancelling.Token);
+
+        var processId = await ReadProcessIdAsync(pidFile);
+
+        await cancelling.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => running);
+
+        (await StoppedProcess.HasStopped(processId)).ShouldBeTrue("the cancelled program was still running");
+    }
+
+    [NeedsNodeFact]
+    public async Task RunAsync_TimeLimitReached_KillsTheProgramAndSaysSo()
+    {
+        // The runner's own limit already ended the program before this behaviour existed; this pins
+        // it so the caller's cancel is the only new ending.
+        using var folder = new TempFolder("kn-process-");
+        var pidFile = Path.Combine(folder.Path, "pid.txt");
+
+        // Three seconds rather than one, so a slow machine starting node still writes the id first.
+        var running = new ProcessRunner().RunAsync(new ProcessRequest
+        {
+            FileName = "node",
+            Arguments =
+            [
+                "-e",
+                "require('fs').writeFileSync(process.argv[1], String(process.pid)); " +
+                "setInterval(() => {}, 1000)",
+                pidFile,
+            ],
+            Timeout = TimeSpan.FromSeconds(3),
+        });
+
+        var processId = await ReadProcessIdAsync(pidFile);
+
+        var thrown = await Should.ThrowAsync<ProcessRunException>(() => running);
+
+        thrown.Message.ShouldContain("did not finish within 3 seconds", Case.Sensitive);
+        (await StoppedProcess.HasStopped(processId)).ShouldBeTrue("the timed-out program was still running");
+    }
+
+    /// <summary>
+    /// Waits for the program to write its id, then reads it. The runner gives nothing back until the
+    /// program exits, so this file is the only way to learn the id while it still runs.
+    /// </summary>
+    private static async Task<int> ReadProcessIdAsync(string path)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            try
+            {
+                // The file can exist before the id is in it, so an empty file means the program is
+                // still writing, not that something is wrong.
+                if (int.TryParse(await File.ReadAllTextAsync(path), out var processId))
+                {
+                    return processId;
+                }
+            }
+            catch (IOException)
+            {
+                // Not written yet, or the program still has it open.
+            }
+
+            await Task.Delay(50);
+        }
+
+        throw new TimeoutException($"The program never wrote its id to {path}.");
+    }
 }

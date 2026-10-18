@@ -11,14 +11,15 @@ using Shouldly;
 namespace KnowledgeNetwork.Orchestration.Tests.Workspaces;
 
 /// <summary>
-/// Rebuilding a working-copy handle from what a run stored, and sweeping away the working copies
-/// no stored run names.
+/// Rebuilding a working-copy handle from what a run stored, sweeping away the working copies no
+/// stored run names, and making the shared clone a working copy starts from.
 /// </summary>
 /// <remarks>
-/// Rebuilding runs no git, so nothing there clones or touches a network. The sweep is exercised
-/// with real git in a throwaway folder. Every test's workspace root is a temporary folder named in
-/// the options, never the machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>, which holds
-/// the working copy of whatever tool launched these tests.
+/// Rebuilding runs no git. The sweep and the clone are exercised with real git in a throwaway
+/// folder, and the clone is pointed at a local repository rather than GitHub, so nothing touches
+/// a network. Every test's workspace root is a temporary folder named in the options, never the
+/// machine's own <c>%LocalAppData%\KnowledgeNetwork-Code</c>, which holds the working copy of
+/// whatever tool launched these tests.
 /// </remarks>
 [Collection(TestsUsingARealSqliteFile.Name)]
 public sealed class WorkspaceProviderTests
@@ -67,6 +68,37 @@ public sealed class WorkspaceProviderTests
             "main",
             "9f3b0cbdeadbeef0000000000000000000000000",
             DateTimeOffset.UtcNow)).ShouldBeOfType<WorkspaceException>();
+    }
+
+    [NeedsGitFact]
+    public async Task CreateAsync_LeftoverFromACutOffClone_ClonesAfresh()
+    {
+        // A clone cut off partway leaves the sibling it was made in behind, with a .git in it. The
+        // next run must clear it away and clone again.
+        using var origin = await TempOriginRepository.NewAsync("run/33-abcdef12");
+        using var root = new TempFolder("kn-clone-");
+
+        var cache = Path.Combine(root.Path, "repos", "someone", "some-repo");
+        var leftover = cache + ".cloning";
+
+        var realGit = new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance);
+        Directory.CreateDirectory(leftover);
+        await realGit.RunAsync(leftover, ["init"]);
+
+        var git = new LocalOriginGitRunner(
+            realGit,
+            "https://github.com/someone/some-repo.git",
+            origin.Origin);
+
+        var workspace = await NewProvider(root.Path, git).CreateAsync(new WorkspaceRequest
+        {
+            Repository = "someone/some-repo",
+            BaseBranch = "main",
+        });
+
+        Directory.Exists(leftover).ShouldBeFalse("the leftover from the cut-off clone should be gone");
+        Directory.Exists(Path.Combine(cache, ".git")).ShouldBeTrue("the cache should be a real clone");
+        Directory.Exists(workspace.Directory).ShouldBeTrue("the working copy should exist");
     }
 
     [Fact]
