@@ -144,6 +144,53 @@ public sealed partial class RunCoordinatorTests
     }
 
     [NeedsGitFact]
+    public async Task RetryAsync_EveryPlaceTaken_StartsAnyway()
+    {
+        // A retry of an ended run starts even when every place is taken, so for a while more runs
+        // hold places than the limit allows (#505).
+        using var repository = await TempRepository.NewAsync();
+
+        var start = await RevAsync(repository, "HEAD");
+        var failed = await FailedCommitAsync(repository);
+        var run = FailedEdit(repository, start, failed);
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var steps = new HeldSteps("Edit") { EveryArrival = true };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(repository.Commits)
+                .WithRunOptions(Limit(1))
+                .Build();
+
+            // A second run starts and holds the one place, held at its Edit.
+            var second = await coordinator.StartAsync(Request());
+            await steps.Holding.WaitAsync(TimeSpan.FromSeconds(10));
+
+            // The failed run's retry starts anyway, and its Edit is held too.
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            // Its background work really began, not just its stored state: the retry resumes at Edit.
+            await Eventually(() => steps.RanFor.Contains(run.Id));
+
+            coordinator.Queue().Working.ShouldBe(2);
+
+            // With both places taken, a third run waits.
+            var third = await coordinator.StartAsync(Request());
+            third.State.ShouldBe(RunState.Queued);
+
+            steps.Release();
+
+            await Cleared(coordinator, run.Id);
+            await Cleared(coordinator, second.Id);
+            await Cleared(coordinator, third.Id);
+        });
+    }
+
+    [NeedsGitFact]
     public async Task RetryAsync_InterruptedEditWithAnUncommittedFile_CommitsItBeforeGoingBack()
     {
         // What an interrupted attempt left is committed under its own outcome and attempt, never thrown away.

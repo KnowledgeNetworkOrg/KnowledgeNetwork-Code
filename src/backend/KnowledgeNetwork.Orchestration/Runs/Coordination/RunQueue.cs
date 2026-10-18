@@ -3,10 +3,13 @@ namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 /// <summary>What the run board shows about the runs waiting to start, and why they wait.</summary>
 public sealed record RunQueue
 {
-    /// <summary>How many runs may be under way at once, as the coordinator reads the setting.</summary>
+    /// <summary>How many runs may hold a place at once, as the coordinator reads the setting.</summary>
     public required int RunsAtOnce { get; init; }
 
-    /// <summary>How many runs are under way now.</summary>
+    /// <summary>
+    /// How many runs hold a place under the limit: started and not ended, whether working, waiting
+    /// for a person or paused.
+    /// </summary>
     public required int Working { get; init; }
 
     /// <summary>

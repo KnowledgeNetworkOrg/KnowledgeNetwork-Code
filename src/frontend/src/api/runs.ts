@@ -68,7 +68,7 @@ export type RunStepState =
 
 /**
  * What a whole run amounts to. `Queued` is a run that is stored and whose Prepare has not begun:
- * it waits for a slot (#200), and the board draws it under "Waiting to start", not in a column.
+ * it waits for a place (#200), and the board draws it under "Waiting to start", not in a column.
  * `Paused` is a run resting at a decision: still live and not ended, with a Resume and a Cancel.
  */
 export type RunState =
@@ -478,9 +478,9 @@ export type DecideAnswer = 'ContinueWithFeedback' | 'ContinueWithoutResolution' 
 
 /** The runs waiting to start, and why they wait. Mirrors the backend's `RunQueue`. */
 export interface RunQueue {
-  /** How many runs may be under way at once. */
+  /** How many runs may hold a place at once. */
   runsAtOnce: number
-  /** How many runs are under way now. */
+  /** How many runs hold a place now: started and not ended, waiting and paused included. */
   working: number
   /**
    * A run ran out of allowance and no person has released the queue since: no waiting run starts,

@@ -339,7 +339,7 @@ public sealed partial class RunCoordinatorTests
             {
                 id = (await PausedAtADecide(before, store)).Id;
 
-                await WaitUntilNoneWorking(before);
+                await WaitUntilNoPassUnderWay(before);
             }
 
             var movesBefore = store.Moves(id).Count;
@@ -363,9 +363,46 @@ public sealed partial class RunCoordinatorTests
             store.Moves(id).Count.ShouldBe(movesBefore);
             steps.Ran.ShouldBeEmpty();
             reporter.Told.ShouldBeEmpty();
-            after.Queue().Working.ShouldBe(0);
+
+            // The paused run still holds its place after the restart.
+            after.Queue().Working.ShouldBe(1);
 
             await Cleared(after, id);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_RunWaitingForAPersonAndAQueuedRun_LeavesItQueued()
+    {
+        // A run waiting for a person still holds its place after a restart, so the queued run keeps
+        // waiting rather than starting (#505).
+        await WithFreshStore(async store =>
+        {
+            var run = RunBuilder.Usual().Build() with
+            {
+                Steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Edit, RunStepKind.Land)),
+            };
+
+            var waiting = StoredRuns.AddWithMoves(
+                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Waiting(2));
+
+            var queued = store.Add(RunBuilder.Usual().Identified("bbbbbbbb").Build(), start: false);
+
+            var steps = new PretendSteps(PretendSteps.Fine);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(Limit(1))
+                .Build();
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            store.Find(waiting.Id)!.State.ShouldBe(RunState.Idle);
+            store.Find(queued.Id)!.State.ShouldBe(RunState.Queued);
+            store.Moves(queued.Id).ShouldBeEmpty();
+            steps.Ran.ShouldBeEmpty();
+            coordinator.Queue().Working.ShouldBe(1);
         });
     }
 

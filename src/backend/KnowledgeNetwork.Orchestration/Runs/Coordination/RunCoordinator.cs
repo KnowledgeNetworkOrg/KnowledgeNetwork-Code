@@ -137,7 +137,10 @@ public interface IRunCoordinator
     /// <returns>Null if there is no such run; otherwise whether the run was resumed.</returns>
     Task<ResumeResult?> ResumeAsync(string id);
 
-    /// <summary>The runs waiting to start, how many are under way, and whether the queue is held.</summary>
+    /// <summary>
+    /// The runs waiting to start, how many hold a place under the limit, and whether the queue is
+    /// held.
+    /// </summary>
     RunQueue Queue();
 
     /// <summary>
@@ -249,23 +252,12 @@ public sealed class RunCoordinator(
     private readonly ConcurrentDictionary<string, Attempt> _attempts =
         new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// The runs that hold a slot: a pass of each is under way. A run waiting at a person's step, a
-    /// paused run, a queued run and an ended run hold none.
-    /// </summary>
-    /// <remarks>
-    /// A set of ids, not a count. A pass is Prepare, the agent steps, the gaps between them and Land
-    /// (#200), so a run holds its slot from <see cref="Launch"/> until that work has come to rest.
-    /// Each slot carries the pass that took it, and only that pass gives it up: an answer can launch
-    /// a new pass while the one that reached the person's step is still unwinding, and the old
-    /// pass ending must not free the new one's slot.
-    /// </remarks>
-    private readonly ConcurrentDictionary<string, object> _slots =
-        new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
+    private int _passes;
 
     /// <summary>
     /// Taken by whatever decides whether a run starts or waits, so two decisions cannot both take
-    /// the last slot and a new run cannot jump one that is waiting. Nothing inside it awaits.
+    /// the last place and a new run cannot jump one that is waiting. Nothing inside it awaits.
     /// </summary>
     private readonly object _queue = new();
 
@@ -295,7 +287,7 @@ public sealed class RunCoordinator(
     private readonly LoopDecisionLog _loopLog = new(loggerFactory.CreateLogger<LoopDecisionLog>());
 
     /// <summary>
-    /// How many runs may be under way at once. A limit below 1 read from the file counts as 1: with
+    /// How many runs may hold a place at once. A limit below 1 read from the file counts as 1: with
     /// none, no run would ever start.
     /// </summary>
     private int RunsAtOnce => Math.Max(1, runOptions.CurrentValue.RunsAtOnce);
@@ -417,7 +409,7 @@ public sealed class RunCoordinator(
 
             // A run already waiting counts even when there is room: it asked first, and a new run
             // never jumps the queue. A held queue starts nothing, whatever room there is.
-            if (HoldingRuns(stored).Count == 0 && !stored.Any(IsQueued) && _slots.Count < RunsAtOnce)
+            if (HoldingRuns(stored).Count == 0 && !stored.Any(IsQueued) && PlacesTaken(stored) < RunsAtOnce)
             {
                 // Stored with every step waiting; the store starts Prepare in the same write, so a
                 // run is never briefly shown as idle before its first step is picked up.
@@ -442,7 +434,7 @@ public sealed class RunCoordinator(
         }
 
         // The queue is offered its room again on every run that joins it, so one earlier offer that
-        // failed or skipped a run cannot leave runs waiting beside free slots until a run ends.
+        // failed or skipped a run cannot leave runs waiting beside free places until a run ends.
         StartWaitingRuns();
 
         return runs.Find(queued.Id) ?? queued;
@@ -458,16 +450,14 @@ public sealed class RunCoordinator(
     /// C3), and after an answer it applies a decision's choice before anything else. A task cancelled
     /// before it began would skip both.
     /// <para>
-    /// The run holds a slot from here until the work is at rest, whatever the limit says: an answer
-    /// and a retry are a person's own action and never queue (#200). When the work ends, the slot
-    /// goes and the next waiting run is offered it.
+    /// A run's place is taken when it starts and given back when it ends, not by the pass. An
+    /// answer's run already holds its place; a retry starts even when every place is taken. When the
+    /// work ends, the queue is offered its room.
     /// </para>
     /// </remarks>
     private void Launch(string runId, Attempt attempt, Func<Task> work)
     {
-        var pass = new object();
-
-        _slots[runId] = pass;
+        Interlocked.Increment(ref _passes);
 
         attempt.Work = Task.Run(async () =>
         {
@@ -487,7 +477,7 @@ public sealed class RunCoordinator(
             }
             finally
             {
-                _slots.TryRemove(new KeyValuePair<string, object>(runId, pass));
+                Interlocked.Decrement(ref _passes);
 
                 SettleIfEnded(runId, attempt);
 
@@ -540,6 +530,12 @@ public sealed class RunCoordinator(
 
     /// <summary>Whether a run is stored and has not been started: its Prepare has not begun.</summary>
     private static bool IsQueued(Run run) => run.State == RunState.Queued;
+
+    /// <summary>Whether a run holds a place under the limit: it has started and not ended.</summary>
+    private static bool HoldsAPlace(Run run) => !IsQueued(run) && !run.State.IsEnded();
+
+    /// <summary>How many stored runs hold a place under the limit.</summary>
+    private static int PlacesTaken(IReadOnlyList<Run> stored) => stored.Count(HoldsAPlace);
 
     /// <summary>The waiting runs in the order they will start: asked for first, started first.</summary>
     private static List<Run> QueuedOldestFirst(IReadOnlyList<Run> stored) =>
@@ -632,11 +628,12 @@ public sealed class RunCoordinator(
     /// Starts the waiting runs there is room for, the longest-waiting first.
     /// </summary>
     /// <remarks>
-    /// Asked whenever room may have appeared or a hold may have ended: a pass ending, a release, a
-    /// discard, the visit after a restart, a retry, a resume, and the limit being raised. It never throws,
-    /// because most of those are the tail of other work that must not fail for it. Each run is
-    /// started under its <see cref="_writing"/> slot, so a cancel cannot land between the start and
-    /// the launch; a run a person is cancelling is skipped, and the cancel decides its fate.
+    /// Asked whenever room may have appeared or a hold may have ended: a pass ending, a cancel, a
+    /// release, a discard, the visit after a restart, a retry, a resume, and the limit being raised.
+    /// It never throws, because most of those are the tail of other work that must not fail for it.
+    /// Each run is started under its <see cref="_writing"/> slot, so a cancel cannot land between
+    /// the start and the launch; a run a person is cancelling is skipped, and the cancel decides its
+    /// fate.
     /// </remarks>
     private void StartWaitingRuns()
     {
@@ -658,9 +655,13 @@ public sealed class RunCoordinator(
                     return;
                 }
 
+                // Counted once from the stored runs, then kept by hand: a run started below is
+                // written as working, but the snapshot read above does not show it.
+                var places = PlacesTaken(stored);
+
                 foreach (var waiting in QueuedOldestFirst(stored))
                 {
-                    if (_slots.Count >= RunsAtOnce)
+                    if (places >= RunsAtOnce)
                     {
                         break;
                     }
@@ -682,6 +683,8 @@ public sealed class RunCoordinator(
 
                         Launch(waiting.Id, attempt, () => WorkAsync(waiting.Id, attempt));
 
+                        places++;
+
                         logger.LogInformation("Run {RunId} leaves the queue.", waiting.Id);
                     }
                     finally
@@ -697,6 +700,13 @@ public sealed class RunCoordinator(
         }
     }
 
+    /// <summary>
+    /// How many runs have background work under way in this process. Nothing in the coordinator
+    /// reads it to decide anything; it is for tests, to know when the background work has come to
+    /// rest.
+    /// </summary>
+    public int PassesUnderWay => Volatile.Read(ref _passes);
+
     public RunQueue Queue()
     {
         var stored = runs.All();
@@ -704,7 +714,7 @@ public sealed class RunCoordinator(
         return new RunQueue
         {
             RunsAtOnce = RunsAtOnce,
-            Working = _slots.Count,
+            Working = PlacesTaken(stored),
             Held = HoldingRuns(stored).Count > 0,
             Waiting = [.. QueuedOldestFirst(stored).Select(run => run.Id)],
         };
@@ -1201,7 +1211,9 @@ public sealed class RunCoordinator(
             _writing.TryRemove(id, out _);
 
             // A waiting run is skipped by the queue while it is being cancelled. When the cancel was
-            // refused, nothing else would offer it its slot again until a run ends.
+            // refused, nothing else would offer it a place again until a run ends. When it succeeded,
+            // a run waiting for a person or paused has just given its place back, and no pass is
+            // under way to offer it.
             StartWaitingRuns();
         }
     }
@@ -1513,8 +1525,8 @@ public sealed class RunCoordinator(
 
             Launch(id, next, () => ContinueAsync(id, position, next));
 
-            // Retrying the run that held the queue ends the hold, and the retried run itself may
-            // take the last slot or go over the limit: a retry never queues.
+            // Retrying the run that held the queue ends the hold, and the retried run takes a place
+            // even when none is free: a retry never queues.
             StartWaitingRuns();
 
             logger.LogInformation(
@@ -1564,7 +1576,7 @@ public sealed class RunCoordinator(
             }
 
             // The decision goes back to waiting already reached, so its three choices are offered
-            // again. No pass starts: the run holds no slot while paused, and still holds none.
+            // again. No pass starts: the run kept its place while paused, and keeps it.
             if (_stepMoves.Moving(id, position, StepEvent.Resume) is null)
             {
                 return ResumeRefused("The run could not be moved back to its decision, so it was not resumed.");
@@ -1572,7 +1584,8 @@ public sealed class RunCoordinator(
 
             logger.LogInformation("Run {RunId} was resumed and waits again at {Step}.", id, run.Steps[position].Name);
 
-            // The paused run held no slot, but a hold may have ended while it rested.
+            // The run kept its place while paused, but the queue is still offered, because a hold
+            // may have ended while it rested.
             StartWaitingRuns();
 
             return new ResumeResult
@@ -1773,7 +1786,7 @@ public sealed class RunCoordinator(
     /// A queued run is left alone, and its transcript is not closed: a closed stream drops every
     /// later event, so the run's transcript would stay empty once it starts. It still waits after
     /// the restart, and starts here if there is room and nothing holds the queue (#200). A paused
-    /// run is left paused, holding no slot.
+    /// run is left paused, still holding its place, as is a run waiting for a person.
     /// </para>
     /// </remarks>
     public async Task EndInterruptedRunsAsync(CancellationToken cancellationToken = default)

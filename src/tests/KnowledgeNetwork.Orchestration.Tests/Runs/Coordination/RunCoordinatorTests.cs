@@ -121,7 +121,7 @@ public sealed partial class RunCoordinatorTests
         var decideAt = paused.Steps.ToList().FindIndex(step => step.Name == "Decide");
 
         // The pass that reached the decision has to come to rest before a cancel and a retry follow it.
-        await WaitUntilNoneWorking(coordinator);
+        await WaitUntilNoPassUnderWay(coordinator);
 
         (await coordinator.CancelAsync(paused.Id))!.Succeeded.ShouldBeTrue();
 
@@ -523,15 +523,15 @@ public sealed partial class RunCoordinatorTests
     private static Task Cleared(RunCoordinator coordinator, string id) => Discarded(coordinator, id, cancel: true);
 
     /// <summary>
-    /// Waits until no run holds a slot, then a moment longer: a pass gives its slot up and only then
-    /// offers it to the runs waiting, so a test that expects nothing to start has to let that offer
-    /// be made before it looks.
+    /// Waits until no pass is under way, then a moment longer: a pass only then offers its room to
+    /// the runs waiting, so a test that expects nothing to start has to let that offer be made
+    /// before it looks.
     /// </summary>
-    private static async Task WaitUntilNoneWorking(RunCoordinator coordinator)
+    private static async Task WaitUntilNoPassUnderWay(RunCoordinator coordinator)
     {
         for (var attempt = 0; attempt < 100; attempt++)
         {
-            if (coordinator.Queue().Working == 0)
+            if (coordinator.PassesUnderWay == 0)
             {
                 await Task.Delay(200);
 
@@ -541,7 +541,7 @@ public sealed partial class RunCoordinatorTests
             await Task.Delay(50);
         }
 
-        throw new TimeoutException("A run kept its slot.");
+        throw new TimeoutException("A run kept a pass under way.");
     }
 
     /// <summary>

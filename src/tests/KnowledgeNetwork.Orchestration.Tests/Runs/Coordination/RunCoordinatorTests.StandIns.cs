@@ -188,12 +188,13 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>
-    /// Steps that go fine, except that the first run to reach the named step holds there until the
-    /// test releases it, and then reports what the test chose.
+    /// Steps that go fine, except that a run reaching the named step holds there until the test
+    /// releases it, and then reports what the test chose.
     /// </summary>
     /// <remarks>
-    /// Only the first run to arrive is held, so a run that starts later passes the same step: a test
-    /// can hold one run while another walks past it.
+    /// By default only the first run to arrive is held, so a run that starts later passes the same
+    /// step: a test can hold one run while another walks past it. With <see cref="EveryArrival"/>,
+    /// every run reaching the step holds until the test releases them all.
     /// </remarks>
     private sealed class HeldSteps(string holdAt, AgentStepResult? afterRelease = null) : IAgentStepRunner
     {
@@ -208,6 +209,9 @@ public sealed partial class RunCoordinatorTests
 
         /// <summary>Whether the held step is still running: neither released nor cancelled.</summary>
         public bool IsHolding { get; private set; }
+
+        /// <summary>Whether every run reaching the step is held, rather than only the first.</summary>
+        public bool EveryArrival { get; init; }
 
         /// <summary>Run while a cancel is being recorded, so a test can hold a cancel open.</summary>
         public Func<Task>? WhenRecordingCancel { get; init; }
@@ -228,13 +232,24 @@ public sealed partial class RunCoordinatorTests
 
             RanFor.Enqueue(run.Id);
 
-            if (step != holdAt || Interlocked.Increment(ref _arrivals) != 1)
+            if (step != holdAt)
             {
                 return PretendSteps.Fine(step);
             }
 
+            var arrival = Interlocked.Increment(ref _arrivals);
+
+            if (!EveryArrival && arrival != 1)
+            {
+                return PretendSteps.Fine(step);
+            }
+
+            if (arrival == 1)
+            {
+                _holding.TrySetResult();
+            }
+
             IsHolding = true;
-            _holding.TrySetResult();
 
             try
             {

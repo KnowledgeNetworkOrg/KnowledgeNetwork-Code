@@ -132,9 +132,9 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_RunWaitsAtAPersonsStep_FreesItsSlot()
+    public async Task StartAsync_RunWaitsAtAPersonsStep_KeepsItsPlace()
     {
-        // A run waiting for a person is not working, so it must not keep another run from starting.
+        // A run waiting for a person still holds its place, so a second run must wait for it (#200).
         await WithFreshStore(async store =>
         {
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -148,14 +148,50 @@ public sealed partial class RunCoordinatorTests
 
             var second = await coordinator.StartAsync(Request());
 
-            // With the first run's slot still taken, the second would wait in the queue for ever.
-            var waiting = await WaitForApprove(store, second.Id);
+            // The first run still holds the one place, so the second waits and never starts.
+            second.State.ShouldBe(RunState.Queued);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
+            coordinator.Queue().Waiting.ToArray().ShouldBe([second.Id]);
+            store.Moves(second.Id).ShouldBeEmpty();
 
-            waiting.State.ShouldBe(RunState.Idle);
-            store.Find(first.Id)!.State.ShouldBe(RunState.Idle);
+            // Answering the first walks it to its end, which gives up its place and starts the second.
+            (await coordinator.AnswerAsync(first.Id, "Looks good."))!.Succeeded.ShouldBeTrue();
+            await WaitForApprove(store, second.Id);
 
-            await Cleared(coordinator, first.Id);
+            store.Find(first.Id)!.State.ShouldBe(RunState.Finished);
+
             await Cleared(coordinator, second.Id);
+            await Cleared(coordinator, first.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_RunWaitingForAPersonIsCancelled_StartsTheQueuedRun()
+    {
+        // Cancelling a run waiting for a person ends it and gives up its place, so the queued run
+        // starts (#505).
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithRunOptions(Limit(1))
+                .WithWorkflows(ApproveList())
+                .Build();
+
+            var first = await coordinator.StartAsync(Request());
+            await WaitForApprove(store, first.Id);
+
+            var second = await coordinator.StartAsync(Request());
+
+            second.State.ShouldBe(RunState.Queued);
+
+            (await coordinator.CancelAsync(first.Id))!.Succeeded.ShouldBeTrue();
+
+            store.Find(first.Id)!.State.ShouldBe(RunState.Cancelled);
+            await WaitForApprove(store, second.Id);
+
+            await Cleared(coordinator, second.Id);
+            await Cleared(coordinator, first.Id);
         });
     }
 
@@ -180,7 +216,7 @@ public sealed partial class RunCoordinatorTests
             steps.Release();
 
             await WaitUntil(store, first.Id, run => run.State == RunState.Interrupted);
-            await WaitUntilNoneWorking(coordinator);
+            await WaitUntilNoPassUnderWay(coordinator);
 
             var queue = coordinator.Queue();
 

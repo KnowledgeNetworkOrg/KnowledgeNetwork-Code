@@ -18,9 +18,9 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
 public sealed partial class RunCoordinatorTests
 {
     [Fact]
-    public async Task Queue_RunPausedAtADecision_HoldsNoSlot()
+    public async Task Queue_RunPausedAtADecision_KeepsItsPlace()
     {
-        // A paused run rests, so under the run limit it must not keep another run waiting (#200).
+        // A paused run rests, but under the run limit it keeps its place until it ends (#200).
         await WithFreshStore(async store =>
         {
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -30,22 +30,24 @@ public sealed partial class RunCoordinatorTests
 
             var first = await PausedAtADecide(coordinator, store);
 
-            await WaitUntilNoneWorking(coordinator);
+            await WaitUntilNoPassUnderWay(coordinator);
 
             var queue = coordinator.Queue();
 
-            queue.Working.ShouldBe(0);
+            queue.Working.ShouldBe(1);
             queue.Waiting.ShouldBeEmpty();
 
-            // With the one slot free, a second run starts at once and walks to its end.
+            // The one place is held, so a second run waits in the queue rather than starting.
             var second = await coordinator.StartAsync(Request());
-            var finished = await WaitForEnd(store, second.Id);
 
-            finished.State.ShouldBe(RunState.Finished);
+            second.State.ShouldBe(RunState.Queued);
+            store.Find(second.Id)!.State.ShouldBe(RunState.Queued);
             store.Find(first.Id)!.State.ShouldBe(RunState.Paused);
 
+            // Clearing the first gives up its place, and the second starts: clearing both, the first
+            // first, stops a plain Discard on the second being refused for a moment.
             await Cleared(coordinator, first.Id);
-            await Discarded(coordinator, second.Id);
+            await Cleared(coordinator, second.Id);
         });
     }
 

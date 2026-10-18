@@ -1681,15 +1681,16 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task AnswerAsync_LimitReached_CarriesOnAnyway()
     {
-        // An answer is a person's own action, so it never queues behind another run: here the limit is
-        // one, one run holds the slot, and the answered run still carries on to the end.
+        // An answer is a person's own action, so it never queues behind another run: both runs are
+        // answered and carry on even though two places are held under a limit of one.
         await WithFreshStore(async store =>
         {
+            var options = Limit(2);
             var steps = new HeldSteps("Edit");
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithRunOptions(Limit(1))
+                .WithRunOptions(options)
                 .WithWorkflows(ApproveList())
                 .Build();
 
@@ -1699,7 +1700,10 @@ public sealed partial class RunCoordinatorTests
             var second = await coordinator.StartAsync(Request());
             await WaitForApprove(store, second.Id);
 
-            // The first run carries on into Edit, where the test holds it, and takes the only slot.
+            // Lowered beneath the two places already held: it must not make an answer wait.
+            options.Set(new RunOptions { RunsAtOnce = 1 });
+
+            // The first run carries on into Edit, where the test holds it, and holds its place.
             var firstAnswer = await coordinator.AnswerAsync(first.Id, "Go ahead.");
 
             firstAnswer.ShouldNotBeNull();
@@ -1723,11 +1727,11 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_BeforeTheLastPassHasUnwound_KeepsTheNewPassesSlot()
+    public async Task AnswerAsync_BeforeTheLastPassHasUnwound_StillHoldsOnePlace()
     {
         // The pass that reached the gate is held just after recording it, the answer launches the next
-        // pass, and only then does the old one finish. Its ending must give up only its own slot:
-        // freeing the new pass's would let the waiting run start over the limit of one.
+        // pass, and only then does the old one finish. The old pass ending must not make the run look
+        // as if it had ended, or the waiting run would start over the limit of one.
         await WithFreshStore(async store =>
         {
             var pausing = new PausingStore(

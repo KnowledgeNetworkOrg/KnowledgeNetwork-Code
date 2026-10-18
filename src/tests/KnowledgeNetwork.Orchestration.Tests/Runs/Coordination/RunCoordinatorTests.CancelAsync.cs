@@ -907,7 +907,7 @@ public sealed partial class RunCoordinatorTests
 
             steps.Release();
             await WaitForEnd(store, first.Id);
-            await WaitUntilNoneWorking(coordinator);
+            await WaitUntilNoPassUnderWay(coordinator);
 
             // Cancelled, not waiting: the first run ending has nobody to hand its slot to.
             store.Find(second.Id)!.State.ShouldBe(RunState.Cancelled);
