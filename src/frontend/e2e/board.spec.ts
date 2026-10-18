@@ -421,6 +421,36 @@ test('Cancel run on a paused run’s card asks first, says its draft pull reques
   await expect.poll(() => app.sent('POST', '/api/runs/run-1/cancel')).toHaveLength(1)
 })
 
+test('cancel that is still finishing shows the notice and keeps the button disabled', async ({
+  page,
+  app,
+}) => {
+  // A slow cancel answers 202 with a sentence: the page says so plainly, and Cancel stays out of
+  // reach until the polled run has ended.
+  app.runs = [run('Working', progress(workflow(), 2))]
+  app.answer('POST', '/api/runs/run-1/cancel', () => ({
+    status: 202,
+    json: { detail: 'The run is being cancelled. It stops as soon as the work it is doing now ends.' },
+  }))
+  page.on('dialog', (question) => void question.accept())
+  await app.open()
+  await face(page).click()
+
+  const cancel = grown(page).getByRole('button', { name: /cancel run/ })
+  await cancel.click()
+
+  const notice = page.getByRole('status').filter({ hasText: 'Cancelling the run' })
+  await expect(notice).toContainText('The run is being cancelled.')
+  await expect(cancel).toBeDisabled()
+
+  // The polled run has ended: the notice and the mark go.
+  app.runs = [cancelledRun()]
+  await page.clock.runFor(5_000)
+  await app.settle()
+
+  await expect(notice).toHaveCount(0)
+})
+
 test('A merge pressed again while it is on its way asks nothing and sends nothing, though the card shrank between', async ({
   page,
   app,

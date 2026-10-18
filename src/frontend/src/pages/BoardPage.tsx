@@ -45,6 +45,7 @@ import {
 import {
   cancelQuestion,
   cancelRun,
+  ended,
   resumeRun,
   type Run,
 } from '../api/runs'
@@ -123,6 +124,11 @@ export function BoardPage({
   onOpenItem?: () => void
 }) {
   const [actionError, setActionError] = useState<{ title: string; message: string } | null>(null)
+  // A cancel that was taken but is still finishing: a plain notice, not an error.
+  const [actionNotice, setActionNotice] = useState<{ title: string; message: string } | null>(null)
+  // The runs whose cancel is still finishing in the background, by id: their Cancel stays out of
+  // reach until the polled run has ended.
+  const [stillCancelling, setStillCancelling] = useState<string[]>([])
   // A filter is never stored: a reload starts with none, because a forgotten filter hides cards.
   const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER)
   const [placedByHand, setPlacedByHand] = useState<{ id: string; column?: string } | null>(null)
@@ -172,6 +178,22 @@ export function BoardPage({
     onRead: onBoardRead,
     onOffline,
   })
+
+  // A mark lives only until its run has ended (or gone): the cancel's own answer does not carry a
+  // new run, so the polled list is what says the work came to rest.
+  useEffect(() => {
+    if (stillCancelling.length === 0) return
+
+    const kept = stillCancelling.filter((id) => {
+      const run = runs.find((one) => one.id === id)
+      return run !== undefined && !ended(run.state)
+    })
+
+    if (kept.length === stillCancelling.length) return
+
+    setStillCancelling(kept)
+    if (kept.length === 0) setActionNotice(null)
+  }, [runs, stillCancelling])
 
   // Closed as GitHub says, or as a merge here did; the board then draws the moves still saving.
   const known = read === null ? null : withMerged(read, merged)
@@ -283,8 +305,16 @@ export function BoardPage({
     setActionError(null)
 
     try {
-      await cancelRun(run.id)
-      refreshRuns()
+      const answer = await cancelRun(run.id)
+
+      // 202: the agent was ended but the work it was doing is still coming to rest, so the run is
+      // marked and every Cancel for it stays out of reach until the polled run has ended.
+      if (answer && 'detail' in answer) {
+        setActionNotice({ title: 'Cancelling the run', message: answer.detail })
+        setStillCancelling((ids) => (ids.includes(run.id) ? ids : [...ids, run.id]))
+      } else {
+        refreshRuns()
+      }
     } catch (caught) {
       report('Could not cancel the run', caught)
     } finally {
@@ -981,7 +1011,8 @@ export function BoardPage({
   const readFailed = error !== null && board === null
   const noMatch = FilterIsOn(filter) && !cards.some(hit)
   // The frame draws its notice strip, air and all, for anything it is given.
-  const noticeShown = readFailed || actionError !== null || isFirstLoad || (board !== null && offline) || noMatch
+  const noticeShown =
+    readFailed || actionError !== null || actionNotice !== null || isFirstLoad || (board !== null && offline) || noMatch
 
   // The frame draws each column's title and well as one thing, so only the cards go in `children`,
   // each in the wrapper the frame finds it by.
@@ -1019,6 +1050,7 @@ export function BoardPage({
                     offline={offline}
                     repoLabels={repoLabels}
                     tabIndex={card.itemId === tabStop ? 0 : -1}
+                    stillCancelling={stillCancelling}
                     actions={actions}
                   />
                 ),
@@ -1071,6 +1103,19 @@ export function BoardPage({
                   </Notice>
                 )}
 
+                {actionNotice && (
+                  <Notice tone="info" title={actionNotice.title}>
+                    <span style={{ display: 'block', fontFamily: 'var(--font-mono)' }}>
+                      {actionNotice.message}
+                    </span>
+                    <span style={{ display: 'block', marginTop: 8 }}>
+                      <PillButton size="sm" onClick={() => setActionNotice(null)}>
+                        dismiss
+                      </PillButton>
+                    </span>
+                  </Notice>
+                )}
+
                 {isFirstLoad && <BoardLoading />}
 
                 {board && offline && (
@@ -1106,6 +1151,7 @@ export function BoardPage({
           hidden={!active}
           offline={offline}
           saving={saving.includes(openedCard.itemId)}
+          stillCancelling={stillCancelling}
           reopenTo={reopenTo(openedCard)}
           reopenRefusal={reopenRefusal(openedCard)}
           onShrink={() => closePopup(openedCard.itemId)}

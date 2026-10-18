@@ -414,12 +414,14 @@ export const discardRun = (id: string, signal?: AbortSignal) =>
 /**
  * Cancels a run that is working, or waiting at a person's step.
  *
- * Answers once the agent has been ended and the cancel recorded, with the run as it now stands. A
- * run that has ended, or has started publishing, comes back as an ordinary {@link ApiError}
- * carrying the server's sentence.
+ * Answers once the agent has been ended and the cancel recorded, with the run as it now stands. When
+ * the run was in the middle of slow work, the server answers 202 with `{ detail }` instead: the
+ * cancel is being finished in the background, and the page shows the sentence and keeps the run's
+ * Cancel disabled until the polled run has ended. A run that has ended, or has started publishing,
+ * comes back as an ordinary {@link ApiError} carrying the server's sentence.
  */
 export const cancelRun = (id: string, signal?: AbortSignal) =>
-  request<Run>(`/api/runs/${id}/cancel`, { method: 'POST', signal })
+  request<Run | { detail: string }>(`/api/runs/${id}/cancel`, { method: 'POST', signal })
 
 /**
  * Retries an ended run from the step that ended it. A refusal is an {@link ApiError} carrying the

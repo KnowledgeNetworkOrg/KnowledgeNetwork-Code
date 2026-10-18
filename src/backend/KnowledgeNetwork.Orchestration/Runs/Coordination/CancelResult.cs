@@ -11,4 +11,10 @@ public sealed record CancelResult
 
     /// <summary>One sentence a person can read without opening anything.</summary>
     public required string Detail { get; init; }
+
+    /// <summary>
+    /// The cancel was taken but the run's work had not come to rest within the request's wait, so
+    /// it finishes in the background. Only ever true with <see cref="Succeeded"/>.
+    /// </summary>
+    public bool StillStopping { get; init; }
 }

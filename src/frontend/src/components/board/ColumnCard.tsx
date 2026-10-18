@@ -26,6 +26,7 @@ export function ColumnCard({
   offline,
   repoLabels,
   tabIndex,
+  stillCancelling,
   actions,
 }: {
   card: BoardCard
@@ -41,6 +42,8 @@ export function ColumnCard({
   /** Each repository's label for the GitHub link, or none on a board of one repository. */
   repoLabels: Record<string, string>
   tabIndex: number
+  /** The runs whose cancel is still finishing in the background, by id: their Cancel stays disabled. */
+  stillCancelling: string[]
   actions: CardActions
 }) {
   const closed = isClosed(card)
@@ -49,9 +52,9 @@ export function ColumnCard({
 
   // "Cancel run" is wired only where the server would accept it. Publishing is short, and half of it
   // is worse. A paused run, or one at a gate, has no agent going, and cancelling it closes its
-  // draft on GitHub, so offline it waits; GrownCard's cancel pill has no disabled state, so it is
-  // left out.
+  // draft on GitHub, so offline it waits; this pill's disabled state is the still-cancelling mark.
   const canCancelRun = run !== null && canCancel(run) && !(offline && cancelWaitsOffline(run))
+  const stopping = run !== null && stillCancelling.includes(run.id)
 
   if (!isGrown) {
     return (
@@ -114,6 +117,7 @@ export function ColumnCard({
             // GrownCard's ▶ run has no disabled state, so offline it is left out.
             onRun={offline ? undefined : actions.choose}
             onCancel={canCancelRun && run ? () => void actions.cancel(run) : undefined}
+            cancelDisabled={stopping}
             onResume={run && canResume(run) ? () => void actions.resume(run) : undefined}
             // A merge pill has no offline-disabled state, so offline it is left out like ▶ run.
             onMerge={

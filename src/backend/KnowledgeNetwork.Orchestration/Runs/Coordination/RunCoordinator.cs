@@ -104,6 +104,12 @@ public interface IRunCoordinator
     /// refused, and so is one whose last step has started — publishing is short, and publishing
     /// half the work is worse than finishing it.
     /// <para>
+    /// The agent is ended before this answers, but the work it was in the middle of may take
+    /// minutes to come to rest. The request waits only <see cref="RunOptions.CancelWaitSeconds"/>
+    /// for that: when it is still going, the result is <see cref="CancelResult.StillStopping"/> and
+    /// the cancel finishes in the background, holding the run's writer slot until it does.
+    /// </para>
+    /// <para>
     /// Takes no caller token, for the reason <see cref="MergeAsync"/> takes none: once the agent
     /// has been ended, a browser hanging up must not leave the cancel half recorded.
     /// </para>
@@ -732,20 +738,9 @@ public sealed class RunCoordinator(
             return runs.Find(id) is null ? null : CancelRefused("This run is already being answered or cancelled.");
         }
 
-        try
-        {
-            return await _parts.Cancelling.CancelHeldAsync(id, _stopping.Token);
-        }
-        finally
-        {
-            _parts.Live.ReleaseWriter(id);
-
-            // A waiting run is skipped by the queue while it is being cancelled. When the cancel was
-            // refused, nothing else would offer it a place again until a run ends. When it succeeded,
-            // a run waiting for a person or paused has just given its place back, and no pass is
-            // under way to offer it.
-            StartWaitingRuns();
-        }
+        // The slot is the cancelling's to release: right away for a refusal, and otherwise only by
+        // the background task once the run's work has come to rest.
+        return await _parts.Cancelling.CancelHeldAsync(id, StartWaitingRuns, _stopping.Token);
     }
 
     /// <summary>The one sentence a run that cannot be cancelled is told, for the caller to hand on.</summary>

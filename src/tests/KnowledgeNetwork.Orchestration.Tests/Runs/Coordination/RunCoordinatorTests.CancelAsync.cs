@@ -13,6 +13,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
@@ -915,6 +916,189 @@ public sealed partial class RunCoordinatorTests
             steps.RanFor.ShouldNotContain(second.Id);
 
             await EndedAndDiscarded(coordinator, store, first.Id, second.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_WorkStillRunningAfterTheWait_AnswersAtOnceAndCancelsLater()
+    {
+        // The work a cancel waits for can take minutes, so the request answers within CancelWait and
+        // the cancel finishes in the background, ending the run just as a waited cancel would.
+        await WithFreshStore(async store =>
+        {
+            var clock = new FakeTimeProvider();
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var workspaces = new HeldWorkspaces();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkspaces(workspaces)
+                .WithTime(clock)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var cancelling = coordinator.CancelAsync(started.Id);
+
+            // Past the wait while the copy is still being made: the request answers, the cancel goes on.
+            clock.Advance(TimeSpan.FromSeconds(11));
+
+            // Real time, so a request that waits on the held work fails here rather than hanging.
+            var result = await cancelling.WaitAsync(TimeSpan.FromSeconds(10));
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue();
+            result.StillStopping.ShouldBeTrue();
+            result.Detail.ShouldContain("being cancelled", Case.Sensitive);
+            store.Find(started.Id)!.State.ShouldNotBe(RunState.Cancelled);
+
+            workspaces.Release();
+
+            var run = await WaitUntil(store, started.Id, current => current.State == RunState.Cancelled);
+
+            run.Steps[0].State.ShouldBe(RunStepState.Succeeded);
+            State(run, "Plan").ShouldBe(RunStepState.Cancelled);
+            Step(run, "Plan").Detail.ShouldBe(RunEdits.CancelledBeforeItStarted);
+            steps.Ran.ShouldBeEmpty();
+            run.Steps.Skip(2).ShouldAllBe(step => step.State == RunStepState.Waiting);
+            steps.CancelledAt.ShouldBeEmpty();
+            workspaces.Released.ShouldBeEmpty();
+            Tuples(store.Moves(run.Id))[^1].ShouldBe((1, RunStepState.Waiting, StepEvent.Cancel, RunStepState.Cancelled));
+
+            await coordinator.DiscardAsync(run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_WhileACancelIsFinishing_RefusesTheSecond()
+    {
+        // The writer guard is held by the background cancel, so a second press is refused as busy
+        // and the run records exactly one Cancel move.
+        await WithFreshStore(async store =>
+        {
+            var clock = new FakeTimeProvider();
+            var workspaces = new HeldWorkspaces();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .WithTime(clock)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var cancelling = coordinator.CancelAsync(started.Id);
+
+            clock.Advance(TimeSpan.FromSeconds(11));
+            (await cancelling.WaitAsync(TimeSpan.FromSeconds(10)))!.StillStopping.ShouldBeTrue();
+
+            // Real time: a second cancel let through would wait on the held work for ever.
+            var second = await coordinator.CancelAsync(started.Id).WaitAsync(TimeSpan.FromSeconds(10));
+
+            second.ShouldNotBeNull();
+            second.Succeeded.ShouldBeFalse();
+            second.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
+
+            workspaces.Release();
+
+            var run = await WaitUntil(store, started.Id, current => current.State == RunState.Cancelled);
+
+            store.Moves(run.Id).Count(move => move.Event == StepEvent.Cancel).ShouldBe(1);
+
+            await coordinator.DiscardAsync(run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_WhileACancelIsFinishing_Refuses()
+    {
+        await WithFreshStore(async store =>
+        {
+            var clock = new FakeTimeProvider();
+            var workspaces = new HeldWorkspaces();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(workspaces)
+                .WithTime(clock)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await workspaces.Creating.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var cancelling = coordinator.CancelAsync(started.Id);
+
+            clock.Advance(TimeSpan.FromSeconds(11));
+            (await cancelling.WaitAsync(TimeSpan.FromSeconds(10)))!.StillStopping.ShouldBeTrue();
+
+            var retry = await coordinator.RetryAsync(started.Id).WaitAsync(TimeSpan.FromSeconds(10));
+
+            retry.ShouldNotBeNull();
+            retry.Succeeded.ShouldBeFalse();
+            retry.Detail.ShouldContain("already being answered, cancelled or retried", Case.Sensitive);
+
+            workspaces.Release();
+
+            await WaitUntil(store, started.Id, current => current.State == RunState.Cancelled);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task CancelAsync_DraftCannotBeClosedInTime_StillCancels()
+    {
+        // A close that hangs is ended by the record limit and said in words, and the run is still
+        // cancelled: GitHub must never leave a run half-cancelled.
+        await WithFreshStore(async store =>
+        {
+            var clock = new FakeTimeProvider();
+            var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closes = 0;
+            var steps = new WaitingSteps(store, "Edit");
+
+            var pullRequests = new PretendPullRequests
+            {
+                // Only the cancel's own close is held; the discard after it must be able to finish.
+                WhenClosing = async token =>
+                {
+                    if (Interlocked.Increment(ref closes) > 1)
+                    {
+                        return;
+                    }
+
+                    closing.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                },
+            };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)))
+                .WithPullRequests(pullRequests)
+                .WithTime(clock)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await steps.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+
+            _ = coordinator.CancelAsync(started.Id);
+
+            await closing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            // Past the record limit: the close gives up and the cancel is recorded with its sentence.
+            clock.Advance(TimeSpan.FromMinutes(11));
+
+            var run = await WaitUntil(store, started.Id, current => current.State == RunState.Cancelled);
+
+            Step(run, "Edit").Detail.ShouldNotBeNull().ShouldContain("close it on GitHub", Case.Sensitive);
+
+            await coordinator.DiscardAsync(run.Id);
         });
     }
 }

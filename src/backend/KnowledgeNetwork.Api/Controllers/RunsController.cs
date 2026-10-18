@@ -245,13 +245,16 @@ public class RunsController(
     /// </summary>
     /// <remarks>
     /// OK rather than accepted, because by the time this answers the agent has been ended and the
-    /// cancel recorded, so the run it returns is the cancelled one. A run that has ended, or has
-    /// started publishing, is a request that does not apply, and it comes back as a sentence. It
-    /// takes no cancellation token for the reason the merge does not: a caller hanging up must not
-    /// leave a cancel half recorded once the agent has been ended.
+    /// cancel recorded, so the run it returns is the cancelled one. When the work it was in the
+    /// middle of is still coming to rest, the cancel carries on in the background and this answers
+    /// 202 with the sentence to show. A run that has ended, or has started publishing, is a request
+    /// that does not apply, and it comes back as a sentence. It takes no cancellation token for the
+    /// reason the merge does not: a caller hanging up must not leave a cancel half recorded once
+    /// the agent has been ended.
     /// </remarks>
     [HttpPost("{id}/cancel")]
     [ProducesResponseType(typeof(Run), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Cancel(string id)
@@ -266,6 +269,12 @@ public class RunsController(
         if (!result.Succeeded)
         {
             return Conflict(new { error = result.Detail });
+        }
+
+        // Still coming to rest: the run itself has not changed yet, so only the sentence is useful.
+        if (result.StillStopping)
+        {
+            return Accepted(new { detail = result.Detail });
         }
 
         return Ok(runs.Find(id));

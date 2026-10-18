@@ -50,6 +50,8 @@ export interface GrownCardProps {
   onShrink?: () => void
   onRun?: () => void
   onCancel?: () => void
+  /** the cancel is disabled while the run's cancel is still finishing in the background */
+  cancelDisabled?: boolean
   /** a paused run's way back to its decision: drawn beside cancel run, only on a run that is paused */
   onResume?: () => void
   /** merge the run's pull request: a primary pill in the foot, before open, only on a ready run.
@@ -148,7 +150,7 @@ function onControl(e: MouseEvent<HTMLDivElement>) {
  * only when their handler is passed, since a button that does nothing is a fault. The blocked
  * body's locked ▶ run is the one exception: it is drawn disabled on purpose, with its reason.
  */
-export function GrownCard({ number, title, priority, size, labels = [], assignees = [], summary, run: runProp, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onCancel, onResume, onMerge, onChange, style }: GrownCardProps) {
+export function GrownCard({ number, title, priority, size, labels = [], assignees = [], summary, run: runProp, waitsOn = [], blocks = [], startWith, done, reopened = [], issueUrl, repository, onOpen, onShrink, onRun, onCancel, cancelDisabled = false, onResume, onMerge, onChange, style }: GrownCardProps) {
   const run = done ? undefined : runProp
   const open = waitsOn.filter((w) => w.state !== 'done')
   const blocked = !done && open.length > 0
@@ -211,7 +213,7 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
             <b style={{ color: 'var(--text-1)', fontWeight: 500, display: 'flex', gap: 6 }}><span style={{ minWidth: 0 }}>{run.now.title}</span>{run.startedAt ? <span style={{ marginLeft: 'auto', fontWeight: 400 }}><RunClock run={run} /></span> : null}</b>{(run.now.lines || []).map((l, i) => <span key={i} style={{ overflowWrap: 'anywhere' }}>▸ {l}</span>)}
           </div> : null}
           {reopened.length ? <ReopenedLine numbers={reopened} /> : null}
-          <Foot link={gh} open={openPill}>{onCancel ? <PillButton tone="danger" onClick={onCancel}>cancel run</PillButton> : null}{onResume ? <PillButton tone="primary" glyph="▶" onClick={onResume}>resume</PillButton> : null}{merge && run.state === 'ready' ? <PillButton tone="primary" onClick={merge} disabled={merging} title="merge the pull request on GitHub">{merging ? 'merging…' : run.label ? 'merge ' + run.label : 'merge'}</PillButton> : null}</Foot>
+          <Foot link={gh} open={openPill}>{onCancel ? <PillButton tone="danger" disabled={cancelDisabled} onClick={onCancel}>cancel run</PillButton> : null}{onResume ? <PillButton tone="primary" glyph="▶" onClick={onResume}>resume</PillButton> : null}{merge && run.state === 'ready' ? <PillButton tone="primary" onClick={merge} disabled={merging} title="merge the pull request on GitHub">{merging ? 'merging…' : run.label ? 'merge ' + run.label : 'merge'}</PillButton> : null}</Foot>
         </>
       ) : blocked ? (
         <>

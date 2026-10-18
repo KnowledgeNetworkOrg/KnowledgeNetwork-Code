@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 
@@ -17,6 +18,8 @@ public sealed class RunCancelling(
     DraftPullRequestUpkeep draftPullRequests,
     IRunEventHub events,
     LiveAttempts live,
+    IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
     ILogger<RunCancelling> logger)
 {
     /// <summary>The cancel itself, with the run's one-writer slot already held by the caller.</summary>
@@ -25,57 +28,142 @@ public sealed class RunCancelling(
     /// what it left is committed, then the row records the cancel, and only then is the transcript
     /// closed — so nothing can publish into a transcript after it has been closed. The working
     /// copy is never released.
+    /// <para>
+    /// A cancel is a request, so it answers within <see cref="RunOptions.CancelWait"/>: the work
+    /// left to come to rest can take minutes, and the person pressing Cancel should not. The
+    /// checks above stay in the request; once the agent has been ended, the rest runs in the
+    /// background task, which goes on by itself if the request has already answered.
+    /// </para>
     /// </remarks>
-    internal async Task<CancelResult?> CancelHeldAsync(string id, CancellationToken stopping)
+    /// <param name="offerRoom">Offers the queue its room once the cancel is done or refused.</param>
+    internal async Task<CancelResult?> CancelHeldAsync(string id, Action offerRoom, CancellationToken stopping)
     {
-        if (runs.Find(id) is not { } run)
-        {
-            return null;
-        }
+        LiveAttempt attempt;
 
-        if (Uncancellable(run) is { } early)
-        {
-            return RunCoordinator.CancelRefused(early);
-        }
-
-        var attempt = live.AttemptFor(id, stopping);
-        string? refusal;
-
-        // Asked again under the lock landing starts under, so a cancel either comes before landing
-        // and landing never starts, or comes after and is refused. Never half of each.
-        lock (attempt)
-        {
-            var current = attempt.Settled ? null : runs.Find(id);
-
-            refusal = Uncancellable(current);
-
-            if (refusal is null)
-            {
-                attempt.Cancelling = true;
-            }
-            else if (!attempt.Settled && attempt.Work.IsCompleted && (current is null || current.State.IsEnded()))
-            {
-                // An attempt made just now for a run that ended in the meantime: no work of its own
-                // will ever finish to settle it.
-                live.Settle(id, attempt);
-            }
-        }
-
-        if (refusal is not null)
-        {
-            return RunCoordinator.CancelRefused(refusal);
-        }
+        // The request's own part holds the slot, so every ending before the task takes it over — a
+        // refusal, or a store read that throws — gives it back here. The task releases it once it
+        // owns the slot.
+        var handedOff = false;
 
         try
         {
-            // Reaches the agent, not only the record: cancelling a streaming process kills its
-            // whole process tree.
-            await attempt.Source.CancelAsync();
+            if (runs.Find(id) is not { } run)
+            {
+                return null;
+            }
 
+            if (Uncancellable(run) is { } early)
+            {
+                return RunCoordinator.CancelRefused(early);
+            }
+
+            attempt = live.AttemptFor(id, stopping);
+            string? refusal;
+
+            // Asked again under the lock landing starts under, so a cancel either comes before landing
+            // and landing never starts, or comes after and is refused. Never half of each.
+            lock (attempt)
+            {
+                var current = attempt.Settled ? null : runs.Find(id);
+
+                refusal = Uncancellable(current);
+
+                if (refusal is null)
+                {
+                    attempt.Cancelling = true;
+                }
+                else if (!attempt.Settled && attempt.Work.IsCompleted && (current is null || current.State.IsEnded()))
+                {
+                    // An attempt made just now for a run that ended in the meantime: no work of its own
+                    // will ever finish to settle it.
+                    live.Settle(id, attempt);
+                }
+            }
+
+            if (refusal is not null)
+            {
+                return RunCoordinator.CancelRefused(refusal);
+            }
+
+            // Reaches the agent, not only the record: cancelling a streaming process kills its whole
+            // process tree.
+            try
+            {
+                await attempt.Source.CancelAsync();
+            }
+            catch
+            {
+                // The source was settled by the run ending in this instant, so nothing else would
+                // settle the attempt.
+                lock (attempt)
+                {
+                    live.Settle(id, attempt);
+                }
+
+                throw;
+            }
+
+            // Never faults, and holds the writer guard in its finally until it is done.
+            var finishing = FinishAsync(id, attempt, offerRoom, stopping);
+
+            // The task owns the slot from here, so this request must not give it back.
+            handedOff = true;
+
+            try
+            {
+                return await finishing.WaitAsync(TimeSpan.FromSeconds(runOptions.CurrentValue.CancelWait), time);
+            }
+            catch (TimeoutException)
+            {
+                // The work is slow, so the request answers and the cancel goes on in the background.
+                return new CancelResult
+                {
+                    Succeeded = true,
+                    StillStopping = true,
+                    Detail = "The run is being cancelled. It stops as soon as the work it is doing now ends.",
+                };
+            }
+        }
+        finally
+        {
+            if (!handedOff)
+            {
+                ReleaseWriter(id, offerRoom);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The rest of a cancel, run in the background once the request has stopped waiting: the work
+    /// comes to rest, the cancel is recorded, the attempt settled, the writer released, the queue
+    /// offered.
+    /// </summary>
+    /// <remarks>
+    /// The wait for the work has no limit of its own. Each piece of a run's work ends within a
+    /// limit of its own — Prepare 30 minutes, Land 45, the work after an agent step 30 — and the
+    /// waits behind the clone gate and the board's gate are bounded too, so a cancel's own wait is
+    /// bounded by them. The agent is killed by the cancel itself, and each git and gh call has its
+    /// own timer.
+    /// <para>
+    /// The task never faults: whatever escapes is logged, as <see cref="RunWalking.Launch"/> does,
+    /// so an unobserved task cannot crash anything.
+    /// </para>
+    /// </remarks>
+    private async Task<CancelResult?> FinishAsync(
+        string id, LiveAttempt attempt, Action offerRoom, CancellationToken stopping)
+    {
+        try
+        {
             // Never faults: Launch logs whatever the work let escape.
             await attempt.Work;
 
             return await CancelAtRestAsync(id, stopping);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Run {RunId} could not finish being cancelled", id);
+
+            return RunCoordinator.CancelRefused("The cancel could not be recorded, so the run may not be cancelled.");
         }
         finally
         {
@@ -83,6 +171,11 @@ public sealed class RunCancelling(
             {
                 live.Settle(id, attempt);
             }
+
+            // Released only here, not by the request: while the cancel finishes, a second cancel,
+            // an answer, a retry or a discard of the run is refused with the busy sentence, and the
+            // queue does not start the run. The queue is offered once the guard is free.
+            ReleaseWriter(id, offerRoom);
         }
     }
 
@@ -96,6 +189,19 @@ public sealed class RunCancelling(
             + "publishing half of the work would be worse.",
         _ => null,
     };
+
+    /// <summary>Gives the run's one-writer slot back and offers the queue its room.</summary>
+    /// <remarks>
+    /// A waiting run is skipped by the queue while it is being cancelled. When the cancel was
+    /// refused, nothing else would offer it a place again until a run ends. When it succeeded, a
+    /// run waiting for a person or paused has just given its place back, and no pass is under way
+    /// to offer it.
+    /// </remarks>
+    private void ReleaseWriter(string id, Action offerRoom)
+    {
+        live.ReleaseWriter(id);
+        offerRoom();
+    }
 
     /// <summary>
     /// Records a cancel once the run's work is at rest: what the agent left committed and pushed,
@@ -115,6 +221,13 @@ public sealed class RunCancelling(
             return RunCoordinator.CancelRefused("This run ended by itself before it could be cancelled.");
         }
 
+        // Recording a cancel is bounded: a commit or a GitHub close that hangs must not leave the
+        // run half-cancelled forever. The limit ends the wait; the cancel is still recorded after.
+        var limit = runOptions.CurrentValue.CancelRecordLimit;
+
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time);
+        using var recording = CancellationTokenSource.CreateLinkedTokenSource(stopping, timed.Token);
+
         try
         {
             var step = run.Steps[position];
@@ -130,7 +243,7 @@ public sealed class RunCancelling(
                 try
                 {
                     // The application's token, not the run's: the run's is the one just cancelled.
-                    commit = await steps.RecordCancelAsync(run, position, stopping);
+                    commit = await steps.RecordCancelAsync(run, position, recording.Token);
                 }
                 catch (Exception ex)
                 {
@@ -143,9 +256,20 @@ public sealed class RunCancelling(
             // Straight to the draft rather than through the failure path's rule, which spares a
             // draft at landing: a cancel never reaches a landing that has started.
             var cancelled = started ? RunEdits.CancelledByAPerson : RunEdits.CancelledBeforeItStarted;
-            var detail = DraftPullRequestUpkeep.MayHoldUnrecordedPullRequest(run, position)
-                ? await draftPullRequests.CloseUnrecordedAsync(run, cancelled, stopping)
-                : await draftPullRequests.CloseDraftAsync(run, cancelled, stopping);
+            var unrecorded = DraftPullRequestUpkeep.MayHoldUnrecordedPullRequest(run, position);
+            var detail = unrecorded
+                ? await draftPullRequests.CloseUnrecordedAsync(run, cancelled, recording.Token)
+                : await draftPullRequests.CloseDraftAsync(run, cancelled, recording.Token);
+
+            // The close swallows its own failure and cannot tell the limit apart, so the call site
+            // says it: a person is told to close the draft themselves rather than believing it shut.
+            // Only when there is, or may be, a draft: a run with none has nothing to close.
+            if (timed.IsCancellationRequested
+                && !stopping.IsCancellationRequested
+                && (run.PullRequestNumber is not null || unrecorded))
+            {
+                detail = $"{cancelled} The draft pull request could not be closed in time; close it on GitHub.";
+            }
 
             if (stepMoves.Moving(
                     id,

@@ -67,6 +67,18 @@ public sealed class RunOptions
     /// </summary>
     public int StartupSweepLimitMinutes { get; set; } = DefaultStartupSweepLimit;
 
+    /// <summary>
+    /// How long a cancel request waits for the run to come to rest, in seconds, before it answers
+    /// and lets the cancel finish in the background. A value below 1 is read as the default, 10.
+    /// </summary>
+    public int CancelWaitSeconds { get; set; } = DefaultCancelWait;
+
+    /// <summary>
+    /// How long recording a cancel may take, in minutes, from the commit of what the agent left to
+    /// the closing of the draft pull request. A value below 1 is read as the default, 10.
+    /// </summary>
+    public int CancelRecordLimitMinutes { get; set; } = DefaultCancelRecordLimit;
+
     private const int DefaultPrepareLimit = 30;
 
     private const int DefaultLandLimit = 45;
@@ -74,6 +86,10 @@ public sealed class RunOptions
     private const int DefaultAfterStepLimit = 30;
 
     private const int DefaultStartupSweepLimit = 10;
+
+    private const int DefaultCancelWait = 10;
+
+    private const int DefaultCancelRecordLimit = 10;
 
     internal int PrepareLimit => PrepareLimitMinutes < 1 ? DefaultPrepareLimit : PrepareLimitMinutes;
 
@@ -83,6 +99,11 @@ public sealed class RunOptions
 
     internal int StartupSweepLimit =>
         StartupSweepLimitMinutes < 1 ? DefaultStartupSweepLimit : StartupSweepLimitMinutes;
+
+    internal int CancelWait => CancelWaitSeconds < 1 ? DefaultCancelWait : CancelWaitSeconds;
+
+    internal int CancelRecordLimit =>
+        CancelRecordLimitMinutes < 1 ? DefaultCancelRecordLimit : CancelRecordLimitMinutes;
 
     /// <summary>How many minutes, as a person reads it.</summary>
     internal static string AsMinutes(int count) => count == 1 ? "1 minute" : $"{count} minutes";

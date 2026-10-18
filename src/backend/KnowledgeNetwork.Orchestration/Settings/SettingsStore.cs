@@ -69,6 +69,8 @@ public sealed class SettingsStore(
             LandLimitMinutes = runs.CurrentValue.LandLimitMinutes,
             AfterStepLimitMinutes = runs.CurrentValue.AfterStepLimitMinutes,
             StartupSweepLimitMinutes = runs.CurrentValue.StartupSweepLimitMinutes,
+            CancelWaitSeconds = runs.CurrentValue.CancelWaitSeconds,
+            CancelRecordLimitMinutes = runs.CurrentValue.CancelRecordLimitMinutes,
         },
     };
 
@@ -122,6 +124,8 @@ public sealed class SettingsStore(
             LandLimitMinutes = settings.Runs.LandLimitMinutes,
             AfterStepLimitMinutes = settings.Runs.AfterStepLimitMinutes,
             StartupSweepLimitMinutes = settings.Runs.StartupSweepLimitMinutes,
+            CancelWaitSeconds = settings.Runs.CancelWaitSeconds,
+            CancelRecordLimitMinutes = settings.Runs.CancelRecordLimitMinutes,
         },
     };
 }

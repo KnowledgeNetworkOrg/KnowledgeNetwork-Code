@@ -179,6 +179,7 @@ export function OpenedCard({
   hidden,
   offline,
   saving,
+  stillCancelling,
   reopenTo,
   reopenRefusal,
   onShrink,
@@ -205,6 +206,8 @@ export function OpenedCard({
   offline: boolean
   /** The card's move is still on its way: a reopen or an archive now would race it. */
   saving: boolean
+  /** The runs whose cancel is still finishing in the background, by id: their Cancel stays disabled. */
+  stillCancelling: string[]
   /** The column a reopened card goes back to, or null when it is not sitting in a done column. */
   reopenTo: string | null
   /** Why the drag rule refuses taking this card out of Done, offline included, or null when it may go. */
@@ -475,7 +478,7 @@ export function OpenedCard({
     return (
       <PillButton
         tone="danger"
-        disabled={busy || waits}
+        disabled={busy || waits || stillCancelling.includes(run.id)}
         title={waits ? CARD_DROP_REASONS.offline : undefined}
         onClick={() => void cancel(run)}
       >
@@ -560,7 +563,11 @@ export function OpenedCard({
         // what it did then fails.
         return (
           canCancel(latest) && (
-            <PillButton tone="danger" disabled={busy} onClick={() => void cancel(latest)}>
+            <PillButton
+              tone="danger"
+              disabled={busy || stillCancelling.includes(latest.id)}
+              onClick={() => void cancel(latest)}
+            >
               cancel run
             </PillButton>
           )

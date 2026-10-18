@@ -82,6 +82,12 @@ internal sealed class PretendPullRequests : IPullRequestClient
     public Func<Task>? WhenMerging { get; init; }
 
     /// <summary>
+    /// Run at the moment a draft is asked to be closed, with the token, so a test can hold it open
+    /// until a time limit ends the wait.
+    /// </summary>
+    public Func<CancellationToken, Task>? WhenClosing { get; init; }
+
+    /// <summary>
     /// Run at the moment the pull request is asked for, so a test can see what had and had not yet
     /// happened by then.
     /// </summary>
@@ -196,12 +202,17 @@ internal sealed class PretendPullRequests : IPullRequestClient
         Ready = (repository, number);
     }
 
-    public Task CloseAsync(
+    public async Task CloseAsync(
         string repository,
         int number,
         CancellationToken cancellationToken = default)
     {
         Calls.Add("close");
+
+        if (WhenClosing is { } hold)
+        {
+            await hold(cancellationToken);
+        }
 
         if (RefuseClose is { } why)
         {
@@ -210,8 +221,6 @@ internal sealed class PretendPullRequests : IPullRequestClient
 
         Closed = (repository, number);
         State = PullRequestState.Closed;
-
-        return Task.CompletedTask;
     }
 
     public async Task<PullRequestState> StateAsync(

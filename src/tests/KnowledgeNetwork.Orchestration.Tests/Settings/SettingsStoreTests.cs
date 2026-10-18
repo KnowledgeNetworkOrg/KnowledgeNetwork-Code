@@ -230,6 +230,33 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_CancelLimitsSet_KeepsThem()
+    {
+        // Copied by hand like every other field, so one the store forgets never reaches the file and
+        // the page's next save writes the default over it.
+        using var folder = new TempFolder();
+
+        var runs = new FixedOptions<RunOptions>(new RunOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            runs);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Runs = new RunOptions { RunsAtOnce = 2, CancelWaitSeconds = 20, CancelRecordLimitMinutes = 15 },
+        });
+
+        (stored.Runs.CancelWaitSeconds, stored.Runs.CancelRecordLimitMinutes).ShouldBe((20, 15));
+
+        runs.CurrentValue = stored.Runs;
+        var read = store.Read().Runs;
+
+        (read.CancelWaitSeconds, read.CancelRecordLimitMinutes).ShouldBe((20, 15));
+    }
+
+    [Fact]
     public void Read_NoRunsSection_ReadsTheLoopsDefaults()
     {
         // The limits a run had before they were settings: five rounds of review, three of each other.

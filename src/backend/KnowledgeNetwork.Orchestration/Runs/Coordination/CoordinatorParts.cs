@@ -110,6 +110,8 @@ public sealed class CoordinatorParts
             DraftPullRequests,
             events,
             Live,
+            runOptions,
+            time,
             loggerFactory.CreateLogger<RunCancelling>());
 
         Restart = new(
