@@ -2,6 +2,8 @@ using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 
@@ -12,7 +14,10 @@ public sealed class RestartVisit(
     IRunStore runs,
     StepMoveRecording stepMoves,
     IRunEventHub events,
-    UnownedFolderSweep sweep)
+    UnownedFolderSweep sweep,
+    IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
+    ILogger<RestartVisit> logger)
 {
     internal async Task VisitAsync(CancellationToken cancellationToken)
     {
@@ -48,6 +53,22 @@ public sealed class RestartVisit(
             events.Close(run.Id);
         }
 
-        await sweep.SweepUnownedAsync(cancellationToken);
+        // The sweep is given back the moment it runs out of time, because a slow folder must not
+        // hold the tool's start open. It swallows its own errors, this cancel included, so the
+        // limit is only seen here, once it has returned.
+        var limit = runOptions.CurrentValue.StartupSweepLimit;
+
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timed.Token);
+
+        await sweep.SweepUnownedAsync(linked.Token);
+
+        if (timed.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "The clean-up of unowned working copies was stopped after {Minutes}; "
+                + "the rest are cleaned up at the next start.",
+                RunOptions.AsMinutes(limit));
+        }
     }
 }

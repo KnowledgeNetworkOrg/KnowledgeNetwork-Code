@@ -112,7 +112,8 @@ public sealed class RunWorkspaces(
         catch (WorkspaceException ex)
         {
             // This one is written as a sentence to begin with, because it is only ever raised for
-            // a request that was wrong before anything was attempted.
+            // a request that was wrong before anything was attempted, or for a wait behind another
+            // run that went on too long.
             logger.LogWarning(ex, "Run {RunId} could not be prepared", runId);
 
             await stepStopping.StopAsync(runId, PreparePosition, ex.Message, stopping);

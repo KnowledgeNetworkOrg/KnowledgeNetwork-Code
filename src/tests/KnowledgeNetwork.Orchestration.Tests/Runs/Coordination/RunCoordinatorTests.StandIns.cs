@@ -598,6 +598,45 @@ public sealed partial class RunCoordinatorTests
             _inner.Rebuild(repository, directory, branch, baseBranch, baseCommit, createdAt);
     }
 
+    /// <summary>
+    /// A sweep that waits on its token, so a test can move the clock past the sweep's limit and see
+    /// the visit go on.
+    /// </summary>
+    private sealed class TokenWaitingSweep : IWorkspaceProvider
+    {
+        private readonly PretendWorkspaces _inner = new();
+
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        /// <summary>The token the sweep was given, so a test can see when it is cancelled.</summary>
+        public CancellationToken Token { get; private set; }
+
+        public Task<Workspace> CreateAsync(WorkspaceRequest request, CancellationToken cancellationToken = default) =>
+            _inner.CreateAsync(request, cancellationToken);
+
+        public Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+            _inner.ReleaseAsync(workspace, cancellationToken);
+
+        public async Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default)
+        {
+            Token = cancellationToken;
+            _started.TrySetResult();
+
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
+        public Workspace Rebuild(
+            string repository,
+            string directory,
+            string branch,
+            string baseBranch,
+            string baseCommit,
+            DateTimeOffset createdAt) =>
+            _inner.Rebuild(repository, directory, branch, baseBranch, baseCommit, createdAt);
+    }
+
     /// <summary>A working copy that is made only once the test releases it.</summary>
     private sealed class HeldWorkspaces : IWorkspaceProvider
     {

@@ -102,6 +102,43 @@ public sealed class WorkspaceProviderTests
     }
 
     [Fact]
+    public async Task CreateAsync_GateHeldPastTheLimit_GivesUpWithASentence()
+    {
+        // A create whose git never returns holds the repository's gate. A second create on the same
+        // repository must give up with the sentence rather than wait for ever.
+        using var root = new TempFolder("kn-gate-");
+
+        var held = new BlockingGit();
+        var holding = NewProvider(root.Path, held, gateWait: TimeSpan.FromMinutes(5))
+            .CreateAsync(new WorkspaceRequest { Repository = "someone/some-repo", BaseBranch = "main" });
+
+        await held.Started.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var waiting = NewProvider(root.Path, gateWait: TimeSpan.FromMilliseconds(50));
+
+        // The ceiling makes a lost limit fail the test rather than hang the suite.
+        var caught = await Should.ThrowAsync<WorkspaceException>(() => waiting
+            .CreateAsync(new WorkspaceRequest { Repository = "someone/some-repo", BaseBranch = "main" })
+            .WaitAsync(TimeSpan.FromSeconds(10)));
+
+        caught.Message.ShouldBe(
+            "Another run has held this repository's working copies for more than 20 minutes, "
+            + "so this one gave up. Try again.");
+
+        held.Release();
+
+        try
+        {
+            await holding.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch (Exception)
+        {
+            // The holder carries on past the stand-in's empty clone and fails; the test only
+            // needed it to hold the gate.
+        }
+    }
+
+    [Fact]
     public async Task SweepAsync_OneOwnedAndOneUnownedWorktree_RemovesOnlyTheUnowned()
     {
         using var workspace = await TempWorkspace.NewAsync("33-9de10ac5", "33-df75be8e");
@@ -284,11 +321,12 @@ public sealed class WorkspaceProviderTests
             "UPDATE Runs SET Steps = @Steps WHERE Id = @Id", new { Steps = "not json", Id = id });
     }
 
-    private static WorkspaceProvider NewProvider(string root, IGitRunner? git = null) =>
+    private static WorkspaceProvider NewProvider(string root, IGitRunner? git = null, TimeSpan? gateWait = null) =>
         new(
             git ?? new GitRunner(new ProcessRunner(), NullLogger<GitRunner>.Instance),
             Options.Create(new WorkspaceOptions { Root = root }),
-            NullLogger<WorkspaceProvider>.Instance);
+            NullLogger<WorkspaceProvider>.Instance,
+            gateWait);
 
     /// <summary>
     /// A throwaway workspace root with a real shared clone and real worktrees under <c>runs</c>.
@@ -375,5 +413,37 @@ public sealed class WorkspaceProviderTests
 
         private bool Refuses(IReadOnlyList<string> args) =>
             args.Any(arg => arg.Contains(folder, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Git that holds its first command open until the test releases it.</summary>
+    private sealed class BlockingGit : IGitRunner
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public void Release() => _release.TrySetResult();
+
+        public async Task<ProcessResult> RunAsync(
+            string workingDirectory,
+            IReadOnlyList<string> args,
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default)
+        {
+            _started.TrySetResult();
+
+            await _release.Task.WaitAsync(cancellationToken);
+
+            return new ProcessResult(0, "", "");
+        }
+
+        public Task<ProcessResult> TryRunAsync(
+            string workingDirectory,
+            IReadOnlyList<string> args,
+            TimeSpan? timeout = null,
+            CancellationToken cancellationToken = default) =>
+            RunAsync(workingDirectory, args, timeout, cancellationToken);
     }
 }

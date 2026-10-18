@@ -112,7 +112,8 @@ public sealed class CoordinatorParts
             Live,
             loggerFactory.CreateLogger<RunCancelling>());
 
-        Restart = new(runs, StepMoves, events, Sweep);
+        Restart = new(
+            runs, StepMoves, events, Sweep, runOptions, time, loggerFactory.CreateLogger<RestartVisit>());
     }
 
     internal DraftPullRequestUpkeep DraftPullRequests { get; }

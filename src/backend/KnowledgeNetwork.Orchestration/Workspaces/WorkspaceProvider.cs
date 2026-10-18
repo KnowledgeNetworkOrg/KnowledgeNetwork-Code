@@ -27,7 +27,10 @@ public interface IWorkspaceProvider
     /// <summary>
     /// Cuts a fresh working copy for a card, on a new branch of its own.
     /// </summary>
-    /// <exception cref="WorkspaceException">The request itself is unusable.</exception>
+    /// <exception cref="WorkspaceException">
+    /// The request itself is unusable, or another run held the repository's working copies past
+    /// the limit.
+    /// </exception>
     /// <exception cref="GitCommandException">
     /// Git could not do it — no sign-in, no such repository, no network. Carries a sentence
     /// saying what to do about it.
@@ -83,7 +86,8 @@ public interface IWorkspaceProvider
 public sealed partial class WorkspaceProvider(
     IGitRunner git,
     IOptions<WorkspaceOptions> options,
-    ILogger<WorkspaceProvider> logger) : IWorkspaceProvider
+    ILogger<WorkspaceProvider> logger,
+    TimeSpan? gateWait = null) : IWorkspaceProvider
 {
     /// <summary>
     /// One gate per cached clone. Git takes its own locks, but two runs starting together would
@@ -110,7 +114,7 @@ public sealed partial class WorkspaceProvider(
         var cache = CachePath(root, owner, name);
 
         var gate = Gates.GetOrAdd(cache, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
+        await EnterGateAsync(gate, cancellationToken);
 
         try
         {
@@ -162,7 +166,7 @@ public sealed partial class WorkspaceProvider(
     public async Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
     {
         var gate = Gates.GetOrAdd(workspace.CachePath, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
+        await EnterGateAsync(gate, cancellationToken);
 
         try
         {
@@ -274,7 +278,7 @@ public sealed partial class WorkspaceProvider(
         }
 
         var gate = Gates.GetOrAdd(cache, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
+        await EnterGateAsync(gate, cancellationToken);
 
         try
         {
@@ -305,6 +309,28 @@ public sealed partial class WorkspaceProvider(
             gate.Release();
         }
     }
+
+    /// <summary>
+    /// Takes a repository's gate, giving up with a sentence rather than waiting for ever behind a
+    /// run that is stuck holding it.
+    /// </summary>
+    private async Task EnterGateAsync(SemaphoreSlim gate, CancellationToken cancellationToken)
+    {
+        // A test shortens the wait through the constructor; the sentence names the configured
+        // minutes, which is all a person ever runs with.
+        var wait = gateWait ?? TimeSpan.FromMinutes(Options.ResolvedGateWaitMinutes);
+
+        if (await gate.WaitAsync(wait, cancellationToken))
+        {
+            return;
+        }
+
+        throw new WorkspaceException(
+            "Another run has held this repository's working copies for more than "
+            + $"{AsMinutes(Options.ResolvedGateWaitMinutes)}, so this one gave up. Try again.");
+    }
+
+    private static string AsMinutes(int count) => count == 1 ? "1 minute" : $"{count} minutes";
 
     /// <summary>
     /// The shared clone a working copy hangs off, read from the worktree's own <c>.git</c> file, or

@@ -32,6 +32,19 @@ public sealed class WorkspaceOptions
     /// </remarks>
     public int NetworkTimeoutSeconds { get; set; } = 600;
 
+    /// <summary>
+    /// How long a run may wait for another run to finish with a repository's shared clone before
+    /// giving up, in minutes. A value below 1 is read as the default, 20.
+    /// </summary>
+    /// <remarks>
+    /// The wait is behind another run rather than a network, so it can outlast any single git
+    /// command; the limit exists only so a stuck run cannot hold every later run on that
+    /// repository for ever.
+    /// </remarks>
+    public int GateWaitMinutes { get; set; } = DefaultGateWaitMinutes;
+
+    private const int DefaultGateWaitMinutes = 20;
+
     /// <summary>The root as an absolute path, with the default filled in.</summary>
     public string ResolveRoot()
     {
@@ -50,4 +63,7 @@ public sealed class WorkspaceOptions
     }
 
     public TimeSpan NetworkTimeout => TimeSpan.FromSeconds(NetworkTimeoutSeconds);
+
+    internal int ResolvedGateWaitMinutes =>
+        GateWaitMinutes < 1 ? DefaultGateWaitMinutes : GateWaitMinutes;
 }

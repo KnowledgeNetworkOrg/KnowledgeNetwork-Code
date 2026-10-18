@@ -120,8 +120,16 @@ public sealed class BoardStatusWriter(
     // A monitor rather than a fixed value: the board can be repointed from the settings page while
     // the tool is running, and a card must never be moved on the project somebody just left.
     IOptionsMonitor<BoardOptions> options,
-    ILogger<BoardStatusWriter> logger) : IBoardStatusWriter
+    ILogger<BoardStatusWriter> logger,
+    TimeSpan? gateWait = null) : IBoardStatusWriter
 {
+    private const int DefaultGateWaitMinutes = 2;
+
+    /// <summary>
+    /// How long a board read may wait for the gate, in whole minutes unless a test shortens it.
+    /// </summary>
+    private readonly TimeSpan _gateWait = gateWait ?? TimeSpan.FromMinutes(DefaultGateWaitMinutes);
+
     private const string MutationTemplate = """
         mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
           updateProjectV2ItemFieldValue(input: {
@@ -512,7 +520,7 @@ public sealed class BoardStatusWriter(
             return cached;
         }
 
-        await _gate.WaitAsync(cancellationToken);
+        await EnterGateAsync(cancellationToken);
 
         try
         {
@@ -534,6 +542,26 @@ public sealed class BoardStatusWriter(
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Takes the board gate, giving up with a sentence rather than waiting for ever behind a read
+    /// that is stuck.
+    /// </summary>
+    /// <remarks>
+    /// Throws rather than returning false: false already means the board has no such column, and a
+    /// person dragging a card must not be told the column is gone when the board is merely busy.
+    /// </remarks>
+    private async Task EnterGateAsync(CancellationToken cancellationToken)
+    {
+        if (await _gate.WaitAsync(_gateWait, cancellationToken))
+        {
+            return;
+        }
+
+        throw new GitHubCliException(
+            $"The board was busy for more than {DefaultGateWaitMinutes} minutes, so the card was not "
+            + "moved. Try again.");
     }
 
     /// <summary>

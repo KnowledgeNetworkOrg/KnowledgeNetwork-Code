@@ -123,6 +123,47 @@ public sealed class BoardStatusWriterTests
     }
 
     [Fact]
+    public async Task MoveAsync_GateHeldPastTheLimit_ThrowsWithASentence()
+    {
+        // A board read that never returns holds the gate. A second move must be told the board is
+        // busy, never that the column is gone, which is what false would mean.
+        var gh = new RecordingGh();
+        var boards = Substitute.For<IGitHubBoardClient>();
+        var reading = new TaskCompletionSource();
+        var never = new TaskCompletionSource<ProjectBoard>();
+
+        boards.GetBoardAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                reading.TrySetResult();
+
+                return never.Task;
+            });
+
+        var writer = new BoardStatusWriter(
+            gh,
+            boards,
+            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
+            NullLogger<BoardStatusWriter>.Instance,
+            gateWait: TimeSpan.FromMilliseconds(50));
+
+        var holding = writer.MoveAsync(Item, "In review");
+
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // The ceiling makes a lost limit fail the test rather than hang the suite.
+        var caught = await Should.ThrowAsync<GitHubCliException>(
+            () => writer.MoveAsync(Item, "In progress").WaitAsync(TimeSpan.FromSeconds(10)));
+
+        caught.Message.ShouldBe(
+            "The board was busy for more than 2 minutes, so the card was not moved. Try again.");
+
+        never.SetResult(Board([new BoardStatusOption("df73e18b", "In review")]));
+
+        (await holding.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ArchiveAsync_Card_SendsProjectAndItemIds()
     {
         // Archiving is a change to somebody's board, so what it sends has to be exactly right:

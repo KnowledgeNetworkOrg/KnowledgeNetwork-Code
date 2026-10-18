@@ -11,6 +11,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
@@ -500,6 +501,44 @@ public sealed partial class RunCoordinatorTests
 
             workspaces.Release();
             await coordinator.EndInterruptedRunsAsync();
+
+            store.Moves(queued.Id).ShouldNotBeEmpty();
+
+            await EndedAndDiscarded(coordinator, store, queued.Id);
+        });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_SweepPastTheLimit_GoesOn()
+    {
+        // A sweep that never returns is stopped after its limit, and the visit still offers the
+        // queue rather than holding the tool's start open.
+        await WithFreshStore(async store =>
+        {
+            var clock = new FakeTimeProvider();
+            var sweep = new TokenWaitingSweep();
+
+            var queued = store.Add(RunBuilder.Usual().Build(), start: false);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkspaces(sweep)
+                .WithTime(clock)
+                .Build();
+
+            var visit = coordinator.EndInterruptedRunsAsync();
+
+            await sweep.Started.WaitAsync(TimeSpan.FromSeconds(10));
+
+            clock.Advance(TimeSpan.FromMinutes(9));
+
+            sweep.Token.IsCancellationRequested.ShouldBeFalse("the sweep should still have a minute left");
+
+            clock.Advance(TimeSpan.FromMinutes(2));
+
+            sweep.Token.IsCancellationRequested.ShouldBeTrue("the sweep should be stopped at its limit");
+
+            // The ceiling makes a lost limit fail the test rather than hang the suite.
+            await visit.WaitAsync(TimeSpan.FromSeconds(10));
 
             store.Moves(queued.Id).ShouldNotBeEmpty();
 

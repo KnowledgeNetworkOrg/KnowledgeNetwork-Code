@@ -61,17 +61,28 @@ public sealed class RunOptions
     /// </summary>
     public int AfterStepLimitMinutes { get; set; } = DefaultAfterStepLimit;
 
+    /// <summary>
+    /// How long the clean-up of unowned working copies may take at startup, in minutes. A value
+    /// below 1 is read as the default, 10.
+    /// </summary>
+    public int StartupSweepLimitMinutes { get; set; } = DefaultStartupSweepLimit;
+
     private const int DefaultPrepareLimit = 30;
 
     private const int DefaultLandLimit = 45;
 
     private const int DefaultAfterStepLimit = 30;
 
+    private const int DefaultStartupSweepLimit = 10;
+
     internal int PrepareLimit => PrepareLimitMinutes < 1 ? DefaultPrepareLimit : PrepareLimitMinutes;
 
     internal int LandLimit => LandLimitMinutes < 1 ? DefaultLandLimit : LandLimitMinutes;
 
     internal int AfterStepLimit => AfterStepLimitMinutes < 1 ? DefaultAfterStepLimit : AfterStepLimitMinutes;
+
+    internal int StartupSweepLimit =>
+        StartupSweepLimitMinutes < 1 ? DefaultStartupSweepLimit : StartupSweepLimitMinutes;
 
     /// <summary>How many minutes, as a person reads it.</summary>
     internal static string AsMinutes(int count) => count == 1 ? "1 minute" : $"{count} minutes";
