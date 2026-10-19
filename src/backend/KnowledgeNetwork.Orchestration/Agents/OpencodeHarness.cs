@@ -14,6 +14,11 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// live in an agent handed over in <see cref="OpencodeConfig"/> rather than in flags, so the
 /// differences are the <c>--format json</c> output, the prompt handed over on standard input, and
 /// the reader that turns its events into this project's own.
+/// <para>
+/// The launch points opencode at a configuration home of the tool's own, and copies in only the
+/// person's providers (ADR-010 §6). The person's sign-ins live in opencode's data folder, which
+/// does not move.
+/// </para>
 /// </remarks>
 public sealed class OpencodeHarness(
     IStreamingProcessRunner processes,
@@ -32,6 +37,9 @@ public sealed class OpencodeHarness(
     /// </remarks>
     private const string WorkingDirectoryVariable = "PWD";
 
+    /// <summary>The variable opencode takes its configuration home from.</summary>
+    private const string ConfigHomeVariable = "XDG_CONFIG_HOME";
+
     private readonly OpencodeOptions _options = options.Value;
 
     private string? _description;
@@ -43,6 +51,10 @@ public sealed class OpencodeHarness(
         var model = request.Model ?? _options.Model;
         var reader = new OpencodeEventReader(model, time);
 
+        var home = _options.ResolveHome();
+        var personal = OpencodeConfig.PersonalProviders(PersonalConfigFolder(), logger);
+        EnsureOwnInstructions(home);
+
         var launch = new StreamingProcessRequest
         {
             FileName = OpencodeExecutable.Resolve(_options.Executable),
@@ -52,7 +64,14 @@ public sealed class OpencodeHarness(
             Timeout = request.Timeout ?? _options.StepTimeout,
             Environment = new Dictionary<string, string>
             {
-                [OpencodeConfig.Variable] = OpencodeConfig.Content(_options.AgentName, model),
+                [OpencodeConfig.Variable] = OpencodeConfig.Content(_options.AgentName, model, personal),
+
+                // A home of the tool's own, so the person's instructions, commands and plugins
+                // are never read. The skills kept outside that folder — Claude Code's and
+                // external ones — are turned off by name.
+                [ConfigHomeVariable] = home,
+                ["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"] = "1",
+                ["OPENCODE_DISABLE_EXTERNAL_SKILLS"] = "1",
 
                 // Both halves of saying the same thing twice — see Arguments.
                 [WorkingDirectoryVariable] = request.WorkingDirectory,
@@ -122,6 +141,51 @@ public sealed class OpencodeHarness(
         }
 
         return args;
+    }
+
+    /// <summary>The folder the person's own opencode configuration lives in.</summary>
+    private static string PersonalConfigFolder()
+    {
+        var configured = Environment.GetEnvironmentVariable(ConfigHomeVariable);
+        var root = string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config")
+            : configured;
+
+        return Path.Combine(root, "opencode");
+    }
+
+    /// <summary>
+    /// Puts an empty instruction file in the tool's own configuration home when it is missing.
+    /// </summary>
+    /// <remarks>
+    /// opencode reads the first personal instruction file it finds in its configuration folder, so
+    /// an empty one of the tool's own stops it reaching the person's, or the <c>CLAUDE.md</c> in
+    /// their <c>~/.claude/</c> behind it. The home also holds the <c>node_modules</c> opencode
+    /// writes for itself; those are left alone.
+    /// <para>
+    /// Every run shares the one home, so two first launches can race to create the file; whichever
+    /// loses finds it already there, which is all it wanted.
+    /// </para>
+    /// </remarks>
+    private static void EnsureOwnInstructions(string home)
+    {
+        var folder = Path.Combine(home, "opencode");
+        var path = Path.Combine(folder, "AGENTS.md");
+
+        if (File.Exists(path))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(folder);
+
+        try
+        {
+            using var created = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+        }
     }
 
     private void Note(AgentEvent next)

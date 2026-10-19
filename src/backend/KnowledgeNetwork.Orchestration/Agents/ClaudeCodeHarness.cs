@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -37,13 +38,12 @@ public sealed class ClaudeCodeHarness(
         AgentRunRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var settings = await IsolatedSettingsAsync(cancellationToken);
         var model = request.Model ?? _options.Model;
 
         var launch = new StreamingProcessRequest
         {
             FileName = "claude",
-            Arguments = Arguments(settings, model),
+            Arguments = Arguments(model),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -75,7 +75,7 @@ public sealed class ClaudeCodeHarness(
             collect, "claude", "claude-code", logger, cancellationToken);
     }
 
-    private IReadOnlyList<string> Arguments(string settings, string model)
+    private IReadOnlyList<string> Arguments(string model)
     {
         var args = new List<string>
         {
@@ -101,40 +101,53 @@ public sealed class ClaudeCodeHarness(
             "--effort", _options.Effort,
             "--disallowedTools", .. Denied,
 
-            // The three that stop the machine's own configuration leaking into a run.
+            // The four that keep the person's own setup out of a run: their slash commands, their
+            // MCP servers, their settings (reply style and plugins) and their CLAUDE.md. The
+            // repository's own settings and instructions still load (ADR-010 §6).
             "--disable-slash-commands",
             "--strict-mcp-config",
-            "--settings", settings,
+            "--setting-sources", "project",
+            "--settings", Settings(),
         ]);
 
         return args;
     }
 
     /// <summary>
-    /// An empty settings file, kept well away from any working copy.
+    /// The settings handed over inline, never as a file path.
     /// </summary>
     /// <remarks>
-    /// Clearing environment variables does not stop the agent inheriting the machine's settings,
-    /// because the inheritance comes from a file on disk. Pointing it at an empty one does.
-    /// <para>
-    /// It deliberately does not live in the working copy: a stray file there would show up as an
-    /// uncommitted change and be swept into whatever the run commits next.
-    /// </para>
+    /// <c>--setting-sources project</c> already keeps the person's own settings out; this carries
+    /// the two exclusions only a settings value can make, their own <c>CLAUDE.md</c> and its
+    /// automatic memory. Claude Code ignores a settings value that fails validation here without a
+    /// word, so a real-agent test is what proves it took.
     /// </remarks>
-    private static async Task<string> IsolatedSettingsAsync(CancellationToken cancellationToken)
+    private static string Settings()
     {
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var baseFolder = string.IsNullOrWhiteSpace(appData) ? Path.GetTempPath() : appData;
-        var path = Path.Combine(baseFolder, "KnowledgeNetwork-Code", "agent-settings.json");
-
-        if (!File.Exists(path))
+        var settings = new Dictionary<string, object?>
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            ["claudeMdExcludes"] = new[] { PersonalClaudeMd() },
+            ["autoMemoryEnabled"] = false,
+        };
 
-            await File.WriteAllTextAsync(path, "{}", cancellationToken);
-        }
+        return JsonSerializer.Serialize(settings);
+    }
 
-        return path;
+    /// <summary>
+    /// The person's own <c>CLAUDE.md</c>, wherever their configuration keeps it.
+    /// </summary>
+    /// <remarks>
+    /// Forward slashes on every platform, the one form the trial measured: a path that does not
+    /// pass validation is ignored without a word.
+    /// </remarks>
+    private static string PersonalClaudeMd()
+    {
+        var configured = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        var folder = string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude")
+            : configured;
+
+        return Path.Combine(folder, "CLAUDE.md").Replace('\\', '/');
     }
 
     private void Note(AgentEvent next)

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Processes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -48,6 +49,185 @@ public sealed class ClaudeCodeHarnessTests
 
         at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry a model");
         arguments[at + 1].ShouldBe("configured");
+    }
+
+    [Fact]
+    public async Task RunAsync_Always_ReadsOnlyTheProjectsSettings()
+    {
+        // Without this the person's own settings load, so their reply style and plugins reach every
+        // run. The repository's settings must still load.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--setting-sources");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "--setting-sources was not passed");
+        arguments[at + 1].ShouldBe("project");
+    }
+
+    [Fact]
+    public async Task RunAsync_Always_ExcludesThePersonsOwnClaudeMd()
+    {
+        // Claude Code ignores a settings value that fails validation without a word, so only a real
+        // agent proves this took; the value is asserted in the one form the trial measured.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--settings");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "--settings was not passed");
+
+        var settings = JsonNode.Parse(arguments[at + 1])!.AsObject();
+        var expected = Path.Combine(PersonalClaudeFolder(), "CLAUDE.md").Replace('\\', '/');
+
+        settings["claudeMdExcludes"]!.AsArray()
+            .Select(node => node!.GetValue<string>())
+            .ShouldContain(expected);
+        settings["autoMemoryEnabled"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_Always_PassesNoSettingsFile()
+    {
+        // A settings file would have to live somewhere, and the tool's own LocalAppData folder is
+        // one a test must never write to.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        process.Launched!.Arguments.ShouldNotContain(argument => File.Exists(argument));
+    }
+
+    [NeedsClaudeCliFact]
+    public async Task RunAsync_RealClaude_LoadsNeitherThePersonsStyleNorTheirPlugins()
+    {
+        using var workspace = new TempFolder("kn-claude-");
+        var before = PersonSetupFiles.LastWrites();
+        var process = new TeeStreamingProcessRunner(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance));
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest
+        {
+            WorkingDirectory = workspace.Path,
+            Prompt = "Answer with the single word OK.",
+            Timeout = TimeSpan.FromMinutes(5),
+        });
+
+        var init = InitLine(process.Lines);
+
+        init.ShouldNotBeNull("the run produced no init line");
+        init["output_style"]!.GetValue<string>().ShouldBe("default");
+
+        var plugins = init["plugins"]!.AsArray();
+        plugins.Count.ShouldBeGreaterThan(0, "the init line named no plugins");
+        foreach (var plugin in plugins)
+        {
+            plugin!["source"]!.GetValue<string>().ShouldEndWith("@builtin");
+        }
+
+        PersonSetupFiles.AssertUnchanged(before);
+    }
+
+    [NeedsClaudeCliFact]
+    public async Task RunAsync_RealClaude_DoesNotSeeThePersonsInstructions()
+    {
+        using var workspace = new TempFolder("kn-claude-");
+        File.WriteAllText(
+            Path.Combine(workspace.Path, "CLAUDE.md"),
+            "# Stand-in Repository Rules\n\nThe repository's own instructions.\n");
+
+        var before = PersonSetupFiles.LastWrites();
+        var harness = new ClaudeCodeHarness(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        var answer = await AnswerAsync(harness, new AgentRunRequest
+        {
+            WorkingDirectory = workspace.Path,
+            Prompt = InstructionHeadingsPrompt,
+            Timeout = TimeSpan.FromMinutes(5),
+        });
+
+        // The person's own CLAUDE.md opens with "Personal Agent Defaults", so on another person's
+        // machine that heading is absent either way; what the test still proves is the repository's
+        // file reaching the agent while theirs does not. Quoting is asked for rather than a yes or
+        // no, because a model judging whether it saw a heading was measured to answer wrongly.
+        answer.ShouldContain("Stand-in Repository Rules", customMessage: $"the agent answered: {answer}");
+        answer.ShouldNotContain("Personal Agent Defaults", customMessage: $"the agent answered: {answer}");
+
+        PersonSetupFiles.AssertUnchanged(before);
+    }
+
+    /// <summary>Shared with the opencode tests, which ask the same of their agent.</summary>
+    internal const string InstructionHeadingsPrompt =
+        "Quote the first heading line of every instruction file you were given, one per line, "
+        + "exactly as written, and nothing else.";
+
+    private static string PersonalClaudeFolder()
+    {
+        var configured = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+
+        return string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude")
+            : configured;
+    }
+
+    private static JsonObject? InitLine(IReadOnlyList<string> lines) =>
+        lines
+            .Select(line =>
+            {
+                try
+                {
+                    return JsonNode.Parse(line) as JsonObject;
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    return null;
+                }
+            })
+            .OfType<JsonObject>()
+            .FirstOrDefault(o => o["type"]?.GetValue<string>() == "system"
+                              && o["subtype"]?.GetValue<string>() == "init");
+
+    private static async Task<string> AnswerAsync(IAgentHarness harness, AgentRunRequest request)
+    {
+        string? answer = null;
+
+        await foreach (var next in harness.RunAsync(request))
+        {
+            if (next is AgentRunFinished finished)
+            {
+                answer = finished.Text;
+            }
+        }
+
+        return answer ?? "";
     }
 
     private static async Task Drain(IAgentHarness harness, AgentRunRequest request)

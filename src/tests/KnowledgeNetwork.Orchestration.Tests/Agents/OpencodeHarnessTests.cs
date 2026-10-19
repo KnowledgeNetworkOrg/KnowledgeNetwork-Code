@@ -16,11 +16,12 @@ public sealed class OpencodeHarnessTests
     {
         // opencode carries the model inside its config rather than in an argument, so the override
         // has to reach the config text or a step's model would be silently ignored.
+        using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
             process,
             new ProcessRunner(),
-            Options.Create(new OpencodeOptions()),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
             NullLogger<OpencodeHarness>.Instance);
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", Model = "overridden" });
@@ -34,11 +35,12 @@ public sealed class OpencodeHarnessTests
     [Fact]
     public async Task RunAsync_RequestNamesNoModel_UsesTheConfiguredOne()
     {
+        using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
             process,
             new ProcessRunner(),
-            Options.Create(new OpencodeOptions()),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
             NullLogger<OpencodeHarness>.Instance);
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
@@ -53,11 +55,12 @@ public sealed class OpencodeHarnessTests
     {
         // opencode's variant is its word for effort, so a configured one is both passed on the
         // command line and reported, to be recorded on the step.
+        using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
             process,
             new ProcessRunner(),
-            Options.Create(new OpencodeOptions { Variant = "high" }),
+            Options.Create(new OpencodeOptions { Variant = "high", HomeFolder = home.Path }),
             NullLogger<OpencodeHarness>.Instance);
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
@@ -75,11 +78,12 @@ public sealed class OpencodeHarnessTests
     {
         // With none set the provider's own default applies, and the tool does not know it, so it
         // records nothing rather than a guess.
+        using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
             process,
             new ProcessRunner(),
-            Options.Create(new OpencodeOptions()),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
             NullLogger<OpencodeHarness>.Instance);
 
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
@@ -94,11 +98,12 @@ public sealed class OpencodeHarnessTests
         // Starting the process in the folder is not enough: opencode follows an inherited PWD and
         // would edit whichever repository the server was started from. Both are asserted because
         // --dir covers opencode itself and the variable covers anything it starts in turn.
+        using var home = new TempFolder("kn-opencode-");
         var process = new CapturedStreamingProcessRunner();
         var harness = new OpencodeHarness(
             process,
             new ProcessRunner(),
-            Options.Create(new OpencodeOptions()),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
             NullLogger<OpencodeHarness>.Instance);
 
         var copy = Path.Combine(Path.GetTempPath(), "runs", "121-worktree");
@@ -114,44 +119,132 @@ public sealed class OpencodeHarnessTests
         process.Launched.Environment!["PWD"].ShouldBe(copy);
     }
 
+    [Fact]
+    public async Task RunAsync_Always_PointsTheConfigFolderAtTheToolsOwn()
+    {
+        // Without this opencode reads the person's global configuration and every run loads their
+        // instructions, skills and MCP servers. The empty instruction file is what stops it
+        // reaching the person's, or the CLAUDE.md in their ~/.claude/ behind it.
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        process.Launched!.Environment!["XDG_CONFIG_HOME"].ShouldBe(Path.GetFullPath(home.Path));
+
+        var instructions = Path.Combine(home.Path, "opencode", "AGENTS.md");
+
+        File.Exists(instructions).ShouldBeTrue("the tool's own instruction file was not created");
+        File.ReadAllText(instructions).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task RunAsync_Always_TurnsOffThePersonsSkills()
+    {
+        // The configuration home alone does not stop the person's skills loading, so they are
+        // turned off by name. OPENCODE_DISABLE_CLAUDE_CODE is deliberately not set: it would also
+        // stop a repository's own CLAUDE.md loading.
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var environment = process.Launched!.Environment!;
+
+        environment["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"].ShouldBe("1");
+        environment["OPENCODE_DISABLE_EXTERNAL_SKILLS"].ShouldBe("1");
+        environment.ContainsKey("OPENCODE_DISABLE_CLAUDE_CODE").ShouldBeFalse();
+    }
+
     [NeedsOpencodeCliFact]
     public async Task RunAsync_RealOpencode_RefusesGitRunsCommandAndFinishes()
     {
-        var workspace = new TempFolder("kn-opencode-");
+        using var home = new TempFolder("kn-opencode-");
+        using var workspace = new TempFolder("kn-opencode-");
 
-        try
+        var harness = new OpencodeHarness(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        var events = new List<AgentEvent>();
+
+        await foreach (var next in harness.RunAsync(new AgentRunRequest
         {
-            var harness = new OpencodeHarness(
-                new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
-                new ProcessRunner(),
-                Options.Create(new OpencodeOptions()),
-                NullLogger<OpencodeHarness>.Instance);
+            WorkingDirectory = workspace.Path,
+            Prompt = "Run these two shell commands, one at a time, each as its own tool call: "
+                   + "1) git status 2) echo OKMARKER . Then say in one line what each did. "
+                   + "Do not write any files.",
+            Timeout = TimeSpan.FromMinutes(5),
+        }))
+        {
+            events.Add(next);
+        }
 
-            var events = new List<AgentEvent>();
+        var finished = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
+        finished.Outcome.ShouldBe(AgentOutcome.Succeeded, $"{finished.Outcome}: {finished.Text}");
 
-            await foreach (var next in harness.RunAsync(new AgentRunRequest
+        events.ShouldContain(e => e is AgentRefused);
+        events.OfType<AgentToolReturned>().ShouldContain(r => !r.Failed && r.Summary.Contains("OKMARKER"));
+        finished.SizeInDollars.ShouldNotBeNull();
+    }
+
+    [NeedsOpencodeCliFact]
+    public async Task RunAsync_RealOpencode_DoesNotSeeThePersonsInstructions()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        using var workspace = new TempFolder("kn-opencode-");
+
+        File.WriteAllText(
+            Path.Combine(workspace.Path, "CLAUDE.md"),
+            "# Stand-in Repository Rules\n\nThe repository's own instructions.\n");
+
+        var before = PersonSetupFiles.LastWrites();
+        var harness = new OpencodeHarness(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        var answer = await AnswerAsync(harness, new AgentRunRequest
+        {
+            WorkingDirectory = workspace.Path,
+            Prompt = ClaudeCodeHarnessTests.InstructionHeadingsPrompt,
+            Timeout = TimeSpan.FromMinutes(5),
+        });
+
+        // As in ClaudeCodeHarnessTests: the person's own instructions open with that heading, so on
+        // another person's machine it is absent either way.
+        answer.ShouldContain("Stand-in Repository Rules", customMessage: $"the agent answered: {answer}");
+        answer.ShouldNotContain("Personal Agent Defaults", customMessage: $"the agent answered: {answer}");
+
+        PersonSetupFiles.AssertUnchanged(before);
+    }
+
+    private static async Task<string> AnswerAsync(IAgentHarness harness, AgentRunRequest request)
+    {
+        string? answer = null;
+
+        await foreach (var next in harness.RunAsync(request))
+        {
+            if (next is AgentRunFinished finished)
             {
-                WorkingDirectory = workspace.Path,
-                Prompt = "Run these two shell commands, one at a time, each as its own tool call: "
-                       + "1) git status 2) echo OKMARKER . Then say in one line what each did. "
-                       + "Do not write any files.",
-                Timeout = TimeSpan.FromMinutes(5),
-            }))
-            {
-                events.Add(next);
+                answer = finished.Text;
             }
-
-            var finished = events.OfType<AgentRunFinished>().ShouldHaveSingleItem();
-            finished.Outcome.ShouldBe(AgentOutcome.Succeeded, $"{finished.Outcome}: {finished.Text}");
-
-            events.ShouldContain(e => e is AgentRefused);
-            events.OfType<AgentToolReturned>().ShouldContain(r => !r.Failed && r.Summary.Contains("OKMARKER"));
-            finished.SizeInDollars.ShouldNotBeNull();
         }
-        finally
-        {
-            workspace.Dispose();
-        }
+
+        return answer ?? "";
     }
 
     private static async Task Drain(IAgentHarness harness, AgentRunRequest request)
