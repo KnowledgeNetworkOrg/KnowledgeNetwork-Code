@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import { ExternalLink } from 'lucide-react'
 import {
+  BOARD_METRICS,
   BoardFrame,
   BoardFilterHit,
   BoardLoading,
@@ -599,7 +600,7 @@ export function BoardPage({
     })
     const at = found < 0 ? cards.length : found
 
-    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + 4, width: columns[column].clientWidth - 8, after: afterAt(cards, at) }
+    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + BOARD_METRICS.well, width: columns[column].clientWidth - 2 * BOARD_METRICS.well, after: afterAt(cards, at) }
   }
 
   /** The same gap, named by column and index, for the keyboard. */
@@ -611,8 +612,8 @@ export function BoardPage({
     const at = Math.max(0, Math.min(index, cards.length))
     const box = el.getBoundingClientRect()
 
-    // The client width leaves out the scrollbar gutter every well keeps, so the line spans the cards.
-    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + 4, width: el.clientWidth - 8, after: afterAt(cards, at) }
+    // The well is the column's full width (its bar is drawn over its right padding), and its padding is 16 each side; inset by `well` 10, the line overhangs the cards by 6 and ends short of the bar's thumb and arrows.
+    return { column, index: at, top: gapTop(cards, at, box.top), left: box.left + BOARD_METRICS.well, width: el.clientWidth - 2 * BOARD_METRICS.well, after: afterAt(cards, at) }
   }
 
   const intentOf = (card: BoardCard, from: number, to: number, after: string | null): MoveIntent | null => {

@@ -56,7 +56,7 @@ export {
 } from './BoardFilters'
 export type { BoardFilter, FilterableCard, FilterCardInput, BoardFiltersApi } from './BoardFilters'
 export {
-  BoardFrame, BOARD_METRICS, BOARD_STUCK_SHADOW, COLUMN_GLASS, SIDEWAYS_BAR, RefreshButton, RefreshMark, ColumnCount,
+  BoardFrame, BOARD_METRICS, BOARD_STUCK_SHADOW, COLUMN_GLASS, SIDEWAYS_BAR, COLUMN_BAR, RefreshButton, RefreshMark, ColumnCount,
   COLUMN_SORTS, ParseColumnSort, NextColumnSort, SortColumnCards, ColumnSortStore, COLUMN_SORT_STORE_KEY,
   ColumnSortButton, COLUMN_SORT_METRICS, SortClearMark,
   CardIntoView, CARD_INTO_VIEW_MARGIN, KEEPS_ESCAPE, BOARD_INERT_SELECTOR, DRAG_SCROLL_SLOP, CARD_MOVE,
