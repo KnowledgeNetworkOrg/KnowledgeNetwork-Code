@@ -33,9 +33,12 @@ public interface IGitHubBoardClient
 /// them at all — so this asks for the whole board in one document rather than assembling it from
 /// several calls.
 /// </remarks>
-public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient> logger)
+public sealed class GitHubBoardClient(
+    IGhCliRunner gh, ILogger<GitHubBoardClient> logger, TimeProvider? time = null)
     : IGitHubBoardClient
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     /// <summary>
     /// <c>__OWNER_ROOT__</c> is replaced with <c>user</c> or <c>organization</c>. GitHub keeps
     /// user-owned and organisation-owned projects under separate query roots and treats the wrong
@@ -200,7 +203,7 @@ public sealed class GitHubBoardClient(IGhCliRunner gh, ILogger<GitHubBoardClient
             Columns = BuildColumns(cards, [.. statusChoices.Select(choice => choice.Name)]),
             StatusFieldId = statusFieldId,
             StatusChoices = statusChoices,
-            FetchedAt = DateTimeOffset.UtcNow,
+            FetchedAt = _time.GetUtcNow(),
         };
     }
 

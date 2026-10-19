@@ -2,6 +2,7 @@ using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.StepRunning;
@@ -180,6 +181,32 @@ public sealed class PersonStepRunnerTests
         result.Succeeded.ShouldBeFalse();
         result.Commit.ShouldBeNull();
         result.Detail.ShouldContain("could not be read", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_Always_StampsTheFinishedStepFromTheRunnersClock()
+    {
+        // The record is what a person reads to see when the step ended, so its time has to come from
+        // the runner's one clock rather than the machine's.
+        using var repository = await TempRepository.NewAsync();
+
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var runner = new PersonStepRunner(
+            repository.Commits,
+            new RunRecordFile(NullLogger<RunRecordFile>.Instance),
+            NullLogger<PersonStepRunner>.Instance,
+            time: time);
+
+        var run = WaitingRun(repository.Path).WithStep(2, step => step with { StartedAt = time.GetUtcNow() });
+
+        var result = await runner.AnswerAsync(run, 2, "Go ahead.", CancellationToken.None);
+
+        result.Succeeded.ShouldBeTrue();
+
+        var record = await File.ReadAllTextAsync(
+            Path.Combine(repository.Path, ".kncode", "runs", "a3f21b9c.md"));
+
+        record.ShouldContain("03:04–03:04 UTC (0.0s)", Case.Sensitive);
     }
 
     [Fact]

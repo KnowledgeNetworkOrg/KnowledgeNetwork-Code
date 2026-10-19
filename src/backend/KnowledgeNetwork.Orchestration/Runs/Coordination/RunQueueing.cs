@@ -14,6 +14,7 @@ namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 public sealed class RunQueueing(
     IRunStore runs,
     IOptionsMonitor<RunOptions> runOptions,
+    TimeProvider time,
     ILogger<RunQueueing> logger) : IDisposable
 {
     /// <summary>
@@ -272,7 +273,7 @@ public sealed class RunQueueing(
                 return false;
             }
 
-            var releasedAt = DateTimeOffset.UtcNow;
+            var releasedAt = time.GetUtcNow();
 
             foreach (var hold in holds)
             {

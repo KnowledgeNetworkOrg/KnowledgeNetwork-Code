@@ -257,7 +257,7 @@ public sealed partial class RunCoordinatorTests
         try
         {
             var store = new SqliteRunStore(
-                Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance);
+                Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
 
             return await body(store);
         }

@@ -32,8 +32,8 @@ public static class RunEdits
     /// waiting is recorded — so a person can see how long the run sat there, and so an answer can
     /// tell a step the run has reached from one it has only not got to yet.
     /// </remarks>
-    public static Run Waiting(this Run run, int position) =>
-        run.WithStep(position, step => step with { StartedAt = DateTimeOffset.UtcNow });
+    public static Run Waiting(this Run run, int position, DateTimeOffset now) =>
+        run.WithStep(position, step => step with { StartedAt = now });
 
     /// <summary>
     /// The sentence a cancelled step carries, on the board and as the body of its commit.
@@ -44,11 +44,11 @@ public static class RunEdits
     public const string CancelledBeforeItStarted = "Cancelled by a person before this step started.";
 
     /// <summary>Marks a step as ended by a person on purpose: a decision, not a fault.</summary>
-    public static Run Cancelled(this Run run, int position, string detail) =>
+    public static Run Cancelled(this Run run, int position, string detail, DateTimeOffset now) =>
         run.WithStep(position, step => step with
         {
             State = RunStepState.Cancelled,
-            FinishedAt = DateTimeOffset.UtcNow,
+            FinishedAt = now,
             Detail = detail,
         });
 

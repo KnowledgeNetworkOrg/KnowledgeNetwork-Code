@@ -22,6 +22,7 @@ public sealed class RunLanding(
     LiveAttempts live,
     StepStopping stepStopping,
     StepCommitPoints commitPoints,
+    TimeProvider time,
     ILogger<RunLanding> logger)
 {
     /// <summary>
@@ -134,7 +135,7 @@ public sealed class RunLanding(
         // cannot answer it while the update is still running (#194).
         if (change.AddsADecision)
         {
-            runs.Update(runId, current => current.Waiting(change.InsertAfterPosition + 1));
+            runs.Update(runId, current => current.Waiting(change.InsertAfterPosition + 1, time.GetUtcNow()));
         }
 
         if (decision.Outcome == LoopOutcome.Again)

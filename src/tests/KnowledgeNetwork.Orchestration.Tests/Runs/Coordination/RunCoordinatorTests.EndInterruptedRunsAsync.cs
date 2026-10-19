@@ -172,7 +172,7 @@ public sealed partial class RunCoordinatorTests
                 Options.Create(new WorkspaceOptions { Root = Path.Combine(folder.Path, "workspaces") }),
                 NullLogger<WorkspaceProvider>.Instance);
 
-            var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+            var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
 
             Run failed;
 
@@ -194,7 +194,7 @@ public sealed partial class RunCoordinatorTests
 
             // A second store and coordinator on the same file is what the tool looks like after a
             // restart, and the startup visit is the first thing it does.
-            var second = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+            var second = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
 
             using var after = new RunCoordinatorBuilder(second)
                 .Build();
@@ -239,7 +239,7 @@ public sealed partial class RunCoordinatorTests
             };
 
             var stored = StoredRuns.AddWithMoves(
-                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Waiting(2));
+                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Waiting(2, DateTimeOffset.UtcNow));
 
             var before = store.Moves(stored.Id).Count;
 
@@ -386,7 +386,7 @@ public sealed partial class RunCoordinatorTests
             };
 
             var waiting = StoredRuns.AddWithMoves(
-                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Waiting(2));
+                store, run.Succeeded(0, "Copied.").Succeeded(1, "Wrote a plan.").Waiting(2, DateTimeOffset.UtcNow));
 
             var queued = store.Add(RunBuilder.Usual().Identified("bbbbbbbb").Build(), start: false);
 

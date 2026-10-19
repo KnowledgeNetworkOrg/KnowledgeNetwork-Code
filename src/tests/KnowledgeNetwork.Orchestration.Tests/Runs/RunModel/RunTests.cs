@@ -26,7 +26,7 @@ public sealed class RunTests
     {
         // Asked before every other rule, so a person's decision is never read as a fault — even on
         // a run that also carries a failed step.
-        var cancelled = RunBuilder.Usual().Build().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
+        var cancelled = RunBuilder.Usual().Build().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson, DateTimeOffset.UtcNow);
 
         cancelled.State.ShouldBe(RunState.Cancelled);
         cancelled.Failed(2, "b").State.ShouldBe(RunState.Cancelled);
@@ -84,7 +84,7 @@ public sealed class RunTests
     {
         // A queued run that a person cancels keeps every step after Prepare waiting, so the rule for
         // a run not begun must not be asked before the cancel is.
-        var cancelled = RunBuilder.Usual().Build().Cancelled(0, RunEdits.CancelledBeforeItStarted);
+        var cancelled = RunBuilder.Usual().Build().Cancelled(0, RunEdits.CancelledBeforeItStarted, DateTimeOffset.UtcNow);
 
         cancelled.State.ShouldBe(RunState.Cancelled);
     }
@@ -93,7 +93,7 @@ public sealed class RunTests
     public void FinishedAt_StepCancelled_IsWhenItWasCancelled()
     {
         // A cancel is an ending like any other, so a cancelled run has finished.
-        var cancelled = RunBuilder.Usual().Build().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson);
+        var cancelled = RunBuilder.Usual().Build().Succeeded(0, "a").Cancelled(1, RunEdits.CancelledByAPerson, DateTimeOffset.UtcNow);
 
         cancelled.FinishedAt.ShouldBe(cancelled.Steps[1].FinishedAt);
     }

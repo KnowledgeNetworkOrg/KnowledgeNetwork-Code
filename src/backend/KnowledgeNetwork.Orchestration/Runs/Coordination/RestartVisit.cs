@@ -46,7 +46,7 @@ public sealed class RestartVisit(
                     && step.Performer == RunPerformer.Person
                     && step.StartedAt is null)
                 {
-                    runs.Update(run.Id, current => current.Waiting(position));
+                    runs.Update(run.Id, current => current.Waiting(position, time.GetUtcNow()));
                 }
             }
 

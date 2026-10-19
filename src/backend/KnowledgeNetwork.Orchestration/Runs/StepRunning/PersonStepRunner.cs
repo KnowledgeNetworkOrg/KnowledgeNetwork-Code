@@ -55,8 +55,11 @@ public sealed class PersonStepRunner(
     IStepCommits commits,
     IRunRecordFile record,
     ILogger<PersonStepRunner> logger,
-    ILockedFilesGuard? lockedFiles = null) : IPersonStepRunner
+    ILockedFilesGuard? lockedFiles = null,
+    TimeProvider? time = null) : IPersonStepRunner
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     public async Task<PersonStepResult> AnswerAsync(
         Run run,
         int position,
@@ -143,7 +146,7 @@ public sealed class PersonStepRunner(
             run.WithStep(position, waiting => waiting with
             {
                 State = RunStepState.Succeeded,
-                FinishedAt = DateTimeOffset.UtcNow,
+                FinishedAt = _time.GetUtcNow(),
             }),
             directory,
             cancellationToken);

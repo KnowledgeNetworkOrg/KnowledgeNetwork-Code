@@ -19,7 +19,8 @@ public sealed class OpencodeHarness(
     IStreamingProcessRunner processes,
     IProcessRunner collect,
     IOptions<OpencodeOptions> options,
-    ILogger<OpencodeHarness> logger) : IAgentHarness
+    ILogger<OpencodeHarness> logger,
+    TimeProvider? time = null) : IAgentHarness
 {
     /// <summary>
     /// The environment variable a shell keeps its current directory in, which opencode reads.
@@ -40,7 +41,7 @@ public sealed class OpencodeHarness(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var model = request.Model ?? _options.Model;
-        var reader = new OpencodeEventReader(model);
+        var reader = new OpencodeEventReader(model, time);
 
         var launch = new StreamingProcessRequest
         {

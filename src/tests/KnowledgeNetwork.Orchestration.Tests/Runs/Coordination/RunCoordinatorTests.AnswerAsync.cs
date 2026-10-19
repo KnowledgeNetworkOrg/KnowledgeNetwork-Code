@@ -1399,7 +1399,7 @@ public sealed partial class RunCoordinatorTests
         var stored = StoredRuns.AddWithMoves(
             store, run.Succeeded(0, "Copied the repository and cut a branch.").Succeeded(1, "Wrote a plan."));
 
-        store.Update(stored.Id, current => current.Waiting(2));
+        store.Update(stored.Id, current => current.Waiting(2, DateTimeOffset.UtcNow));
 
         return store.Find(stored.Id)!;
     }

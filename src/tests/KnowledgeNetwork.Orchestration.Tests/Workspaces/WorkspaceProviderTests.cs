@@ -263,7 +263,7 @@ public sealed class WorkspaceProviderTests
 
         var kept = Path.Combine(workspace.Runs, "33-9de10ac5");
         var database = Path.Combine(workspace.Root, "runs.db");
-        var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+        var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
         var run = RunBuilder.Usual().Identified("9de10ac5").ForCard(33, "A card").InDirectory(kept).Build();
 
         store.Add(run);

@@ -507,7 +507,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
             connection.Execute("PRAGMA user_version = 7;");
         }
 
-        var refusal = Should.Throw<RunsDatabaseRefusedException>(() => new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance)).ShouldBeOfType<RunsDatabaseRefusedException>();
+        var refusal = Should.Throw<RunsDatabaseRefusedException>(() => new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System)).ShouldBeOfType<RunsDatabaseRefusedException>();
 
         refusal.Problem.ShouldBe(RunsDatabaseProblem.Older);
 
@@ -517,7 +517,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         result.Released.Select(released => released.RunId).ShouldBe([run.Id]);
 
-        var fresh = new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance);
+        var fresh = new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
 
         fresh.All().ShouldBeEmpty();
 
@@ -592,7 +592,7 @@ public sealed class RunsDatabaseWipeTests : IDisposable
     }
 
     private void Add(Run run) =>
-        new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance).Add(run);
+        new SqliteRunStore(_database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System).Add(run);
 
     private string Touch(string relativePath)
     {

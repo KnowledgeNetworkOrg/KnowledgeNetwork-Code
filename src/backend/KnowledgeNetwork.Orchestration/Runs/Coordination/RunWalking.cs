@@ -224,7 +224,7 @@ public sealed class RunWalking(
                 logger.LogInformation(
                     "Run {RunId} waits at {Step} for a person.", runId, run.Steps[position].Name);
 
-                runs.Update(runId, current => current.Waiting(position));
+                runs.Update(runId, current => current.Waiting(position, time.GetUtcNow()));
 
                 return;
             }
@@ -476,7 +476,7 @@ public sealed class RunWalking(
             // cannot answer it while the update is still running (#194).
             if (decision.Change is { AddsADecision: true } reached)
             {
-                runs.Update(runId, current => current.Waiting(reached.InsertAfterPosition + 1));
+                runs.Update(runId, current => current.Waiting(reached.InsertAfterPosition + 1, time.GetUtcNow()));
             }
 
             if (decision.Outcome == LoopOutcome.AskThePerson)

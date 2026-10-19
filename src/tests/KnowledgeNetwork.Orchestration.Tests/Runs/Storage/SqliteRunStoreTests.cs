@@ -6,6 +6,7 @@ using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.Storage;
@@ -1093,7 +1094,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
         MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
         MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Wrote a plan."));
-        store.Update(run.Id, current => current.Waiting(2));
+        store.Update(run.Id, current => current.Waiting(2, DateTimeOffset.UtcNow));
         MovedRun(store.Move(run.Id, 2, StepEvent.Fail, "The card could not be read: something."));
 
         var before = DateTimeOffset.UtcNow;
@@ -1204,6 +1205,33 @@ public sealed class SqliteRunStoreTests : IDisposable
     public void Moves_RunWithNone_IsEmpty()
     {
         NewStore().Moves("deadbeef").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Move_Always_StampsTheStepAndTheMoveWithTheStoresClock()
+    {
+        // One read of the clock per move, so the step's own time and the move's row agree exactly
+        // rather than sitting microseconds apart. Adding a run records its first move; Move records
+        // every later one, so both are checked.
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var store = new SqliteRunStore(_path, NullLogger<SqliteRunStore>.Instance, time);
+
+        var run = store.Add(NewRun());
+
+        var started = store.Find(run.Id)!.Steps[0];
+        var move = store.Moves(run.Id).Single();
+
+        started.StartedAt.ShouldBe(time.GetUtcNow());
+        move.MovedAt.ShouldBe(time.GetUtcNow());
+        started.StartedAt.ShouldBe(move.MovedAt);
+
+        time.Advance(TimeSpan.FromMinutes(1));
+
+        var finished = MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied the repository.")).Steps[0];
+        var finish = store.Moves(run.Id).MaxBy(m => m.Number)!;
+
+        finished.FinishedAt.ShouldBe(time.GetUtcNow());
+        finish.MovedAt.ShouldBe(time.GetUtcNow());
     }
 
     [Fact]
@@ -1444,7 +1472,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
         MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
         MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Wrote a plan."));
-        store.Update(run.Id, current => current.Waiting(2));
+        store.Update(run.Id, current => current.Waiting(2, DateTimeOffset.UtcNow));
 
         var decisionId = store.Find(run.Id)!.Steps[2].Id;
         var dropped = store.Find(run.Id)!.Steps[3];
@@ -1542,7 +1570,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
         MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Planned."));
 
-        store.Update(run.Id, current => current.Waiting(2));
+        store.Update(run.Id, current => current.Waiting(2, DateTimeOffset.UtcNow));
 
         var before = store.Find(run.Id)!.Steps[2];
 
@@ -1740,7 +1768,7 @@ public sealed class SqliteRunStoreTests : IDisposable
 
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
 
-        var updated = store.Update(run.Id, current => current.Waiting(1));
+        var updated = store.Update(run.Id, current => current.Waiting(1, DateTimeOffset.UtcNow));
 
         updated!.Steps[1].StartedAt.ShouldNotBeNull();
         store.Find(run.Id)!.Steps[1].State.ShouldBe(RunStepState.Waiting);
@@ -2403,7 +2431,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
         MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
         MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Wrote a plan."));
-        store.Update(run.Id, current => current.Waiting(2));
+        store.Update(run.Id, current => current.Waiting(2, DateTimeOffset.UtcNow));
 
         return store.Find(run.Id)!;
     }
@@ -2506,7 +2534,7 @@ public sealed class SqliteRunStoreTests : IDisposable
             new { Steps = steps.ToJsonString(), Id = id });
     }
 
-    private SqliteRunStore NewStore() => new(_path, NullLogger<SqliteRunStore>.Instance);
+    private SqliteRunStore NewStore() => new(_path, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
 
     private void CorruptSteps(string id)
     {

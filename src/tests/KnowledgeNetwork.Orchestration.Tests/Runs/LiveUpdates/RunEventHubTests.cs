@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.LiveUpdates;
@@ -243,6 +244,26 @@ public sealed class RunEventHubTests
         hub.Publish(runId, 1, "Plan", new AgentSaid("after close"));
 
         hub.Published(runId).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Publish_Always_StampsTheEventFromTheHubsClock()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var hub = new RunEventHub(time);
+        const string runId = "44444444";
+
+        hub.Publish(runId, 1, "Plan", new AgentSaid("hello"));
+        hub.Close(runId);
+
+        var published = new List<RunPublishedEvent>();
+
+        await foreach (var next in hub.WatchAsync(runId))
+        {
+            published.Add(next);
+        }
+
+        published.ShouldHaveSingleItem().At.ShouldBe(time.GetUtcNow());
     }
 
     private static string Text(RunPublishedEvent published) => published.Event.ShouldBeOfType<AgentSaid>().Text;

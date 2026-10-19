@@ -70,11 +70,13 @@ public sealed class AgentStepRunner(
     IOptionsMonitor<RunOptions>? runOptions = null,
     TimeProvider? time = null) : IAgentStepRunner
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     private readonly StepInstructions instructions = new(commits, loggerFactory.CreateLogger<StepInstructions>());
 
     private readonly AgentWatch watch = new(events, loggerFactory.CreateLogger<AgentWatch>());
 
-    private readonly StepCostRecording costRecording = new(costs, loggerFactory.CreateLogger<StepCostRecording>());
+    private readonly StepCostRecording costRecording = new(costs, loggerFactory.CreateLogger<StepCostRecording>(), time);
 
     public async Task<AgentStepResult> RunAsync(
         Run run,
@@ -203,7 +205,7 @@ public sealed class AgentStepRunner(
 
         var limit = (runOptions?.CurrentValue ?? new RunOptions()).AfterStepLimit;
 
-        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), time ?? TimeProvider.System);
+        using var timed = new CancellationTokenSource(TimeSpan.FromMinutes(limit), _time);
         using var after = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, timed.Token);
 
         // Filled in once the agent is described, so a step cut off after that still records which
@@ -330,7 +332,7 @@ public sealed class AgentStepRunner(
                 : null;
 
             await record.WriteAsync(
-                Marked(run, position, outcome, ranWith, recordDetail),
+                Marked(run, position, outcome, ranWith, recordDetail, _time.GetUtcNow()),
                 directory,
                 afterToken);
 
@@ -431,11 +433,12 @@ public sealed class AgentStepRunner(
         int position,
         RunStepState outcome,
         StepRanWith ranWith,
-        string? detail = null) =>
+        string? detail,
+        DateTimeOffset now) =>
         run.WithStep(position, step => step with
         {
             State = outcome,
-            FinishedAt = DateTimeOffset.UtcNow,
+            FinishedAt = now,
             RanWith = ranWith,
             Detail = detail ?? step.Detail,
         });
@@ -741,7 +744,7 @@ public sealed class AgentStepRunner(
             // after it waiting, drawn as skipped, so the branch and the board agree once the row
             // catches up.
             await record.WriteAsync(
-                run.Cancelled(position, RunEdits.CancelledByAPerson),
+                run.Cancelled(position, RunEdits.CancelledByAPerson, _time.GetUtcNow()),
                 directory,
                 cancellationToken);
 

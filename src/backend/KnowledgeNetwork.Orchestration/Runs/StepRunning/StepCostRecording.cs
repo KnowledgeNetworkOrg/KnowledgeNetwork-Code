@@ -5,8 +5,13 @@ using Microsoft.Extensions.Logging;
 namespace KnowledgeNetwork.Orchestration.Runs.StepRunning;
 
 /// <summary>Writing one cost row for the step.</summary>
-public sealed class StepCostRecording(IStepCosts? costs, ILogger<StepCostRecording> logger)
+public sealed class StepCostRecording(
+    IStepCosts? costs,
+    ILogger<StepCostRecording> logger,
+    TimeProvider? time = null)
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     /// <summary>Never throws but for cancellation: a bookkeeping row must not change what a step did.</summary>
     internal void RecordCost(Run run, int position, RunStep step, StepRanWith ranWith, WatchedAgent watched)
     {
@@ -27,7 +32,7 @@ public sealed class StepCostRecording(IStepCosts? costs, ILogger<StepCostRecordi
                 Model = ranWith.Model,
                 Effort = ranWith.Effort,
                 Outcome = watched.Outcome,
-                FinishedAt = DateTimeOffset.UtcNow,
+                FinishedAt = _time.GetUtcNow(),
                 Duration = watched.Duration,
                 Turns = watched.Turns,
                 SizeInDollars = watched.SizeInDollars,

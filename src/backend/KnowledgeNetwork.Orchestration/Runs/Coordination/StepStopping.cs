@@ -17,6 +17,7 @@ public sealed class StepStopping(
     DraftPullRequestUpkeep draftPullRequests,
     IRunStatusReporter reporter,
     IRunEventHub events,
+    TimeProvider time,
     ILogger<StepStopping> logger)
 {
     /// <summary>
@@ -76,7 +77,7 @@ public sealed class StepStopping(
 
         if (run.Steps[position].Performer == RunPerformer.Person)
         {
-            runs.Update(runId, current => current.Waiting(position));
+            runs.Update(runId, current => current.Waiting(position, time.GetUtcNow()));
 
             return;
         }

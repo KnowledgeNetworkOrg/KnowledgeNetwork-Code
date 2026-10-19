@@ -1,6 +1,7 @@
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.GitHub;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.GitHub;
@@ -155,6 +156,18 @@ public sealed partial class GitHubBoardClientTests
         board.Columns[0].Cards.Select(card => card.Title).ShouldBe(["First"]);
         board.Columns[1].Cards.Select(card => card.Title).ShouldBe(["Second"]);
         board.Columns[0].Name.ShouldBe(board.UnsetColumnName);
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_Always_TakesFetchedAtFromItsClock()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var gh = new PretendGh(BoardResponse());
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance, time)
+            .GetBoardAsync("someone", 1);
+
+        board.FetchedAt.ShouldBe(time.GetUtcNow());
     }
 
     /// <summary>

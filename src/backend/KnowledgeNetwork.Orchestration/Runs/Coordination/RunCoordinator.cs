@@ -318,7 +318,7 @@ public sealed class RunCoordinator(
             CardUrl = request.CardUrl,
             ItemId = request.ItemId,
             StartedFromStatus = startedFrom,
-            StartedAt = DateTimeOffset.UtcNow,
+            StartedAt = time.GetUtcNow(),
             Steps = numbered,
             NextStepId = numbered.Count + 1,
         };

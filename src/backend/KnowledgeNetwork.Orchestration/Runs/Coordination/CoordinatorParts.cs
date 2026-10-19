@@ -60,10 +60,10 @@ public sealed class CoordinatorParts
 
         Live = new(runs, time);
 
-        Queueing = new(runs, runOptions, loggerFactory.CreateLogger<RunQueueing>());
+        Queueing = new(runs, runOptions, time, loggerFactory.CreateLogger<RunQueueing>());
 
         Stopping = new(
-            runs, StepMoves, DraftPullRequests, reporter, events, loggerFactory.CreateLogger<StepStopping>());
+            runs, StepMoves, DraftPullRequests, reporter, events, time, loggerFactory.CreateLogger<StepStopping>());
 
         CommitPoints = new(commits, loggerFactory.CreateLogger<StepCommitPoints>());
 
@@ -81,6 +81,7 @@ public sealed class CoordinatorParts
             Live,
             Stopping,
             CommitPoints,
+            time,
             loggerFactory.CreateLogger<RunLanding>());
 
         Walking = new(

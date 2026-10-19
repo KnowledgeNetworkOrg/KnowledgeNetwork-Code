@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Agents;
@@ -193,6 +194,25 @@ public sealed class OpencodeEventReaderTests
     {
         // opencode adding a field, or a kind, must never stop a run.
         new OpencodeEventReader(Model).Translate(JsonNode.Parse(line)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Translate_FinishedWithoutItsOwnTime_MeasuresAgainstTheReadersClock()
+    {
+        // An opencode event that carries no time of its own falls back to the reader's clock, so a
+        // test can fix the duration a run reports rather than watch the machine's clock go round.
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var reader = new OpencodeEventReader(Model, time);
+        var startedAt = time.GetUtcNow().AddSeconds(-3).ToUnixTimeMilliseconds();
+
+        reader.Translate(JsonNode.Parse($$"""{"type":"step_start","timestamp":{{startedAt}},"sessionID":"ses_a"}"""));
+
+        var finished = reader.Translate(JsonNode.Parse(
+                """{"type":"step_finish","sessionID":"ses_a","part":{"type":"step-finish","reason":"stop"}}"""))
+            .ShouldHaveSingleItem()
+            .ShouldBeOfType<AgentRunFinished>();
+
+        finished.Duration.ShouldBe(TimeSpan.FromSeconds(3));
     }
 
     private static IReadOnlyList<AgentEvent> Replay(string recording)

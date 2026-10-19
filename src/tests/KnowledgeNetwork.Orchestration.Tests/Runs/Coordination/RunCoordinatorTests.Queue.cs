@@ -6,11 +6,13 @@ using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
@@ -78,6 +80,56 @@ public sealed partial class RunCoordinatorTests
 
             await EndedAndDiscarded(coordinator, store, holder.Id, queued.Id);
         });
+    }
+
+    [Fact]
+    public async Task StartAsync_Always_StampsTheRunFromTheCoordinatorsClock()
+    {
+        await WithFreshStore(async store =>
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithTime(clock)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            store.Find(started.Id)!.StartedAt.ShouldBe(clock.GetUtcNow());
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public void ReleaseQueue_Always_StampsTheReleaseFromTheCoordinatorsClock()
+    {
+        // The queue compares the release with the move that held it, so the store and the coordinator
+        // must be reading the same clock.
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var folder = new TempFolder("kn-coordinator-");
+
+        try
+        {
+            var store = new SqliteRunStore(
+                Path.Combine(folder.Path, "runs.db"), NullLogger<SqliteRunStore>.Instance, clock);
+
+            var holder = HoldingRun(store);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithTime(clock)
+                .Build();
+
+            coordinator.ReleaseQueue().ShouldBeTrue();
+
+            store.Find(holder.Id)!.Steps[1].QueueReleasedAt.ShouldBe(clock.GetUtcNow());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+
+            folder.Dispose();
+        }
     }
 
     [Fact]

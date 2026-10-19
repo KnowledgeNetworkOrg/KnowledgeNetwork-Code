@@ -93,8 +93,11 @@ public sealed class RunsDatabaseWipe(
     IWorkspaceProvider workspaces,
     IGitRunner git,
     IOptions<WorkspaceOptions> options,
-    ILogger<RunsDatabaseWipe> logger) : IRunsDatabaseWipe
+    ILogger<RunsDatabaseWipe> logger,
+    TimeProvider? time = null) : IRunsDatabaseWipe
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     public async Task<RunsDatabasePreview> PreviewAsync(
         string databasePath,
         CancellationToken cancellationToken = default)
@@ -173,7 +176,7 @@ public sealed class RunsDatabaseWipe(
             try
             {
                 var workspace = workspaces.Rebuild(
-                    run.Repository, run.Directory, run.Branch, run.BaseBranch, run.BaseCommit, DateTimeOffset.UtcNow);
+                    run.Repository, run.Directory, run.Branch, run.BaseBranch, run.BaseCommit, _time.GetUtcNow());
 
                 await workspaces.ReleaseAsync(workspace, cancellationToken);
 

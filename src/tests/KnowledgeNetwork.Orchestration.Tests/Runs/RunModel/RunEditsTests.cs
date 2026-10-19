@@ -46,12 +46,33 @@ public sealed class RunEditsTests
     {
         // A run sitting at a person's step is idle rather than working: nobody is working on it.
         // Marking the wait began is all this records, so the person can see how long it sat there.
-        var run = NewRun().Waiting(1);
+        var run = NewRun().Waiting(1, DateTimeOffset.UtcNow);
 
         run.Steps[1].State.ShouldBe(RunStepState.Waiting);
         run.Steps[1].StartedAt.ShouldNotBeNull();
         run.Steps[1].FinishedAt.ShouldBeNull();
         run.Steps[0].State.ShouldBe(RunStepState.Waiting);
+    }
+
+    [Fact]
+    public void Waiting_Always_WritesTheTimeItIsGiven()
+    {
+        var now = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+
+        var run = NewRun().Waiting(1, now);
+
+        run.Steps[1].StartedAt.ShouldBe(now);
+    }
+
+    [Fact]
+    public void Cancelled_Always_WritesTheTimeItIsGiven()
+    {
+        var now = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+
+        var run = NewRun().Cancelled(1, RunEdits.CancelledByAPerson, now);
+
+        run.Steps[1].State.ShouldBe(RunStepState.Cancelled);
+        run.Steps[1].FinishedAt.ShouldBe(now);
     }
 
     [Theory]
@@ -61,7 +82,7 @@ public sealed class RunEditsTests
     {
         var run = NewRun();
 
-        Should.Throw<ArgumentOutOfRangeException>(() => run.Waiting(position)).ShouldBeOfType<ArgumentOutOfRangeException>();
+        Should.Throw<ArgumentOutOfRangeException>(() => run.Waiting(position, DateTimeOffset.UtcNow)).ShouldBeOfType<ArgumentOutOfRangeException>();
     }
 
     [Fact]

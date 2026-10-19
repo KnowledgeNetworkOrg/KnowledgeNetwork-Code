@@ -136,7 +136,8 @@ public static class OrchestrationServiceCollectionExtensions
         // Both interfaces resolve to that one instance: two stores over one file would be two owners.
         services.AddSingleton<SqliteRunStore>(provider => new SqliteRunStore(
             RunsDatabaseFile.Resolve(configuration[RunsDatabaseFile.PathKey]),
-            provider.GetRequiredService<ILogger<SqliteRunStore>>()));
+            provider.GetRequiredService<ILogger<SqliteRunStore>>(),
+            provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IRunStore>(provider => provider.GetRequiredService<SqliteRunStore>());
         services.AddSingleton<IStepCosts>(provider => provider.GetRequiredService<SqliteRunStore>());
         // The built-in list. The card that stores the workflow replaces this line.

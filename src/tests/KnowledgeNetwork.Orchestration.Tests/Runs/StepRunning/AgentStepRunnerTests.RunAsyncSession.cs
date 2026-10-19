@@ -9,6 +9,7 @@ using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.StepRunning;
@@ -134,6 +135,39 @@ public sealed partial class AgentStepRunnerTests
         cost.Usage.ShouldBe(usage);
         cost.Duration.ShouldBe(TimeSpan.FromSeconds(2));
         cost.FinishedAt.ShouldBeInRange(before, DateTimeOffset.UtcNow);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_WithAClock_StampsTheStepAndItsCostFromIt()
+    {
+        // Both times a step writes down come from the one clock the runner was handed: the record
+        // sealed by the commit, and the cost row.
+        using var repository = await TempRepository.NewAsync();
+
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var costs = new PretendStepCosts();
+
+        var run = RunBuilder.Usual()
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build()
+            .WithStep(1, step => step with { State = RunStepState.Running, StartedAt = time.GetUtcNow() });
+
+        await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
+                repository.Commits)
+            .WithCosts(costs)
+            .WithDiagnostics(Options.Create(new DiagnosticsOptions { RecordRunActivity = true }))
+            .WithTime(time)
+            .Build()
+            .RunAsync(run, 1, Brief);
+
+        costs.Recorded.ShouldHaveSingleItem().FinishedAt.ShouldBe(time.GetUtcNow());
+
+        var page = await repository.Git.RunAsync(
+            repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);
+
+        page.StandardOutput.ShouldContain("03:04–03:04 UTC (0.0s)", Case.Sensitive);
     }
 
     [NeedsGitFact]

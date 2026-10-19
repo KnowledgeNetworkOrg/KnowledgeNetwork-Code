@@ -51,7 +51,7 @@ public sealed partial class RunCoordinatorTests
                     BaseCommit = PretendCommits.Head,
                 };
 
-            var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+            var first = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
 
             using (new RunCoordinatorBuilder(first)
                 .Build())
@@ -61,7 +61,7 @@ public sealed partial class RunCoordinatorTests
 
             // A second coordinator on the same file is what the tool looks like after a restart:
             // the run is stored, but no handle to its working copy is held anywhere.
-            var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance);
+            var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
             var workspaces = new PretendWorkspaces();
 
             using var after = new RunCoordinatorBuilder(store)

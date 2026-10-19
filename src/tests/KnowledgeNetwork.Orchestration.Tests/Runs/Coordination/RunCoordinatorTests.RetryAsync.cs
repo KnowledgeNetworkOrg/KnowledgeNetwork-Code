@@ -496,7 +496,7 @@ public sealed partial class RunCoordinatorTests
         run = run
             .Succeeded(0, "Copied the repository and cut a branch.")
             .Succeeded(1, "Wrote a plan.")
-            .Cancelled(2, RunEdits.CancelledBeforeItStarted);
+            .Cancelled(2, RunEdits.CancelledBeforeItStarted, DateTimeOffset.UtcNow);
 
         await WithFreshStore(async store =>
         {
@@ -575,7 +575,7 @@ public sealed partial class RunCoordinatorTests
             .Succeeded(1, "Wrote a plan.")
             .Succeeded(2, "Made the change.")
             .Succeeded(3, "Fixed nothing; reviewed the change: REVISE.")
-            .Cancelled(4, RunEdits.CancelledByAPerson);
+            .Cancelled(4, RunEdits.CancelledByAPerson, DateTimeOffset.UtcNow);
 
         await WithFreshStore(async store =>
         {
@@ -1008,7 +1008,7 @@ public sealed partial class RunCoordinatorTests
         var run = (TempRun(repository) with { BaseCommit = await RevAsync(repository, "HEAD") })
             .Succeeded(0, "Copied the repository and cut a branch.")
             .Succeeded(1, "Wrote a plan.")
-            .Cancelled(2, RunEdits.CancelledBeforeItStarted);
+            .Cancelled(2, RunEdits.CancelledBeforeItStarted, DateTimeOffset.UtcNow);
 
         await WithFreshStore(async store =>
         {

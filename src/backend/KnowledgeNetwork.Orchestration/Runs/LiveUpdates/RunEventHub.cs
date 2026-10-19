@@ -88,8 +88,10 @@ public interface IRunEventHub
     void Forget(string runId);
 }
 
-public sealed class RunEventHub : IRunEventHub
+public sealed class RunEventHub(TimeProvider? time = null) : IRunEventHub
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     /// <summary>
     /// How much backlog one run may hold, in an approximation of bytes.
     /// </summary>
@@ -149,10 +151,11 @@ public sealed class RunEventHub : IRunEventHub
     /// <c>prepare</c>, say — still gets a stream: an empty one, closed the moment <see cref="Close"/>
     /// runs, so a browser that asks for it is told there is nothing rather than left hanging.
     /// </remarks>
-    private RunStream Stream(string runId) => _streams.GetOrAdd(runId, static _ => new RunStream());
+    private RunStream Stream(string runId) =>
+        _streams.GetOrAdd(runId, static (_, clock) => new RunStream(clock), _time);
 
     /// <summary>One run's backlog, and the watchers currently reading it.</summary>
-    private sealed class RunStream
+    private sealed class RunStream(TimeProvider time)
     {
         private readonly object _gate = new();
         private readonly List<RunPublishedEvent> _backlog = [];
@@ -201,7 +204,7 @@ public sealed class RunEventHub : IRunEventHub
                     Sequence = _nextSequence++,
                     Step = step,
                     Position = position,
-                    At = DateTimeOffset.UtcNow,
+                    At = time.GetUtcNow(),
                     Event = @event,
                 };
 

@@ -101,6 +101,47 @@ public sealed partial class TestRulesTests
         AssertNone(offenders, "Each file of the orchestration project declares the namespace its folder names. These do not:");
     }
 
+    /// <summary>
+    /// Every time the tool writes down comes from its one clock service, so a test can set the
+    /// time. The startup's own reads are left out: they are not times the tool records.
+    /// </summary>
+    [Fact]
+    public void OrchestrationFiles_Never_ReadTheMachineClock()
+    {
+        var root = RepositoryRoot();
+        var project = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration");
+        const string startup = "src/backend/KnowledgeNetwork.Orchestration/Startup/";
+
+        string[] reads = ["DateTimeOffset.UtcNow", "DateTimeOffset.Now", "DateTime.UtcNow", "DateTime.Now"];
+        var offenders = new List<string>();
+
+        foreach (var path in RepositoryFiles(root, project)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(path => !path.StartsWith(startup, StringComparison.Ordinal)))
+        {
+            var lines = File.ReadAllLines(Path.Combine(root, path));
+
+            for (var line = 0; line < lines.Length; line++)
+            {
+                var text = lines[line].TrimStart();
+
+                if (text.StartsWith("//", StringComparison.Ordinal) || text.StartsWith('*'))
+                {
+                    continue;
+                }
+
+                if (reads.Any(read => text.Contains(read, StringComparison.Ordinal)))
+                {
+                    offenders.Add($"{path}:{line + 1}: reads the machine's clock");
+                }
+            }
+        }
+
+        AssertNone(
+            offenders,
+            "Every time the orchestration project records comes from its clock service. These read the machine's clock:");
+    }
+
     [Fact]
     public void EngineAreas_UpwardUse_ReportsIt()
     {

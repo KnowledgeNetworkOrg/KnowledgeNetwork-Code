@@ -20,12 +20,14 @@ namespace KnowledgeNetwork.Orchestration.Agents;
 /// must never stop a run.
 /// </para>
 /// </remarks>
-public sealed class OpencodeEventReader(string model)
+public sealed class OpencodeEventReader(string model, TimeProvider? time = null)
 {
     private static readonly string[] InterestingInputs =
         ["command", "filePath", "path", "pattern", "query", "url", "prompt", "skill"];
 
     private readonly string _model = model;
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     private string? _sessionId;
 
@@ -241,10 +243,10 @@ public sealed class OpencodeEventReader(string model)
             ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms)
             : null;
 
-    private static DateTimeOffset CurrentTime(JsonObject o) =>
+    private DateTimeOffset CurrentTime(JsonObject o) =>
         AgentJson.Number(o, "timestamp") is { } ms
             ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms)
-            : DateTimeOffset.UtcNow;
+            : _time.GetUtcNow();
 
     private static TimeSpan Adjust(TimeSpan span) => span < TimeSpan.Zero ? TimeSpan.Zero : span;
 

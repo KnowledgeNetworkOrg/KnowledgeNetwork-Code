@@ -87,8 +87,11 @@ public sealed partial class WorkspaceProvider(
     IGitRunner git,
     IOptions<WorkspaceOptions> options,
     ILogger<WorkspaceProvider> logger,
-    TimeSpan? gateWait = null) : IWorkspaceProvider
+    TimeSpan? gateWait = null,
+    TimeProvider? time = null) : IWorkspaceProvider
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     /// <summary>
     /// One gate per cached clone. Git takes its own locks, but two runs starting together would
     /// otherwise both decide the clone is missing and both try to create it.
@@ -153,7 +156,7 @@ public sealed partial class WorkspaceProvider(
                 Branch = branch,
                 BaseBranch = baseBranch,
                 BaseCommit = baseCommit,
-                CreatedAt = DateTimeOffset.UtcNow,
+                CreatedAt = _time.GetUtcNow(),
                 CachePath = cache,
             };
         }

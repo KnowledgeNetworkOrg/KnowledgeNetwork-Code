@@ -114,10 +114,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
     private readonly string _connectionString;
     private readonly ILogger<SqliteRunStore> _logger;
+    private readonly TimeProvider _time;
 
-    public SqliteRunStore(string databasePath, ILogger<SqliteRunStore> logger)
+    public SqliteRunStore(string databasePath, ILogger<SqliteRunStore> logger, TimeProvider time)
     {
         _logger = logger;
+        _time = time;
 
         var fullPath = Path.GetFullPath(databasePath);
         var folder = Path.GetDirectoryName(fullPath);
@@ -283,7 +285,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         // shown as idle between being created and its prepare step being picked up (ADR-009 §4).
         // Prepare has no starting point: there is no working copy yet.
         var stored = start
-            ? MoveWithin(connection, transaction, run, PreparePosition, StepEvent.Start, null, null, null)
+            ? MoveWithin(connection, transaction, run, PreparePosition, StepEvent.Start, null, null, null, _time.GetUtcNow())
             : run;
 
         transaction.Commit();
@@ -444,7 +446,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         // An exception from otherChanges leaves the transaction uncommitted, and disposing it rolls
         // it back, so nothing is written.
-        var moved = MoveWithin(connection, transaction, current, position, @event, detail, startCommit, otherChanges);
+        var moved = MoveWithin(
+            connection, transaction, current, position, @event, detail, startCommit, otherChanges, _time.GetUtcNow());
 
         transaction.Commit();
 
@@ -606,13 +609,14 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         StepEvent @event,
         string? detail,
         string? startCommit,
-        Func<Run, Run>? otherChanges)
+        Func<Run, Run>? otherChanges,
+        DateTimeOffset now)
     {
         var from = current.Steps[position];
         var to = StepMoveTable.To(from, @event)
             ?? throw new InvalidOperationException($"The table does not allow {from.State} {@event}.");
 
-        var moved = current.WithStep(position, step => MovedStep(step, @event, to, detail, startCommit));
+        var moved = current.WithStep(position, step => MovedStep(step, @event, to, detail, startCommit, now));
         var next = otherChanges is null ? moved : otherChanges(moved);
 
         if (!SameStates(moved, next))
@@ -667,7 +671,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 FromState = from.State.ToString(),
                 Event = @event.ToString(),
                 ToState = to.ToString(),
-                MovedAt = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                MovedAt = now.ToString("O", CultureInfo.InvariantCulture),
 
                 // Where the branch stood: the starting point on a start, and otherwise the commit this
                 // attempt ended on, which a retry clears so an earlier attempt's is never carried.
@@ -706,10 +710,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             transaction);
 
     /// <summary>A step with a move's own fields applied (<c>RUN_STORE_DESIGN.md</c> §11).</summary>
-    private static RunStep MovedStep(RunStep step, StepEvent @event, RunStepState to, string? detail, string? startCommit)
+    private static RunStep MovedStep(
+        RunStep step, StepEvent @event, RunStepState to, string? detail, string? startCommit, DateTimeOffset now)
     {
-        var now = DateTimeOffset.UtcNow;
-
         return @event switch
         {
             StepEvent.Start => step with { State = to, StartedAt = now, StartCommit = startCommit },
