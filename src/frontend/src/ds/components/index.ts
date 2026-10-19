@@ -22,7 +22,7 @@ export type { DropLineProps, DropRefusalProps } from './DropVerdict'
 export { MaximizeMark, MinimizeMark, Check, checkStyle } from './VersionedGroup'
 export { StepStrip, STEP_PAINT, STRIP_METRICS, SWEEP } from './StepStrip'
 export type { StepState, StepStripStep, StepStripProps } from './StepStrip'
-export { EmptyColumn, EMPTY_COLUMN_WORDS, EMPTY_COLUMN_MIN, CardPlaceholder, BoardLoading, SavingLine, BoardStates } from './BoardStates'
+export { EmptyColumn, EMPTY_COLUMN_LINES, EMPTY_COLUMN_WORDS, EMPTY_COLUMN_MIN, CardPlaceholder, BoardLoading, SavingLine, BoardStates } from './BoardStates'
 export type { BoardStatesApi } from './BoardStates'
 export {
   IssueCard, TITLE_LINE_MAX, DONE_TITLE_LINES, RUN_LINE_MAX, CardRunState, CardStepState, ReopenedLine, NoMatchNote, CardFilterHit,
