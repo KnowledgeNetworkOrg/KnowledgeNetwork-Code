@@ -397,13 +397,6 @@ test('Cancel run on a paused run’s card asks first, says its draft pull reques
   app,
 }) => {
   // Cancelling closes the draft that Pause run kept open, so the question has to say so before anything is sent.
-  const asked: string[] = []
-  page.on('dialog', (question) => {
-    asked.push(question.message())
-    // The first question is turned down and the second is answered yes.
-    void (asked.length === 1 ? question.dismiss() : question.accept())
-  })
-
   app.runs = [pausedRun()]
   await app.open()
   await face(page).click()
@@ -411,12 +404,18 @@ test('Cancel run on a paused run’s card asks first, says its draft pull reques
   const cancel = grown(page).getByRole('button', { name: /cancel run/ })
   await cancel.click()
 
-  await expect.poll(() => asked).toHaveLength(1)
-  expect(asked[0]).toContain('draft pull request is closed')
+  const warning = page.getByRole('alertdialog')
+  await expect(warning).toContainText('Cancel this run?')
+  await expect(warning).toContainText('close draft PR #12')
+  await expect(warning.getByRole('button', { name: 'keep the run' })).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(warning).toHaveCount(0)
   await app.settle()
   expect(app.sent('POST', '/api/runs/run-1/cancel')).toEqual([])
 
   await cancel.click()
+  await warning.getByRole('button', { name: 'cancel run' }).click()
 
   await expect.poll(() => app.sent('POST', '/api/runs/run-1/cancel')).toHaveLength(1)
 })
@@ -432,12 +431,12 @@ test('cancel that is still finishing shows the notice and keeps the button disab
     status: 202,
     json: { detail: 'The run is being cancelled. It stops as soon as the work it is doing now ends.' },
   }))
-  page.on('dialog', (question) => void question.accept())
   await app.open()
   await face(page).click()
 
   const cancel = grown(page).getByRole('button', { name: /cancel run/ })
   await cancel.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'cancel run' }).click()
 
   const notice = page.getByRole('status').filter({ hasText: 'Cancelling the run' })
   await expect(notice).toContainText('The run is being cancelled.')
@@ -464,15 +463,12 @@ test('A merge pressed again while it is on its way asks nothing and sends nothin
     await answered
     return { status: 204 }
   })
-  const asked: string[] = []
-  page.on('dialog', (question) => {
-    asked.push(question.message())
-    void question.accept()
-  })
   await app.open()
   await face(page).click()
 
   await grown(page).getByRole('button', { name: 'merge PR #12' }).click()
+  // Confirmed once: the warning is the only ask, and the merge is now on its way.
+  await page.getByRole('alertdialog').getByRole('button', { name: 'merge PR #12' }).click()
   await expect(grown(page).getByRole('button', { name: 'merging…' })).toBeDisabled()
 
   await grown(page).getByRole('button', { name: /minimize/ }).click()
@@ -481,7 +477,7 @@ test('A merge pressed again while it is on its way asks nothing and sends nothin
 
   await expect(grown(page).getByRole('button', { name: 'merging…' })).toBeDisabled()
   await app.settle()
-  expect(asked).toHaveLength(1)
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
   expect(app.sent('POST', '/api/runs/run-1/merge')).toHaveLength(1)
 
   answer()
@@ -489,6 +485,26 @@ test('A merge pressed again while it is on its way asks nothing and sends nothin
   await expect(grown(page).getByRole('button', { name: 'merging…' })).toHaveCount(0)
   await app.settle()
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('A merge kept at its warning sends nothing and gives focus back to the merge pill', async ({ page, app }) => {
+  // The pill reads "merging…", disabled, while its warning is open, and focus sent back to a disabled
+  // button falls to the page.
+  app.runs = [mergeableRun()]
+  await app.open()
+  await face(page).click()
+
+  await grown(page).getByRole('button', { name: 'merge PR #12' }).press('Enter')
+  const warning = page.getByRole('alertdialog')
+  await expect(warning).toContainText('Merge pull request #12?')
+  await expect(warning.getByRole('button', { name: 'not yet' })).toBeFocused()
+
+  await page.keyboard.press('Escape')
+
+  await expect(warning).toHaveCount(0)
+  await expect(grown(page).getByRole('button', { name: 'merge PR #12' })).toBeFocused()
+  await app.settle()
+  expect(app.sent('POST', '/api/runs/run-1/merge')).toEqual([])
 })
 
 /** Pick a card up by the pointer and carry it over a point in a column, still held. */

@@ -154,12 +154,12 @@ test('A refused merge shows its notice, and dismissing it keeps focus inside the
     status: 409,
     json: { error: 'Pull request #12 has a merge conflict.' },
   })
-  page.on('dialog', (confirm) => void confirm.accept())
   await app.open()
   await openPopup(page)
 
   // Pressed from the keyboard, not clicked: a clicked button gets no focus in Safari, and focus on it is what is lost.
   await dialog(page).getByRole('button', { name: /merge PR #12/ }).press('Enter')
+  await page.getByRole('alertdialog').getByRole('button', { name: /merge PR #12/ }).press('Enter')
 
   const notice = dialog(page).getByRole('alert')
   await expect(notice).toContainText('Could not merge the pull request')
@@ -475,12 +475,12 @@ test('A card merged from its popup keeps its run drawn while its pull request is
     await answered
     return { json: { ...pullRequestRun('done'), pullRequest: 12 } }
   })
-  page.on('dialog', (confirm) => void confirm.accept())
   await app.open()
   await openPopup(page)
   app.runs = []
 
   await dialog(page).getByRole('button', { name: /merge PR #12/ }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /merge PR #12/ }).click()
 
   await expect.poll(() => app.sent('GET', '/api/board/cards/acme/shop/101/pull-request-run')).toHaveLength(1)
   await expect(dialog(page).getByRole('tab', { name: /^land/ })).toBeVisible()
@@ -512,4 +512,62 @@ test('A done card draws no run until its pull request answers, so the answer nev
   answer()
 
   await expect(dialog(page).getByRole('tab', { name: /^land/ })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('Cancel run kept at its warning sends nothing and gives focus back to the popup’s cancel run', async ({
+  page,
+  app,
+}) => {
+  // The popup's buttons were disabled while its warning was open, and focus sent back to a disabled
+  // button falls to the page, where Tab walks into the board behind the popup.
+  app.runs = [pausedRun()]
+  await app.open()
+  await openPopup(page)
+
+  const cancel = dialog(page).getByRole('button', { name: 'cancel run', exact: true })
+  await cancel.press('Enter')
+  const warning = page.getByRole('alertdialog')
+  await expect(warning).toContainText('Cancel this run?')
+
+  await warning.getByRole('button', { name: 'keep the run' }).press('Enter')
+
+  await expect(warning).toHaveCount(0)
+  await expect(cancel).toBeFocused()
+  await app.settle()
+  expect(app.sent('POST', '/api/runs/run-1/cancel')).toEqual([])
+})
+
+test('Discard asks over the popup; Esc or a click on the dim margin closes only the warning, and only its discard sends', async ({
+  page,
+  app,
+}) => {
+  // The warning sits over the popup, so a key or a press meant for it must not reach the popup and close it.
+  app.runs = [failedRun()]
+  await app.open()
+  await openPopup(page)
+
+  const discard = dialog(page).getByRole('button', { name: 'discard', exact: true })
+  const warning = page.getByRole('alertdialog')
+  await discard.press('Enter')
+  await expect(warning).toContainText('Discard this run?')
+  await expect(warning.getByRole('button', { name: 'keep the run' })).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(warning).toHaveCount(0)
+  await expect(dialog(page)).toBeVisible()
+  await expect(discard).toBeFocused()
+
+  await discard.press('Enter')
+  await expect(warning).toBeVisible()
+  await page.mouse.click(4, 4)
+  await expect(warning).toHaveCount(0)
+  await expect(dialog(page)).toBeVisible()
+
+  await app.settle()
+  expect(app.sent('DELETE', '/api/runs/run-1')).toEqual([])
+
+  await discard.press('Enter')
+  await warning.getByRole('button', { name: 'discard' }).click()
+
+  await expect.poll(() => app.sent('DELETE', '/api/runs/run-1')).toHaveLength(1)
 })

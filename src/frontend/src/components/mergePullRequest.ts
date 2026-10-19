@@ -7,19 +7,19 @@ export const MERGE_FAILED_TITLE = 'Could not merge the pull request'
 // popup has its own busy flag, so neither can say a merge is already on its way.
 const merging = new Map<string, Promise<void>>()
 
+/** Whether this run's merge is already on its way, so a press asks nothing and waits on it. */
+export const isMerging = (runId: string) => merging.has(runId)
+
 /**
- * Ask, then merge the run's pull request: the one merge the grown card and the popup share.
+ * Merge the run's pull request: the one merge the grown card and the popup share.
  *
- * Undefined when the person declines, so a cancelled confirm leaves the caller nothing to wait on;
- * a confirmed merge hands back the request's promise, for the pressed button to wait on. A press
- * while that run's merge is still on its way, from either place, asks nothing and gets the same
- * promise: the server would refuse a second request as busy.
+ * The ask is the caller's: the board and the popup open a `RunWarning` and call this only from its
+ * confirm. A second call while that run's merge is still on its way, from either place, makes no
+ * request and gets the same promise, since the server would refuse a second one as busy.
  */
-export const mergePullRequest = (run: Run): Promise<void> | undefined => {
+export const mergePullRequest = (run: Run): Promise<void> => {
   const already = merging.get(run.id)
   if (already !== undefined) return already
-
-  if (!window.confirm(`Merge pull request #${run.pullRequestNumber}? This cannot be undone.`)) return undefined
 
   const pending = mergeRun(run.id).finally(() => merging.delete(run.id))
   merging.set(run.id, pending)

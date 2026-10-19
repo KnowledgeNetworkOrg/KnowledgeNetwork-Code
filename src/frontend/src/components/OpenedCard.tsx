@@ -16,6 +16,7 @@ import {
   Pipeline,
   RunChip,
   RunPicker,
+  RunWarning,
   StepDetail,
 } from '../ds/components'
 import { moveCard, reopenIssue, type BoardCard } from '../api/board'
@@ -29,7 +30,6 @@ import {
   canRetry,
   cardHeldByOtherRun,
   discardRun,
-  discardSentence,
   ended,
   fetchPullRequestRun,
   gateOf,
@@ -48,7 +48,7 @@ import { useRunWords } from '../hooks/useRunWords'
 import { useWorkflow } from '../hooks/useWorkflow'
 import type { RunChoice } from '../hooks/useHeldStart'
 import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
-import { mergePullRequest, MERGE_FAILED_TITLE } from './mergePullRequest'
+import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
 import { StepStop } from './StepStop'
 import {
@@ -354,6 +354,9 @@ export function OpenedCard({
   }, [sheet])
 
   const [busy, setBusy] = useState(false)
+  // The one warning open now in the popup: a discard, or this run's merge. Its act is sent only
+  // when it is confirmed, and it closes in both handlers.
+  const [warning, setWarning] = useState<{ act: 'discard' | 'merge'; run: Run } | null>(null)
   // The run, and its attempt, whose retry the server refused: its working copy may be gone from disk,
   // which only the server can see, so "run again" is offered beside it until the run moves again.
   const [retryRefused, setRetryRefused] = useState<{ run: string; attempts: number } | null>(null)
@@ -406,10 +409,14 @@ export function OpenedCard({
       onChanged(false)
     })
 
-  const discard = (run: Run) => {
-    if (!window.confirm(discardSentence(run, cardHeldByOtherRun(run, runs)))) return
+  // The warning holds the run until it is answered; a sheet left open would sit behind it.
+  const askWarning = (what: 'discard' | 'merge', run: Run) => {
+    setSheet(null)
+    setWarning({ act: what, run })
+  }
 
-    return act('Could not discard the run', async () => {
+  const doDiscard = (run: Run) =>
+    act('Could not discard the run', async () => {
       try {
         await discardRun(run.id)
       } finally {
@@ -417,12 +424,11 @@ export function OpenedCard({
         onChanged(true)
       }
     })
-  }
 
-  const merge = (run: Run) => {
-    if (offline) return
+  const discard = (run: Run) => askWarning('discard', run)
+
+  const doMerge = (run: Run) => {
     const pending = mergePullRequest(run)
-    if (pending === undefined) return
 
     return act(MERGE_FAILED_TITLE, async () => {
       await pending
@@ -431,6 +437,23 @@ export function OpenedCard({
       onChanged(true)
     })
   }
+
+  const merge = (run: Run) => {
+    if (offline) return
+    if (isMerging(run.id)) return doMerge(run)
+    askWarning('merge', run)
+  }
+
+  const confirmWarning = () => {
+    const a = warning
+    if (a === null) return
+
+    setWarning(null)
+    if (a.act === 'discard') void doDiscard(a.run)
+    else void doMerge(a.run)
+  }
+
+  const keepWarning = () => setWarning(null)
 
   // The same two writes as a drag out of Done: the card goes back first, then its issue reopens.
   const reopen = () =>
@@ -934,6 +957,19 @@ export function OpenedCard({
           text
         )}
       </CardPopup>
+
+      {warning !== null && (
+        <RunWarning
+          act={warning.act}
+          pr={warning.run.pullRequestNumber}
+          into={warning.run.baseBranch}
+          branch={warning.run.branch}
+          backTo={warning.run.itemId ? warning.run.startedFromStatus : null}
+          heldByOtherRun={cardHeldByOtherRun(warning.run, runs)}
+          onConfirm={confirmWarning}
+          onCancel={keepWarning}
+        />
+      )}
     </div>,
     document.body,
   )

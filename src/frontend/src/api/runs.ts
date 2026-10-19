@@ -315,21 +315,6 @@ export const canCancel = (run: Run) => {
   return gate === null || !run.pauses.some((pause) => pause.position === gate)
 }
 
-/** What cancelling does, in the words the board and the run page both ask with. */
-export const cancelQuestion = (run: Run) => {
-  if (run.state === 'Queued') return 'Cancel this run? It never starts.'
-
-  const draft = run.pullRequestNumber === null ? '' : ' Its draft pull request is closed.'
-
-  if (run.state === 'Working') {
-    return `Cancel this run? The agent is ended now, and what it has done so far is committed and pushed.${draft}`
-  }
-
-  return gateOf(run) !== null
-    ? `Cancel this run? It ends here instead of waiting for an answer.${draft}`
-    : `Cancel this run? Nothing is working on it now, so it simply ends here.${draft}`
-}
-
 /**
  * Whether a cancel waits while GitHub can't be reached: a paused run, or one waiting at a gate, has
  * no agent going, and its cancel closes its draft on GitHub. A going run stays cancellable.
@@ -365,41 +350,6 @@ export const canDiscard = (run: Run) => ended(run.state)
 export const cardHeldByOtherRun = (run: Run, runs: Run[]) =>
   run.itemId !== null &&
   runs.some((other) => other.id !== run.id && other.itemId === run.itemId && !ended(other.state))
-
-/**
- * What confirming Discard does. The page never asks GitHub whether the pull request was merged, so
- * it names that exception; the server makes the real check.
- */
-export const discardSentence = (run: Run, heldByOtherRun: boolean): string => {
-  const parts: string[] = []
-
-  if (run.pullRequestNumber !== null) {
-    parts.push(`pull request #${run.pullRequestNumber} is closed and its branch deleted on GitHub`)
-  } else if (run.branch) {
-    parts.push(`branch ${run.branch} is deleted on GitHub`)
-  }
-
-  const hasColumn = Boolean(run.itemId && run.startedFromStatus)
-  const movesCard = hasColumn && !heldByOtherRun
-
-  if (movesCard) {
-    parts.push(`the card goes back to ${run.startedFromStatus}`)
-  } else if (hasColumn) {
-    parts.push('the card stays where it is, because another run of it is under way')
-  }
-
-  const kept = movesCard ? 'it, its branch and the card stay' : 'it and its branch stay'
-  const merged =
-    run.pullRequestNumber !== null
-      ? ` If #${run.pullRequestNumber} is already merged, ${kept} as they are, and only the run is forgotten.`
-      : ''
-
-  if (parts.length === 0) {
-    return 'Discard this run? It is forgotten and its working copy deleted.'
-  }
-
-  return `Discard this run? It is forgotten: ${parts.join(', and ')}.${merged}`
-}
 
 export { ApiError as RunError }
 

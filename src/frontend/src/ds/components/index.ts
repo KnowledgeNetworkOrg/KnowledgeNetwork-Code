@@ -60,3 +60,7 @@ export {
   CardIntoView, CARD_INTO_VIEW_MARGIN, KEEPS_ESCAPE, BOARD_INERT_SELECTOR, DRAG_SCROLL_SLOP, CARD_MOVE,
 } from './BoardFrame'
 export type { BoardFrameColumn, BoardFrameProps } from './BoardFrame'
+export { WarningDialog, WARNING_DIALOG_METRICS } from './WarningDialog'
+export type { WarningAction, WarningDialogProps } from './WarningDialog'
+export { RunWarning, RunWarningWords, RUN_WARNING_ACTS } from './RunWarning'
+export type { RunWarningAct, RunWarningState, RunWarningFacts, RunWarningWordsResult, RunWarningProps } from './RunWarning'

@@ -31,9 +31,11 @@ import {
   PillButton,
   RefreshButton,
   RepoLabels,
+  RunWarning,
   SaveFailedNotice,
   type BoardFilter,
   type BoardFrameColumn,
+  type RunWarningState,
 } from '../ds/components'
 import {
   closeIssue,
@@ -43,9 +45,9 @@ import {
   type ProjectBoard,
 } from '../api/board'
 import {
-  cancelQuestion,
   cancelRun,
   ended,
+  gateOf,
   resumeRun,
   type Run,
 } from '../api/runs'
@@ -53,7 +55,7 @@ import { messageOf, reasonOf } from '../api/http'
 import { useBoardRead } from '../hooks/useBoardRead'
 import { useNotice } from '../hooks/useNotice'
 import type { RunChoice } from '../hooks/useHeldStart'
-import { mergePullRequest, MERGE_FAILED_TITLE } from '../components/mergePullRequest'
+import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from '../components/mergePullRequest'
 import { OpenedCard } from '../components/OpenedCard'
 import { ColumnCard } from '../components/board/ColumnCard'
 import {
@@ -83,6 +85,20 @@ interface SaveFailure {
   /** Which write did not happen: the move itself, or the issue close/reopen after it. */
   what: 'move' | 'close' | 'reopen'
   sentence: string
+}
+
+/** The one warning open on the board: a cancel, or the grown card's merge. */
+interface Asking {
+  act: 'cancel' | 'merge'
+  run: Run
+  /** The grown card whose merge it is; null for a cancel. */
+  card: BoardCard | null
+  /** Where a refusal is said: the popup has its own, since the board's is behind it. */
+  report: (title: string, caught: unknown) => void
+  /** Lets a caller waiting on this act go: at once when kept, when the act ends when confirmed. */
+  settle: () => void
+  /** What had focus when it opened, so a kept warning can give it back (`focusWhenEnabled`). */
+  opener: Element | null
 }
 
 const FOCUS_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']
@@ -129,6 +145,8 @@ export function BoardPage({
   // The runs whose cancel is still finishing in the background, by id: their Cancel stays out of
   // reach until the polled run has ended.
   const [stillCancelling, setStillCancelling] = useState<string[]>([])
+  // The one warning open now: its act is sent only when it is confirmed.
+  const [asking, setAsking] = useState<Asking | null>(null)
   // A filter is never stored: a reload starts with none, because a forgotten filter hides cards.
   const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER)
   const [placedByHand, setPlacedByHand] = useState<{ id: string; column?: string } | null>(null)
@@ -294,12 +312,18 @@ export function BoardPage({
     focusNext.current = card.itemId
   }
 
-  // `report` is where a refusal is said: the popup has its own, since the board's is behind it.
-  const cancel = async (run: Run, report = fail) => {
-    if (cancelling.current === run.id) return
+  // `report` is where a refusal is said: the popup has its own, since the board's is behind it. The
+  // warning holds the run until it is answered; a caller waiting on this promise is let go when the
+  // warning is kept, or when the confirmed cancel has ended.
+  const cancel = (run: Run, report = fail) => {
+    if (cancelling.current === run.id || asking !== null) return Promise.resolve()
 
-    // Asks first, in the Runs page's words for the same cancel.
-    if (!window.confirm(cancelQuestion(run))) return
+    const opener = document.activeElement
+    return new Promise<void>((settle) => setAsking({ act: 'cancel', run, card: null, report, settle, opener }))
+  }
+
+  const sendCancel = async (run: Run, report: (title: string, caught: unknown) => void) => {
+    if (cancelling.current === run.id) return
 
     cancelling.current = run.id
     setActionError(null)
@@ -346,14 +370,10 @@ export function BoardPage({
     if (withBoard) void load()
   }
 
-  // The grown card's merge: the same question, the same request and the same failure title as the
-  // popup's footer, and a press while either one's merge is on its way waits on that merge instead
-  // of asking again.
-  const merge = (card: BoardCard, run: Run) => {
-    if (offline) return
-
+  // The grown card's merge: the same request and the same failure title as the popup's footer. A
+  // press while either one's merge is on its way waits on that merge rather than asking again.
+  const sendMerge = (card: BoardCard, run: Run) => {
     const pending = mergePullRequest(run)
-    if (pending === undefined) return
 
     setActionError(null)
 
@@ -365,6 +385,40 @@ export function BoardPage({
         changed(true)
       })
       .catch((caught) => fail(MERGE_FAILED_TITLE, caught))
+  }
+
+  // The pill waits on this promise: the warning holds it until the merge is answered.
+  const merge = (card: BoardCard, run: Run) => {
+    if (offline) return
+
+    if (isMerging(run.id)) return sendMerge(card, run)
+    if (asking !== null) return Promise.resolve()
+
+    const opener = document.activeElement
+    return new Promise<void>((settle) => setAsking({ act: 'merge', run, card, report: fail, settle, opener }))
+  }
+
+  // The button that opened it may still be disabled when the warning gives focus back (the popup's
+  // while its cancel is asked, the merge pill's "merging…" until its promise settles), and focus
+  // would fall to the page.
+  const keepWarning = () => {
+    const open = asking
+    if (open === null) return
+
+    setAsking(null)
+    open.settle()
+    if (open.opener instanceof HTMLElement) focusWhenEnabled(open.opener)
+  }
+
+  const confirmWarning = () => {
+    const open = asking
+    if (open === null) return
+
+    setAsking(null)
+
+    // A merge's warning always has its card.
+    if (open.act === 'cancel') void sendCancel(open.run, open.report).finally(open.settle)
+    else if (open.card !== null) void sendMerge(open.card, open.run).finally(open.settle)
   }
 
   const archiving = () => setActionError(null)
@@ -1167,6 +1221,17 @@ export function BoardPage({
         />
       )}
 
+      {asking !== null && (
+        <RunWarning
+          act={asking.act}
+          pr={asking.run.pullRequestNumber}
+          into={asking.run.baseBranch}
+          state={asking.act === 'cancel' ? cancelStateOf(asking.run) : undefined}
+          onConfirm={confirmWarning}
+          onCancel={keepWarning}
+        />
+      )}
+
       {drag !== null &&
         createPortal(
           <>
@@ -1256,6 +1321,34 @@ const pickedCard = (board: ProjectBoard, runs: Run[], key: string) => {
 
 const cardOf = (board: ProjectBoard, itemId: string) =>
   board.columns.flatMap((column) => column.cards).find((card) => card.itemId === itemId)
+
+/** Where a cancel's run stands, in the order `RunWarningWords` reads a cancel's `state`. */
+const cancelStateOf = (run: Run): RunWarningState =>
+  run.state === 'Queued'
+    ? 'queued'
+    : run.state === 'Working'
+      ? 'working'
+      : gateOf(run) !== null
+        ? 'waiting'
+        : 'idle'
+
+/**
+ * Focus back on `el` when its `disabled` comes off, if focus is then on the page itself and nowhere
+ * better. Watched rather than timed: the render that enables it comes after the warning has gone.
+ * An `el` that is not disabled is left to the warning, whose own focus return reaches it.
+ */
+const focusWhenEnabled = (el: HTMLElement) => {
+  if (!el.matches(':disabled')) return
+
+  const watch = new MutationObserver(() => {
+    if (el.matches(':disabled')) return
+
+    watch.disconnect()
+    const at = document.activeElement
+    if (el.isConnected && (at === null || at === document.body)) el.focus({ preventScroll: true })
+  })
+  watch.observe(el, { attributes: true, attributeFilter: ['disabled'] })
+}
 
 const nameOf = (card: BoardCard) => (card.number !== null ? <CardNumber number={card.number} /> : `“${card.title}”`)
 

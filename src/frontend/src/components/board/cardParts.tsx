@@ -21,7 +21,7 @@ export interface CardActions {
   hold: (card: BoardCard, choice: RunChoice | null) => void
   cancel: (run: Run) => Promise<void>
   resume: (run: Run) => Promise<void>
-  /** Merge the run's pull request; undefined when the person declines the confirm. */
+  /** Merge the run's pull request; the promise the pill waits on, undefined offline. */
   merge: (card: BoardCard, run: Run) => Promise<void> | undefined
   archiving: () => void
   archived: (itemId: string) => Promise<void>
