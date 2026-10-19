@@ -328,7 +328,7 @@ export function CardChip({ tone = 'plain', quiet = false, children }: { tone?: '
  *  it and put the chip's text on the text's edge (`CardWhere`, owner 2026-10-15). */
 export const LABEL_CHIP_PAD = 5
 /** A light wash with ink in the hue: a label is a tag, and must not out-shout the run chip or ▶ run. */
-export function LabelChip({ label, quiet = false }: { label: IssueLabel; /** a closed card: neutral, like its other chips */ quiet?: boolean }) {
+export function LabelChip({ label, quiet = false }: { label: IssueLabel; /** neutral wash and ink. Not for a done card: a closed card keeps its labels in their colours */ quiet?: boolean }) {
   const name = LabelName(label)
   if (!name) return null
   const p = quiet ? { hue: null, wash: 'var(--surface-sunken)', ink: 'var(--text-2)' } : LabelPaint(label)

@@ -59,7 +59,7 @@ export interface GrownCardProps {
   onMerge?: () => void | Promise<unknown>
   onChange?: () => void
   style?: Record<string, string | number>
-  /** the issue is CLOSED on GitHub, never a column name: softer ink, quiet chips, a grey "done" chip, one line and a link to the pull request, and no buttons but open. `run` and `waitsOn` are ignored */
+  /** the issue is CLOSED on GitHub, never a column name: softer ink, quiet priority and size chips, labels still in their colours, a grey "done" chip and the hollow dot; in place of the run body one line and a link to the pull request, and no buttons but open. `run` and `waitsOn` are ignored. The line says only what the chip cannot: a merged PR draws "Merged as PR #231." and the link, `not_planned` draws `label: 'not planned'` and no line, and a plain close passes `done={{}}` and draws no line, since the chip already says it is closed. Never word the close date into the line: it would repeat on every card */
   done?: { line?: ReactNode; label?: string; prUrl?: string; prLabel?: string; /** what the card cost to finish, all runs; its own line under `line` */ total?: ReactNode }
   /** blockers that reopened while this card ran: the acorn line under the run's "now", above Cancel. The run is not cancelled */
   reopened?: number[]
@@ -130,6 +130,10 @@ function onControl(e: MouseEvent<HTMLDivElement>) {
  * - neither: who will run it (`startWith`), Change… and ▶ Run. This and the popup's footer are
  *   the only two places a run starts.
  *
+ * Done (`done`) means the issue is closed on GitHub; the `done` prop says what it draws. Its labels
+ * keep their own colours: the grey "done" chip and the softer title already say it is finished,
+ * and the labels still say what it was about. No buttons but open: nothing on a closed card runs.
+ *
  * Minimize stays alone at the top right (one line, `MinimizeMark`, calls `onShrink`); open is a
  * quiet "open" pill in the foot's right corner, after cancel run, resume, merge or ▶ run, on every
  * body, done included. There is no ✕. Done keeps the same ink as its board face, so opening it
@@ -196,13 +200,13 @@ export function GrownCard({ number, title, priority, size, labels = [], assignee
       </div>
       <div style={{ fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: blocked || done ? 'var(--text-2)' : 'var(--text-1)', overflowWrap: 'anywhere' }}>{title}</div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <LabelChip key={LabelName(l)} label={l} quiet={!!done} />)}
+        {priority ? <CardChip tone="priority" quiet={!!done}>{priority}</CardChip> : null}{size ? <CardChip tone="size" quiet={!!done}>{size}</CardChip> : null}{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}
       </div>
       {summary && !blocked ? <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-2)' }}>{summary}</div> : null}
       {!blocked && blocks.length ? <LinkList name="blocks" items={blocks} /> : null}
-      {done ? (
+      {done && (done.line || done.total || done.prUrl) ? (
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-2)' }}>
-          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{done.line || 'Closed.'}{done.total ? <><br />{done.total}</> : null}</span>
+          {done.line || done.total ? <span data-done-line="" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{done.line}{done.line && done.total ? <br /> : null}{done.total}</span> : null}
           {done.prUrl ? <a href={done.prUrl} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500, color: 'var(--text-accent)', textDecoration: 'none', whiteSpace: 'nowrap' }}>{done.prLabel || 'the pull request'} ↗</a> : null}
         </div>
       ) : null}
