@@ -78,16 +78,16 @@ public sealed class GitHubBoardClient(
                   content {
                     __typename
                     ... on Issue {
-                      number title state url
+                      number title state url createdAt updatedAt
                       repository { nameWithOwner }
                       labels(first: 10) { nodes { name color } }
                       assignees(first: 10) { nodes { login } }
                     }
                     ... on PullRequest {
-                      number title state url
+                      number title state url createdAt updatedAt
                       repository { nameWithOwner }
                     }
-                    ... on DraftIssue { title }
+                    ... on DraftIssue { title createdAt updatedAt }
                   }
                 }
               }
@@ -454,6 +454,8 @@ public sealed class GitHubBoardClient(
             IsPullRequest = content.TryGetProperty("__typename", out var type)
                             && string.Equals(type.GetString(), "PullRequest", StringComparison.Ordinal),
             Url = content.TryGetProperty("url", out var url) ? url.GetString() : null,
+            CreatedAt = content.TryGetProperty("createdAt", out var createdAt) ? createdAt.GetString() : null,
+            UpdatedAt = content.TryGetProperty("updatedAt", out var updatedAt) ? updatedAt.GetString() : null,
             Repository = content.TryGetProperty("repository", out var repository)
                          && repository.ValueKind == JsonValueKind.Object
                 ? repository.GetProperty("nameWithOwner").GetString()

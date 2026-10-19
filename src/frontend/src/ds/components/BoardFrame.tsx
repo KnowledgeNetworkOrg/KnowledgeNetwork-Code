@@ -1,8 +1,8 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's metrics, selectors and helpers beside the components, as its module does. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import { Spinner } from './Spinner'
-import { DIGIT_DROP } from './NeedsYou'
+import { DIGIT_DROP, SortMark } from './NeedsYou'
 
 /** The board's numbers. `column` 270 is derived: a 250px card, the width `TITLE_LINE_MAX` was judged at, plus the well's 10px padding each side. `gap` 12, `pad` 18, `radius` 16, `well` 10, `titleTop` 16 and `titleBottom` 12 are chosen. `bottom` 0 is chosen: a long column's cards are cut at the window's edge, which says it scrolls; the frame's sideways bar floats over their foot. `head` 40 is chosen: the column title's height, floating over the well's top. */
 export const BOARD_METRICS = { column: 270, gap: 12, pad: 18, radius: 16, well: 10, titleTop: 16, titleBottom: 12, bottom: 0, head: 40 }
@@ -153,6 +153,192 @@ export function ColumnCount({ count, matches }: { count: number; matches?: numbe
   return <span data-column-count="" style={{ flex: 'none', boxSizing: 'border-box', minWidth: 20, height: 18, padding: '0 6px', paddingTop: DIGIT_DROP, borderRadius: 9, background: 'var(--surface-sunken-2)', color: 'var(--text-2)', fontFamily: 'var(--font-ui)', fontSize: 11, fontWeight: 600, lineHeight: 1, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{text}</span>
 }
 
+/** What a column can be sorted by: a SORT is a TEMPORARY VIEW in the app, remembered on this
+ *  computer and never written to GitHub. No sort (`'own'`) is GitHub's order and the default; it is
+ *  NOT a choice row (while sorted, the menu's last row "clear sort" clears it). `created`: by when
+ *  the card was made on GitHub (`createdAt`). `updated`: most recently updated first (`updatedAt`).
+ *  Picking the sort already on flips it. A sort value is the key, newest first (`'created'`), or the
+ *  key and `:asc`, oldest first (`'created:asc'`); `down` and `up` are the directions in words. The
+ *  first pick is always newest first. `own` has no direction. A card with no value goes last. */
+export interface ColumnSortDef { key: string; label: string; down: string; up: string }
+export const COLUMN_SORTS: ColumnSortDef[] = [
+  { key: 'created', label: 'created', down: 'newest first', up: 'oldest first' },
+  { key: 'updated', label: 'last updated', down: 'most recent first', up: 'least recent first' },
+]
+/* `own` is no sort: GitHub's order. It is not a menu row: "clear sort", the menu's last row while sorted, returns to it */
+const OWN: ColumnSortDef = { key: 'own', label: '', down: '', up: '' }
+const sortOf = (key: string): ColumnSortDef => COLUMN_SORTS.find((s) => s.key === key) || OWN
+
+/** A sort value read apart: `{ key, asc }`. Unknown keys read as `own`. */
+export function ParseColumnSort(sort?: string): { key: string; asc: boolean } {
+  const [k, d] = String(sort || 'own').split(':')
+  const s = sortOf(k)
+  return { key: s.key, asc: s.key !== 'own' && d === 'asc' }
+}
+
+/** The value a pick of `key` gives while `sort` is on: the same key flips, another starts newest first. */
+export function NextColumnSort(sort: string | undefined, key: string): string {
+  const cur = ParseColumnSort(sort)
+  if (key === 'own') return 'own'
+  if (key !== cur.key) return key
+  return cur.asc ? key : key + ':asc'
+}
+
+/** The sort, as code: a NEW array of the column's cards in `sort` order; `cards` is never touched.
+ *  Stable, so equal cards keep GitHub's order. Pass the cards in GitHub's order every time. Each
+ *  card needs `createdAt` (for `created`) and `updatedAt` (for `updated`), GitHub's ISO times or ms. */
+export function SortColumnCards<T extends { createdAt?: string | number | null; updatedAt?: string | number | null }>(cards: T[], sort?: string): T[] {
+  const list = (cards || []).slice()
+  const { key, asc } = ParseColumnSort(sort)
+  if (key === 'own' || list.length < 2) return list
+  const time = (f: 'createdAt' | 'updatedAt') => (c: T) => { const raw = c ? c[f] : null; const t = raw != null ? new Date(raw).getTime() : NaN; return isNaN(t) ? null : t }
+  const v = key === 'created' ? time('createdAt') : key === 'updated' ? time('updatedAt') : null
+  if (!v) return list
+  return list
+    .map((c, i) => ({ c, i, k: v(c) }))
+    .sort((a, b) => {
+      if (a.k == null || b.k == null) return (a.k == null ? 1 : 0) - (b.k == null ? 1 : 0) || a.i - b.i
+      return (asc ? a.k - b.k : b.k - a.k) || a.i - b.i
+    })
+    .map((x) => x.c)
+}
+
+/** A column's sort is remembered on this computer, per board and column: `read(board)` gives
+ *  `{ [columnKey]: sortKey }`, `write(board, map)` keeps it. `board` is any stable id the host has
+ *  (the project's node id). A sort key this build does not know reads as `own`. localStorage; a
+ *  browser that refuses it just forgets. */
+export const COLUMN_SORT_STORE_KEY = 'kn-code.column-sort.'
+export const ColumnSortStore = {
+  read(board: string): Record<string, string> {
+    try {
+      const m = JSON.parse(localStorage.getItem(COLUMN_SORT_STORE_KEY + board) || '{}')
+      const out: Record<string, string> = {}
+      for (const k in m) { const p = ParseColumnSort(m[k]); if (p.key !== 'own') out[k] = p.asc ? p.key + ':asc' : p.key }
+      return out
+    } catch { return {} }
+  },
+  write(board: string, map: Record<string, string>) {
+    try {
+      const out: Record<string, string> = {}
+      for (const k in map || {}) if (map[k] && map[k] !== 'own') out[k] = map[k]
+      localStorage.setItem(COLUMN_SORT_STORE_KEY + board, JSON.stringify(out))
+    } catch { /* forgets */ }
+  },
+}
+
+/** The sort button's numbers. Chosen: `button` 24 (the small pill's height, inside the 40px
+ *  title), `menu` 216 (the menu's width only outside a column: in one it takes the cards' width),
+ *  `drop` 4 (the menu's air under the column title). */
+export const COLUMN_SORT_METRICS = { button: 24, menu: 216, drop: 4 }
+
+/** The sort button in a column's title, just before its count: the bell list's sort mark, no words,
+ *  so the title never changes width. While sorted, its menu ends with "clear sort" (`SortClear`).
+ *  Quiet at rest (`--text-3`), `--text-1` under the pointer; while a sort is on it takes the pill's
+ *  ON state (moss ring, wash, ink) and its tooltip names the sort. Opens a menu of `COLUMN_SORTS`,
+ *  the current one ticked (none while unsorted); a pick closes it and focus returns to the button.
+ *  Focus moves into the menu on open (the ticked row, else the first); ↑ ↓ move, Tab closes it and
+ *  moves on. Esc closes it alone (preventDefault: the board's Esc must not also shrink the grown card). */
+export function ColumnSortButton({ sort = 'own', onSort, column }: { sort?: string; onSort?: (sort: string) => void; column?: string }) {
+  const [open, setOpen] = useState(false)
+  const [lit, setLit] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const p = ParseColumnSort(sort)
+  const cur = sortOf(p.key)
+  const on = cur.key !== 'own'
+  const way = on ? (p.asc ? cur.up : cur.down) : ''
+  const trigger = useRef<HTMLButtonElement>(null)
+  /* Close, and give focus back to the button: a picked row unmounts with the menu, and focus on a removed element falls to the page. */
+  const close = () => { setOpen(false); trigger.current?.focus() }
+  useEffect(() => {
+    if (!open) return
+    const down = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false) }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); close() }
+      // Tab leaves the menu and closes it; the focus moves on as Tab would.
+      else if (e.key === 'Tab' && box.current && box.current.contains(document.activeElement)) setOpen(false)
+    }
+    document.addEventListener('mousedown', down)
+    document.addEventListener('keydown', key)
+    const first = box.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') || box.current?.querySelector<HTMLElement>('[role="menuitemradio"]')
+    if (first) first.focus({ preventScroll: true })
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key) }
+  }, [open])
+  /* The menu lies over the cards' own column: measured on open, it takes the cards' left edge and width exactly, and starts `COLUMN_SORT_METRICS.drop` under the title. Outside a column it falls back to the button. */
+  const [place, setPlace] = useState<{ left: number; width: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!open) { setPlace(null); return }
+    const el = box.current, sec = el?.closest('section'), well = sec?.querySelector<HTMLElement>('[data-column-scroll]')
+    if (!el || !sec || !well) return
+    const b = el.getBoundingClientRect(), w = well.getBoundingClientRect(), st = getComputedStyle(well)
+    const left = w.left + well.clientLeft + parseFloat(st.paddingLeft), width = well.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight)
+    setPlace({ left: left - b.left, width, top: sec.getBoundingClientRect().top + BOARD_METRICS.head + COLUMN_SORT_METRICS.drop - b.top })
+  }, [open])
+  const tip = on ? 'Sorted by ' + cur.label + ', ' + way + '. Only your view: GitHub’s order is unchanged.' : 'Sort ' + (column ? column : 'this column')
+  const clearTip = 'Clear the sort'
+  const moveIn = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const rows = Array.from(box.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitem"]') ?? [])
+    const i = rows.indexOf(document.activeElement as HTMLElement)
+    const n = rows[(i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]
+    n?.focus()
+  }
+  return (
+    <div ref={box} data-column-sort="" style={{ position: 'relative', flex: 'none', display: 'flex', alignItems: 'center' }}>
+      <button ref={trigger} type="button" title={tip} aria-label={tip} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+        style={{ boxSizing: 'border-box', width: COLUMN_SORT_METRICS.button, height: COLUMN_SORT_METRICS.button, padding: 0, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid ' + (on ? 'var(--moss-400)' : 'transparent'), background: on ? 'var(--accent-primary-wash)' : lit || open ? 'var(--surface-hover)' : 'transparent', color: on ? 'var(--accent-primary-ink)' : lit || open ? 'var(--text-1)' : 'var(--text-3)', cursor: 'pointer', transition: 'var(--transition-wash)' }}>
+        <SortMark newest={!p.asc} />
+      </button>
+      {open ? (
+        <div role="menu" aria-label={'Sort ' + (column || 'this column')} onKeyDown={moveIn} style={{ position: 'absolute', ...(place ? { top: place.top, left: place.left, width: place.width } : { top: 'calc(100% + 6px)', right: 0, width: COLUMN_SORT_METRICS.menu }), zIndex: 6, boxSizing: 'border-box', padding: 4, background: 'var(--surface-raised)', border: '1px solid var(--border-strong)', borderRadius: 12, boxShadow: 'var(--lift-3)', fontFamily: 'var(--font-ui)' }}>
+          {COLUMN_SORTS.map((s) => <SortRow key={s.key} s={s} on={s.key === cur.key} asc={s.key === cur.key && p.asc} onPick={() => { close(); onSort?.(NextColumnSort(sort, s.key)) }} />)}
+          {on ? <SortClear title={clearTip} onClear={() => { close(); onSort?.('own') }} /> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/* The clear-sort mark: the sort mark's lines with a cross where its arrow is, so it reads as "no sort" and never as closing the column. The lines are quiet like the mark at rest; the cross is red (`--berry-600`), so the clear reads at a glance. */
+export function SortClearMark() {
+  return (
+    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
+      <path d="M1.5 3h5M1.5 6h3.6M1.5 9h2.2" />
+      <path d="M7.6 6.6l3 3M10.6 6.6l-3 3" stroke="var(--berry-600)" />
+    </svg>
+  )
+}
+
+/* "Clear sort", the menu's last row, shown only while the column is sorted, under a hairline, the way the filter menus end with "clear labels". Laid on the sort rows' own grid: `SortClearMark` in their 14px dot column, so "clear sort" starts where the sort names above it start. One line, no hint. */
+function SortClear({ title, onClear }: { title: string; onClear: () => void }) {
+  const [lit, setLit] = useState(false)
+  return (
+    <button type="button" role="menuitem" data-column-sort-clear="" title={title} onClick={onClear}
+      onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+      style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr)', columnGap: 8, alignItems: 'center', width: '100%', boxSizing: 'border-box', marginTop: 4, textAlign: 'left', border: 0, borderTop: '1px solid var(--border-hair)', borderRadius: '0 0 7px 7px', padding: '8px 8px 7px', background: lit ? 'var(--surface-hover)' : 'transparent', font: 'inherit', fontSize: 12.5, color: 'var(--text-1)', cursor: 'pointer', outline: 'none' }}>
+      <span style={{ display: 'flex', justifyContent: 'center', color: 'var(--text-3)' }}><SortClearMark /></span>
+      <span>clear sort</span>
+    </button>
+  )
+}
+
+/* A row's second line: what it does now. The ticked row says what a pick does NEXT, so the flip is discoverable; an unticked row says where it starts. */
+function SortRow({ s, on, asc, onPick }: { s: ColumnSortDef; on: boolean; asc: boolean; onPick: () => void }) {
+  const [lit, setLit] = useState(false)
+  const hint = on ? (asc ? s.up : s.down) + '; pick again for ' + (asc ? s.down : s.up) : s.down
+  return (
+    <button type="button" role="menuitemradio" aria-checked={on} onClick={onPick}
+      onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+      style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr)', columnGap: 8, rowGap: 1, alignItems: 'baseline', width: '100%', textAlign: 'left', border: 0, borderRadius: 7, padding: '6px 8px', background: lit ? 'var(--surface-hover)' : 'transparent', font: 'inherit', cursor: 'pointer', outline: 'none' }}>
+      <span aria-hidden="true" style={{ alignSelf: 'center', width: 6, height: 6, justifySelf: 'center', borderRadius: 999, background: on ? 'var(--accent-primary)' : 'transparent' }}></span>
+      <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 12.5, fontWeight: on ? 600 : 400, color: 'var(--text-1)' }}>{s.label}{on ? <span style={{ color: 'var(--accent-primary-ink)' }}><SortMark newest={!asc} /></span> : null}</span>
+      <span></span>
+      <span style={{ fontSize: 11.5, color: 'var(--text-3)' }}>{hint}</span>
+    </button>
+  )
+}
+
 /** Bring a card into view: pass the card's own element; the helper finds its column's scrolling well and the board's sideways scroller itself, and scrolls each only as far as needed to show the whole card with `CARD_INTO_VIEW_MARGIN` of air. Smooth, or instant under reduced motion. Never `scrollIntoView`, which also scrolls the page and every ancestor. */
 export const CARD_INTO_VIEW_MARGIN = 10
 export function CardIntoView(cardEl: Element | null): boolean {
@@ -193,8 +379,9 @@ function Column({ c }: { c: BoardFrameColumn }) {
   const foot = full ? 0 : m.radius
   return (
     <section ref={ref} data-sb-group="" data-column-full={full ? '' : undefined} aria-label={typeof c.name === 'string' ? c.name : undefined} style={{ position: 'relative', width: m.column, flex: 'none', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: '100%', background: 'var(--surface-sunken)', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' }}>
-      <div data-head="" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, boxSizing: 'border-box', height: m.head, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 14px', borderRadius: m.radius + 'px ' + m.radius + 'px 0 0', background: COLUMN_GLASS.fill, backdropFilter: COLUMN_GLASS.blur, WebkitBackdropFilter: COLUMN_GLASS.blur }}>
-        <h3 style={{ margin: 0, fontSize: 13, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</h3>
+      <div data-head="" data-sorted={c.sort && c.sort !== 'own' ? c.sort : undefined} style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, boxSizing: 'border-box', height: m.head, display: 'flex', alignItems: 'center', gap: 6, padding: '0 14px', borderRadius: m.radius + 'px ' + m.radius + 'px 0 0', background: COLUMN_GLASS.fill, backdropFilter: COLUMN_GLASS.blur, WebkitBackdropFilter: COLUMN_GLASS.blur }}>
+        <h3 style={{ margin: 0, fontSize: 13, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: 'auto' }}>{c.name}</h3>
+        {c.onSort ? <ColumnSortButton sort={c.sort} onSort={c.onSort} column={typeof c.name === 'string' ? c.name : undefined} /> : null}
         <ColumnCount count={c.count} matches={c.matches} />
       </div>
       <div data-column-scroll="" data-sb-shown="" data-sb-leave="0" data-column={c.key ?? (typeof c.name === 'string' ? c.name : undefined)} style={{ '--sb-inset-top': m.head + 'px', flex: '0 1 auto', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable', scrollPaddingTop: m.head + m.well, userSelect: 'text', WebkitUserSelect: 'text', display: 'flex', flexDirection: 'column', gap: 8, padding: (m.head + m.well) + 'px ' + m.well + 'px ' + m.well + 'px ' + m.well + 'px', borderRadius: m.radius + 'px ' + m.radius + 'px ' + foot + 'px ' + foot + 'px' } as CSSProperties}>
@@ -302,6 +489,10 @@ export interface BoardFrameColumn {
   matches?: number
   /** the cards, or `EmptyColumn`, or placeholders */
   children?: ReactNode
+  /** THIS COLUMN'S SORT: a sort value (`'created'`, `'created:asc'`), or `'own'` (GitHub's order, the default). The frame does NOT reorder `children`: sort them yourself with `SortColumnCards(cards, sort)`, the same order the keyboard's `CardFocusMove` columns use */
+  sort?: string
+  /** pass it and the column's title draws `ColumnSortButton` before the count; omit it and there is no button. Called with the NEW value, direction included: store it as given, per column, and remember it (`ColumnSortStore`) */
+  onSort?: (sort: string) => void
 }
 export interface BoardFrameProps {
   /** the board's name, from GitHub */

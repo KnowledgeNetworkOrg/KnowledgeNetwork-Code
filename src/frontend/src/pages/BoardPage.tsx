@@ -15,6 +15,8 @@ import {
   CardRunState,
   CardSlot,
   ColumnRoles,
+  ColumnSortStore,
+  SortColumnCards,
   DRAG_SCROLL_SLOP,
   EMPTY_FILTER,
   EmptyColumn,
@@ -149,6 +151,11 @@ export function BoardPage({
   const [asking, setAsking] = useState<Asking | null>(null)
   // A filter is never stored: a reload starts with none, because a forgotten filter hides cards.
   const [filter, setFilter] = useState<BoardFilter>(EMPTY_FILTER)
+  // One sort per column, keyed by the column's name. A sort is a temporary view, remembered on this
+  // computer and never written to GitHub.
+  const [sorts, setSorts] = useState<Record<string, string>>({})
+  // The board id the stored sorts were taken for.
+  const sortsSeed = useRef<string | null>(null)
   const [placedByHand, setPlacedByHand] = useState<{ id: string; column?: string } | null>(null)
   // By project item id, not issue number: numbers repeat across repositories and drafts have none.
   const [grown, setGrown] = useState<string | null>(null)
@@ -216,6 +223,30 @@ export function BoardPage({
   // Closed as GitHub says, or as a merge here did; the board then draws the moves still saving.
   const known = read === null ? null : withMerged(read, merged)
   const board = known === null ? null : withPending(known, pending.map((move) => move.intent))
+
+  const projectId = board?.projectId ?? null
+  // The board's own id is unknown until the first read, so the stored sorts are taken the first time
+  // it is, and only then: a later read of the same board must not overwrite a pick. Before paint, so
+  // a reload never flashes GitHub's order first.
+  useLayoutEffect(() => {
+    if (projectId === null || sortsSeed.current === projectId) return
+    sortsSeed.current = projectId
+    setSorts(ColumnSortStore.read(projectId))
+  }, [projectId])
+
+  // A pick's new value, direction included, is stored as given.
+  const setColumnSort = (column: string, sort: string) => {
+    const next = { ...sorts, [column]: sort }
+    setSorts(next)
+    if (projectId !== null) ColumnSortStore.write(projectId, next)
+  }
+
+  // `ColumnSortStore.read` drops values this build does not know, so anything but `own` is a sort.
+  const sortedColumn = (index: number) => {
+    if (board === null) return false
+    const sort = sorts[board.columns[index].name]
+    return sort !== undefined && sort !== 'own'
+  }
 
   // Focus waits for the render that puts its target on the page. A popup that closed has already
   // given focus back to what had it when it opened, inside the card: the open pill, or the grown
@@ -471,11 +502,14 @@ export function BoardPage({
     return verdict.ok ? null : (verdict.reason ?? null)
   }
 
-  // A draft has no issue to grow into, so it is outside the tab order too.
+  // A draft has no issue to grow into, so it is outside the tab order too. The same sorted order the
+  // columns are drawn in, so the arrow keys move the way the eye reads.
   const cardIds =
     board === null
       ? []
-      : board.columns.map((column) => column.cards.filter(hasIssue).map((card) => card.itemId))
+      : board.columns.map((column) =>
+          SortColumnCards(column.cards, sorts[column.name]).filter(hasIssue).map((card) => card.itemId),
+        )
   const tabStop =
     focused !== null && cardIds.some((ids) => ids.includes(focused)) ? focused : cardIds.flat()[0]
 
@@ -510,14 +544,18 @@ export function BoardPage({
     card.state
 
   /** The drag rule, by role, so it lives in `CardDropVerdict`; the popup's reopen asks it too. */
-  const verdictOf = (card: BoardCard, from: string, to: string) =>
+  const verdictOf = (card: BoardCard, from: string, to: string, sortedReorder = false) =>
     CardDropVerdict({ state: stateOf(card), run: runOf(card) }, from, to, {
       offline,
       starting: holding === card.itemId,
+      // A drop in the card's own column while it is sorted is a reorder that means nothing there.
+      sortedReorder,
     })
 
-  const says = (card: BoardCard, from: string, to: number | null) =>
-    to === null || board === null ? { ok: false, reason: undefined } : verdictOf(card, from, roles[to])
+  const says = (card: BoardCard, from: string, to: number | null, sortedReorder = false) =>
+    to === null || board === null
+      ? { ok: false, reason: undefined }
+      : verdictOf(card, from, roles[to], sortedReorder)
 
   const afterAt = (cards: HTMLElement[], at: number) =>
     at > 0 ? (cards[at - 1].dataset.slot ?? null) : null
@@ -722,7 +760,7 @@ export function BoardPage({
     const from = spotOf(held.card.itemId)
     if (board === null || gap === null || from === null) return
 
-    const verdict = says(from.card, roles[from.column], gap.column)
+    const verdict = says(from.card, roles[from.column], gap.column, gap.column === from.column && sortedColumn(from.column))
     if (!verdict.ok) {
       // A refused drop puts the card back and says nothing; the keyboard is told why in the live region.
       if (held.keyboard) say(`refused: ${verdict.reason}`)
@@ -797,7 +835,8 @@ export function BoardPage({
     setPlacedByHand(null)
     const box = event.currentTarget.getBoundingClientRect()
     const start = { x: event.clientX, y: event.clientY }
-    const fromAfter = afterOf(column, index)
+    // `index` is where the card is drawn; "the card above" is GitHub's, which a sort can differ from.
+    const fromAfter = afterOf(column, spotOf(card.itemId)?.index ?? index)
     // Only the pointer that pressed moves the card: a second finger or a hovering pen does nothing.
     const pointer = event.pointerId
     let held: Drag | null = null
@@ -891,16 +930,17 @@ export function BoardPage({
     return null
   }
 
+  /** `index` is the card's place in GitHub's order; its first gap is where it is drawn, which a sort can move. */
   const pickByKeyboard = (card: BoardCard, column: number, index: number) => {
-    const el = wells(boardRef.current)[column]?.querySelector<HTMLElement>(
-      `[data-card="${CSS.escape(card.itemId)}"]`,
-    )
+    const well = wells(boardRef.current)[column]
+    const el = well?.querySelector<HTMLElement>(`[data-card="${CSS.escape(card.itemId)}"]`)
+    const drawn = well === undefined ? -1 : slotsIn(well).findIndex((slot) => slot.dataset.slot === card.itemId)
     const box = el?.getBoundingClientRect()
     const width = box?.width ?? 250
     const height = box?.height ?? 74
 
     setPlacedByHand(null)
-    setDrag({ card, fromAfter: afterOf(column, index), height, width, x: (box?.left ?? 0) + width / 2, y: (box?.top ?? 0) + height / 2, keyboard: true, over: gapOf(column, index) })
+    setDrag({ card, fromAfter: afterOf(column, index), height, width, x: (box?.left ?? 0) + width / 2, y: (box?.top ?? 0) + height / 2, keyboard: true, over: gapOf(column, drawn < 0 ? index : drawn) })
   }
 
   const moveHeld = (key: string) => {
@@ -989,7 +1029,12 @@ export function BoardPage({
   const heldFrom = drag === null ? null : spotOf(drag.card.itemId)
   const heldVerdict =
     drag !== null && drag.over !== null && heldFrom !== null
-      ? says(heldFrom.card, roles[heldFrom.column], drag.over.column)
+      ? says(
+          heldFrom.card,
+          roles[heldFrom.column],
+          drag.over.column,
+          drag.over.column === heldFrom.column && sortedColumn(heldFrom.column),
+        )
       : null
   const refused = drag !== null && (heldVerdict === null || !heldVerdict.ok)
   const pointerHeld = drag !== null && !drag.keyboard
@@ -1073,44 +1118,52 @@ export function BoardPage({
   const columns: BoardFrameColumn[] =
     board === null
       ? []
-      : board.columns.map((column, index) => ({
-          key: column.name,
-          name: column.name,
-          count: column.cards.length,
-          matches: FilterIsOn(filter) ? column.cards.filter(hit).length : undefined,
-          children:
-            column.cards.length === 0 ? (
-              <EmptyColumn role={roles[index]}>
-                {drag !== null && drag.over?.column === index && heldVerdict !== null && (
-                  <CardDropLine ok={heldVerdict.ok} />
-                )}
-              </EmptyColumn>
-            ) : (
-              column.cards.map((card, at) =>
-                drag !== null && drag.card.itemId === card.itemId ? (
-                  <CardSlot key={card.itemId} height={drag.height} />
-                ) : (
-                  <ColumnCard
-                    key={card.itemId}
-                    card={card}
-                    column={index}
-                    index={at}
-                    runs={runs}
-                    filter={filter}
-                    isGrown={card.itemId === grown}
-                    isChoosing={choosing}
-                    isWaiting={waiting.includes(card.itemId)}
-                    isSaving={saving.includes(card.itemId)}
-                    offline={offline}
-                    repoLabels={repoLabels}
-                    tabIndex={card.itemId === tabStop ? 0 : -1}
-                    stillCancelling={stillCancelling}
-                    actions={actions}
-                  />
-                ),
-              )
-            ),
-        }))
+      : board.columns.map((column, index) => {
+          // A new array: `column.cards` stays in GitHub's order, which every move is worked out in.
+          const sort = sorts[column.name]
+          const cards = SortColumnCards(column.cards, sort)
+
+          return {
+            key: column.name,
+            name: column.name,
+            count: column.cards.length,
+            matches: FilterIsOn(filter) ? column.cards.filter(hit).length : undefined,
+            sort,
+            onSort: (next: string) => setColumnSort(column.name, next),
+            children:
+              cards.length === 0 ? (
+                <EmptyColumn role={roles[index]}>
+                  {drag !== null && drag.over?.column === index && heldVerdict !== null && (
+                    <CardDropLine ok={heldVerdict.ok} />
+                  )}
+                </EmptyColumn>
+              ) : (
+                cards.map((card, at) =>
+                  drag !== null && drag.card.itemId === card.itemId ? (
+                    <CardSlot key={card.itemId} height={drag.height} />
+                  ) : (
+                    <ColumnCard
+                      key={card.itemId}
+                      card={card}
+                      column={index}
+                      index={at}
+                      runs={runs}
+                      filter={filter}
+                      isGrown={card.itemId === grown}
+                      isChoosing={choosing}
+                      isWaiting={waiting.includes(card.itemId)}
+                      isSaving={saving.includes(card.itemId)}
+                      offline={offline}
+                      repoLabels={repoLabels}
+                      tabIndex={card.itemId === tabStop ? 0 : -1}
+                      stillCancelling={stillCancelling}
+                      actions={actions}
+                    />
+                  ),
+                )
+              ),
+          }
+        })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

@@ -21,6 +21,8 @@ export const CARD_DROP_REASONS = {
   starting: 'its run is about to start',
   /** a run in its plan or review stage, stopped for a person: an answer or a decision moves it on, not a drag */
   waiting: 'its run is waiting on you',
+  /** a reorder inside a column the person has sorted: a sort is a view, and a drop place in it means nothing. Moving to ANOTHER column is unaffected */
+  sorted: 'sorted: clear the sort to move cards',
 }
 
 /** The run stages whose card stays put even while the run waits on a person. `run.stage` is the
@@ -46,6 +48,8 @@ export function CardPickRefusal(card: { state?: string | null; run?: { state?: s
  *
  *   a card that may not   refused with `CardPickRefusal`'s reason, first after `offline`: a card
  *   be picked up          already in hand when its run took it is refused on drop too
+ *   a sorted reorder      refused, "sorted: clear the sort to move cards" (`opts.sortedReorder`):
+ *                         the drop is inside the card's own column and it is sorted
  *   same role             otherwise always allowed: a reorder, or a move between two columns of one role
  *   a start held for undo refused: "its run is about to start" (`opts.starting`)
  *   a card with a run     never leaves its role: "stop its run first" while it runs, "merge or
@@ -58,11 +62,13 @@ export function CardPickRefusal(card: { state?: string | null; run?: { state?: s
  * popup's reopen asks it too, as `CardDropVerdict(card, 'done', 'backlog', opts)`. Returns
  * `{ ok, reason }`; `reason` is one of `CARD_DROP_REASONS` when refused.
  */
-export function CardDropVerdict(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }, from: CardColumnRole, to: CardColumnRole, opts?: { offline?: boolean; starting?: boolean }): { ok: boolean; reason?: string } {
+export function CardDropVerdict(card: { state?: string | null; run?: { state?: string; stage?: string | null } | null }, from: CardColumnRole, to: CardColumnRole, opts?: { offline?: boolean; starting?: boolean; sortedReorder?: boolean }): { ok: boolean; reason?: string } {
   if (opts && opts.offline) return { ok: false, reason: CARD_DROP_REASONS.offline }
   // A card already in hand when its run took it, so the drop is refused too.
   const held = CardPickRefusal(card)
   if (held) return { ok: false, reason: held }
+  // `sortedReorder`: the drop column IS the card's own column and that column is sorted. Asked by the host, because two columns can share a role and only it knows which column is which.
+  if (opts && opts.sortedReorder) return { ok: false, reason: CARD_DROP_REASONS.sorted }
   if (from === to) return { ok: true }
   if (opts && opts.starting) return { ok: false, reason: CARD_DROP_REASONS.starting }
   const closed = card && (card.state === 'CLOSED' || card.state === 'MERGED')

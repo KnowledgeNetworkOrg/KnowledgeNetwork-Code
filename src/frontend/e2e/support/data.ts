@@ -37,6 +37,8 @@ export function card(over: Partial<BoardCard> = {}): BoardCard {
     isPullRequest: false,
     repository: 'acme/shop',
     url: 'https://github.com/acme/shop/issues/101',
+    createdAt: before(86_400),
+    updatedAt: before(3_600),
     status: 'Ready',
     priority: null,
     size: null,

@@ -33,6 +33,19 @@ public sealed record BoardCard
     public string? Url { get; init; }
 
     /// <summary>
+    /// When GitHub made the issue, pull request or draft, as GitHub's own ISO 8601 moment. Null
+    /// for content this token cannot read.
+    /// </summary>
+    /// <remarks>Carried unchanged: the board sorts a column by it.</remarks>
+    public string? CreatedAt { get; init; }
+
+    /// <summary>
+    /// When GitHub last updated it, as GitHub's own ISO 8601 moment. Null for content this token
+    /// cannot read. Carried unchanged, as <see cref="CreatedAt"/>.
+    /// </summary>
+    public string? UpdatedAt { get; init; }
+
+    /// <summary>
     /// The kanban column, taken from the project's Status field. Null means the card is on the
     /// project but has not been placed in a column yet.
     /// </summary>

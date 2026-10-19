@@ -650,6 +650,32 @@ test('Space, the arrows and Space again move a card by keyboard, and say where i
   await expect(page.getByText('moved to Done')).toBeAttached()
 })
 
+test('A card picked up by keyboard in a sorted column starts at the place it is drawn', async ({ page, app }) => {
+  const older = (itemId: string, number: number, createdAt: string) =>
+    card({ itemId, number, title: `Card ${number}`, status: 'Backlog', createdAt })
+  app.board = board({
+    Backlog: [
+      older('card-x', 201, '2026-10-01T00:00:00Z'),
+      older('card-y', 202, '2026-10-02T00:00:00Z'),
+      // Last in GitHub's order but newest, so drawn first: carried right, it is dropped at the top.
+      card({ status: 'Backlog', createdAt: '2026-10-04T00:00:00Z' }),
+    ],
+    Done: ['card-p', 'card-q', 'card-r'].map((itemId, i) => card({ itemId, number: 301 + i, title: `Done ${i}`, status: 'Done' })),
+  })
+  await page.addInitScript(() => localStorage.setItem('kn-code.column-sort.project-1', '{"Backlog":"created"}'))
+  await app.open()
+
+  await face(page).focus()
+  await page.keyboard.press(' ')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press(' ')
+  await app.settle()
+
+  const moved = app.sent('POST', '/api/board/items/card-a/move')[0]?.body as { status?: string; after?: string | null }
+  expect(moved).toMatchObject({ status: 'Done' })
+  expect(moved.after ?? null).toBeNull()
+})
+
 test('A card held by keyboard at the end of a long column stays inside the window', async ({ page, app }) => {
   // Below the last card there is no room left to draw it, so it goes above its gap.
   const many = Array.from({ length: 16 }, (_, i) => card({ itemId: `card-${i}`, number: 200 + i, title: `Card ${i}` }))

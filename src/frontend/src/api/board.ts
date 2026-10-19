@@ -26,6 +26,10 @@ export interface BoardCard {
   /** owner/name of the repository this card belongs to. */
   repository: string | null
   url: string | null
+  /** When GitHub made it, its own ISO 8601 moment. Null for content the token cannot read. */
+  createdAt: string | null
+  /** When GitHub last updated it, its own ISO 8601 moment. Null for content the token cannot read. */
+  updatedAt: string | null
   /** The column this card sits in. Null when it is on the project but unplaced. */
   status: string | null
   priority: string | null

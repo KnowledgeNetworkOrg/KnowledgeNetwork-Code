@@ -170,6 +170,35 @@ public sealed partial class GitHubBoardClientTests
         board.FetchedAt.ShouldBe(time.GetUtcNow());
     }
 
+    [Fact]
+    public async Task GetBoardAsync_Always_AsksForTheCreationAndUpdateTimes()
+    {
+        // The board sorts a column by these as a local view, so a card without them would sort last.
+        var gh = new PretendGh(BoardResponse());
+
+        await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        gh.Args.ShouldContain(argument => argument.StartsWith("query=")
+            && argument.Contains("createdAt updatedAt"));
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_CardTimes_ReachTheCardUnchanged()
+    {
+        // Byte for byte: the frontend reads them as ISO moments, so a re-worded or parsed value
+        // would be a change the board did not ask for.
+        var gh = new PretendGh(BoardResponse());
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        board.Columns[0].Cards[0].CreatedAt.ShouldBe("2026-01-02T03:04:05Z");
+        board.Columns[0].Cards[0].UpdatedAt.ShouldBe("2026-02-03T04:05:06Z");
+        board.Columns[0].Cards[1].CreatedAt.ShouldBe("2025-11-12T13:14:15Z");
+        board.Columns[0].Cards[1].UpdatedAt.ShouldBe("2025-12-13T14:15:16Z");
+    }
+
     /// <summary>
     /// One GitHub answer, under <c>data.user.projectV2</c>, carrying two cards and the archived
     /// count GitHub reports. A method rather than a constant so a test can pick the count, the
@@ -217,6 +246,8 @@ public sealed partial class GitHubBoardClientTests
                         "title": "First",
                         "state": "OPEN",
                         "url": "https://github.com/owner/repo/issues/1",
+                        "createdAt": "2026-01-02T03:04:05Z",
+                        "updatedAt": "2026-02-03T04:05:06Z",
                         "repository": { "nameWithOwner": "owner/repo" },
                         "labels": { "nodes": [{ "name": "bug", "color": "d73a4a" }] },
                         "assignees": { "nodes": [{ "login": "someone" }] }
@@ -231,6 +262,8 @@ public sealed partial class GitHubBoardClientTests
                         "title": "Second",
                         "state": "CLOSED",
                         "url": "https://github.com/owner/repo/issues/2",
+                        "createdAt": "2025-11-12T13:14:15Z",
+                        "updatedAt": "2025-12-13T14:15:16Z",
                         "repository": { "nameWithOwner": "owner/repo" },
                         "labels": { "nodes": [] },
                         "assignees": { "nodes": [] }

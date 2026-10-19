@@ -20,6 +20,8 @@ const card = (itemId: string, over: Partial<BoardCard> = {}): BoardCard => ({
   isPullRequest: false,
   repository: 'owner/repo',
   url: null,
+  createdAt: '2024-01-01T00:00:00Z',
+  updatedAt: '2024-01-01T00:00:00Z',
   status: 'Todo',
   priority: null,
   size: null,
