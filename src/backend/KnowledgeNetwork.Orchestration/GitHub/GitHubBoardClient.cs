@@ -23,6 +23,15 @@ public interface IGitHubBoardClient
         string owner,
         int projectNumber,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The project's archived items, read when the Done column's search opens so it can reach what
+    /// the board no longer shows. Read only then, never with the board.
+    /// </summary>
+    Task<IReadOnlyList<ArchivedItem>> GetArchivedItemsAsync(
+        string owner,
+        int projectNumber,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -78,16 +87,46 @@ public sealed class GitHubBoardClient(
                   content {
                     __typename
                     ... on Issue {
-                      number title state url createdAt updatedAt
+                      number title state url createdAt updatedAt closedAt
                       repository { nameWithOwner }
                       labels(first: 10) { nodes { name color } }
                       assignees(first: 10) { nodes { login } }
                     }
                     ... on PullRequest {
-                      number title state url createdAt updatedAt
+                      number title state url createdAt updatedAt closedAt
                       repository { nameWithOwner }
                     }
                     ... on DraftIssue { title createdAt updatedAt }
+                  }
+                }
+              }
+            }
+          }
+        }
+        """;
+
+    /// <summary>
+    /// The Done column's search reaches items the board no longer shows, so this asks for the
+    /// archived ones when it opens. Only what a card needs to be drawn and linked: an archived item
+    /// never grows, so no labels or fields are read.
+    /// </summary>
+    private const string ArchivedQueryTemplate = """
+        query($login: String!, $number: Int!, $after: String) {
+          __OWNER_ROOT__(login: $login) {
+            projectV2(number: $number) {
+              items(first: 100, after: $after, archivedStates: [ARCHIVED]) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  content {
+                    __typename
+                    ... on Issue {
+                      number title state url
+                      repository { nameWithOwner }
+                    }
+                    ... on PullRequest {
+                      number title state url
+                      repository { nameWithOwner }
+                    }
                   }
                 }
               }
@@ -119,7 +158,7 @@ public sealed class GitHubBoardClient(
                 "No board owner is configured. Set Board:Owner to the GitHub login that owns the project.");
         }
 
-        var (ownerRoot, page) = await FetchFirstPageAsync(owner, projectNumber, cancellationToken);
+        var (ownerRoot, page) = await FetchFirstPageAsync(owner, projectNumber, QueryTemplate, cancellationToken);
 
         var cards = new List<BoardCard>();
         string? projectId = null;
@@ -187,7 +226,7 @@ public sealed class GitHubBoardClient(
                 page.Dispose();
             }
 
-            page = await QueryAsync(ownerRoot, owner, projectNumber, after, cancellationToken);
+            page = await QueryAsync(ownerRoot, QueryTemplate, owner, projectNumber, after, cancellationToken);
         }
 
         logger.LogInformation(
@@ -207,14 +246,79 @@ public sealed class GitHubBoardClient(
         };
     }
 
+    public async Task<IReadOnlyList<ArchivedItem>> GetArchivedItemsAsync(
+        string owner,
+        int projectNumber,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(owner))
+        {
+            throw new ProjectBoardNotFoundException(
+                "No board owner is configured. Set Board:Owner to the GitHub login that owns the project.");
+        }
+
+        var (ownerRoot, page) = await FetchFirstPageAsync(
+            owner, projectNumber, ArchivedQueryTemplate, cancellationToken);
+
+        var items = new List<ArchivedItem>();
+
+        while (true)
+        {
+            string? after = null;
+
+            try
+            {
+                if (!TryGetProject(page, ownerRoot, out var project))
+                {
+                    throw new ProjectBoardNotFoundException(
+                        $"'{owner}' has no project number {projectNumber}.");
+                }
+
+                var listed = project.GetProperty("items");
+
+                foreach (var node in listed.GetProperty("nodes").EnumerateArray())
+                {
+                    var item = ReadArchivedItem(node);
+                    if (item is not null)
+                    {
+                        items.Add(item);
+                    }
+                }
+
+                var pageInfo = listed.GetProperty("pageInfo");
+
+                if (!pageInfo.GetProperty("hasNextPage").GetBoolean())
+                {
+                    break;
+                }
+
+                after = pageInfo.GetProperty("endCursor").GetString();
+            }
+            finally
+            {
+                page.Dispose();
+            }
+
+            page = await QueryAsync(ownerRoot, ArchivedQueryTemplate, owner, projectNumber, after, cancellationToken);
+        }
+
+        logger.LogInformation(
+            "Read {ItemCount} archived item(s) from project {ProjectNumber} owned by {Owner}.",
+            items.Count, projectNumber, owner);
+
+        return items;
+    }
+
     /// <summary>
     /// Asks for the first page under the root that answered for this owner before, or guesses when
     /// none has. The root that answers is reused for every later page, and remembered for the next
-    /// read.
+    /// read. The template is the board's, or the archived read's: both answer under the same roots
+    /// and hold a <c>projectV2</c>, so the root remembered by one serves the other.
     /// </summary>
     private async Task<(string OwnerRoot, JsonDocument Page)> FetchFirstPageAsync(
         string owner,
         int projectNumber,
+        string template,
         CancellationToken cancellationToken)
     {
         if (ownerRoots.TryGetValue(owner, out var known))
@@ -223,7 +327,7 @@ public sealed class GitHubBoardClient(
 
             try
             {
-                page = await QueryAsync(known, owner, projectNumber, after: null, cancellationToken);
+                page = await QueryAsync(known, template, owner, projectNumber, after: null, cancellationToken);
             }
             catch (GitHubCliException ex) when (IsMissingProject(ex))
             {
@@ -256,7 +360,7 @@ public sealed class GitHubBoardClient(
             ownerRoots.TryRemove(KeyValuePair.Create(owner, known));
         }
 
-        var first = await GuessFirstPageAsync(owner, projectNumber, cancellationToken);
+        var first = await GuessFirstPageAsync(owner, projectNumber, template, cancellationToken);
 
         // Only a root that holds the project is remembered. The guess hands back the organisation
         // page however it answered, and an empty one would be forgotten on the next read anyway.
@@ -274,11 +378,12 @@ public sealed class GitHubBoardClient(
     private async Task<(string OwnerRoot, JsonDocument Page)> GuessFirstPageAsync(
         string owner,
         int projectNumber,
+        string template,
         CancellationToken cancellationToken)
     {
         try
         {
-            var asUser = await QueryAsync("user", owner, projectNumber, after: null, cancellationToken);
+            var asUser = await QueryAsync("user", template, owner, projectNumber, after: null, cancellationToken);
 
             if (TryGetProject(asUser, "user", out _))
             {
@@ -308,7 +413,7 @@ public sealed class GitHubBoardClient(
         try
         {
             return ("organization",
-                await QueryAsync("organization", owner, projectNumber, after: null, cancellationToken));
+                await QueryAsync("organization", template, owner, projectNumber, after: null, cancellationToken));
         }
         catch (GitHubCliException ex) when (IsMissingProject(ex))
         {
@@ -350,6 +455,7 @@ public sealed class GitHubBoardClient(
 
     private async Task<JsonDocument> QueryAsync(
         string ownerRoot,
+        string template,
         string login,
         int projectNumber,
         string? after,
@@ -367,7 +473,7 @@ public sealed class GitHubBoardClient(
         }
 
         var json = await gh.GraphQlAsync(
-            QueryTemplate.Replace("__OWNER_ROOT__", ownerRoot),
+            template.Replace("__OWNER_ROOT__", ownerRoot),
             variables,
             cancellationToken);
 
@@ -456,6 +562,7 @@ public sealed class GitHubBoardClient(
             Url = content.TryGetProperty("url", out var url) ? url.GetString() : null,
             CreatedAt = content.TryGetProperty("createdAt", out var createdAt) ? createdAt.GetString() : null,
             UpdatedAt = content.TryGetProperty("updatedAt", out var updatedAt) ? updatedAt.GetString() : null,
+            ClosedAt = content.TryGetProperty("closedAt", out var closedAt) ? closedAt.GetString() : null,
             Repository = content.TryGetProperty("repository", out var repository)
                          && repository.ValueKind == JsonValueKind.Object
                 ? repository.GetProperty("nameWithOwner").GetString()
@@ -465,6 +572,44 @@ public sealed class GitHubBoardClient(
             Size = singleSelects.GetValueOrDefault(SizeFieldName),
             Labels = ReadLabels(content),
             Assignees = ReadConnectionNames(content, "assignees", "login"),
+        };
+    }
+
+    /// <summary>
+    /// One archived item, or null when it cannot be drawn: a draft has no number or link, and an
+    /// item whose content this token cannot read has neither either.
+    /// </summary>
+    private static ArchivedItem? ReadArchivedItem(JsonElement node)
+    {
+        if (!node.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (!content.TryGetProperty("number", out var number) || number.ValueKind != JsonValueKind.Number)
+        {
+            return null;
+        }
+
+        var url = content.TryGetProperty("url", out var itemUrl) ? itemUrl.GetString() : null;
+
+        var repository = content.TryGetProperty("repository", out var repo)
+                         && repo.ValueKind == JsonValueKind.Object
+            ? repo.GetProperty("nameWithOwner").GetString()
+            : null;
+
+        if (url is null || repository is null)
+        {
+            return null;
+        }
+
+        return new ArchivedItem
+        {
+            Number = number.GetInt32(),
+            Title = content.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
+            Url = url,
+            Repository = repository,
+            State = content.TryGetProperty("state", out var state) ? state.GetString() : null,
         };
     }
 

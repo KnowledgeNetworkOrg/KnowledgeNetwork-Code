@@ -54,6 +54,34 @@ public class BoardController(
         }
     }
 
+    /// <summary>
+    /// The project's archived items, read when the Done column's search opens so it can reach what
+    /// the board no longer shows. Never read with the board: it is asked for only then.
+    /// </summary>
+    [HttpGet("archived")]
+    [ProducesResponseType(typeof(IReadOnlyList<ArchivedItem>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<IReadOnlyList<ArchivedItem>>> GetArchived(CancellationToken cancellationToken)
+    {
+        var board = options.Value;
+
+        try
+        {
+            return Ok(await boardClient.GetArchivedItemsAsync(board.Owner, board.ProjectNumber, cancellationToken));
+        }
+        catch (ProjectBoardNotFoundException ex)
+        {
+            return NotFound(new { error = ex.Message });
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not read the archived items from GitHub.");
+
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+    }
+
     /// <summary>Archives a card, taking it off the board without touching its issue.</summary>
     /// <remarks>
     /// No cancellation token, as with the merge: a caller hanging up must not cancel a change

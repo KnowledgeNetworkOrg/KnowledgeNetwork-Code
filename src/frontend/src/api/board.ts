@@ -21,6 +21,8 @@ export interface BoardCard {
   title: string
   /** OPEN / CLOSED / MERGED as GitHub reports it. */
   state: string | null
+  /** When GitHub closed the issue or pull request, its own ISO 8601 moment. Null while open. */
+  closedAt: string | null
   /** A pull request rather than an issue: only an issue is closed or reopened by a card move. */
   isPullRequest: boolean
   /** owner/name of the repository this card belongs to. */
@@ -70,6 +72,26 @@ export { ApiError as BoardError } from './http'
 
 export const fetchBoard = (signal?: AbortSignal) =>
   request<ProjectBoard>('/api/board', { signal })
+
+/**
+ * One archived item on the project, read when the Done column's search opens. Only issues and pull
+ * requests are served, so a number and a link are always present.
+ */
+export interface ArchivedItem {
+  number: number
+  title: string
+  url: string
+  repository: string | null
+  /** OPEN / CLOSED / MERGED as GitHub reports it, so the done search keeps the closed ones. */
+  state: string | null
+}
+
+/**
+ * The project's archived items, asked for only when the Done column's search opens: the board
+ * carries their count but never their details.
+ */
+export const fetchArchivedItems = (signal?: AbortSignal) =>
+  request<ArchivedItem[]>('/api/board/archived', { signal })
 
 export const fetchBoardConfig = (signal?: AbortSignal) =>
   request<BoardConfig>('/api/board/config', { signal })

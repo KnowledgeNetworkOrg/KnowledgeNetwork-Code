@@ -199,6 +199,68 @@ public sealed partial class GitHubBoardClientTests
         board.Columns[0].Cards[1].UpdatedAt.ShouldBe("2025-12-13T14:15:16Z");
     }
 
+    [Fact]
+    public async Task GetBoardAsync_Always_AsksForTheClosingTime()
+    {
+        // The Done column groups by when GitHub closed the issue, so a card without it would fold
+        // into "Earlier" instead of the week it was closed.
+        var gh = new PretendGh(BoardResponse());
+
+        await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        gh.Args.ShouldContain(argument => argument.StartsWith("query=")
+            && argument.Contains("createdAt updatedAt closedAt"));
+    }
+
+    [Fact]
+    public async Task GetBoardAsync_ClosedCard_CarriesGithubsClosingTimeUnchanged()
+    {
+        var gh = new PretendGh(BoardResponse());
+
+        var board = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetBoardAsync("someone", 1);
+
+        board.Columns[0].Cards[0].ClosedAt.ShouldBeNull();
+        board.Columns[0].Cards[1].ClosedAt.ShouldBe("2025-12-20T10:11:12Z");
+    }
+
+    [Fact]
+    public async Task GetArchivedItemsAsync_Always_AsksForTheArchivedItems()
+    {
+        // The board shows the archived count alone; the search reads the items behind it only when it opens.
+        var gh = new PretendGh(ArchivedResponse());
+
+        await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetArchivedItemsAsync("someone", 1);
+
+        gh.Args.ShouldContain(argument => argument.StartsWith("query=")
+            && argument.Contains("archivedStates: [ARCHIVED]"));
+    }
+
+    [Fact]
+    public async Task GetArchivedItemsAsync_Issues_CarryTheirNumberTitleUrlAndRepository()
+    {
+        // A draft has no number and no link, so it is left out: an archived card cannot be drawn
+        // without them.
+        var gh = new PretendGh(ArchivedResponse());
+
+        var items = await new GitHubBoardClient(gh, NullLogger<GitHubBoardClient>.Instance)
+            .GetArchivedItemsAsync("someone", 1);
+
+        items.ShouldBe(
+        [
+            new ArchivedItem
+            {
+                Number = 9,
+                Title = "Long done",
+                Url = "https://github.com/owner/repo/issues/9",
+                Repository = "owner/repo",
+                State = "CLOSED",
+            },
+        ]);
+    }
+
     /// <summary>
     /// One GitHub answer, under <c>data.user.projectV2</c>, carrying two cards and the archived
     /// count GitHub reports. A method rather than a constant so a test can pick the count, the
@@ -248,6 +310,7 @@ public sealed partial class GitHubBoardClientTests
                         "url": "https://github.com/owner/repo/issues/1",
                         "createdAt": "2026-01-02T03:04:05Z",
                         "updatedAt": "2026-02-03T04:05:06Z",
+                        "closedAt": null,
                         "repository": { "nameWithOwner": "owner/repo" },
                         "labels": { "nodes": [{ "name": "bug", "color": "d73a4a" }] },
                         "assignees": { "nodes": [{ "login": "someone" }] }
@@ -264,6 +327,7 @@ public sealed partial class GitHubBoardClientTests
                         "url": "https://github.com/owner/repo/issues/2",
                         "createdAt": "2025-11-12T13:14:15Z",
                         "updatedAt": "2025-12-13T14:15:16Z",
+                        "closedAt": "2025-12-20T10:11:12Z",
                         "repository": { "nameWithOwner": "owner/repo" },
                         "labels": { "nodes": [] },
                         "assignees": { "nodes": [] }
@@ -277,4 +341,40 @@ public sealed partial class GitHubBoardClientTests
         }
         """;
     }
+
+    /// <summary>
+    /// One GitHub answer to the archived read: an archived closed issue beside a draft, which has
+    /// no number or link and must not reach the board's Done search.
+    /// </summary>
+    private static string ArchivedResponse() => """
+        {
+          "data": {
+            "user": {
+              "projectV2": {
+                "items": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [
+                    {
+                      "content": {
+                        "__typename": "Issue",
+                        "number": 9,
+                        "title": "Long done",
+                        "state": "CLOSED",
+                        "url": "https://github.com/owner/repo/issues/9",
+                        "repository": { "nameWithOwner": "owner/repo" }
+                      }
+                    },
+                    {
+                      "content": {
+                        "__typename": "DraftIssue",
+                        "title": "A draft"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+        """;
 }

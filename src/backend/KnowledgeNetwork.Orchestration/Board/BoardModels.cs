@@ -46,6 +46,12 @@ public sealed record BoardCard
     public string? UpdatedAt { get; init; }
 
     /// <summary>
+    /// When GitHub closed the issue or pull request, as GitHub's own ISO 8601 moment, or null
+    /// while it is open (and for drafts). Carried unchanged: the Done column groups by it.
+    /// </summary>
+    public string? ClosedAt { get; init; }
+
+    /// <summary>
     /// The kanban column, taken from the project's Status field. Null means the card is on the
     /// project but has not been placed in a column yet.
     /// </summary>
@@ -58,6 +64,25 @@ public sealed record BoardCard
     public IReadOnlyList<BoardLabel> Labels { get; init; } = [];
 
     public IReadOnlyList<string> Assignees { get; init; } = [];
+}
+
+/// <summary>
+/// One archived item on a project, read when the Done column's search opens so it can reach what
+/// the board no longer shows. Only issues and pull requests carry a number and a link, so drafts
+/// are left out.
+/// </summary>
+public sealed record ArchivedItem
+{
+    public required int Number { get; init; }
+
+    public required string Title { get; init; }
+
+    public required string Url { get; init; }
+
+    public required string Repository { get; init; }
+
+    /// <summary>OPEN / CLOSED / MERGED as GitHub reports it, so the host keeps the closed ones.</summary>
+    public string? State { get; init; }
 }
 
 /// <summary>

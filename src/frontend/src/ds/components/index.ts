@@ -66,3 +66,8 @@ export { WarningDialog, WARNING_DIALOG_METRICS } from './WarningDialog'
 export type { WarningAction, WarningDialogProps } from './WarningDialog'
 export { RunWarning, RunWarningWords, RUN_WARNING_ACTS } from './RunWarning'
 export type { RunWarningAct, RunWarningState, RunWarningFacts, RunWarningWordsResult, RunWarningProps } from './RunWarning'
+export {
+  DoneColumn, DoneGroups, DoneVisibleCards, DoneSearchHit, DoneGroupBare, NeedsOwnDone, ArchivedDoneCard, OwnDoneName,
+  OWN_DONE_COLUMN, OWN_DONE_WORDS, DONE_WEEK_START, DONE_MONTHS, DoneColumnParts,
+} from './DoneColumn'
+export type { DoneCard, DoneGroup, DoneColumnProps } from './DoneColumn'

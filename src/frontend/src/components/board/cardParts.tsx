@@ -37,7 +37,7 @@ export const hasIssue = (card: BoardCard) => card.number !== null
 // sitting in Backlog, so reading the column name would be reading the wrong thing.
 export const isClosed = (card: BoardCard) => card.state === 'CLOSED' || card.state === 'MERGED'
 
-// The board carries no closing date, reason or linked pull request for an issue, so only a card
+// The board carries an issue's closing date but no reason or linked pull request, so only a card
 // that is itself a merged pull request can be told apart from a plain closed one.
 export const doneOf = (card: BoardCard) =>
   card.state === 'MERGED' && card.number !== null

@@ -32,6 +32,9 @@ export interface MoveIntent {
   fromRole: string
   toStatus: string
   after: string | null
+  /** The destination is the app's own Done column, which GitHub has no column for: only the issue's
+   *  close is written, never a move. */
+  ownDone: boolean
   closes: boolean
   reopens: boolean
 }
@@ -58,7 +61,10 @@ export const withMerged = (board: ProjectBoard, merged: string[]): ProjectBoard 
         columns: board.columns.map((column) => ({
           ...column,
           cards: column.cards.map((card) =>
-            merged.includes(card.itemId) && !isClosed(card) ? { ...card, state: 'CLOSED' } : card,
+            merged.includes(card.itemId) && !isClosed(card)
+              // Closing a card dates it today, so the Done column's groups put it in "This week".
+              ? { ...card, state: 'CLOSED', closedAt: new Date().toISOString() }
+              : card,
           ),
         })),
       }
@@ -80,8 +86,10 @@ export const withPending = (board: ProjectBoard, moves: MoveIntent[]): ProjectBo
     const moved: BoardCard = {
       ...move.card,
       status: move.toStatus,
-      ...(move.closes ? { state: 'CLOSED' } : {}),
-      ...(move.reopens ? { state: 'OPEN' } : {}),
+      // A card drawn closed before GitHub says so is dated today, so its group is "This week" and
+      // never the folded "Earlier"; a reopen takes the date back off it.
+      ...(move.closes ? { state: 'CLOSED', closedAt: new Date().toISOString() } : {}),
+      ...(move.reopens ? { state: 'OPEN', closedAt: null } : {}),
     }
 
     return {

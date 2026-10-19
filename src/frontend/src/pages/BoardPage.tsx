@@ -17,6 +17,12 @@ import {
   CardSlot,
   ColumnRoles,
   ColumnSortStore,
+  DoneColumn,
+  DoneGroups,
+  DoneVisibleCards,
+  NeedsOwnDone,
+  OwnDoneName,
+  OWN_DONE_COLUMN,
   SortColumnCards,
   DRAG_SCROLL_SLOP,
   EMPTY_FILTER,
@@ -42,8 +48,10 @@ import {
 } from '../ds/components'
 import {
   closeIssue,
+  fetchArchivedItems,
   moveCard,
   reopenIssue,
+  type ArchivedItem,
   type BoardCard,
   type ProjectBoard,
 } from '../api/board'
@@ -157,6 +165,11 @@ export function BoardPage({
   const [sorts, setSorts] = useState<Record<string, string>>({})
   // The board id the stored sorts were taken for.
   const sortsSeed = useRef<string | null>(null)
+  // The Done column's folded groups, kept in memory only: a reload starts fully open.
+  const [doneOpen, setDoneOpen] = useState<Record<string, boolean>>({})
+  // The project's archived items, read only when the Done column's search opens, never with the board.
+  const [archivedItems, setArchivedItems] = useState<ArchivedItem[] | null>(null)
+  const [archivedState, setArchivedState] = useState<'loading' | 'failed' | undefined>(undefined)
   const [placedByHand, setPlacedByHand] = useState<{ id: string; column?: string } | null>(null)
   // By project item id, not issue number: numbers repeat across repositories and drafts have none.
   const [grown, setGrown] = useState<string | null>(null)
@@ -223,7 +236,15 @@ export function BoardPage({
 
   // Closed as GitHub says, or as a merge here did; the board then draws the moves still saving.
   const known = read === null ? null : withMerged(read, merged)
-  const board = known === null ? null : withPending(known, pending.map((move) => move.intent))
+  const base = known === null ? null : withPending(known, pending.map((move) => move.intent))
+  // A board may rename Done or not have one, so the ROLE picks the column, never its name. When no
+  // column plays done we add our own at the end and take the closed cards out of the columns they
+  // sit in. The roles are read before that, so taking cards out never costs a column its role.
+  const rawRoles = base === null ? [] : ColumnRoles(base.columns)
+  const ownDone = NeedsOwnDone(rawRoles)
+  const ownDoneIndex = ownDone ? rawRoles.length : -1
+  const roles = ownDone ? [...rawRoles, 'done'] : rawRoles
+  const board = base === null ? null : ownDone ? withOwnDone(base) : base
 
   const projectId = board?.projectId ?? null
   // The board's own id is unknown until the first read, so the stored sorts are taken the first time
@@ -243,8 +264,9 @@ export function BoardPage({
   }
 
   // `ColumnSortStore.read` drops values this build does not know, so anything but `own` is a sort.
+  // Done is drawn by close date and has no sort button, so a sort stored for it before is ignored.
   const sortedColumn = (index: number) => {
-    if (board === null) return false
+    if (board === null || roles[index] === 'done') return false
     const sort = sorts[board.columns[index].name]
     return sort !== undefined && sort !== 'own'
   }
@@ -481,7 +503,22 @@ export function BoardPage({
 
   const isFirstLoad = board === null && error === null
 
-  const roles = board === null ? [] : ColumnRoles(board.columns)
+  // The Done column's search reads GitHub's archive when it opens, and never before. Only the newest
+  // read answers: an older one landing late would otherwise overwrite it.
+  const archiveReads = useRef(0)
+  const readArchive = () => {
+    const mine = ++archiveReads.current
+    setArchivedState('loading')
+    void fetchArchivedItems()
+      .then((items) => {
+        if (mine !== archiveReads.current) return
+        setArchivedItems(items)
+        setArchivedState(undefined)
+      })
+      .catch(() => {
+        if (mine === archiveReads.current) setArchivedState('failed')
+      })
+  }
 
   // A card reopened from its popup leaves Done for the first backlog column. The column of cards
   // with no Status is only the way out when the board has no other: it clears the card's Status
@@ -508,8 +545,11 @@ export function BoardPage({
   const cardIds =
     board === null
       ? []
-      : board.columns.map((column) =>
-          SortColumnCards(column.cards, sorts[column.name]).filter(hasIssue).map((card) => card.itemId),
+      : board.columns.map((column, index) =>
+          // The Done column's arrows skip folded groups: only the cards a person can see are in its column.
+          roles[index] === 'done'
+            ? DoneVisibleCards(DoneGroups(column.cards), doneOpen).filter(hasIssue).map((card) => card.itemId)
+            : SortColumnCards(column.cards, sorts[column.name]).filter(hasIssue).map((card) => card.itemId),
         )
   const tabStop =
     focused !== null && cardIds.some((ids) => ids.includes(focused)) ? focused : cardIds.flat()[0]
@@ -553,10 +593,15 @@ export function BoardPage({
       sortedReorder,
     })
 
+  // Our own Done holds a card by its being closed, and only an issue is closed or reopened from
+  // here, so a pull request or a draft never crosses into or out of it: nothing would be written,
+  // and the card would hop back.
   const says = (card: BoardCard, from: string, to: number | null, sortedReorder = false) =>
     to === null || board === null
       ? { ok: false, reason: undefined }
-      : verdictOf(card, from, roles[to], sortedReorder)
+      : ownDone && !isIssue(card) && (to === ownDoneIndex) !== isClosed(card)
+        ? { ok: false, reason: isClosed(card) ? 'only an issue reopens from the board' : 'only an issue closes from the board' }
+        : verdictOf(card, from, roles[to], sortedReorder)
 
   const afterAt = (cards: HTMLElement[], at: number) =>
     at > 0 ? (cards[at - 1].dataset.slot ?? null) : null
@@ -622,12 +667,20 @@ export function BoardPage({
     const fromRole = roles[from]
     const toRole = roles[to]
 
+    // Into our own Done nothing moves on GitHub but the issue: the Status stays as it was, and the
+    // card is ordered by its close date, so no place in the column is sent either. A card leaving
+    // our column records its real GitHub column, not our key, which tells a later read where it was.
+    const intoOwnDone = to === ownDoneIndex
+    const fromStatus =
+      from === ownDoneIndex ? (card.status ?? board.unsetColumnName) : board.columns[from].name
+
     return {
       card,
-      fromStatus: board.columns[from].name,
+      fromStatus,
       fromRole,
-      toStatus: board.columns[to].name,
-      after,
+      toStatus: intoOwnDone ? fromStatus : board.columns[to].name,
+      after: intoOwnDone ? null : after,
+      ownDone: intoOwnDone,
       closes: toRole === 'done' && fromRole !== 'done' && isIssue(card),
       reopens: fromRole === 'done' && toRole !== 'done' && isIssue(card),
     }
@@ -672,21 +725,25 @@ export function BoardPage({
     setSaveFailed((failed) => (failed !== null && failed.intent.card.itemId === intent.card.itemId ? null : failed))
     keep(intent)
 
-    try {
-      await moveCard(
-        intent.card.itemId,
-        intent.toStatus === intent.fromStatus ? null : intent.toStatus,
-        intent.after,
-      )
-    } catch (caught) {
-      forget(intent.card.itemId)
-      if (aloud) say(`could not move to ${intent.toStatus}`)
-      failedTo(intent, 'move', caught)
-      await load()
-      return
+    // Into our own Done there is nowhere on GitHub to move the card: sending a move with no column
+    // and no "after" would put it at the top of the column it really sits in. Only the close is sent.
+    if (!intent.ownDone) {
+      try {
+        await moveCard(
+          intent.card.itemId,
+          intent.toStatus === intent.fromStatus ? null : intent.toStatus,
+          intent.after,
+        )
+      } catch (caught) {
+        forget(intent.card.itemId)
+        if (aloud) say(`could not move to ${intent.toStatus}`)
+        failedTo(intent, 'move', caught)
+        await load()
+        return
+      }
     }
 
-    if (aloud) say(`moved to ${intent.toStatus}`)
+    if (aloud) say(intent.ownDone ? `moved to ${OWN_DONE_COLUMN.name}` : `moved to ${intent.toStatus}`)
     await finish(intent)
   }
 
@@ -695,7 +752,10 @@ export function BoardPage({
       if (intent.closes) await closeIssue(intent.card.itemId)
       if (intent.reopens) await reopenIssue(intent.card.itemId)
     } catch (caught) {
-      confirm(intent.card.itemId, { closes: false, reopens: false })
+      // Into our own Done the close was the only write, so nothing changed on GitHub and the card
+      // is drawn where GitHub has it, not kept as a move.
+      if (intent.ownDone) forget(intent.card.itemId)
+      else confirm(intent.card.itemId, { closes: false, reopens: false })
       failedTo(intent, intent.closes ? 'close' : 'reopen', caught)
       await load()
       return
@@ -712,6 +772,39 @@ export function BoardPage({
     const { intent } = failed
     const moving = failed.what === 'move'
     const spot = spotOf(intent.card.itemId)
+
+    // Our own Done is drawn from the card's state, not its Status, so a failed write leaves the card
+    // on the wrong side of it: a close that failed, open where it was; a reopen that failed after its
+    // move landed, closed and back in our Done. The state says what is still owed.
+    if (ownDone && board !== null && spot !== null && !moving) {
+      if (failed.what === 'close' && intent.ownDone && spot.column !== ownDoneIndex) {
+        const verdict = says(spot.card, roles[spot.column], ownDoneIndex)
+        if (!verdict.ok) {
+          setSaveFailed({ ...failed, sentence: verdict.reason ?? failed.sentence })
+          return
+        }
+        const next = intentOf(spot.card, spot.column, ownDoneIndex, null)
+        if (next !== null) void save(next)
+        return
+      }
+
+      const out = board.columns.findIndex((column, index) => index !== ownDoneIndex && column.name === intent.toStatus)
+      if (failed.what === 'reopen' && spot.column === ownDoneIndex && out >= 0) {
+        // Its Status is already where it was dropped; only the reopen is sent.
+        const next = { ...intent, card: spot.card, fromStatus: intent.toStatus, ownDone: false, closes: false, reopens: true }
+        setSaveFailed(null)
+        keep(next, true)
+        void finish(next)
+        return
+      }
+
+      // Closed since, or its column gone: nothing is owed that the rule below could place.
+      if (intent.ownDone || spot.column === ownDoneIndex) {
+        setSaveFailed(null)
+        return
+      }
+    }
+
     const to = moving ? (board?.columns.findIndex((column) => column.name === intent.toStatus) ?? -1) : (spot?.column ?? -1)
     const stillOwed = moving || (roles[to] === 'done') === (failed.what === 'close')
     if (board === null || spot === null || to < 0 || !stillOwed) {
@@ -765,6 +858,13 @@ export function BoardPage({
     if (!verdict.ok) {
       // A refused drop puts the card back and says nothing; the keyboard is told why in the live region.
       if (held.keyboard) say(`refused: ${verdict.reason}`)
+      return
+    }
+
+    // The Done column, ours or GitHub's, is drawn in close-date order, so a drop back into it means
+    // nothing there: the card is put back and no move is written, whichever gap it was let go over.
+    if (gap.column === from.column && roles[gap.column] === 'done') {
+      if (held.keyboard) say(`put back in ${gap.column === ownDoneIndex ? OWN_DONE_COLUMN.name : board.columns[gap.column].name}`)
       return
     }
 
@@ -1114,12 +1214,82 @@ export function BoardPage({
   const noticeShown =
     readFailed || actionError !== null || actionNotice !== null || isFirstLoad || (board !== null && offline) || noMatch
 
+  // The Done column's search reaches the closed items still in the project's archive. The read adds
+  // them only when the search opens; until then there are none.
+  const archivedCards = (archivedItems ?? [])
+    .filter((item) => item.state === 'CLOSED' || item.state === 'MERGED')
+    .map((item) => ({
+      number: item.number,
+      title: item.title,
+      url: item.url,
+      repository: item.repository ?? undefined,
+    }))
+
+  // A card in the Done column is drawn exactly as its own column draws it, so a drag, a click and
+  // the grown card all work there; its `index` is the place it holds, which the groups reorder.
+  const renderDoneCard = (card: BoardCard, column: number) => {
+    if (drag !== null && drag.card.itemId === card.itemId) {
+      return <CardSlot key={card.itemId} height={drag.height} />
+    }
+
+    const spot = spotOf(card.itemId)
+
+    return (
+      <ColumnCard
+        key={card.itemId}
+        card={card}
+        column={column}
+        index={spot?.index ?? 0}
+        runs={runs}
+        filter={filter}
+        isGrown={card.itemId === grown}
+        isChoosing={choosing}
+        isWaiting={waiting.includes(card.itemId)}
+        isSaving={saving.includes(card.itemId)}
+        offline={offline}
+        repoLabels={repoLabels}
+        tabIndex={card.itemId === tabStop ? 0 : -1}
+        stillCancelling={stillCancelling}
+        actions={actions}
+      />
+    )
+  }
+
+  const boardArchivedCount = board?.archivedCount ?? 0
+
   // The frame draws each column's title and well as one thing, so only the cards go in `children`,
   // each in the wrapper the frame finds it by.
   const columns: BoardFrameColumn[] =
     board === null
       ? []
       : board.columns.map((column, index) => {
+          // The Done column, ours or GitHub's, draws its own grouped contents and carries no sort.
+          if (roles[index] === 'done') {
+            return {
+              key: index === ownDoneIndex ? OWN_DONE_COLUMN.key : column.name,
+              name: index === ownDoneIndex ? <OwnDoneName /> : column.name,
+              count: column.cards.length,
+              matches: FilterIsOn(filter) ? column.cards.filter(hit).length : undefined,
+              children: (
+                <DoneColumn
+                  cards={column.cards}
+                  renderCard={(card) => renderDoneCard(card, index)}
+                  open={doneOpen}
+                  onOpenChange={setDoneOpen}
+                  dropLine={
+                    drag !== null && drag.over?.column === index && heldVerdict !== null ? (
+                      <CardDropLine ok={heldVerdict.ok} />
+                    ) : null
+                  }
+                  archived={archivedCards}
+                  archivedCount={boardArchivedCount}
+                  archivedState={archivedState}
+                  onSearchOpen={readArchive}
+                />
+              ),
+            }
+          }
+
           // A new array: `column.cards` stays in GitHub's order, which every move is worked out in.
           const sort = sorts[column.name]
           const cards = SortColumnCards(column.cards, sort)
@@ -1313,8 +1483,11 @@ export function BoardPage({
               </HeldCard>
             </div>
 
-            {/* An empty column draws its own line, inside `EmptyColumn`. */}
-            {drag.over !== null && heldVerdict !== null && board?.columns[drag.over.column]?.cards.length !== 0 && (
+            {/* An empty column draws its own line, inside `EmptyColumn`; the Done column draws it in its drop group. */}
+            {drag.over !== null &&
+              heldVerdict !== null &&
+              roles[drag.over.column] !== 'done' &&
+              board?.columns[drag.over.column]?.cards.length !== 0 && (
               <div
                 style={{
                   position: 'fixed',
@@ -1413,6 +1586,21 @@ const focusCard = (root: HTMLElement | null, itemId: string) => {
   const id = CSS.escape(itemId)
   root?.querySelector<HTMLElement>(`[data-face="${id}"] > *, [data-open="${id}"]`)?.focus()
 }
+
+/**
+ * The board with our own Done column: the closed issues and pull requests, taken out of the columns
+ * they sit in and out of those columns' counts, appended at the end under `OWN_DONE_COLUMN.key`.
+ */
+const withOwnDone = (board: ProjectBoard): ProjectBoard => ({
+  ...board,
+  columns: [
+    ...board.columns.map((column) => ({
+      ...column,
+      cards: column.cards.filter((card) => !isClosed(card)),
+    })),
+    { name: OWN_DONE_COLUMN.key, cards: board.columns.flatMap((column) => column.cards).filter(isClosed) },
+  ],
+})
 
 const countCards = (board: ProjectBoard) =>
   board.columns.reduce((total, column) => total + column.cards.length, 0)

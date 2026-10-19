@@ -764,9 +764,10 @@ test('With GitHub unreachable the band shows, a drag sends nothing, and ▶ run 
 
 test('A card dropped after one still saving stays after it once the first save lands', async ({ page, app }) => {
   // A save that lands keeps its move's turn; drawn out of turn, the second card jumps to the top.
+  // The drop is into Ready, a column drawn in GitHub's order: Done is drawn by close date, which no turn can show.
   const second = card({ itemId: 'card-b', number: 102, title: 'Second card', status: 'Backlog' })
-  const done = card({ itemId: 'card-x', number: 103, title: 'Third card', status: 'Done', state: 'CLOSED' })
-  app.board = board({ Backlog: [card({ status: 'Backlog' }), second], 'In progress': [], Done: [done] })
+  const third = card({ itemId: 'card-x', number: 103, title: 'Third card', status: 'Ready' })
+  app.board = board({ Backlog: [card({ status: 'Backlog' }), second], Ready: [third], 'In progress': [], Done: [] })
   let land = () => {}
   let landLater = () => {}
   const landed = new Promise<void>((resolve) => (land = resolve))
@@ -775,16 +776,16 @@ test('A card dropped after one still saving stays after it once the first save l
   app.answer('POST', '/api/board/items/card-b/move', () => landedLater.then(() => ({ status: 204 })))
   await app.open()
 
-  await dragCard(page, CARD_TITLE, 'Done', await below(page, 'Third card', 'Done'))
-  await dragCard(page, 'Second card', 'Done', await below(page, CARD_TITLE, 'Done'))
+  await dragCard(page, CARD_TITLE, 'Ready', await below(page, 'Third card', 'Ready'))
+  await dragCard(page, 'Second card', 'Ready', await below(page, CARD_TITLE, 'Ready'))
   await expect
     .poll(() => app.sent('POST', '/api/board/items/card-b/move')[0]?.body)
-    .toEqual({ status: 'Done', after: 'card-a' })
+    .toEqual({ status: 'Ready', after: 'card-a' })
 
   land()
   await app.settle()
 
-  await expect(column(page, 'Done').locator('[data-slot]')).toContainText(['Third card', CARD_TITLE, 'Second card'])
+  await expect(column(page, 'Ready').locator('[data-slot]')).toContainText(['Third card', CARD_TITLE, 'Second card'])
   landLater()
 })
 
