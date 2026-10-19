@@ -324,12 +324,15 @@ export function CardChip({ tone = 'plain', quiet = false, children }: { tone?: '
   return <span style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: t[0], color: t[1] }}>{shown}</span>
 }
 
+/** A label chip's side padding, 5, chosen. Exported so a row of chips under text can hang left by
+ *  it and put the chip's text on the text's edge (`CardWhere`, owner 2026-10-15). */
+export const LABEL_CHIP_PAD = 5
 /** A light wash with ink in the hue: a label is a tag, and must not out-shout the run chip or ▶ run. */
 export function LabelChip({ label, quiet = false }: { label: IssueLabel; /** a closed card: neutral, like its other chips */ quiet?: boolean }) {
   const name = LabelName(label)
   if (!name) return null
   const p = quiet ? { hue: null, wash: 'var(--surface-sunken)', ink: 'var(--text-2)' } : LabelPaint(label)
-  return <span data-label-hue={p.hue || undefined} style={{ fontSize: 11, fontWeight: 500, padding: '1px 5px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{name}</span>
+  return <span data-label-hue={p.hue || undefined} style={{ fontSize: 11, fontWeight: 500, padding: '1px ' + LABEL_CHIP_PAD + 'px', borderRadius: 5, whiteSpace: 'nowrap', userSelect: 'none', WebkitUserSelect: 'none', background: p.wash, color: p.ink }}>{name}</span>
 }
 
 /** The blocked status is outlined, not filled: a filled chip read too loud for a state that asks

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { IconButton } from './IconButton'
 import { Caret, CARET_INK } from './TreeRow'
-import { StatusDot, CardNumber, CardAssignees, LabelChip } from './IssueCard'
+import { StatusDot, CardNumber, CardAssignees, LabelChip, LABEL_CHIP_PAD } from './IssueCard'
 import { LabelName } from './labelPaint'
 import type { IssueLabel } from './labelPaint'
 import { PaneScroller, SCROLLER_INSET } from './Pane'
@@ -181,8 +181,10 @@ export function OpenedAt(at: number | string | null | undefined, now = Date.now(
  *  to the repository (the owner on its own line, so a long name breaks at the slash, never
  *  mid-word), and the assignees' avatars. There is no link to the issue here: the footer's
  *  "GitHub ↗" already opens it. Then what GitHub says about it, one line each: `status`, `opened`,
- *  `comments` and the labels as chips, each drawn only when passed. `number` and `issueUrl` are
- *  accepted and not drawn. */
+ *  `comments` and the labels as chips in their GitHub colours. The labels row hangs left by the
+ *  chip's padding, so each label's text starts on the edge the lines above start on (owner
+ *  2026-10-15). Each fact is drawn only when passed. `number` and `issueUrl` are accepted and not
+ *  drawn. */
 export function CardWhere({ repository, assignees = [], status, column, labels = [], comments, opened }: {
   repository?: string
   assignees?: string[]
@@ -216,7 +218,7 @@ export function CardWhere({ repository, assignees = [], status, column, labels =
       {st ? <WhereFact label="status">{st}</WhereFact> : null}
       {opened && (opened.by || when) ? <WhereFact label="opened">{opened.by ? <>{opened.by}{when ? <span style={{ color: 'var(--text-2)' }}>, {when}</span> : null}</> : when}</WhereFact> : null}
       {comments ? <WhereFact label="comments">{nc ? nc : <span style={{ color: 'var(--text-2)' }}>none</span>}</WhereFact> : null}
-      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
+      {labels.length ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginLeft: -LABEL_CHIP_PAD }}>{labels.map((l) => <LabelChip key={LabelName(l)} label={l} />)}</span> : null}
     </div>
   )
 }
