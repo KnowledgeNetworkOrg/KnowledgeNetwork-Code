@@ -33,6 +33,12 @@ public sealed class RunOptions
     /// </summary>
     public int ReviewRounds { get; set; } = Workflow.DefaultMaxFixes;
 
+    /// <summary>
+    /// The review level a new run starts at unless the person picks another at the Run choices
+    /// (ADR-013 §3). A run keeps the level it started with.
+    /// </summary>
+    public string Level { get; set; } = ReviewLevels.DefaultName;
+
     /// <summary>How many fixes a failing Check gets before the run asks the person. Copied onto the run's Checks when it starts.</summary>
     public int CheckFixes { get; set; } = LoopRules.DefaultLimit;
 

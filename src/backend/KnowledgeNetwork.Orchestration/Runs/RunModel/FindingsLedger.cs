@@ -67,12 +67,13 @@ public static class FindingsLedger
 
         if (isFix)
         {
+            var fixes = ReviewLevels.Of(run).Fixes;
             var toAnswer = open.Where(finding => finding.Status == FindingStatus.Open).ToList();
 
             return new FindingsHanded(
                 open,
                 toAnswer,
-                toAnswer.Where(finding => finding.Bucket == FindingBucket.MustFix).ToList(),
+                toAnswer.Where(finding => fixes.Contains(finding.Bucket)).ToList(),
                 [],
                 known);
         }
@@ -187,9 +188,10 @@ public static class FindingsLedger
                 }
                 else if (IsFix(run, position))
                 {
+                    var fixes = ReviewLevels.Of(run).Fixes;
                     var mustAnswer = state.Values
                         .Where(finding => finding.Status == FindingStatus.Open
-                            && finding.Bucket == FindingBucket.MustFix)
+                            && fixes.Contains(finding.Bucket))
                         .Select(finding => finding.Id)
                         .ToHashSet(StringComparer.Ordinal);
 

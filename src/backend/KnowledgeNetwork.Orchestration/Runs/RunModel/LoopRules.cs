@@ -35,6 +35,132 @@ public sealed record LoopForm
     public required IReadOnlyList<StepMatch> Owns { get; init; }
 }
 
+/// <summary>One of the five review levels: how hard the run's review goes (ADR-013 §3).</summary>
+/// <remarks>
+/// Plain data fixed in code, like a <see cref="LoopForm"/>: a person picks one by name and never
+/// writes one. Every column is held here now, so a later card reads the form rather than adding
+/// another place the levels are described.
+/// </remarks>
+public sealed record ReviewLevelForm
+{
+    public required string Name { get; init; }
+
+    /// <summary>One line a person reads when picking it.</summary>
+    public required string Description { get; init; }
+
+    /// <summary>The buckets its Fix must fix; a finding left in one is answered NOT_FIXED with why.</summary>
+    public required IReadOnlyList<FindingBucket> Fixes { get; init; }
+
+    /// <summary>
+    /// How many reviews a single reviewer takes before a second joins, or null for one throughout.
+    /// Counted by reviews, not by stored round numbers (ADR-013 §4).
+    /// </summary>
+    public int? SecondReviewerAfter { get; init; }
+
+    /// <summary>Whether two reviewers must agree before the sign-off.</summary>
+    public bool SignsOffWithTwo { get; init; }
+
+    /// <summary>Rounds without progress before the run pauses, fixed in code rather than by the settings.</summary>
+    public required int Patience { get; init; }
+
+    /// <summary>Whether the Land loop's change is reviewed, which no review sees in this card.</summary>
+    public bool ReviewsLandChange { get; init; }
+
+    /// <summary>
+    /// Whether a person can pick it now. The one place that says so, served to the pick and to
+    /// Settings: #418 turns Exhaustive on by changing it here.
+    /// </summary>
+    public bool Offered { get; init; } = true;
+
+    /// <summary>Whether a review with this verdict sends the loop round.</summary>
+    public bool GoesRoundOn(ReviewVerdict? verdict) =>
+        verdict == ReviewVerdict.Revise
+        || (verdict == ReviewVerdict.Minor && Fixes.Contains(FindingBucket.Optional));
+}
+
+/// <summary>The five review levels (ADR-013 §3), fixed in code and read by name.</summary>
+public static class ReviewLevels
+{
+    public const string ExhaustiveName = "Exhaustive";
+
+    public const string StrictName = "Strict";
+
+    public const string BalancedName = "Balanced";
+
+    public const string LenientName = "Lenient";
+
+    public const string MinimalName = "Minimal";
+
+    public static readonly ReviewLevelForm Exhaustive = new()
+    {
+        Name = ExhaustiveName,
+        Description = "Fix every finding, Nits included, and leave only what is out of scope or impossible.",
+        Offered = false,
+        Fixes = [FindingBucket.MustFix, FindingBucket.Optional, FindingBucket.Nit],
+        SecondReviewerAfter = 2,
+        SignsOffWithTwo = true,
+        Patience = 3,
+        ReviewsLandChange = true,
+    };
+
+    public static readonly ReviewLevelForm Strict = new()
+    {
+        Name = StrictName,
+        Description = "Fix Must fix and Optional findings; Nits may be left. Acts like Balanced until its second reviewer is built.",
+        Fixes = [FindingBucket.MustFix, FindingBucket.Optional],
+        SecondReviewerAfter = 3,
+        SignsOffWithTwo = true,
+        Patience = 2,
+        ReviewsLandChange = false,
+    };
+
+    public static readonly ReviewLevelForm Balanced = new()
+    {
+        Name = BalancedName,
+        Description = "Fix Must fix and Optional findings; Nits may be left.",
+        Fixes = [FindingBucket.MustFix, FindingBucket.Optional],
+        SignsOffWithTwo = true,
+        Patience = 1,
+        ReviewsLandChange = false,
+    };
+
+    public static readonly ReviewLevelForm Lenient = new()
+    {
+        Name = LenientName,
+        Description = "Fix Must fix findings only; Optional and Nit findings may be left.",
+        Fixes = [FindingBucket.MustFix],
+        SignsOffWithTwo = true,
+        Patience = 1,
+        ReviewsLandChange = false,
+    };
+
+    public static readonly ReviewLevelForm Minimal = new()
+    {
+        Name = MinimalName,
+        Description = "Fix Must fix findings only; one reviewer signs off.",
+        Fixes = [FindingBucket.MustFix],
+        SignsOffWithTwo = false,
+        Patience = 1,
+        ReviewsLandChange = false,
+    };
+
+    /// <summary>All five, in the order the card's table lists them.</summary>
+    public static readonly IReadOnlyList<ReviewLevelForm> All =
+        [Exhaustive, Strict, Balanced, Lenient, Minimal];
+
+    /// <summary>The level a new run starts at unless the person picked another.</summary>
+    public const string DefaultName = BalancedName;
+
+    /// <summary>The level named, or null when the name is empty or not one of the five.</summary>
+    public static ReviewLevelForm? Named(string? name) =>
+        string.IsNullOrWhiteSpace(name)
+            ? null
+            : All.FirstOrDefault(level => string.Equals(level.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The run's level; a run stored with none reads as Minimal, the closest to its old behaviour.</summary>
+    public static ReviewLevelForm Of(Run run) => Named(run.Level) ?? Minimal;
+}
+
 /// <summary>One kind of step a loop owns: a kind, in a stage, of some origins. Plain data, so a loop can be drawn from it.</summary>
 public sealed record StepMatch
 {
@@ -630,7 +756,7 @@ public static class LoopRules
                 "The review repeated an earlier finding, so another round will not change it.");
         }
 
-        if (result.Verdict != ReviewVerdict.Revise || step.MaxFixes is not { } bound)
+        if (!ReviewLevels.Of(run).GoesRoundOn(result.Verdict) || step.MaxFixes is not { } bound)
         {
             return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
         }

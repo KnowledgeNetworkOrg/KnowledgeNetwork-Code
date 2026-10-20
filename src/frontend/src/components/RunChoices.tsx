@@ -1,6 +1,8 @@
 import { RadioGroup, Select } from '../ds/components'
 import type { AgentEntry } from '../api/agents'
+import { offeredLevels } from '../api/levels'
 import { mostRecentFirst, type Run } from '../api/runs'
+import type { ReviewLevel } from '../api/settings'
 import { defaultFor, otherThan } from '../hooks/useAgentChoice'
 import type { AgentChoice, RunChoice } from '../hooks/useHeldStart'
 
@@ -14,12 +16,15 @@ import type { AgentChoice, RunChoice } from '../hooks/useHeldStart'
 export function RunChoices({
   agents,
   choice,
+  levels,
   reviewerPicked,
   onChange,
   onReviewerPicked,
 }: {
   agents: AgentEntry[]
   choice: RunChoice
+  /** The review levels the server serves; empty when the settings could not be read. */
+  levels: ReviewLevel[]
   /** The person picked the reviewer themselves, so changing the agent no longer overrides it. */
   reviewerPicked: boolean
   onChange: (choice: RunChoice) => void
@@ -27,6 +32,7 @@ export function RunChoices({
 }) {
   const pickWriter = (agent: string) =>
     onChange({
+      ...choice,
       writing: defaultFor(agents, agent),
       reviewing: reviewerPicked ? choice.reviewing : defaultFor(agents, otherThan(agents, agent)),
     })
@@ -56,6 +62,24 @@ export function RunChoices({
         onModel={(model) => pickReviewer({ ...choice.reviewing, model })}
         onEffort={(effort) => pickReviewer({ ...choice.reviewing, effort })}
       />
+
+      {offeredLevels(levels).length > 0 ? (
+        <RadioGroup
+          legend="Review level"
+          hint="how hard the review is"
+          value={choice.level}
+          onChange={(level) => onChange({ ...choice, level })}
+          options={offeredLevels(levels).map((level) => ({
+            value: level.name,
+            label: level.name,
+            detail: level.description,
+          }))}
+        />
+      ) : (
+        <p className="text-xs leading-relaxed text-ink-2">
+          Could not read the settings, so the review level is your saved default.
+        </p>
+      )}
     </div>
   )
 }

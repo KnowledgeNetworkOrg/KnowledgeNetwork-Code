@@ -3,6 +3,7 @@ import { Check, Save } from 'lucide-react'
 import clsx from 'clsx'
 import { LoadingLine, Notice, Select, Spinner } from '../ds/components'
 import { messageOf } from '../api/http'
+import { settingsLevelChoices } from '../api/levels'
 import {
   MOMENTS,
   MOMENT_TEXT,
@@ -12,6 +13,18 @@ import {
   type SettingsView,
   type ToolSettings,
 } from '../api/settings'
+
+/**
+ * The settings to edit. A stored default that is no review level at all is shown as Balanced, so it
+ * is saved as Balanced too, rather than sent back as text the server refuses.
+ */
+const withKnownLevel = (view: SettingsView): ToolSettings => ({
+  ...view.settings,
+  runs: {
+    ...view.settings.runs,
+    level: settingsLevelChoices(view.settings.runs.level, view.levels).value,
+  },
+})
 
 /**
  * Settings — not a third board.
@@ -37,7 +50,7 @@ export function SettingsPage() {
       const next = await fetchSettings(signal)
       if (signal?.aborted) return
       setView(next)
-      setDraft(next.settings)
+      setDraft(withKnownLevel(next))
       setError(null)
     } catch (caught) {
       if (signal?.aborted) return
@@ -60,7 +73,7 @@ export function SettingsPage() {
     try {
       const next = await saveSettings(draft)
       setView(next)
-      setDraft(next.settings)
+      setDraft(withKnownLevel(next))
       setSavedAt(new Date())
     } catch (caught) {
       setError(messageOf(caught))
@@ -207,6 +220,24 @@ export function SettingsPage() {
             title="Loops"
             blurb="How far a run goes on its own before it asks you. A run keeps the numbers it started with."
           >
+            <label className="block">
+              <span className="text-sm font-medium text-ink-1">Default review level</span>
+              <Select
+                size="md"
+                value={settingsLevelChoices(draft.runs.level, view.levels).value}
+                onChange={(level) =>
+                  setDraft({ ...draft, runs: { ...draft.runs, level } })
+                }
+                ariaLabel="Default review level"
+                options={settingsLevelChoices(draft.runs.level, view.levels).options}
+                style={{ marginTop: 6 }}
+              />
+              <span className="mt-1 block text-xs text-ink-3">
+                How hard the review of a new run is. The person starting a run can pick another
+                level beside the agent and model choices.
+              </span>
+            </label>
+
             <Field
               label="Rounds of review"
               hint="How many times a review may send the change back for a fix before the run stops and asks you. The loop ends sooner at the first clean review. 1 or more."

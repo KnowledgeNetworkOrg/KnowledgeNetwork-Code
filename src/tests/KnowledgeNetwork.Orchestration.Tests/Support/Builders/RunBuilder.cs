@@ -17,6 +17,8 @@ internal sealed class RunBuilder
 
     private string agent = "claude";
 
+    private string level = ReviewLevels.MinimalName;
+
     private int? cardNumber = 31;
 
     private string cardTitle = "The agent steps";
@@ -72,6 +74,13 @@ internal sealed class RunBuilder
     public RunBuilder ByAgent(string agent)
     {
         this.agent = agent;
+
+        return this;
+    }
+
+    public RunBuilder AtLevel(string level)
+    {
+        this.level = level;
 
         return this;
     }
@@ -148,6 +157,7 @@ internal sealed class RunBuilder
             Id = id,
             Repository = repository,
             Agent = agent,
+            Level = level,
             Judge = judge,
             CardNumber = cardNumber,
             CardTitle = cardTitle,

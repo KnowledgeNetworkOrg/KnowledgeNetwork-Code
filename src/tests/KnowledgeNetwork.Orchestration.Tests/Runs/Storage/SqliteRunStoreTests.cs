@@ -476,13 +476,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 10;");
+            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 11;");
         }
 
         var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
         exception.Problem.ShouldBe(RunsDatabaseProblem.Newer);
-        exception.Version.ShouldBe(10);
+        exception.Version.ShouldBe(11);
         exception.Message.ShouldContain("newer version of this tool", Case.Sensitive);
     }
 
@@ -739,6 +739,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
+    [InlineData(9)]
     public void Constructor_PreviousVersionFile_IsRefusedAsOlder(int version)
     {
         // The old words are not the new ones, an old Resume row must never be read as un-pausing a
@@ -2720,6 +2721,28 @@ public sealed class SqliteRunStoreTests : IDisposable
         NewStore().Add(NewRun());
 
         NewStore().Find("a3f21b9c")!.Judge.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Find_AfterRestart_KeepsTheReviewLevel()
+    {
+        NewStore().Add(NewRun() with { Level = ReviewLevels.StrictName });
+
+        NewStore().Find("a3f21b9c")!.Level.ShouldBe(ReviewLevels.StrictName);
+    }
+
+    [Fact]
+    public void Find_RunStoredWithNoLevel_ReadsAsMinimal()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        using (var connection = Open())
+        {
+            connection.Execute("UPDATE Runs SET Level = NULL WHERE Id = @Id", new { run.Id });
+        }
+
+        store.Find(run.Id)!.Level.ShouldBe(ReviewLevels.MinimalName);
     }
 
     [Fact]

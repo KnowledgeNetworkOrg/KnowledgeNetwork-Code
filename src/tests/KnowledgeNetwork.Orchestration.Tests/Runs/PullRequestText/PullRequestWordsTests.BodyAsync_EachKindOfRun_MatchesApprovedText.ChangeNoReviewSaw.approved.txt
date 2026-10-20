@@ -4,6 +4,8 @@ Closes #35
 
 ## What the run did
 
+The review level was **Minimal**: Fix Must fix findings only; one reviewer signs off.
+
 - **review** (claude) — Reviewed the change in 9s: PASS.
 - **fix** (claude) — Fixed what the check found.
 - **resolve** (claude) — Resolved the conflict.

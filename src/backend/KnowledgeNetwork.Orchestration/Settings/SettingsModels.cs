@@ -137,6 +137,10 @@ public sealed class ToolSettings
         _ when Runs.RunsAtOnce < 1 => "Runs at once must be 1 or more.",
         _ when Runs.ReviewRounds < 1 || Runs.CheckFixes < 1 || Runs.ConflictRounds < 1 =>
             "Each loop's rounds must be 1 or more.",
+        _ when ReviewLevels.Named(Runs.Level) is null =>
+            "The default review level must be one of "
+                + string.Join(", ", ReviewLevels.All.Select(level => level.Name))
+                + ".",
         _ when Runs.SilenceNoteMinutes < 0 || Runs.SilenceStopMinutes < 0 =>
             "Silence lengths must be 0 or more minutes.",
         _ when Runs.SilenceNoteMinutes > 0

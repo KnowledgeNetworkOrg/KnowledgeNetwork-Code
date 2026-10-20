@@ -194,6 +194,7 @@ export function run(state: RunState, steps: RunStep[], over: Partial<Run> = {}):
     id: 'run-1',
     repository: 'acme/shop',
     agent: 'claude',
+    level: 'Balanced',
     cardNumber: 101,
     cardTitle: CARD_TITLE,
     cardUrl: 'https://github.com/acme/shop/issues/101',
@@ -347,6 +348,7 @@ export const settings = (): SettingsView => ({
       silenceNoteMinutes: 20,
       silenceStopMinutes: 60,
       reviewRounds: 5,
+      level: 'Balanced',
       checkFixes: 3,
       conflictRounds: 3,
     },
@@ -355,4 +357,11 @@ export const settings = (): SettingsView => ({
   availableStatuses: ['Ready', 'In progress', 'Done'],
   boardError: null,
   missingStatuses: [],
+  levels: [
+    { name: 'Exhaustive', description: 'Fix every finding, Nits included.', offered: false },
+    { name: 'Strict', description: 'Fix Must fix and Optional findings.', offered: true },
+    { name: 'Balanced', description: 'Fix Must fix and Optional findings.', offered: true },
+    { name: 'Lenient', description: 'Fix Must fix findings only.', offered: true },
+    { name: 'Minimal', description: 'Fix Must fix findings only.', offered: true },
+  ],
 })

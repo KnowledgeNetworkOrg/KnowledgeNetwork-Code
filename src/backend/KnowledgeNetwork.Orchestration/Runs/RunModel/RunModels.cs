@@ -763,6 +763,13 @@ public sealed record Run
     /// </remarks>
     public string Agent { get; init; } = "claude";
 
+    /// <summary>
+    /// The review level this run keeps for its whole life (ADR-013 §3). Stored on the run rather
+    /// than read from the settings while it runs, so a later change never moves it. A run stored
+    /// before levels existed, and so holding no name, reads as Minimal.
+    /// </summary>
+    public string Level { get; init; } = ReviewLevels.MinimalName;
+
     /// <summary>Who judges this run, or null when it has no judge (ADR-014 §1).</summary>
     public JudgePick? Judge { get; init; }
 
@@ -1042,6 +1049,12 @@ public sealed record StartRunRequest
     /// The effort <see cref="Agent"/> runs with. Empty means that agent's configured effort.
     /// </summary>
     public string? Effort { get; init; }
+
+    /// <summary>
+    /// The review level this run uses, by name (ADR-013 §3). Empty means the default in Settings,
+    /// and an unknown name is refused rather than read as the default.
+    /// </summary>
+    public string? Level { get; init; }
 
     /// <summary>
     /// The agent that performs every Review step. Empty means the other agent when it is available,

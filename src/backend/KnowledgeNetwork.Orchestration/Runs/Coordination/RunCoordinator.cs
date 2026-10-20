@@ -318,6 +318,18 @@ public sealed class RunCoordinator(
         var limits = runOptions.CurrentValue;
         var numbered = Workflow.NewSteps(steps.Select(step => AgentAndModelChoice.Limited(step, limits)));
 
+        // The level is picked for this run and stamped on it, so a setting changed later never
+        // changes what an existing run does. An empty name takes the settings' default; a name the
+        // tool does not know is refused before any run exists.
+        var levelName = AgentAndModelChoice.Named(request.Level);
+        var level = levelName is null
+            ? ReviewLevels.Named(limits.Level) ?? ReviewLevels.Balanced
+            : ReviewLevels.Named(levelName)
+                ?? throw new ArgumentException(
+                    $"Unknown review level '{levelName}'. Known levels: "
+                        + string.Join(", ", ReviewLevels.All.Select(known => known.Name))
+                        + ".");
+
         // The judge's pick is read now and kept on the run, so a setting changed later never moves
         // it under a run already going (ADR-014 §1). A bad judge setting never refuses a run.
         var picked = judgeOptions is null ? null : JudgePick.From(judgeOptions.CurrentValue);
@@ -336,6 +348,7 @@ public sealed class RunCoordinator(
             Id = WorkspaceNames.NewId(),
             Repository = request.Repository.Trim(),
             Agent = writing.Agent,
+            Level = level.Name,
             Judge = picked,
             CardNumber = request.CardNumber,
             CardTitle = request.CardTitle?.Trim() ?? "",

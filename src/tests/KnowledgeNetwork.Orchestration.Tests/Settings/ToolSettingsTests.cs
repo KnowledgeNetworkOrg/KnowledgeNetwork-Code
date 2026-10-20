@@ -96,6 +96,30 @@ public sealed class ToolSettingsTests
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("Sometimes")]
+    public void WhyRefused_UnknownDefaultLevel_Refuses(string level)
+    {
+        var settings = Complete();
+        settings.Runs = new RunOptions { RunsAtOnce = 2, Level = level };
+
+        settings.WhyRefused().ShouldBe(
+            "The default review level must be one of Exhaustive, Strict, Balanced, Lenient, Minimal.");
+    }
+
+    [Fact]
+    public void WhyRefused_EachLevel_AcceptsIt()
+    {
+        foreach (var level in ReviewLevels.All)
+        {
+            var settings = Complete();
+            settings.Runs = new RunOptions { RunsAtOnce = 2, Level = level.Name };
+
+            settings.WhyRefused().ShouldBeNull();
+        }
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(-1)]
     public void WhyRefused_JudgeTimeLimitBelowOne_Refuses(int minutes)

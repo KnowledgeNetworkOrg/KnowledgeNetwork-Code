@@ -208,6 +208,10 @@ public sealed class PullRequestWords(
         body.AppendLine("## What the run did");
         body.AppendLine();
 
+        var level = ReviewLevels.Of(run);
+        body.AppendLine($"The review level was **{level.Name}**: {level.Description}");
+        body.AppendLine();
+
         foreach (var step in listed)
         {
             body.AppendLine(Line(run, step));

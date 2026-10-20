@@ -393,11 +393,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         connection.Execute(
             """
             INSERT INTO Runs
-                (Id, Repository, Agent, Judge, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
+                (Id, Repository, Agent, Level, Judge, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
                  Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps, NextStepId,
                  DroppedSteps)
             VALUES
-                (@Id, @Repository, @Agent, @Judge, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
+                (@Id, @Repository, @Agent, @Level, @Judge, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
                  @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps, @NextStepId,
                  @DroppedSteps)
             """,
@@ -622,7 +622,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     }
 
     /// <summary>
-    /// Makes version 9's four tables, and the triggers that keep their history as written, in one
+    /// Makes version 10's four tables, and the triggers that keep their history as written, in one
     /// transaction, for a brand-new file (<c>RUN_STORE_DESIGN.md</c> §11, §14, §17 and §19, ADR-009 §8).
     /// </summary>
     /// <remarks>
@@ -639,6 +639,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
                 Repository        TEXT    NOT NULL,
                 Agent             TEXT    NOT NULL,
+                Level             TEXT,
                 Judge             TEXT,
                 CardNumber        INTEGER,
                 CardTitle         TEXT    NOT NULL,
@@ -827,6 +828,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             UPDATE Runs SET
                 Repository = @Repository,
                 Agent = @Agent,
+                Level = @Level,
                 Judge = @Judge,
                 CardNumber = @CardNumber,
                 CardTitle = @CardTitle,
@@ -1557,6 +1559,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
 
         public required string Agent { get; init; }
 
+        /// <summary>The review level's name, or null for a row written before levels existed.</summary>
+        public string? Level { get; init; }
+
         /// <summary>The judge pick as JSON, or null when the run has no judge.</summary>
         public string? Judge { get; init; }
 
@@ -1598,6 +1603,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             Id = run.Id,
             Repository = run.Repository,
             Agent = run.Agent,
+            Level = run.Level,
             Judge = run.Judge is null ? null : JsonSerializer.Serialize(run.Judge, JsonOptions),
             CardNumber = run.CardNumber,
             CardTitle = run.CardTitle,
@@ -1621,6 +1627,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             Id = Id,
             Repository = Repository,
             Agent = Agent,
+            Level = string.IsNullOrWhiteSpace(Level) ? ReviewLevels.MinimalName : Level,
             Judge = string.IsNullOrWhiteSpace(Judge)
                 ? null
                 : JsonSerializer.Deserialize<JudgePick>(Judge, JsonOptions),

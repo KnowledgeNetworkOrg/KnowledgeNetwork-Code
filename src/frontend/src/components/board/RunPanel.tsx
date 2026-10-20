@@ -22,7 +22,7 @@ export function RunPanel({
   onCancel: () => void
   onStart: (choice: RunChoice | null) => void
 }) {
-  const { agents, error, choice, setChoice, reviewerPicked, setReviewerPicked } = useAgentChoice()
+  const { agents, error, choice, setChoice, levels, reviewerPicked, setReviewerPicked } = useAgentChoice()
 
   if (agents !== null && choice !== null) {
     return (
@@ -30,6 +30,7 @@ export function RunPanel({
         <RunChoices
           agents={agents}
           choice={choice}
+          levels={levels}
           reviewerPicked={reviewerPicked}
           onChange={setChoice}
           onReviewerPicked={() => setReviewerPicked(true)}

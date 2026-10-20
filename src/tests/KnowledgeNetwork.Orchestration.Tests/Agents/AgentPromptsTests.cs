@@ -195,6 +195,58 @@ public sealed class AgentPromptsTests
         PromptNamed(name).ShouldMatchApproved(b => b.NoDiff().WithDiscriminator(name));
     }
 
+    [Theory]
+    [InlineData(ReviewLevels.ExhaustiveName)]
+    [InlineData(ReviewLevels.StrictName)]
+    [InlineData(ReviewLevels.BalancedName)]
+    [InlineData(ReviewLevels.LenientName)]
+    [InlineData(ReviewLevels.MinimalName)]
+    public void Fix_EachLevel_MatchesApprovedText(string level)
+    {
+        // The task sentence, the reply list and the thread rule all name the level's buckets, so the
+        // text a level produces is checked whole rather than by one sentence at a time.
+        AgentPrompts.Fix(
+                Brief,
+                "the plan",
+                "the review",
+                thread: [new("Fix, round 1", "1. not fixed: the files are tiny.")],
+                level: ReviewLevels.Named(level)!)
+            .ShouldMatchApproved(b => b.NoDiff().WithDiscriminator($"Fix-{level}"));
+    }
+
+    [Fact]
+    public void FixAfterCheck_EachLevel_IsTheSame()
+    {
+        // A Check's failures are always Must fix (ReportFindingButton), so this prompt does not
+        // change with the level.
+        var expected = AgentPrompts.FixAfterCheck(Brief, "the check");
+
+        foreach (var level in ReviewLevels.All)
+        {
+            AgentPrompts.For(
+                    RunStepKind.Edit,
+                    Brief,
+                    new AgentPrompts.PromptInput(
+                        "the check", "the plan", AfterAgentStep: RunStepKind.Check, Level: level))
+                .ShouldBe(expected);
+        }
+    }
+
+    [Fact]
+    public void Fix_Exhaustive_SaysNitsAreFixed()
+    {
+        var prompt = AgentPrompts.Fix(
+            Brief,
+            "the plan",
+            "the review",
+            thread: [new("Fix, round 1", "1. not fixed: the files are tiny.")],
+            level: ReviewLevels.Exhaustive);
+
+        prompt.ShouldContain("Fix every finding under \"Must fix\", \"Optional\" and \"Nit\".", Case.Sensitive);
+        prompt.ShouldContain("One line per \"Must fix\", \"Optional\" and \"Nit\" finding", Case.Sensitive);
+        prompt.ShouldContain("lists under \"Must fix\", \"Optional\" and \"Nit\",", Case.Sensitive);
+    }
+
     [Fact]
     public void Plan_Always_IncludesCardInItsOwnWords()
     {
@@ -543,7 +595,8 @@ public sealed class AgentPromptsTests
             Brief,
             "1. Buffer the reads.",
             "REVISE\n\nMust fix:\n1. Not buffered. (again)",
-            thread: [new("Fix, round 1", "1. not fixed: the files are tiny.")]);
+            thread: [new("Fix, round 1", "1. not fixed: the files are tiny.")],
+            level: ReviewLevels.Minimal);
 
         var thread = prompt.IndexOf("<review-thread>", StringComparison.Ordinal);
         var review = prompt.IndexOf("<review>", StringComparison.Ordinal);
@@ -685,7 +738,8 @@ public sealed class AgentPromptsTests
         // fixed as if the review listed it under Must fix, Optional and Nit findings included, and
         // each is reported so a gap is said rather than left for the next review to find.
         var prompt = AgentPrompts.Fix(
-            Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Fix optional 4-6.");
+            Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Fix optional 4-6.",
+            level: ReviewLevels.Minimal);
 
         prompt.ShouldContain(
             "Anything the person's answer asks for is fixed as if the review listed it under \"Must fix\","
@@ -713,7 +767,8 @@ public sealed class AgentPromptsTests
             "1. Buffer the reads.",
             "REVISE\n\nMust fix:\n1. Not buffered. (again)",
             "Fix optional 4-6.",
-            [new("Fix, round 1", "1. not fixed: the files are tiny.")]);
+            [new("Fix, round 1", "1. not fixed: the files are tiny.")],
+            level: ReviewLevels.Minimal);
 
         prompt.ShouldContain("Where the person's answer names more, the answer wins.", Case.Sensitive);
     }
@@ -723,12 +778,14 @@ public sealed class AgentPromptsTests
     {
         // A run with no gate before this step is not handed instructions about what a person asked
         // for, and its reply list is exactly what it was before the answer rule existed.
-        var prompt = AgentPrompts.Fix(Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.");
+        var prompt = AgentPrompts.Fix(
+            Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.",
+            level: ReviewLevels.Minimal);
 
         prompt.ShouldNotContain("as if the review listed it under", Case.Sensitive);
         prompt.ShouldNotContain("One line per thing the person asked for", Case.Sensitive);
         prompt.ShouldContain("You may leave findings under \"Optional\" and \"Nit\" alone. If a", Case.Sensitive);
-        prompt.ShouldContain("1. One line per Must fix finding, by its id", Case.Sensitive);
+        prompt.ShouldContain("1. One line per \"Must fix\" finding, by its id", Case.Sensitive);
         prompt.ShouldContain("and why, citing the file and line", Case.Sensitive);
         prompt.ShouldContain("2. If this step is stuck", Case.Sensitive);
     }
@@ -1308,9 +1365,9 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Fix_Always_NumbersItsReplyById()
     {
-        var prompt = AgentPrompts.Fix(Brief, "the plan", "the review");
+        var prompt = AgentPrompts.Fix(Brief, "the plan", "the review", level: ReviewLevels.Minimal);
 
-        prompt.ShouldContain("One line per Must fix finding, by its id", Case.Sensitive);
+        prompt.ShouldContain("One line per \"Must fix\" finding, by its id", Case.Sensitive);
     }
 
     [Fact]

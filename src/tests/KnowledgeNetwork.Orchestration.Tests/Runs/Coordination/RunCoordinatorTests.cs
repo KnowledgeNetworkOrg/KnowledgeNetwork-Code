@@ -407,11 +407,12 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
-    private static StartRunRequest Request() => new()
+    private static StartRunRequest Request(string? level = null) => new()
     {
         Repository = "someone/some-repo",
         CardNumber = 31,
         CardTitle = "The agent steps",
+        Level = level,
     };
 
     /// <summary>

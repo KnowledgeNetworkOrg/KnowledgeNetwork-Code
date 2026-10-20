@@ -280,6 +280,47 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void ForStep_FixAtBalanced_MustAnswerTheOpenOptionalFindingsToo()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-1"), Report("R1-2", FindingBucket.Optional)),
+            new StepFindings(),
+            ReviewLevels.BalancedName);
+
+        var handed = FindingsLedger.ForStep(run, 1);
+
+        handed.MustAnswer.Select(finding => finding.Id).ShouldBe(["R1-1", "R1-2"]);
+    }
+
+    [Fact]
+    public void Of_BalancedFixLeavingOptionalUnanswered_ReadsAsMissed()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-2", FindingBucket.Optional)),
+            new StepFindings(),
+            ReviewLevels.BalancedName);
+
+        var finding = run.Findings.Single();
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History.ShouldHaveSingleItem().Missed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Of_MinimalFixLeavingOptionalUnanswered_DoesNotReadAsMissed()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-2", FindingBucket.Optional)),
+            new StepFindings(),
+            ReviewLevels.MinimalName);
+
+        var finding = run.Findings.Single();
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Of_ReviewerLeavesItsFindingUnanswered_KeepsItOpen()
     {
         var run = ReviewFixReview(
@@ -332,11 +373,15 @@ public sealed class FindingsLedgerTests
         handed.MustAnswer.ShouldBeEmpty();
     }
 
-    private static Run ReviewAndFix(StepFindings review, StepFindings fix)
+    private static Run ReviewAndFix(
+        StepFindings review,
+        StepFindings fix,
+        string level = ReviewLevels.MinimalName)
     {
         var run = RunBuilder.WithSteps(
                 StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
                 StepBuilder.Edit().InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .AtLevel(level)
             .Build();
 
         return run.WithStep(0, step => step with { Findings = review })

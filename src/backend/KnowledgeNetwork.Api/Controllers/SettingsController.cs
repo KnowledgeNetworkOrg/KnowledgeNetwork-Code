@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.GitHub;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
 using Microsoft.AspNetCore.Mvc;
 
@@ -113,6 +114,14 @@ public class SettingsController(
             AvailableStatuses = statuses,
             BoardError = boardError,
             MissingStatuses = missing,
+            Levels = ReviewLevels.All
+                .Select(level => new ReviewLevelView
+                {
+                    Name = level.Name,
+                    Description = level.Description,
+                    Offered = level.Offered,
+                })
+                .ToList(),
         };
     }
 }
@@ -136,6 +145,23 @@ public sealed record SettingsView
 
     /// <summary>Mappings pointing at a column this board no longer has — a renamed or deleted column.</summary>
     public required IReadOnlyList<MissingStatus> MissingStatuses { get; init; }
+
+    /// <summary>
+    /// The review levels, in the order of ADR-013 §3's table. Served rather than written again in
+    /// the front end, so the pick, Settings and the pull request text say the same thing.
+    /// </summary>
+    public required IReadOnlyList<ReviewLevelView> Levels { get; init; }
+}
+
+/// <summary>One review level as a person sees it.</summary>
+public sealed record ReviewLevelView
+{
+    public required string Name { get; init; }
+
+    /// <summary>The one line shown beside the name.</summary>
+    public required string Description { get; init; }
+
+    public required bool Offered { get; init; }
 }
 
 /// <summary>A mapping whose chosen column is not among the board's options.</summary>

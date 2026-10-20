@@ -990,3 +990,18 @@ them. The layout change is two things: a `Judge` column on `Runs`, and a `JudgeS
 A session's report file is not in the database: it is one JSON file per session in the data
 folder's `conflict-reports` folder, written by the tool and never edited. The row carries the same
 situations and the files left and put back, so a screen can list them without reading that folder.
+
+## 20. Addendum, 2026-10-20 — version 10: the review level (#415)
+
+A run now keeps the review level it was started at, so a later change in Settings never moves what
+an existing run does (ADR-013 §3).
+
+- **`Runs.Level`** holds the level's name, or null for a row written before levels existed. A null
+  reads as `Minimal`, the closest to the behaviour a run had before this card; a new run with no
+  level picked is stored as `Balanced`.
+- **The level is fixed for the run's life.** A decision, a restart and a Retry all keep it, because
+  every later write of the row carries the stored value.
+- **The layout version is 10.** A file at version 9 is older and refused, and the start offers the
+  wipe as §16 and §17 describe. No run from before this card is read, so ADR-013 §3's "a run stored
+  before levels existed reads as Minimal" cannot arise in practice; the null rule above keeps the
+  reading defined for a row written by hand.

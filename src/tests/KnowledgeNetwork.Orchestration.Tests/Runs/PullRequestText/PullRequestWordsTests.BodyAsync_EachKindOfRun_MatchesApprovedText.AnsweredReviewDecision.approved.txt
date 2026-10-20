@@ -4,6 +4,8 @@ Closes #35
 
 ## What the run did
 
+The review level was **Minimal**: Fix Must fix findings only; one reviewer signs off.
+
 - **review** (claude) — Reviewed the change.
 - **approve** — A flag. — Continued with feedback.
 

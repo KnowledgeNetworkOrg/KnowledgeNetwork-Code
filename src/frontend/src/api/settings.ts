@@ -55,6 +55,8 @@ export interface RunSettings {
   silenceStopMinutes: number
   /** Rounds of review before a run asks the person; 1 or more. A run keeps the value it started with. */
   reviewRounds: number
+  /** The review level a new run starts at unless the person picks another. */
+  level: string
   /** Fixes a failing Check gets before a run asks the person; 1 or more. */
   checkFixes: number
   /** Tries at a merge conflict before Land asks the person; 1 or more. */
@@ -73,6 +75,15 @@ export interface MissingStatus {
   status: string
 }
 
+/** One review level as the server describes it (ADR-013 §3). The server owns the wording. */
+export interface ReviewLevel {
+  name: string
+  /** One line, shown beside the name. */
+  description: string
+  /** Whether the pick offers it now. */
+  offered: boolean
+}
+
 export interface SettingsView {
   settings: ToolSettings
   /** Where the settings are stored, so the file is findable without documentation. */
@@ -82,6 +93,8 @@ export interface SettingsView {
   /** Why the board could not be read, in words meant for a person. Null when it could. */
   boardError: string | null
   missingStatuses: MissingStatus[]
+  /** The review levels, in the order of the table. */
+  levels: ReviewLevel[]
 }
 
 export const fetchSettings = (signal?: AbortSignal) =>

@@ -206,6 +206,8 @@ export interface Run {
    * ADR-006. It is what a step with no agent of its own was performed by.
    */
   agent: string
+  /** The review level the run keeps for its life (ADR-013 §3). */
+  level: string
   cardNumber: number | null
   cardTitle: string
   cardUrl: string | null
@@ -257,6 +259,8 @@ export interface StartRunRequest {
   model?: string
   /** The effort `agent` runs with. Omitted means that agent's configured effort. */
   effort?: string
+  /** The review level for this run. Omitted means the default in Settings. */
+  level?: string
   /**
    * The agent for every Review step. Omitted means the other agent when it is available, and
    * `agent` when it is not; the server applies the same rule the board preselects with.

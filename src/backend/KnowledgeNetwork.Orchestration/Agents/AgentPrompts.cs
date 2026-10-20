@@ -98,6 +98,10 @@ public static class AgentPrompts
     /// The findings ledger holds open for this step, with their IDs (#213). Null or empty for a
     /// step that was handed none.
     /// </param>
+    /// <param name="Level">
+    /// The run's review level, which says what its Fix must fix (ADR-013 §3). Null reads as
+    /// Minimal, what a run stored before levels existed amounts to.
+    /// </param>
     public sealed record PromptInput(
         string Previous,
         string Plan = "",
@@ -106,7 +110,8 @@ public static class AgentPrompts
         IReadOnlyList<ThreadEntry>? Thread = null,
         string Answer = "",
         IReadOnlyList<string>? Conflicted = null,
-        FindingsHanded? Findings = null);
+        FindingsHanded? Findings = null,
+        ReviewLevelForm? Level = null);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
     /// <param name="Label">Which step it was, such as "Review, round 2".</param>
@@ -154,7 +159,7 @@ public static class AgentPrompts
         RunStepKind.Edit => input.AfterAgentStep switch
         {
             RunStepKind.Review => Fix(
-                brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings),
+                brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level),
             RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer),
             _ => Edit(brief, input.Previous, input.Answer),
         },
@@ -239,7 +244,8 @@ public static class AgentPrompts
         string review,
         string answer = "",
         IReadOnlyList<ThreadEntry>? thread = null,
-        FindingsHanded? findings = null) =>
+        FindingsHanded? findings = null,
+        ReviewLevelForm? level = null) =>
         $"""
         {Header(brief)}
 
@@ -249,13 +255,13 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix)}{OpenFindings(findings, FixFindingsRule)}This is what a fresh reviewer said about the change:
+        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix(level ?? ReviewLevels.Minimal))}{OpenFindings(findings, FixFindingsRule)}This is what a fresh reviewer said about the change:
 
         <review>
         {Trim(review, MaxBodyLength)}
         </review>
 
-        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "{StepReply.MustFixHeading}". You may leave findings under "{StepReply.OptionalHeading}" and "{StepReply.NitHeading}" alone{(answer.Length > 0 ? ", unless the person's answer above asks for them" : "")}. If a {StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.
+        Do this now: a fresh reviewer has read the change made for this card. {FixTask(level ?? ReviewLevels.Minimal, answer.Length > 0)}
 
         Rules for this step:
         - {FixEditRule(findings)}
@@ -266,18 +272,63 @@ public static class AgentPrompts
         - {LockedFilesInstruction}
 
         Reply with:
-        {FixReply(answer)}
+        {FixReply(level ?? ReviewLevels.Minimal, answer)}
         """;
+
+    /// <summary>What a Fix's task sentence tells it to fix, in the names the review's headings use.</summary>
+    private static string FixTask(ReviewLevelForm level, bool hasAnswer)
+    {
+        var fixes = level.Fixes;
+        var answer = hasAnswer ? ", unless the person's answer above asks for them" : "";
+
+        if (fixes.Contains(FindingBucket.Nit))
+        {
+            return $"Fix every finding under {BucketsNamed(fixes)}. Leave only a finding that is out of "
+                + "this card's scope or impossible to carry out, and say why in your reply. If a finding "
+                + "is wrong, do not change code for it; say why.";
+        }
+
+        if (fixes.Contains(FindingBucket.Optional))
+        {
+            return $"Fix every finding under {BucketsNamed(fixes)}. You may leave findings under "
+                + $"\"{StepReply.NitHeading}\" alone{answer}. If a finding is wrong, do not change code "
+                + "for it; say why.";
+        }
+
+        return $"Fix every finding under {BucketsNamed(fixes)}. You may leave findings under "
+            + $"\"{StepReply.OptionalHeading}\" and \"{StepReply.NitHeading}\" alone{answer}. If a "
+            + $"{StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.";
+    }
+
+    private static string HeadingOf(FindingBucket bucket) => bucket switch
+    {
+        FindingBucket.MustFix => StepReply.MustFixHeading,
+        FindingBucket.Optional => StepReply.OptionalHeading,
+        _ => StepReply.NitHeading,
+    };
+
+    /// <summary>The buckets as a review's headings name them, joined as a sentence lists them.</summary>
+    private static string BucketsNamed(IReadOnlyList<FindingBucket> buckets)
+    {
+        var names = buckets.Select(bucket => $"\"{HeadingOf(bucket)}\"").ToList();
+
+        return names.Count switch
+        {
+            0 => "",
+            1 => names[0],
+            _ => string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1],
+        };
+    }
 
     /// <summary>
     /// A Fix's reply list: one line per finding, and one per thing the person asked for when they
     /// said anything, so a gap in their answer is said rather than left to the next review.
     /// </summary>
-    private static string FixReply(string answer)
+    private static string FixReply(ReviewLevelForm level, string answer)
     {
         var lines = new List<string>
         {
-            $"1. One line per {StepReply.MustFixHeading} finding, by its id, or by its number when it has none: \"fixed\", or \"not fixed:\" and why, citing the file and line. Write \"Nothing to fix.\" if there were none.",
+            $"1. One line per {BucketsNamed(level.Fixes)} finding, by its id, or by its number when it has none: \"fixed\", or \"not fixed:\" and why, citing the file and line. Write \"Nothing to fix.\" if there were none.",
         };
 
         if (answer.Length > 0)
@@ -571,8 +622,8 @@ public static class AgentPrompts
     /// For a Fix: the review below is the work, the thread only its history, and a finding that
     /// comes back is answered against what was said about it.
     /// </summary>
-    private static readonly string ThreadForFix =
-        $"The thread is background: fix only what the review below lists under \"{StepReply.MustFixHeading}\", and answer each finding by its id where it has one. Where the person's answer names more, the answer wins. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
+    private static string ThreadForFix(ReviewLevelForm level) =>
+        $"The thread is background: fix only what the review below lists under {BucketsNamed(level.Fixes)}, and answer each finding by its id where it has one. Where the person's answer names more, the answer wins. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
 
     /// <summary>
     /// The findings the ledger holds open, each with its lasting ID, or nothing when none are open.

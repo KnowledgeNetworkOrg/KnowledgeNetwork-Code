@@ -10,10 +10,11 @@ export interface AgentChoice {
   effort: string
 }
 
-/** What the Run panel asks: who writes and fixes, and who reviews. */
+/** What the Run panel asks: who writes and fixes, who reviews, and how hard the review is. */
 export interface RunChoice {
   writing: AgentChoice
   reviewing: AgentChoice
+  level: string
 }
 
 /** A start the undo notice is holding: nothing is sent until it lets go, so undo costs nothing. */
@@ -85,6 +86,7 @@ export function useHeldStart(runs: Run[], onStarted: () => void) {
           reviewer: start.choice.reviewing.agent,
           reviewerModel: start.choice.reviewing.model || undefined,
           reviewerEffort: start.choice.reviewing.effort || undefined,
+          level: start.choice.level || undefined,
         }),
       })
 

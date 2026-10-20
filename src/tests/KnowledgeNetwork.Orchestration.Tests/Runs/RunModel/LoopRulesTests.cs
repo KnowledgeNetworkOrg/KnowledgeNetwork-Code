@@ -647,6 +647,31 @@ public sealed class LoopRulesTests
         decision.Change.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(ReviewLevels.StrictName, ReviewVerdict.Pass, false)]
+    [InlineData(ReviewLevels.StrictName, ReviewVerdict.Minor, true)]
+    [InlineData(ReviewLevels.StrictName, ReviewVerdict.Revise, true)]
+    [InlineData(ReviewLevels.BalancedName, ReviewVerdict.Pass, false)]
+    [InlineData(ReviewLevels.BalancedName, ReviewVerdict.Minor, true)]
+    [InlineData(ReviewLevels.BalancedName, ReviewVerdict.Revise, true)]
+    [InlineData(ReviewLevels.LenientName, ReviewVerdict.Pass, false)]
+    [InlineData(ReviewLevels.LenientName, ReviewVerdict.Minor, false)]
+    [InlineData(ReviewLevels.LenientName, ReviewVerdict.Revise, true)]
+    [InlineData(ReviewLevels.MinimalName, ReviewVerdict.Pass, false)]
+    [InlineData(ReviewLevels.MinimalName, ReviewVerdict.Minor, false)]
+    [InlineData(ReviewLevels.MinimalName, ReviewVerdict.Revise, true)]
+    public void AfterStepEnded_EachLevel_GoesRoundOnWhatItFixes(
+        string level,
+        ReviewVerdict verdict,
+        bool goesRound)
+    {
+        var run = Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review)) with { Level = level };
+
+        var decision = Ended(run, 3, verdict: verdict);
+
+        (decision.Outcome == LoopOutcome.Again).ShouldBe(goesRound);
+    }
+
     [Fact]
     public void AfterStepEnded_ReviewInThePlanReviewStage_HasNothingToDo()
     {

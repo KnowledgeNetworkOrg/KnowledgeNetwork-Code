@@ -146,7 +146,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                     AfterAgentStep: afterAgentStep,
                     Thread: thread,
                     Answer: answer,
-                    Findings: reviewOwned ? FindingsLedger.ForStep(run, position) : null)),
+                    Findings: reviewOwned ? FindingsLedger.ForStep(run, position) : null,
+                    Level: ReviewLevels.Of(run))),
                 previous.Length == 0);
         }
 

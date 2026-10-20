@@ -330,6 +330,7 @@ export function OpenedCard({
     error: agentsError,
     choice,
     setChoice,
+    levels,
     reviewerPicked,
     setReviewerPicked,
   } = useAgentChoice(startable)
@@ -747,6 +748,7 @@ export function OpenedCard({
           <RunChoices
             agents={agents}
             choice={choice}
+            levels={levels}
             reviewerPicked={reviewerPicked}
             onChange={setChoice}
             onReviewerPicked={() => setReviewerPicked(true)}

@@ -102,13 +102,14 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_ReviseThenMinor_InsertsOneFixAndReview()
     {
-        // A REVISE goes round once more, directly after that review, and a MINOR ends the loop:
-        // Optional findings alone are no reason for another round. The run always ends the loop on
-        // a review, so no fix goes unreviewed, and nothing is skipped along the way.
+        // At Minimal, a REVISE goes round once more, directly after that review, and a MINOR ends
+        // the loop: Optional findings alone are no reason for another round. The run always ends
+        // the loop on a review, so no fix goes unreviewed, and nothing is skipped along the way.
         var steps = Reviewing(ReviewVerdict.Revise, ReviewVerdict.Minor);
         var landing = new PretendLanding();
 
-        var run = await RunToCompletion(steps, landing);
+        var run = await RunToCompletion(
+            steps, landing, request: Request(ReviewLevels.MinimalName));
 
         run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"]);
 
@@ -125,6 +126,26 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_BalancedMinorThenPass_InsertsOneFixAndReview()
+    {
+        // At Balanced a MINOR means an Optional finding is open, and Balanced fixes those, so the
+        // loop goes round once more and ends on the clean review that follows. Balanced is also the
+        // default, so the Minimal test above is what shows the loop reads the level stamped on the
+        // run: the same MINOR ends the loop there.
+        var steps = Reviewing(ReviewVerdict.Minor, ReviewVerdict.Pass);
+        var landing = new PretendLanding();
+
+        var run = await RunToCompletion(
+            steps, landing, request: Request(ReviewLevels.BalancedName));
+
+        run.Level.ShouldBe(ReviewLevels.BalancedName);
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Fix", "Review", "Check"]);
+        run.Steps.ShouldAllBe(step => step.State == RunStepState.Succeeded);
+        landing.WasAsked.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task StartAsync_ReviewFinishes_StoresItsVerdictOnTheStep()
     {
         // The verdict travels back as a value (LoopRules decides by it) and is written onto the
@@ -135,7 +156,7 @@ public sealed partial class RunCoordinatorTests
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Minor))
                 .Build();
 
-            var started = await coordinator.StartAsync(Request());
+            var started = await coordinator.StartAsync(Request(ReviewLevels.MinimalName));
             var finished = await WaitForEnd(store, started.Id);
 
             finished.State.ShouldBe(RunState.Finished);
@@ -317,7 +338,9 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_ReviseThenMinor_MarksTheFixAndReviewAsReviewRoundOne()
     {
-        var run = await RunToCompletion(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Minor));
+        var run = await RunToCompletion(
+            Reviewing(ReviewVerdict.Revise, ReviewVerdict.Minor),
+            request: Request(ReviewLevels.MinimalName));
 
         Marks(run, 0).ShouldBe([
                 ("Prepare", W, null), ("Plan", W, null), ("Edit", W, null),

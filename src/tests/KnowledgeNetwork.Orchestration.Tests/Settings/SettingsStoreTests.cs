@@ -222,6 +222,42 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_DefaultLevelSet_KeepsIt()
+    {
+        using var folder = new TempFolder();
+
+        var runs = new FixedOptions<RunOptions>(new RunOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            runs);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Runs = new RunOptions { RunsAtOnce = 2, Level = ReviewLevels.StrictName },
+        });
+
+        stored.Runs.Level.ShouldBe(ReviewLevels.StrictName);
+
+        runs.CurrentValue = stored.Runs;
+
+        store.Read().Runs.Level.ShouldBe(ReviewLevels.StrictName);
+    }
+
+    [Fact]
+    public void Read_NoRunsSection_ReadsBalancedAsTheDefaultLevel()
+    {
+        using var folder = new TempFolder();
+
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+
+        store.Read().Runs.Level.ShouldBe(ReviewLevels.BalancedName);
+    }
+
+    [Fact]
     public async Task SaveAsync_StepLimitsSet_KeepsThem()
     {
         // Copied by hand like every other field, so one the store forgets never reaches the file and

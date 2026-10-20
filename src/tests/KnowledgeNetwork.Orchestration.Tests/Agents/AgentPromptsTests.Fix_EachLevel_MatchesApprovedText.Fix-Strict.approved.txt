@@ -1,0 +1,50 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+This is the plan you produced for this task:
+
+<plan>
+the plan
+</plan>
+
+This is what was said earlier about this change, oldest first: each review's and each fixing step's final reply, and what the person chose at each decision. What the person said at a later decision, or in an answer above, outweighs what they said at an earlier one.
+
+<review-thread>
+<entry step="Fix, round 1">
+1. not fixed: the files are tiny.
+</entry>
+</review-thread>
+
+The thread is background: fix only what the review below lists under "Must fix" and "Optional", and answer each finding by its id where it has one. Where the person's answer names more, the answer wins. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.
+
+This is what a fresh reviewer said about the change:
+
+<review>
+the review
+</review>
+
+Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "Must fix" and "Optional". You may leave findings under "Nit" alone. If a finding is wrong, do not change code for it; say why.
+
+Rules for this step:
+- Edit files. That is the only thing you do.
+- The one exception: after your last edit, run the narrowest test or build that covers what you changed, once. Never the whole repository, even where the card or the plan lists it; the check step builds and tests afterwards.
+- A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
+- Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
+- Change only what the findings need. Anything else belongs on another card.
+- Do not change a file listed under [locked] in .kncode/locked-files, if the repository has one, even where the card or the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, under Assumptions:, what you would have changed there and why; the person makes that change.
+
+Reply with:
+1. One line per "Must fix" and "Optional" finding, by its id, or by its number when it has none: "fixed", or "not fixed:" and why, citing the file and line. Write "Nothing to fix." if there were none.
+2. If this step is stuck in a way more rounds will not fix — the reviewer and the fixer cannot agree, the card is ambiguous, a fix would change what a test promises, and so on — end your reply with one line on its own: `FLAG: <category>: <one question>`. The category is one of: conflict, scope, ambiguous, test-contract, adr, risky, unverifiable. When nothing is stuck, leave the line out; do not write it with "none".
+3. A change outside this card's scope, one that does not block your answer, goes under a heading "Noticed outside this card's scope" rather than beside the findings.
+4. A line beginning "Assumptions:" naming anything you had to decide for yourself.
