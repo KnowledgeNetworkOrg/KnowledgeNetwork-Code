@@ -78,6 +78,48 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_StepNamesAnEffort_PutsItOnTheRequestAndRecordsIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("1. Read the card.\nAssumptions: none");
+        var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan().UsingEffort("max"),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await runner.RunAsync(run, 1, Brief);
+
+        result.Succeeded.ShouldBeTrue();
+        agent.Requests.ShouldHaveSingleItem().Effort.ShouldBe("max");
+        result.RanWith.ShouldNotBeNull().Effort.ShouldBe("max");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_StepNamesNoEffort_RecordsTheAgentsConfiguredOne()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = new ScriptedAgent(_ => Task.FromResult<IReadOnlyList<AgentEvent>>(
+        [
+            new AgentRunStarted("sonnet", "session", 3),
+            new AgentRunFinished(AgentOutcome.Succeeded, "1. Read the card.\nAssumptions: none", TimeSpan.FromSeconds(2), 3, 0.1m, "session"),
+        ]))
+        {
+            Effort = "xhigh",
+        };
+
+        var result = await Run(repository, agent, RunStepKind.Plan);
+
+        result.RanWith.ShouldNotBeNull().Effort.ShouldBe("xhigh");
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_StepNamesNoModel_LeavesRequestModelNull()
     {
         using var repository = await TempRepository.NewAsync();

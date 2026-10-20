@@ -22,6 +22,8 @@ internal sealed class StepBuilder
 
     private string? model;
 
+    private string? effort;
+
     private int? maxFixes;
 
     private RunStepOrigin origin = RunStepOrigin.Workflow;
@@ -86,6 +88,13 @@ internal sealed class StepBuilder
         return this;
     }
 
+    public StepBuilder UsingEffort(string effort)
+    {
+        this.effort = effort;
+
+        return this;
+    }
+
     /// <summary>
     /// How many rounds of fixes the step's loop may run before it asks the person: on a Review,
     /// fixes after a REVISE (a Review without one starts no loop); on a Check, fixes after a FAIL;
@@ -128,6 +137,7 @@ internal sealed class StepBuilder
         Stage = placed,
         Agent = agent,
         Model = model,
+        Effort = effort,
         MaxFixes = maxFixes,
         Origin = origin,
         Round = round,

@@ -338,6 +338,12 @@ public sealed record RunStep
     public string? Model { get; init; }
 
     /// <summary>
+    /// How hard this step's agent is told to work, when it is not the configured effort. Null means
+    /// the agent's configured effort, which is also what an agent that offers no choice uses.
+    /// </summary>
+    public string? Effort { get; init; }
+
+    /// <summary>
     /// The limit of the loop that judges this step, copied from the person's settings when the run
     /// started: on a Review, the most Fix steps its loop may insert; on a Check, the most fixes a
     /// failing Check gets; on Land, the most tries at a merge conflict. Null on a Review means a
@@ -517,6 +523,9 @@ public sealed record WorkflowStep
     /// <summary>The model this step's agent runs with, when it is not the configured one.</summary>
     public string? Model { get; init; }
 
+    /// <summary>How hard this step's agent is told to work, when it is not the configured effort.</summary>
+    public string? Effort { get; init; }
+
     /// <summary>
     /// On a Review, the most Fix steps its loop may insert before it stops at a Decide step (#165).
     /// Null means a REVISE here starts no loop. A run replaces the number with the person's setting
@@ -600,6 +609,7 @@ public sealed record Workflow
                 // name the run stores identical to the one StartAsync validated against the registry.
                 Agent = string.IsNullOrWhiteSpace(step.Agent) ? null : step.Agent.Trim(),
                 Model = string.IsNullOrWhiteSpace(step.Model) ? null : step.Model.Trim(),
+                Effort = string.IsNullOrWhiteSpace(step.Effort) ? null : step.Effort.Trim(),
                 MaxFixes = step.MaxFixes,
             })
             .ToList();
@@ -967,6 +977,11 @@ public sealed record StartRunRequest
     public string? Model { get; init; }
 
     /// <summary>
+    /// The effort <see cref="Agent"/> runs with. Empty means that agent's configured effort.
+    /// </summary>
+    public string? Effort { get; init; }
+
+    /// <summary>
     /// The agent that performs every Review step. Empty means the other agent when it is available,
     /// and <see cref="Agent"/> when it is not (#163).
     /// </summary>
@@ -974,6 +989,11 @@ public sealed record StartRunRequest
 
     /// <summary>The model <see cref="Reviewer"/> runs with. Empty means that agent's default.</summary>
     public string? ReviewerModel { get; init; }
+
+    /// <summary>
+    /// The effort <see cref="Reviewer"/> runs with. Empty means that agent's configured effort.
+    /// </summary>
+    public string? ReviewerEffort { get; init; }
 
     public int? CardNumber { get; init; }
 

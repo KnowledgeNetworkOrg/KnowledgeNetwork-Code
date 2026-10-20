@@ -227,7 +227,7 @@ public sealed class AgentStepRunner(
             try
             {
                 watched = await watch.WatchAsync(
-                    agent, run.Id, position, step.Name, directory, prompt, step.Model, buttonsAddress, cancellationToken);
+                    agent, run.Id, position, step.Name, directory, prompt, step.Model, step.Effort, buttonsAddress, cancellationToken);
             }
             finally
             {
@@ -321,7 +321,7 @@ public sealed class AgentStepRunner(
             {
                 Program = description,
                 Model = watched.Model ?? step.Model,
-                Effort = agent.Effort,
+                Effort = step.Effort ?? agent.Effort,
             };
 
             ranWithOnceKnown = ranWith;

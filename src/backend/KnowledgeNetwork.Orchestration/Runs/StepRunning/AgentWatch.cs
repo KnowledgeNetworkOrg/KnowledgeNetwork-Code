@@ -16,6 +16,7 @@ public sealed class AgentWatch(IRunEventHub events, ILogger<AgentWatch> logger)
         string directory,
         string prompt,
         string? model,
+        string? effort,
         string? buttonsAddress,
         CancellationToken cancellationToken)
     {
@@ -38,6 +39,7 @@ public sealed class AgentWatch(IRunEventHub events, ILogger<AgentWatch> logger)
                     WorkingDirectory = directory,
                     Prompt = prompt,
                     Model = model,
+                    Effort = effort,
                     ButtonsAddress = buttonsAddress,
                 },
                 cancellationToken))

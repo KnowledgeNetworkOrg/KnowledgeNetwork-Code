@@ -3,10 +3,11 @@ import type { BoardCard } from '../api/board'
 import { reasonOf } from '../api/http'
 import { startRun, type Run } from '../api/runs'
 
-/** An agent and the model it runs with. */
+/** An agent and the model and effort it runs with. */
 export interface AgentChoice {
   agent: string
   model: string
+  effort: string
 }
 
 /** What the Run panel asks: who writes and fixes, and who reviews. */
@@ -80,8 +81,10 @@ export function useHeldStart(runs: Run[], onStarted: () => void) {
         ...(start.choice && {
           agent: start.choice.writing.agent,
           model: start.choice.writing.model || undefined,
+          effort: start.choice.writing.effort || undefined,
           reviewer: start.choice.reviewing.agent,
           reviewerModel: start.choice.reviewing.model || undefined,
+          reviewerEffort: start.choice.reviewing.effort || undefined,
         }),
       })
 

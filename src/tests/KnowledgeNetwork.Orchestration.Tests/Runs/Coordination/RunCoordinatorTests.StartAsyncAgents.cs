@@ -17,10 +17,10 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
 public sealed partial class RunCoordinatorTests
 {
     [Fact]
-    public async Task StartAsync_ReviewAsksForChanges_InsertedStepsCopyAgentAndModel()
+    public async Task StartAsync_ReviewAsksForChanges_InsertedStepsCopyAgentModelAndEffort()
     {
         // Whoever a person chose to fix and to review keeps doing so every round: each inserted
-        // step takes its agent and model from the step of its kind before it.
+        // step takes its agent, model and effort from the step of its kind before it.
         var steps = Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass);
 
         var run = await RunToCompletion(
@@ -28,7 +28,7 @@ public sealed partial class RunCoordinatorTests
             workflows: new ListSource(
             [
                 new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "haiku" },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "haiku", Effort = "high" },
                 new()
                 {
                     Kind = RunStepKind.Review,
@@ -36,12 +36,40 @@ public sealed partial class RunCoordinatorTests
                     Performer = RunPerformer.Agent,
                     Agent = "claude",
                     Model = "reviewer",
+                    Effort = "max",
                     MaxFixes = 5,
                 },
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)).ShouldBe(new (string?, string?)[] { ("claude", "haiku"), ("claude", "reviewer") });
+        run.Steps.Skip(3).Take(2)
+            .Select(step => (step.Agent, step.Model, step.Effort))
+            .ShouldBe(new (string?, string?, string?)[] { ("claude", "haiku", "high"), ("claude", "reviewer", "max") });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewAsksForChanges_InsertedStepsKeepTheEffortsChosenAtStart()
+    {
+        // The efforts a person chose at start reach the Fix and Review a loop inserts, not only the
+        // steps the workflow began with.
+        var steps = Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass);
+
+        var run = await RunToCompletion(
+            steps,
+            request: Request() with { Reviewer = "claude", Effort = "high", ReviewerEffort = "max" },
+            agents: BothAgents(),
+            agentModels: BothListed(),
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 5 },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        run.Steps.Skip(3).Take(2)
+            .Select(step => (step.Kind, step.Effort))
+            .ShouldBe(new (RunStepKind, string?)[] { (RunStepKind.Edit, "high"), (RunStepKind.Review, "max") });
     }
 
     [Fact]
@@ -147,6 +175,44 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_ChosenEfforts_StampedOnEveryWritingAndReviewingStep()
+    {
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Reviewer = "claude", Effort = "high", ReviewerEffort = "max" },
+            agents: BothAgents(),
+            agentModels: BothListed());
+
+        foreach (var name in new[] { "Plan", "Edit", "Check" })
+        {
+            Step(run, name).Effort.ShouldBe("high");
+        }
+
+        Step(run, "Review").Effort.ShouldBe("max");
+    }
+
+    [Fact]
+    public async Task StartAsync_StepNamesItsOwnAgent_KeepsItsConfiguredEffort()
+    {
+        var run = await RunToCompletion(
+            new PretendSteps(PretendSteps.Fine),
+            request: Request() with { Agent = "claude", Reviewer = "claude", Effort = "high", ReviewerEffort = "max" },
+            agents: BothAgents(),
+            agentModels: BothListed(),
+            workflows: new ListSource(
+            [
+                new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
+                new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Agent = "claude", Model = "haiku" },
+                new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, Agent = "claude" },
+                new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
+            ]));
+
+        Step(run, "Edit").Effort.ShouldBeNull();
+        Step(run, "Review").Effort.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task StartAsync_StepNamesItsOwnAgent_KeepsItsAgentAndModel()
     {
         // The step's own name wins over the choice made at start. A model belongs to its agent, so
@@ -230,11 +296,11 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_CheckFails_InsertedStepsCopyAgentAndModel()
+    public async Task StartAsync_CheckFails_InsertedStepsCopyAgentModelAndEffort()
     {
         // Whoever was chosen to write fixes what the check found, and the check runs again as it
-        // was chosen: each inserted step takes its agent and model from the step of its kind
-        // before it.
+        // was chosen: each inserted step takes its agent, model and effort from the step of its
+        // kind before it.
         var steps = Checking(CheckVerdict.Fail, CheckVerdict.Pass);
 
         var run = await RunToCompletion(
@@ -242,7 +308,7 @@ public sealed partial class RunCoordinatorTests
             workflows: new ListSource(
             [
                 new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "haiku" },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent, Model = "haiku", Effort = "high" },
                 new()
                 {
                     Kind = RunStepKind.Check,
@@ -250,11 +316,14 @@ public sealed partial class RunCoordinatorTests
                     Performer = RunPerformer.Agent,
                     Agent = "claude",
                     Model = "checker",
+                    Effort = "max",
                 },
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        run.Steps.Skip(3).Take(2).Select(step => (step.Agent, step.Model)).ShouldBe(new (string?, string?)[] { ("claude", "haiku"), ("claude", "checker") });
+        run.Steps.Skip(3).Take(2)
+            .Select(step => (step.Agent, step.Model, step.Effort))
+            .ShouldBe(new (string?, string?, string?)[] { ("claude", "haiku", "high"), ("claude", "checker", "max") });
 
         // The Check sat in Implementation, with no review before it, and its loop stays there.
         run.Steps.Skip(2).Take(3).Select(step => step.Stage).ShouldBe([RunStage.Implementation, RunStage.Implementation, RunStage.Implementation]);

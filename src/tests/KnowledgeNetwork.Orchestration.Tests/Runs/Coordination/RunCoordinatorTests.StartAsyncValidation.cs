@@ -200,6 +200,63 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_EffortNotOffered_RefusedBeforeAnyRunExists()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
+
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Effort = "ultra" }))).ShouldBeOfType<ArgumentException>();
+
+            refused.Message.ShouldBe(
+                "Agent 'claude' does not offer the effort 'ultra'. Its efforts: low, medium, high, xhigh, max.");
+            refused.ParamName.ShouldBeNull();
+            store.All().ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewerEffortNotOffered_RefusedBeforeAnyRunExists()
+    {
+        // The defaulted reviewer is judged like a named one: opencode here, which offers no effort.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
+
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { ReviewerEffort = "high" }))).ShouldBeOfType<ArgumentException>();
+
+            refused.Message.ShouldBe("Agent 'opencode' does not offer an effort, so it cannot run at 'high'.");
+            store.All().ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_EffortAskedOfAnAgentThatOffersNone_RefusedBeforeAnyRunExists()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgents(BothAgents())
+                .WithAgentModels(BothListed())
+                .Build();
+
+            var refused = (await Should.ThrowAsync<ArgumentException>(() =>
+                coordinator.StartAsync(Request() with { Agent = "opencode", Effort = "high" }))).ShouldBeOfType<ArgumentException>();
+
+            refused.Message.ShouldBe("Agent 'opencode' does not offer an effort, so it cannot run at 'high'.");
+            store.All().ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_ModelNotOfferedByALongList_NamesEightAndCountsTheRest()
     {
         // opencode can offer hundreds of models, and a refusal is one sentence a person reads.

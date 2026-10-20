@@ -45,6 +45,7 @@ export function RunChoices({
         choice={choice.writing}
         onAgent={pickWriter}
         onModel={(model) => onChange({ ...choice, writing: { ...choice.writing, model } })}
+        onEffort={(effort) => onChange({ ...choice, writing: { ...choice.writing, effort } })}
       />
       <Role
         title="Reviewer"
@@ -53,13 +54,14 @@ export function RunChoices({
         choice={choice.reviewing}
         onAgent={(agent) => pickReviewer(defaultFor(agents, agent))}
         onModel={(model) => pickReviewer({ ...choice.reviewing, model })}
+        onEffort={(effort) => pickReviewer({ ...choice.reviewing, effort })}
       />
     </div>
   )
 }
 
 /**
- * One choice: an agent, and one of its models.
+ * One choice: an agent, one of its models, and one of its efforts when it offers a choice.
  *
  * Every agent is shown, so a person can see why one is missing: one that cannot run here cannot be
  * picked, and says why beside it.
@@ -71,6 +73,7 @@ function Role({
   choice,
   onAgent,
   onModel,
+  onEffort,
 }: {
   title: string
   purpose: string
@@ -78,6 +81,7 @@ function Role({
   choice: AgentChoice
   onAgent: (agent: string) => void
   onModel: (model: string) => void
+  onEffort: (effort: string) => void
 }) {
   const chosen = agents.find((entry) => entry.name === choice.agent)
 
@@ -96,18 +100,34 @@ function Role({
         }))}
       />
 
-      {chosen && chosen.models.length > 0 && (
-        <Select
-          size="sm"
-          value={choice.model}
-          onChange={onModel}
-          ariaLabel={`${title} model`}
-          style={{ marginTop: 4 }}
-          options={chosen.models.map((model) => ({
-            value: model,
-            label: model === chosen.defaultModel ? `${model} (default)` : model,
-          }))}
-        />
+      {chosen && (chosen.models.length > 0 || chosen.efforts.length > 0) && (
+        <div className="flex gap-2" style={{ marginTop: 4 }}>
+          {chosen.models.length > 0 && (
+            <Select
+              size="sm"
+              value={choice.model}
+              onChange={onModel}
+              ariaLabel={`${title} model`}
+              options={chosen.models.map((model) => ({
+                value: model,
+                label: model === chosen.defaultModel ? `${model} (default)` : model,
+              }))}
+            />
+          )}
+
+          {chosen.efforts.length > 0 && (
+            <Select
+              size="sm"
+              value={choice.effort}
+              onChange={onEffort}
+              ariaLabel={`${title} effort`}
+              options={chosen.efforts.map((effort) => ({
+                value: effort,
+                label: effort === chosen.defaultEffort ? `${effort} (default)` : effort,
+              }))}
+            />
+          )}
+        </div>
       )}
     </div>
   )

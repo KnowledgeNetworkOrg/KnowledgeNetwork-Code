@@ -39,11 +39,12 @@ public sealed class ClaudeCodeHarness(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var model = request.Model ?? _options.Model;
+        var effort = request.Effort ?? _options.Effort;
 
         var launch = new StreamingProcessRequest
         {
             FileName = "claude",
-            Arguments = Arguments(model, request.ButtonsAddress),
+            Arguments = Arguments(model, effort, request.ButtonsAddress),
             WorkingDirectory = request.WorkingDirectory,
             StandardInput = request.Prompt,
             Timeout = request.Timeout ?? _options.StepTimeout,
@@ -55,7 +56,7 @@ public sealed class ClaudeCodeHarness(
 
         logger.LogInformation(
             "Launching the agent ({Model}, effort {Effort}) in {Directory}",
-            model, _options.Effort, request.WorkingDirectory);
+            model, effort, request.WorkingDirectory);
 
         await foreach (var next in AgentProcess.StreamAsync(
             processes, launch, AgentEventReader.Translate, Note, logger, cancellationToken))
@@ -64,7 +65,7 @@ public sealed class ClaudeCodeHarness(
         }
     }
 
-    /// <summary>The effort every launch passes as <c>--effort</c>.</summary>
+    /// <summary>The configured effort, which a launch uses when the request names none.</summary>
     public string? Effort => _options.Effort;
 
     public async Task<string> DescribeAsync(CancellationToken cancellationToken = default)
@@ -79,7 +80,7 @@ public sealed class ClaudeCodeHarness(
             collect, "claude", "claude-code", logger, cancellationToken);
     }
 
-    private IReadOnlyList<string> Arguments(string model, string? buttonsAddress)
+    private IReadOnlyList<string> Arguments(string model, string effort, string? buttonsAddress)
     {
         var args = new List<string>
         {
@@ -102,7 +103,7 @@ public sealed class ClaudeCodeHarness(
             "--permission-prompts", "none",
 
             "--model", model,
-            "--effort", _options.Effort,
+            "--effort", effort,
             "--disallowedTools", .. Denied,
 
             // The four that keep the person's own setup out of a run: their slash commands, their

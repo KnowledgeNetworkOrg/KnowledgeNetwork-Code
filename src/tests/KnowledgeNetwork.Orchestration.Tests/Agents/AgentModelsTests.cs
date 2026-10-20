@@ -43,6 +43,8 @@ public sealed class AgentModelsTests
         entry.UnavailableReason.ShouldBeNull();
         entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku"]);
         entry.DefaultModel.ShouldBe("sonnet");
+        entry.Efforts.ShouldBe(["low", "medium", "high", "xhigh", "max"]);
+        entry.DefaultEffort.ShouldBe("xhigh");
     }
 
     [Fact]
@@ -67,6 +69,19 @@ public sealed class AgentModelsTests
 
         entry.Models.ShouldBe(["fable", "opus", "sonnet", "haiku", "claude-sonnet-5"]);
         entry.DefaultModel.ShouldBe("claude-sonnet-5");
+    }
+
+    [Fact]
+    public async Task ListAsync_ClaudeCodeConfiguredEffortNotListed_AddsItAndMarksItDefault()
+    {
+        // The board sends its preselected effort as a choice, so a configured effort missing from
+        // the list would refuse every start from the board.
+        var entries = await Build(HealthyMachine(), claudeEffort: "ultra").ListAsync();
+
+        var entry = Named(entries, "claude");
+
+        entry.Efforts.ShouldBe(["low", "medium", "high", "xhigh", "max", "ultra"]);
+        entry.DefaultEffort.ShouldBe("ultra");
     }
 
     [Fact]
@@ -101,6 +116,8 @@ public sealed class AgentModelsTests
         entry.UnavailableReason.ShouldBeNull();
         entry.Models.ShouldBe(["opencode/big-pickle", "anthropic/claude-sonnet-4-5", "openai/gpt-5"]);
         entry.DefaultModel.ShouldBe("anthropic/claude-sonnet-4-5");
+        entry.Efforts.ShouldBeEmpty();
+        entry.DefaultEffort.ShouldBeEmpty();
     }
 
     [Fact]
@@ -246,11 +263,12 @@ public sealed class AgentModelsTests
     private static AgentModels Build(
         PretendProcesses processes,
         string claudeModel = "sonnet",
-        string opencodeModel = "anthropic/claude-sonnet-4-5") =>
+        string opencodeModel = "anthropic/claude-sonnet-4-5",
+        string claudeEffort = "xhigh") =>
         new(
             new TestAgentRegistry(ScriptedAgent.Saying("claude"), ScriptedAgent.Saying("opencode")),
             processes,
-            Options.Create(new AgentOptions { Model = claudeModel }),
+            Options.Create(new AgentOptions { Model = claudeModel, Effort = claudeEffort }),
             Options.Create(new OpencodeOptions { Executable = Opencode, Model = opencodeModel }));
 
     private static AgentEntry Named(IReadOnlyList<AgentEntry> entries, string name) =>
@@ -266,6 +284,7 @@ public sealed class AgentModelsTests
         entry.UnavailableReason.ShouldNotBeNullOrWhiteSpace();
         entry.Models.ShouldBeEmpty();
         entry.DefaultModel.ShouldBe(expectedDefault);
+        entry.Efforts.ShouldBeEmpty();
     }
 
     /// <summary>A registry of names the service has no rule for. It is only ever asked for its names.</summary>

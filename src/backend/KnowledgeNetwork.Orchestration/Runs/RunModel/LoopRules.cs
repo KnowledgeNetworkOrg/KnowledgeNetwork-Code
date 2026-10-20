@@ -349,9 +349,9 @@ public static class LoopRules
     /// </summary>
     /// <remarks>
     /// <paramref name="judgedPosition"/> is where copies are read from: the step being judged, the
-    /// decision being answered, or Land. Each step copies its agent and model from the step of its
-    /// kind before it (ADR-006), so whoever was chosen to fix and to review keeps doing so every
-    /// round.
+    /// decision being answered, or Land. Each step copies its agent, model and effort from the step
+    /// of its kind before it (ADR-006), so whoever was chosen to fix and to review keeps doing so
+    /// every round.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The loop does not add steps for that k.</exception>
     /// <exception cref="InvalidOperationException">The run has no Review or Check to copy.</exception>
@@ -670,6 +670,7 @@ public static class LoopRules
                         Performer = RunPerformer.Agent,
                         Agent = check?.Agent,
                         Model = check?.Model,
+                        Effort = check?.Effort,
                         Origin = loop,
                         Round = run.Steps[position].RoundIn(loop),
                     },
@@ -816,7 +817,7 @@ public static class LoopRules
             Added = added,
         };
 
-    /// <summary>A Fix, or a Resolve, copying its agent and model from the nearest Edit before a position.</summary>
+    /// <summary>A Fix, or a Resolve, copying its agent, model and effort from the nearest Edit before a position.</summary>
     private static RunStep FixOf(Run run, int position, string name, RunStepOrigin loop, int round)
     {
         var edit = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Edit);
@@ -829,6 +830,7 @@ public static class LoopRules
             Performer = Workflow.PerformerOf(RunStepKind.Edit),
             Agent = edit?.Agent,
             Model = edit?.Model,
+            Effort = edit?.Effort,
             Origin = loop,
             Round = round,
         };
@@ -847,6 +849,7 @@ public static class LoopRules
             Performer = judge.Performer,
             Agent = judge.Agent,
             Model = judge.Model,
+            Effort = judge.Effort,
             MaxFixes = judge.MaxFixes,
             Origin = loop,
             Round = round,

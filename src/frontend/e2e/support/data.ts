@@ -319,6 +319,8 @@ export const agents = (): AgentEntry[] => [
     unavailableReason: null,
     models: ['claude-sonnet-5-5', 'claude-opus-5-5'],
     defaultModel: 'claude-sonnet-5-5',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffort: 'xhigh',
   },
   {
     name: 'opencode',
@@ -326,6 +328,8 @@ export const agents = (): AgentEntry[] => [
     unavailableReason: null,
     models: ['opencode/big-pickle'],
     defaultModel: 'opencode/big-pickle',
+    efforts: [],
+    defaultEffort: '',
   },
 ]
 

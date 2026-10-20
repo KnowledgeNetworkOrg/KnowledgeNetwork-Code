@@ -276,9 +276,13 @@ public sealed class RunCoordinator(
         // Asked only once every name is known, because asking starts each agent's own program.
         var listed = await agentModels.ListAsync(cancellationToken);
 
-        var writing = AgentAndModelChoice.Chosen(agent, AgentAndModelChoice.Named(request.Model), listed);
+        var writing = AgentAndModelChoice.Chosen(
+            agent, AgentAndModelChoice.Named(request.Model), AgentAndModelChoice.Named(request.Effort), listed);
         var reviewing = AgentAndModelChoice.Chosen(
-            reviewer ?? AgentAndModelChoice.OtherThan(writing.Agent, listed), AgentAndModelChoice.Named(request.ReviewerModel), listed);
+            reviewer ?? AgentAndModelChoice.OtherThan(writing.Agent, listed),
+            AgentAndModelChoice.Named(request.ReviewerModel),
+            AgentAndModelChoice.Named(request.ReviewerEffort),
+            listed);
 
         // A step that names its own agent keeps its model unchecked: that is the workflow's
         // configuration, and #162 does not second-guess a configured one. Its agent still has to be

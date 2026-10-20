@@ -681,7 +681,7 @@ public sealed class LoopRulesTests
         // copies the nearest earlier Check, and carries the Resolve's round.
         var run = Around(
             ReviewStep(W, null),
-            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review),
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { Effort = "max" },
             Resolve(1));
 
         var decision = Ended(run, 5);
@@ -692,6 +692,7 @@ public sealed class LoopRulesTests
         AssertChange(decision.Change, 5, 7, RunStepKind.Edit, RunStage.Delivery, added: 1);
         decision.Change!.AddsADecision.ShouldBeFalse();
         AssertStep(decision.Change.Added[0], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, LL, 1);
+        decision.Change.Added[0].Effort.ShouldBe("max");
     }
 
     [Fact]

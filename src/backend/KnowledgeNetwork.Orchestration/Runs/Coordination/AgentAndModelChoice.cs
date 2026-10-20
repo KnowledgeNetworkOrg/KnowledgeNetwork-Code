@@ -4,8 +4,8 @@ using KnowledgeNetwork.Orchestration.Runs.RunModel;
 namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 
 /// <summary>
-/// The pure part of starting a run: choosing the agent and model, and writing that choice onto the
-/// workflow's steps.
+/// The pure part of starting a run: choosing the agent, model and effort, and writing that choice
+/// onto the workflow's steps.
 /// </summary>
 public static class AgentAndModelChoice
 {
@@ -19,22 +19,50 @@ public static class AgentAndModelChoice
     internal static string? Named(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
 
     /// <summary>
-    /// The agent and model a run was asked for, with an omitted model taken as the agent's default.
+    /// The agent and model a run was asked for, with an omitted model taken as the agent's default,
+    /// and the same for its effort.
     /// </summary>
-    /// <exception cref="ArgumentException">The agent is not available, or does not offer the model.</exception>
-    internal static AgentChoice Chosen(string agent, string? model, IReadOnlyList<AgentEntry> listed)
+    /// <exception cref="ArgumentException">The agent is not available, or does not offer the model or effort.</exception>
+    internal static AgentChoice Chosen(
+        string agent, string? model, string? effort, IReadOnlyList<AgentEntry> listed)
     {
         var entry = Available(agent, listed);
 
-        if (model is null)
+        var chosenModel = model is null
+            ? Named(entry.DefaultModel)
+            : Offered(entry, model) is { } offered
+                ? offered
+                : throw new ArgumentException(
+                    $"Agent '{entry.Name}' does not offer the model '{model}'. Its models: {ModelsOf(entry)}.");
+
+        var chosenEffort = Effort(entry, effort);
+
+        return new AgentChoice(entry.Name, chosenModel, chosenEffort);
+    }
+
+    /// <summary>
+    /// The agent's own spelling of an effort it offers, its configured one when none was asked
+    /// for, or null when it has neither.
+    /// </summary>
+    /// <exception cref="ArgumentException">An effort was asked for that the agent cannot run at.</exception>
+    private static string? Effort(AgentEntry entry, string? effort)
+    {
+        if (effort is null)
         {
-            return new AgentChoice(entry.Name, Named(entry.DefaultModel));
+            return Named(entry.DefaultEffort) is { } configured
+                ? OfferedEffort(entry, configured) ?? configured
+                : null;
         }
 
-        return Offered(entry, model) is { } offered
-            ? new AgentChoice(entry.Name, offered)
-            : throw new ArgumentException(
-                $"Agent '{entry.Name}' does not offer the model '{model}'. Its models: {ModelsOf(entry)}.");
+        if (entry.Efforts.Count == 0)
+        {
+            throw new ArgumentException(
+                $"Agent '{entry.Name}' does not offer an effort, so it cannot run at '{effort}'.");
+        }
+
+        return OfferedEffort(entry, effort)
+            ?? throw new ArgumentException(
+                $"Agent '{entry.Name}' does not offer the effort '{effort}'. Its efforts: {EffortsOf(entry)}.");
     }
 
     /// <summary>
@@ -43,6 +71,10 @@ public static class AgentAndModelChoice
     /// </summary>
     private static string? Offered(AgentEntry entry, string model) =>
         entry.Models.FirstOrDefault(name => string.Equals(name, model, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The agent's own spelling of an effort it offers, or null when it offers none such.</summary>
+    private static string? OfferedEffort(AgentEntry entry, string effort) =>
+        entry.Efforts.FirstOrDefault(name => string.Equals(name, effort, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The agent's entry in the listing, when it can be run on this machine.</summary>
     /// <exception cref="ArgumentException">It cannot, said with the listing's own reason.</exception>
@@ -76,23 +108,8 @@ public static class AgentAndModelChoice
             ? string.Join(", ", entry.Models)
             : $"{string.Join(", ", entry.Models.Take(ModelsNamed))} and {entry.Models.Count - ModelsNamed} more";
 
-    /// <summary>
-    /// A workflow step with the choice made at start written onto it: the reviewer on a Review, the
-    /// agent on every other agent step. The choice lives on the steps (ADR-006), so the run's table
-    /// needs nothing new.
-    /// </summary>
-    /// <remarks>
-    /// The step's own name wins. A model belongs to its agent, so a step that names its own agent
-    /// keeps its own model too, unchecked, and a null one there means that agent's configured
-    /// default rather than a model chosen for a different agent. A step that names only a model
-    /// keeps that model and takes the chosen agent, which must offer it; it is stored as that agent
-    /// spells it, as a model chosen at start is, because an agent may not take "OpenCode/Big-Pickle"
-    /// for "opencode/big-pickle".
-    /// </remarks>
-    /// <param name="reviewer">The reviewer the person named, or null when it was picked for them.</param>
-    /// <exception cref="ArgumentException">
-    /// The step names only a model, and the agent it takes does not offer it.
-    /// </exception>
+    private static string EffortsOf(AgentEntry entry) => string.Join(", ", entry.Efforts);
+
     /// <summary>
     /// A workflow step with the loops' limits from the person's settings: the rounds a Review's loop
     /// goes, the fixes a failing Check gets, and the tries at a merge conflict before Land (ADR-013,
@@ -107,6 +124,24 @@ public static class AgentAndModelChoice
         _ => step,
     };
 
+    /// <summary>
+    /// A workflow step with the choice made at start written onto it: the reviewer on a Review, the
+    /// agent on every other agent step. The choice lives on the steps (ADR-006), so the run's table
+    /// needs nothing new.
+    /// </summary>
+    /// <remarks>
+    /// The step's own name wins. A model belongs to its agent, so a step that names its own agent
+    /// keeps its own model too, unchecked, and a null one there means that agent's configured
+    /// default rather than a model chosen for a different agent. A step that names only a model
+    /// keeps that model and takes the chosen agent, which must offer it; it is stored as that agent
+    /// spells it, as a model chosen at start is, because an agent may not take "OpenCode/Big-Pickle"
+    /// for "opencode/big-pickle". An effort set on the step is kept as it is, unchecked, since no
+    /// workflow sets one until #78's editor; otherwise it takes the effort chosen at start.
+    /// </remarks>
+    /// <param name="reviewer">The reviewer the person named, or null when it was picked for them.</param>
+    /// <exception cref="ArgumentException">
+    /// The step names only a model, and the agent it takes does not offer it.
+    /// </exception>
     internal static WorkflowStep Stamped(
         WorkflowStep step,
         AgentChoice writing,
@@ -121,14 +156,14 @@ public static class AgentAndModelChoice
 
         if (Named(step.Model) is not { } model)
         {
-            return step with { Agent = choice.Agent, Model = choice.Model };
+            return step with { Agent = choice.Agent, Model = choice.Model, Effort = Named(step.Effort) ?? choice.Effort };
         }
 
         var entry = Available(choice.Agent, listed);
 
         if (Offered(entry, model) is { } offered)
         {
-            return step with { Agent = choice.Agent, Model = offered };
+            return step with { Agent = choice.Agent, Model = offered, Effort = Named(step.Effort) ?? choice.Effort };
         }
 
         var review = step.Kind == RunStepKind.Review;

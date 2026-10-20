@@ -49,11 +49,16 @@ export function useAgentChoice(enabled = true) {
 export const otherThan = (agents: AgentEntry[], writer: string) =>
   agents.find((entry) => entry.available && entry.name !== writer)?.name ?? writer
 
-/** An agent with its own default model. */
-export const defaultFor = (agents: AgentEntry[], agent: string): AgentChoice => ({
-  agent,
-  model: agents.find((entry) => entry.name === agent)?.defaultModel ?? '',
-})
+/** An agent with its own default model and effort. */
+export const defaultFor = (agents: AgentEntry[], agent: string): AgentChoice => {
+  const entry = agents.find((candidate) => candidate.name === agent)
+
+  return {
+    agent,
+    model: entry?.defaultModel ?? '',
+    effort: entry?.defaultEffort ?? '',
+  }
+}
 
 const defaultChoice = (agents: AgentEntry[]): RunChoice => ({
   writing: defaultFor(agents, WRITER),

@@ -1098,6 +1098,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 SessionId = step.SessionId,
                 Agent = step.Agent,
                 Model = step.Model,
+                Effort = step.Effort,
                 MaxFixes = step.MaxFixes,
                 Origin = step.Origin,
                 Round = step.Round,
@@ -1143,6 +1144,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         /// <summary>The step's own model, or null for the configured one.</summary>
         public string? Model { get; init; }
+
+        /// <summary>
+        /// The step's own effort, or null for the configured one, in every row written before a step
+        /// could name one, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public string? Effort { get; init; }
 
         /// <summary>
         /// A Review's bound on its loop, or null — in every row written before the loop existed, by

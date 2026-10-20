@@ -27,6 +27,12 @@ public sealed record AgentRunRequest
     public string? Model { get; init; }
 
     /// <summary>
+    /// Runs this step at an effort other than the configured one. Null means the configured effort,
+    /// which is also what an agent that offers no choice uses.
+    /// </summary>
+    public string? Effort { get; init; }
+
+    /// <summary>
     /// The address of this step's buttons, or null when the step has none (ADR-010).
     /// </summary>
     public string? ButtonsAddress { get; init; }

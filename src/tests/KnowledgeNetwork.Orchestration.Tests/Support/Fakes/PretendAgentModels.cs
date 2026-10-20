@@ -15,6 +15,8 @@ internal sealed class PretendAgentModels(params AgentEntry[] entries) : IAgentMo
         Available = true,
         Models = ["fable", "opus", "sonnet", "haiku"],
         DefaultModel = "sonnet",
+        Efforts = ["low", "medium", "high", "xhigh", "max"],
+        DefaultEffort = "xhigh",
     };
 
     /// <summary>opencode with two providers set up.</summary>
@@ -24,6 +26,8 @@ internal sealed class PretendAgentModels(params AgentEntry[] entries) : IAgentMo
         Available = true,
         Models = ["opencode/big-pickle", "anthropic/claude-sonnet-4-5"],
         DefaultModel = "opencode/big-pickle",
+        Efforts = [],
+        DefaultEffort = "",
     };
 
     /// <summary>How many times the listing was asked for.</summary>
@@ -31,7 +35,7 @@ internal sealed class PretendAgentModels(params AgentEntry[] entries) : IAgentMo
 
     /// <summary>An agent that cannot be run here, for the reason given.</summary>
     public static AgentEntry Unavailable(AgentEntry agent, string reason) =>
-        agent with { Available = false, UnavailableReason = reason, Models = [] };
+        agent with { Available = false, UnavailableReason = reason, Models = [], Efforts = [] };
 
     public Task<IReadOnlyList<AgentEntry>> ListAsync(CancellationToken cancellationToken = default)
     {

@@ -54,6 +54,45 @@ public sealed class ClaudeCodeHarnessTests
     }
 
     [Fact]
+    public async Task RunAsync_RequestNamesAnEffort_PutsItOnTheCommandLine()
+    {
+        // A step's effort is an override on the request, so it has to beat the configured one.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions { Effort = "low" }),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello", Effort = "max" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--effort");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry an effort");
+        arguments[at + 1].ShouldBe("max");
+    }
+
+    [Fact]
+    public async Task RunAsync_RequestNamesNoEffort_UsesTheConfiguredOne()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions { Effort = "low" }),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--effort");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "the command line did not carry an effort");
+        arguments[at + 1].ShouldBe("low");
+    }
+
+    [Fact]
     public async Task RunAsync_Always_ReadsOnlyTheProjectsSettings()
     {
         // Without this the person's own settings load, so their reply style and plugins reach every

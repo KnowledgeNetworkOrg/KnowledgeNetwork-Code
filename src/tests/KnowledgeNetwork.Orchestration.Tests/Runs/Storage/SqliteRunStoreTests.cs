@@ -563,7 +563,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Add_StepNamesAgentAndModel_RoundTripsThem()
+    public void Add_StepNamesAgentModelAndEffort_RoundTripsThem()
     {
         var store = NewStore();
 
@@ -573,7 +573,8 @@ public sealed class SqliteRunStoreTests : IDisposable
                 StepBuilder.Prepare(),
                 StepBuilder.Plan()
                     .ByAgent("opencode")
-                    .UsingModel("opencode/deepseek-v4-flash-vision-exp"),
+                    .UsingModel("opencode/deepseek-v4-flash-vision-exp")
+                    .UsingEffort("high"),
                 StepBuilder.Land())
                 .Build()
                 .Steps,
@@ -586,10 +587,12 @@ public sealed class SqliteRunStoreTests : IDisposable
         found.ShouldNotBeNull();
         found!.Steps[1].Agent.ShouldBe("opencode");
         found.Steps[1].Model.ShouldBe("opencode/deepseek-v4-flash-vision-exp");
+        found.Steps[1].Effort.ShouldBe("high");
 
         // A step that names none stays null — the run's default — rather than an empty string.
         found.Steps[0].Agent.ShouldBeNull();
         found.Steps[2].Model.ShouldBeNull();
+        found.Steps[2].Effort.ShouldBeNull();
     }
 
     [Fact]
@@ -612,7 +615,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Find_StepsStoredWithoutAgent_ReadBackAsNull()
+    public void Find_StepsStoredWithoutAgentModelOrEffort_ReadBackAsNull()
     {
         // The shape every row written before a step could name an agent has. No database upgrade is
         // involved: the step list is one JSON column, and a list grows a field.
@@ -622,20 +625,21 @@ public sealed class SqliteRunStoreTests : IDisposable
         {
             Steps = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
-                StepBuilder.Plan().ByAgent("opencode").UsingModel("a-model"),
+                StepBuilder.Plan().ByAgent("opencode").UsingModel("a-model").UsingEffort("high"),
                 StepBuilder.Land())
                 .Build()
                 .Steps,
         };
 
         store.Add(run);
-        RemoveAgentAndModelFromStoredSteps(run.Id);
+        RemoveAgentModelAndEffortFromStoredSteps(run.Id);
 
         var found = store.Find(run.Id);
 
         found.ShouldNotBeNull();
         found!.Steps.ShouldAllBe(step => step.Agent == null);
         found.Steps.ShouldAllBe(step => step.Model == null);
+        found.Steps.ShouldAllBe(step => step.Effort == null);
     }
 
     [Fact]
@@ -2673,10 +2677,10 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     /// <summary>
-    /// Rewrites a stored row's steps with the "agent" and "model" fields stripped out of each one,
-    /// standing in for a run written before a step could name its own agent.
+    /// Rewrites a stored row's steps with the "agent", "model" and "effort" fields stripped out of
+    /// each one, standing in for a run written before a step could name them.
     /// </summary>
-    private void RemoveAgentAndModelFromStoredSteps(string id)
+    private void RemoveAgentModelAndEffortFromStoredSteps(string id)
     {
         using var connection = new SqliteConnection($"Data Source={_path}");
         connection.Open();
@@ -2690,6 +2694,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         {
             step!.AsObject().Remove("agent");
             step.AsObject().Remove("model");
+            step.AsObject().Remove("effort");
         }
 
         connection.Execute(

@@ -16,6 +16,10 @@ export interface AgentEntry {
   models: string[]
   /** The configured model, which a run uses when a step names none. */
   defaultModel: string
+  /** The efforts the agent offers. Empty when it offers no choice, or is not available. */
+  efforts: string[]
+  /** The configured effort, which a run uses when a step names none. Empty when it has none. */
+  defaultEffort: string
 }
 
 export const fetchAgents = (signal?: AbortSignal) =>

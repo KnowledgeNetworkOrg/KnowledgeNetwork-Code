@@ -26,6 +26,15 @@ public sealed record AgentEntry
     /// even if the agent itself does not.
     /// </summary>
     public required string DefaultModel { get; init; }
+
+    /// <summary>The efforts the agent offers. Empty when it offers no choice, or is not available.</summary>
+    public required IReadOnlyList<string> Efforts { get; init; }
+
+    /// <summary>
+    /// The configured effort, which a run uses when a step names none. Empty when the agent has no
+    /// such setting.
+    /// </summary>
+    public required string DefaultEffort { get; init; }
 }
 
 /// <summary>What the tool knows about each agent it supports: whether it can run, and its models.</summary>
@@ -57,6 +66,9 @@ public sealed class AgentModels(
     /// </summary>
     private static readonly string[] ClaudeAliases = ["fable", "opus", "sonnet", "haiku"];
 
+    /// <summary>Claude Code's fixed effort levels, in the order its own help lists them.</summary>
+    private static readonly string[] ClaudeEfforts = ["low", "medium", "high", "xhigh", "max"];
+
     /// <summary>A slow program is given up on, so one wedged agent cannot hold the board's list.</summary>
     private static readonly TimeSpan GiveUpAfter = TimeSpan.FromSeconds(10);
 
@@ -69,7 +81,7 @@ public sealed class AgentModels(
             "claude" => ClaudeCodeAsync(name, cancellationToken),
             "opencode" => OpencodeAsync(name, cancellationToken),
             _ => Task.FromResult(Unavailable(
-                name, "", $"This tool does not know how to list the models of '{name}'.")),
+                name, "", "", $"This tool does not know how to list the models of '{name}'.")),
         };
 
     private async Task<AgentEntry> ClaudeCodeAsync(string name, CancellationToken cancellationToken)
@@ -79,8 +91,8 @@ public sealed class AgentModels(
         var (_, trouble) = await AskAsync("claude", ["--version"], "claude --version", cancellationToken);
 
         return trouble is null
-            ? Available(name, ClaudeAliases, configured)
-            : Unavailable(name, configured, trouble);
+            ? Available(name, ClaudeAliases, configured, ClaudeEfforts, claudeOptions.Value.Effort)
+            : Unavailable(name, configured, claudeOptions.Value.Effort, trouble);
     }
 
     private async Task<AgentEntry> OpencodeAsync(string name, CancellationToken cancellationToken)
@@ -96,7 +108,7 @@ public sealed class AgentModels(
 
         if (result is null)
         {
-            return Unavailable(name, configured, trouble!);
+            return Unavailable(name, configured, "", trouble!);
         }
 
         // One provider/model per line.
@@ -104,8 +116,8 @@ public sealed class AgentModels(
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         return models.Length == 0
-            ? Unavailable(name, configured, "'opencode models' printed no models.")
-            : Available(name, models, configured);
+            ? Unavailable(name, configured, "", "'opencode models' printed no models.")
+            : Available(name, models, configured, [], "");
     }
 
     /// <summary>
@@ -148,10 +160,15 @@ public sealed class AgentModels(
     }
 
     /// <summary>
-    /// An available entry. A configured model the agent does not list is added, because the person's
-    /// configuration is never second-guessed.
+    /// An available entry. A configured model or effort the agent does not list is added, because the
+    /// person's configuration is never second-guessed.
     /// </summary>
-    private static AgentEntry Available(string name, IEnumerable<string> models, string configured)
+    private static AgentEntry Available(
+        string name,
+        IEnumerable<string> models,
+        string configured,
+        IEnumerable<string> efforts,
+        string configuredEffort)
     {
         var listed = models.ToList();
 
@@ -160,16 +177,28 @@ public sealed class AgentModels(
             listed.Add(configured);
         }
 
+        var offered = efforts.ToList();
+
+        // An effort the board preselects is sent as a choice, so one missing here would refuse
+        // every start from the board.
+        if (!string.IsNullOrWhiteSpace(configuredEffort) && offered.Count > 0 && !offered.Contains(configuredEffort))
+        {
+            offered.Add(configuredEffort);
+        }
+
         return new AgentEntry
         {
             Name = name,
             Available = true,
             Models = listed,
             DefaultModel = configured,
+            Efforts = offered,
+            DefaultEffort = configuredEffort,
         };
     }
 
-    private static AgentEntry Unavailable(string name, string configured, string reason) =>
+    private static AgentEntry Unavailable(
+        string name, string configured, string configuredEffort, string reason) =>
         new()
         {
             Name = name,
@@ -177,5 +206,7 @@ public sealed class AgentModels(
             UnavailableReason = reason,
             Models = [],
             DefaultModel = configured,
+            Efforts = [],
+            DefaultEffort = configuredEffort,
         };
 }
