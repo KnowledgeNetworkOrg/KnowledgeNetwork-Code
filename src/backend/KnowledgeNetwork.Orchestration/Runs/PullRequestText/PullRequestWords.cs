@@ -445,8 +445,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
     /// <summary>
     /// The last review's words as the body's reviewer section shows them: the verdict it pressed in
-    /// bold, its Must fix list as written, and its Optional list folded away — or one sentence
-    /// saying why there is nothing to quote.
+    /// bold, its Must fix list as written, and its Optional and Nit lists folded away — or one
+    /// sentence saying why there is nothing to quote.
     /// </summary>
     /// <remarks>
     /// <b>Public because the body is built more than once.</b> Landing writes it, and the
@@ -822,8 +822,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
     /// <summary>
     /// A review's reply as the section shows it: the verdict the reviewer pressed in bold, the
-    /// reply as written up to the Optional heading, and the Optional list folded into a details
-    /// block.
+    /// reply as written up to the Optional or Nit heading, and the Optional and Nit lists folded
+    /// into a details block.
     /// </summary>
     /// <remarks>
     /// The reply is quoted as written rather than re-laid out around a verdict line, because the
@@ -846,15 +846,18 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             .ToList();
 
         var optionalAt = lines.FindIndex(line => StepReply.SectionOf(line) == StepReply.Section.Optional);
+        var nitAt = lines.FindIndex(line => StepReply.SectionOf(line) == StepReply.Section.Nit);
+        var foldAt = optionalAt < 0 ? nitAt : nitAt < 0 ? optionalAt : Math.Min(optionalAt, nitAt);
+        var hasNits = StepReply.HasNitFindings(text);
 
-        // Everything before the Optional heading is the Must fix part, as written — including any
-        // prose the reviewer put before the heading, because this section carries the reviewer's
-        // words and dropping some of them would be the one thing it must not do. The assumptions
-        // line is dropped wherever it appears: the assumptions section already collects it from
-        // every step's file.
-        var mustFix = WithFencesClosed(Block(lines, 0, optionalAt >= 0 ? optionalAt : lines.Count));
-        var optional = WithFencesClosed(
-            Block(lines, optionalAt >= 0 ? optionalAt : lines.Count, lines.Count));
+        // Everything before the first Optional or Nit heading is the Must fix part, as written —
+        // including any prose the reviewer put before the heading, because this section carries
+        // the reviewer's words and dropping some of them would be the one thing it must not do.
+        // The assumptions line is dropped wherever it appears: the assumptions section already
+        // collects it from every step's file.
+        var mustFix = WithFencesClosed(Block(lines, 0, foldAt >= 0 ? foldAt : lines.Count));
+        var optionalAndNits = WithFencesClosed(
+            Block(lines, foldAt >= 0 ? foldAt : lines.Count, lines.Count));
 
         var section = new StringBuilder();
 
@@ -876,17 +879,19 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             }
         }
 
-        if (optional.Count > 0)
+        if (optionalAndNits.Count > 0)
         {
             if (section.Length > 0)
             {
                 section.AppendLine();
             }
 
-            section.AppendLine("<details><summary>Optional findings</summary>");
+            var summary = hasNits ? "Optional findings and nits" : "Optional findings";
+
+            section.AppendLine($"<details><summary>{summary}</summary>");
             section.AppendLine();
 
-            foreach (var line in optional)
+            foreach (var line in optionalAndNits)
             {
                 section.AppendLine(line);
             }

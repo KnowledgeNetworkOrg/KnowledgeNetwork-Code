@@ -12,8 +12,8 @@ public static class VerdictButton
     public const string Description =
         "Give your verdict on the change you reviewed. Press this once you have finished reviewing, "
         + "before you end. REVISE: at least one Must fix finding. MINOR: no Must fix finding, and at "
-        + "least one Optional finding. PASS: no Must fix and no Optional finding. You may press again "
-        + "to change your mind; the last press counts.";
+        + "least one Optional finding. PASS: no Must fix and no Optional finding; Nits may remain. "
+        + "You may press again to change your mind; the last press counts.";
 
     /// <summary>The button's input schema, as JSON.</summary>
     public const string Schema =

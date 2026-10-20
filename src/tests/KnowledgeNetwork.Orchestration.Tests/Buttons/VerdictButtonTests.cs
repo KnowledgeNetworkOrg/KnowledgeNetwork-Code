@@ -13,6 +13,11 @@ public sealed class VerdictButtonTests
     public void Read_EachWordInAnyCase_ReturnsItsVerdict(string said, ReviewVerdict verdict) =>
         VerdictButton.Read(said).ShouldBe(verdict);
 
+    [Fact]
+    public void Description_Always_SaysPassAllowsNits() =>
+        VerdictButton.Description.ShouldContain(
+            "PASS: no Must fix and no Optional finding; Nits may remain.", Case.Sensitive);
+
     [Theory]
     [InlineData("APPROVE")]
     [InlineData("")]

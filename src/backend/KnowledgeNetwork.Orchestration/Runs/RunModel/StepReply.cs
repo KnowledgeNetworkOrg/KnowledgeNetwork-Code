@@ -20,6 +20,9 @@ public static class StepReply
     /// <summary>The heading a review writes its Optional findings under.</summary>
     public const string OptionalHeading = "Optional";
 
+    /// <summary>The heading a review writes its minor findings under.</summary>
+    public const string NitHeading = "Nit";
+
     /// <summary>The line a step writes what it had to guess on.</summary>
     public const string AssumptionsHeading = "Assumptions";
 
@@ -38,6 +41,7 @@ public static class StepReply
         None,
         MustFix,
         Optional,
+        Nit,
         Flag,
         Scope,
         Assumptions,
@@ -50,6 +54,9 @@ public static class StepReply
 
         if (OpensHeading(bare, MustFixHeading)) return Section.MustFix;
         if (OpensHeading(bare, OptionalHeading)) return Section.Optional;
+        // "Nits" too: the plural is natural English, and a Nit heading missed would leave its
+        // findings read as Must fix ones.
+        if (OpensHeading(bare, NitHeading) || OpensHeading(bare, NitHeading + "s")) return Section.Nit;
         if (OpensHeading(bare, FlagHeading)) return Section.Flag;
         if (OpensHeading(bare, AssumptionsHeading)) return Section.Assumptions;
         if (ScopeHeadingWords(bare) is not null) return Section.Scope;
@@ -60,10 +67,10 @@ public static class StepReply
     /// <summary>The open Must fix findings of a review's reply, as they were written.</summary>
     /// <remarks>
     /// Only the findings themselves, and only when there are any: the "Must fix:" heading is left
-    /// off, "none" is read as no findings, and the list stops at the Optional heading — or at the
-    /// flag or the scope note or the assumptions, when a reply closed with those and no Optional.
-    /// A clean reply ("PASS … Must fix: none") therefore yields nothing, and the pull request shows
-    /// no "Continued with open findings" heading over an empty list.
+    /// off, "none" is read as no findings, and the list stops at the Optional or Nit heading — or
+    /// at the flag or the scope note or the assumptions, when a reply closed with those and no
+    /// Optional or Nit. A clean reply ("PASS … Must fix: none") therefore yields nothing, and the
+    /// pull request shows no "Continued with open findings" heading over an empty list.
     /// </remarks>
     public static IReadOnlyList<string> MustFixFindingsOf(string reply)
     {
@@ -82,6 +89,7 @@ public static class StepReply
                     continue;
 
                 case Section.Optional:
+                case Section.Nit:
                 case Section.Assumptions:
                 case Section.Flag:
                 case Section.Scope:
@@ -109,6 +117,66 @@ public static class StepReply
         }
 
         return found;
+    }
+
+    /// <summary>Whether a review's reply lists at least one Nit, rather than "none" or nothing.</summary>
+    /// <remarks>
+    /// The Review prompt asks for the Nit heading every time, so the heading alone says nothing: a
+    /// finding is a line under it, or words after it on its own line, that is not "none".
+    /// </remarks>
+    public static bool HasNitFindings(string reply)
+    {
+        var inNit = false;
+
+        foreach (var raw in reply.Replace("\r\n", "\n").Split('\n'))
+        {
+            var bare = WithoutListHeadingAndEmphasisMarks(raw);
+            var section = SectionOf(raw);
+
+            if (section == Section.Nit)
+            {
+                inNit = true;
+
+                var colon = bare.IndexOf(':');
+                var said = colon < 0 ? "" : bare[(colon + 1)..].Trim();
+
+                if (IsANit(said))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (section != Section.None)
+            {
+                inNit = false;
+
+                continue;
+            }
+
+            if (inNit && IsANit(bare))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether words under the Nit heading are a finding: not empty, and not a way of saying there
+    /// are none, numbered ("1. None.") or not.
+    /// </summary>
+    private static bool IsANit(string said)
+    {
+        var words = said.TrimStart('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', ')', ' ').Trim();
+        var bare = words.TrimEnd('.', '!').Trim();
+
+        return words.Length > 0
+            && !IsNone(words)
+            && !bare.Equals("no nits", StringComparison.OrdinalIgnoreCase)
+            && !bare.Equals("n/a", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -323,6 +323,35 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Review_Always_NamesTheThreeFindingsHeadingsAndTheirCodeCitations()
+    {
+        // A finding's bucket decides whether a Fix takes it, so the reviewer is told all three
+        // headings, and each finding is worthless without the code it names.
+        var prompt = AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.");
+
+        prompt.ShouldContain("A heading \"Must fix:\"", Case.Sensitive);
+        prompt.ShouldContain("A heading \"Optional:\"", Case.Sensitive);
+        prompt.ShouldContain("A heading \"Nit:\"", Case.Sensitive);
+        prompt.ShouldContain("better with it. Each names the file and line.", Case.Sensitive);
+        prompt.ShouldContain("layout. Each names the file and line.", Case.Sensitive);
+        prompt.ShouldContain(
+            "only under Optional or Nit before", Case.Sensitive);
+        prompt.ShouldContain(
+            "the change is right without it, and better with it", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_Always_SendsWordingNamingAndLayoutToNit()
+    {
+        // A reviewer told not to report style would leave the Nit bucket empty, so the prompt says
+        // where style findings go instead.
+        var prompt = AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.");
+
+        prompt.ShouldContain("Report gaps; put minor wording, naming and layout under Nit.", Case.Sensitive);
+        prompt.ShouldNotContain("not style preferences", Case.Sensitive);
+    }
+
+    [Fact]
     public void Review_Always_CarriesPlanPreviousAndChangeInOrder()
     {
         // The reviewer judges the change against the spec, so it is handed both, in a fixed order:
@@ -650,27 +679,27 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Fix_WithAnAnswer_BindsWhatItNamesIncludingOptional()
+    public void Fix_WithAnAnswer_BindsWhatItNamesIncludingOptionalAndNit()
     {
         // The person's answer is part of what a Fix after a Review must do: whatever it names is
-        // fixed as if the review listed it under Must fix, Optional findings included, and each is
-        // reported so a gap is said rather than left for the next review to find.
+        // fixed as if the review listed it under Must fix, Optional and Nit findings included, and
+        // each is reported so a gap is said rather than left for the next review to find.
         var prompt = AgentPrompts.Fix(
             Brief, "1. Buffer the reads.", "REVISE\n\nMust fix:\n1. Not buffered.", "Fix optional 4-6.");
 
         prompt.ShouldContain(
             "Anything the person's answer asks for is fixed as if the review listed it under \"Must fix\","
-            + " including findings the review lists under \"Optional\".",
+            + " including findings the review lists under \"Optional\" or \"Nit\".",
             Case.Sensitive);
         prompt.ShouldContain(
             "follow the person's answer: it is their latest word, and the plan is older.",
             Case.Sensitive);
         prompt.ShouldContain(
-            "You may leave findings under \"Optional\" alone, unless the person's answer above asks for them.",
+            "You may leave findings under \"Optional\" and \"Nit\" alone, unless the person's answer above asks for them.",
             Case.Sensitive);
         prompt.ShouldContain("3. If this step is stuck", Case.Sensitive);
         prompt.ShouldContain(
-            "One line per thing the person asked for in their answer: \"fixed\", or \"not fixed:\" and why.",
+            "One line per thing the person asked for in their answer: \"fixed\", or \"not fixed:\" and why, citing the file and line.",
             Case.Sensitive);
     }
 
@@ -698,8 +727,9 @@ public sealed class AgentPromptsTests
 
         prompt.ShouldNotContain("as if the review listed it under", Case.Sensitive);
         prompt.ShouldNotContain("One line per thing the person asked for", Case.Sensitive);
-        prompt.ShouldContain("You may leave findings under \"Optional\" alone. If a", Case.Sensitive);
+        prompt.ShouldContain("You may leave findings under \"Optional\" and \"Nit\" alone. If a", Case.Sensitive);
         prompt.ShouldContain("1. One line per Must fix finding, by its number", Case.Sensitive);
+        prompt.ShouldContain("and why, citing the file and line", Case.Sensitive);
         prompt.ShouldContain("2. If this step is stuck", Case.Sensitive);
     }
 
@@ -1046,7 +1076,7 @@ public sealed class AgentPromptsTests
             + $" repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread",
             Case.Sensitive);
         prompt.ShouldContain(
-            $"Do not mark one that was only under {StepReply.OptionalHeading} before: it is new as a"
+            $"Do not mark one that was only under {StepReply.OptionalHeading} or {StepReply.NitHeading} before: it is new as a"
             + $" {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's"
             + " answer in the thread named it",
             Case.Sensitive);

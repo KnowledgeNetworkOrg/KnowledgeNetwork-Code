@@ -57,7 +57,7 @@ public sealed record AgentStepResult
     /// <summary>
     /// Whether a repeat review marked one of its Must fix findings with <c>(again)</c>, saying it
     /// repeats a finding that was under Must fix earlier in the review thread it was handed (#212,
-    /// #309): one that was only under Optional before is new, not a repeat. Another round
+    /// #309): one that was only under Optional or Nit before is new, not a repeat. Another round
     /// will not change it, so the coordinator asks the person rather than sending the loop round.
     /// </summary>
     public bool HadNoProgress { get; init; }
@@ -118,7 +118,7 @@ public enum CheckVerdict
 /// <summary>The three answers a reviewer may give, in the order the prompt lists them.</summary>
 public enum ReviewVerdict
 {
-    /// <summary>No Must fix finding and no Optional finding.</summary>
+    /// <summary>No Must fix finding and no Optional finding. Nits may remain.</summary>
     Pass,
 
     /// <summary>No Must fix finding, and at least one Optional finding.</summary>

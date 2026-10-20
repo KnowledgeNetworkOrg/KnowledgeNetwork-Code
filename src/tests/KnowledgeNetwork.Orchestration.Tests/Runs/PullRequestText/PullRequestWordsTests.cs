@@ -133,6 +133,72 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public void ReviewerSection_NitsWithoutOptional_FoldsTheNits()
+    {
+        // A Nit is minor, so it is folded away like an Optional finding rather than heading the
+        // section the reader sees first.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass);
+
+        var section = PullRequestWords.ReviewerSection(
+            run, "Must fix: none.\n\nNit:\n1. src/Reader.cs:2 rename the field.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("<details><summary>Optional findings and nits</summary>", Case.Sensitive);
+        section.ShouldContain("1. src/Reader.cs:2 rename the field.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ReviewerSection_NitBeforeOptional_FoldsBoth()
+    {
+        // Either heading may come first, and the fold starts at whichever the reply writes first so
+        // neither list is left in the part a reader sees first.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: MINOR.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Minor);
+
+        var section = PullRequestWords.ReviewerSection(
+            run, "Must fix: none.\n\nNit:\n1. A wording nit.\n\nOptional:\n1. A finding.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("<details><summary>Optional findings and nits</summary>", Case.Sensitive);
+        section.ShouldContain("1. A wording nit.", Case.Sensitive);
+        section.ShouldContain("1. A finding.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ReviewerSection_NitHeadingSaysNone_TitlesTheFoldOptionalFindings()
+    {
+        // Every review writes the Nit heading, so the title names nits only when one is listed.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: MINOR.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Minor);
+
+        var section = PullRequestWords.ReviewerSection(
+            run, "Must fix: none.\n\nOptional:\n1. A finding.\n\nNit:\nnone");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("<details><summary>Optional findings</summary>", Case.Sensitive);
+        section.ShouldNotContain("and nits", Case.Sensitive);
+    }
+
+    [Fact]
     public void ReviewerSection_NoStoredVerdict_QuotesWithoutAHeading()
     {
         // A review stored before this card pressed nothing, so the section has no word to head with

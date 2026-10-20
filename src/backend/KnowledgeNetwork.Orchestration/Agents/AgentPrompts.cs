@@ -216,7 +216,7 @@ public static class AgentPrompts
         {Trim(review, MaxBodyLength)}
         </review>
 
-        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "{StepReply.MustFixHeading}". You may leave findings under "{StepReply.OptionalHeading}" alone{(answer.Length > 0 ? ", unless the person's answer above asks for them" : "")}. If a {StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.
+        Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "{StepReply.MustFixHeading}". You may leave findings under "{StepReply.OptionalHeading}" and "{StepReply.NitHeading}" alone{(answer.Length > 0 ? ", unless the person's answer above asks for them" : "")}. If a {StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.
 
         Rules for this step:
         - Edit files. That is the only thing you do.
@@ -238,12 +238,12 @@ public static class AgentPrompts
     {
         var lines = new List<string>
         {
-            $"1. One line per {StepReply.MustFixHeading} finding, by its number: \"fixed\", or \"not fixed:\" and why. Write \"Nothing to fix.\" if there were none.",
+            $"1. One line per {StepReply.MustFixHeading} finding, by its number: \"fixed\", or \"not fixed:\" and why, citing the file and line. Write \"Nothing to fix.\" if there were none.",
         };
 
         if (answer.Length > 0)
         {
-            lines.Add("2. One line per thing the person asked for in their answer: \"fixed\", or \"not fixed:\" and why.");
+            lines.Add("2. One line per thing the person asked for in their answer: \"fixed\", or \"not fixed:\" and why, citing the file and line.");
         }
 
         var next = lines.Count + 1;
@@ -425,21 +425,22 @@ public static class AgentPrompts
         {Cut(change, MaxChangeLength, TruncatedChange)}
         </change>
 
-        Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps, not style preferences. If a review thread is above, treat every finding raised in it as already raised: restate each one that is still open, and drop the ones a fixing step resolved or you judge were raised wrongly. Where a fixing step said a finding was wrong and why, either drop the finding or restate it with why that reason does not hold. If there is no review thread, these sentences do not apply.
+        Do this now: review this change as the implementation of the card. Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under {StepReply.NitHeading}. If a review thread is above, treat every finding raised in it as already raised: restate each one that is still open, and drop the ones a fixing step resolved or you judge were raised wrongly. Where a fixing step said a finding was wrong and why, either drop the finding or restate it with why that reason does not hold. If there is no review thread, these sentences do not apply.
 
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
         - Do not run git, the GitHub CLI or docker. They are denied to you.
         - The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.
 
-        Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding. If a press is refused, read why and press again. Do not write the verdict in your reply.
+        Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
 
         Reply with:
-        1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.
-        2. A heading "{StepReply.OptionalHeading}:" and a numbered list of everything else. A finding that cannot meet the {StepReply.MustFixHeading} rule goes here.
-        3. {FlagInstruction}
-        4. {ScopeNoticeInstruction}
-        5. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
+        1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states; a change that breaks something that worked is always a {StepReply.MustFixHeading}. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} or {StepReply.NitHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.
+        2. A heading "{StepReply.OptionalHeading}:" and a numbered list of findings worth fixing: the change is right without it, and better with it. Each names the file and line.
+        3. A heading "{StepReply.NitHeading}:" and a numbered list of minor findings, such as wording, naming and layout. Each names the file and line. A finding that does not meet the {StepReply.MustFixHeading} rule goes under {StepReply.OptionalHeading} or {StepReply.NitHeading}, whichever fits.
+        4. {FlagInstruction}
+        5. {ScopeNoticeInstruction}
+        6. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>
@@ -548,12 +549,13 @@ public static class AgentPrompts
 
     /// <summary>
     /// For a Fix after a Review: the answer is part of the work, so anything it asks for is fixed
-    /// even where the review listed it under Optional, which the prompt otherwise lets a Fix skip.
+    /// even where the review listed it under Optional or Nit, which the prompt otherwise lets a Fix
+    /// skip.
     /// </summary>
     private static readonly string AnswerForFix =
         AnswerOverPlan
         + " Anything the person's answer asks for is fixed as if the review listed it under "
-        + $"\"{StepReply.MustFixHeading}\", including findings the review lists under \"{StepReply.OptionalHeading}\".";
+        + $"\"{StepReply.MustFixHeading}\", including findings the review lists under \"{StepReply.OptionalHeading}\" or \"{StepReply.NitHeading}\".";
 
     /// <summary>For Review, which follows nothing: it judges the change.</summary>
     private const string AnswerToJudgeBy =

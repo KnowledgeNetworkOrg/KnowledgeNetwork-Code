@@ -9,6 +9,68 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.RunModel;
 /// </summary>
 public sealed class StepReplyTests
 {
+    [Theory]
+    [InlineData("Nit")]
+    [InlineData("Nit:")]
+    [InlineData("**Nit:**")]
+    [InlineData("## Nit")]
+    [InlineData("Nits")]
+    [InlineData("**Nits:**")]
+    public void SectionOf_EachNitHeading_ReadsTheNitSection(string line) =>
+        StepReply.SectionOf(line).ShouldBe(StepReply.Section.Nit);
+
+    [Fact]
+    public void SectionOf_NitpickingTheName_ReadsNoSection() =>
+        StepReply.SectionOf("Nitpicking the name").ShouldBe(StepReply.Section.None);
+
+    [Fact]
+    public void MustFixFindingsOf_NitHeading_StopsThere()
+    {
+        var findings = StepReply.MustFixFindingsOf(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n\n## Nit\n1. A wording nit.");
+
+        findings.ShouldHaveSingleItem().ShouldBe("1. src/Reader.cs:2 does not buffer.");
+    }
+
+    [Fact]
+    public void MustFixFindingsOf_OptionalThenNitHeading_StopsThere()
+    {
+        var findings = StepReply.MustFixFindingsOf(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n\nOptional:\n1. A finding."
+            + "\n\nNit:\n1. A wording nit.");
+
+        findings.ShouldHaveSingleItem().ShouldBe("1. src/Reader.cs:2 does not buffer.");
+    }
+
+    [Fact]
+    public void MustFixFindingsOf_NitThenOptionalHeading_StopsAtTheNit()
+    {
+        // With the Nit heading first, only the Nit heading can end the Must fix list in time.
+        var findings = StepReply.MustFixFindingsOf(
+            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n\nNits:\n1. A wording nit."
+            + "\n\nOptional:\n1. A finding.");
+
+        findings.ShouldHaveSingleItem().ShouldBe("1. src/Reader.cs:2 does not buffer.");
+    }
+
+    [Theory]
+    [InlineData("Must fix: none\n\nNit:\nnone\n\nAssumptions: none")]
+    [InlineData("Must fix: none\n\nNit: none.")]
+    [InlineData("Must fix: none\n\n**Nit:**\n\nFLAG: scope: a question")]
+    [InlineData("Must fix:\n1. src/Reader.cs:2 does not buffer.")]
+    [InlineData("Must fix: none\n\nNit:\n1. None.")]
+    [InlineData("Must fix: none\n\nNit:\nNo nits.")]
+    [InlineData("Must fix: none\n\nNit: N/A")]
+    public void HasNitFindings_NoneOrNoHeading_IsFalse(string reply) =>
+        StepReply.HasNitFindings(reply).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("Must fix: none\n\nNit:\n1. src/Reader.cs:2 rename the field.")]
+    [InlineData("Must fix: none\n\nNit: src/Reader.cs:2 rename the field.")]
+    [InlineData("Must fix: none\n\n## Nits\n- src/Reader.cs:2 rename the field.\n\nAssumptions: none")]
+    public void HasNitFindings_AFindingUnderTheHeading_IsTrue(string reply) =>
+        StepReply.HasNitFindings(reply).ShouldBeTrue();
+
     [Fact]
     public void MustFixFindingsOf_HeadingWithoutColon_ReadsFindings()
     {
