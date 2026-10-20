@@ -1,0 +1,46 @@
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Startup;
+using KnowledgeNetwork.Orchestration.Workspaces;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+using Shouldly;
+
+namespace KnowledgeNetwork.Orchestration.Tests;
+
+public sealed class OrchestrationServiceCollectionExtensionsTests
+{
+    [Fact]
+    public void AddOrchestration_Always_PutsWorkingCopiesAndOpencodeHomeInTheDataFolder()
+    {
+        // The two locations that were settings of their own before #538 must follow the data
+        // folder whatever their section says, or a copy given another folder would still share them.
+        var data = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data"));
+        var services = new ServiceCollection();
+
+        services.AddOrchestration(Substitute.For<IConfiguration>(), data);
+
+        var workspaces = new WorkspaceOptions { Root = @"C:\somewhere-else" };
+        var opencode = new OpencodeOptions { HomeFolder = @"C:\somewhere-else" };
+
+        foreach (var after in PostConfigures<WorkspaceOptions>(services))
+        {
+            after.PostConfigure(Options.DefaultName, workspaces);
+        }
+
+        foreach (var after in PostConfigures<OpencodeOptions>(services))
+        {
+            after.PostConfigure(Options.DefaultName, opencode);
+        }
+
+        workspaces.ResolveRoot().ShouldBe(data.Workspaces);
+        opencode.ResolveHome().ShouldBe(data.OpencodeHome);
+    }
+
+    private static IEnumerable<IPostConfigureOptions<T>> PostConfigures<T>(ServiceCollection services)
+        where T : class =>
+        services
+            .Where(service => service.ServiceType == typeof(IPostConfigureOptions<T>))
+            .Select(service => (IPostConfigureOptions<T>)service.ImplementationInstance!);
+}

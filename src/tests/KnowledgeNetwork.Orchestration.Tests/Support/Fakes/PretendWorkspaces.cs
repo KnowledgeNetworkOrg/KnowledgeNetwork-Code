@@ -25,6 +25,9 @@ internal sealed class PretendWorkspaces : IWorkspaceProvider
         var folder = new TempFolder("kn-pretend-");
         var directory = folder.Path;
 
+        // A real worktree's pointer to its clone, so Retry takes the folder for a working copy.
+        File.WriteAllText(Path.Combine(directory, ".git"), "gitdir: pretend");
+
         _making[directory] = folder;
 
         return Task.FromResult(new Workspace

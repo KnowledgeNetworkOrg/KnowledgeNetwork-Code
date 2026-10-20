@@ -1,5 +1,6 @@
 using Dapper;
 using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Startup;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -26,6 +27,10 @@ public interface IRunsDatabaseWipe
     /// <c>-wal</c> and <c>-shm</c> files. The instance lock file, settings, logs and the shared
     /// clones are never touched, and neither is any folder outside the workspace root's runs folder.
     /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// This process does not hold the lock on the data folder the database and the working copies
+    /// are in. Nothing is deleted.
+    /// </exception>
     Task<RunsDatabaseWipeResult> WipeAsync(
         string databasePath,
         CancellationToken cancellationToken = default);
@@ -132,6 +137,14 @@ public sealed class RunsDatabaseWipe(
         string databasePath,
         CancellationToken cancellationToken = default)
     {
+        // The start takes the lock before it can reach a wipe, so this never refuses there; it
+        // stops any other caller deleting what another copy may own (#538).
+        if (!InstanceLock.Covers(RunsFolder()) || !InstanceLock.Covers(databasePath))
+        {
+            throw new InvalidOperationException(
+                $"The runs database {databasePath} was not wiped: this copy does not hold the lock on the data folder it is in.");
+        }
+
         // Asked before anything is released: a working copy given back cannot be undone, so none
         // goes unless every file that has to follow it can.
         var blocked = FilesThatWillNotGo(databasePath);
@@ -376,32 +389,9 @@ public sealed class RunsDatabaseWipe(
         }
     }
 
-    private string RunsFolder() => Path.GetFullPath(Path.Combine(options.Value.ResolveRoot(), "runs"));
+    private string RunsFolder() => Path.GetFullPath(options.Value.ResolveRunsFolder());
 
-    /// <summary>
-    /// Whether <paramref name="directory"/> is one of the folders directly inside the runs folder,
-    /// which is where the tool puts every working copy it makes.
-    /// </summary>
-    private bool IsInRunsFolder(string directory)
-    {
-        string parent;
-
-        try
-        {
-            var full = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-            parent = Path.GetDirectoryName(full) ?? "";
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return false;
-        }
-
-        return string.Equals(
-            parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            RunsFolder().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            StringComparison.OrdinalIgnoreCase);
-    }
+    private bool IsInRunsFolder(string directory) => options.Value.IsRunFolder(directory);
 
     /// <summary>
     /// The runs the refused file lists, read directly rather than through the store, since the store

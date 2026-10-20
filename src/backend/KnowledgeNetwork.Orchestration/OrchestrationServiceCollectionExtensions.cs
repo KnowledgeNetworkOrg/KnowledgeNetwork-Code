@@ -26,7 +26,8 @@ public static class OrchestrationServiceCollectionExtensions
 {
     public static IServiceCollection AddOrchestration(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        DataFolder dataFolder)
     {
         services.Configure<BoardOptions>(configuration.GetSection(BoardOptions.SectionName));
         services.Configure<WorkspaceOptions>(configuration.GetSection(WorkspaceOptions.SectionName));
@@ -37,9 +38,11 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<DiagnosticsOptions>(configuration.GetSection(DiagnosticsOptions.SectionName));
         services.Configure<RunOptions>(configuration.GetSection(RunOptions.SectionName));
 
-        // Bound from the configuration root rather than a section: where the settings file
-        // lives cannot itself be read from the settings file.
-        services.Configure<SettingsFileOptions>(configuration);
+        // Every place this tool keeps something comes from the one data folder, never from a
+        // setting of its own (#538).
+        services.AddSingleton(dataFolder);
+        services.PostConfigure<WorkspaceOptions>(options => options.Root = dataFolder.Workspaces);
+        services.PostConfigure<OpencodeOptions>(options => options.HomeFolder = dataFolder.OpencodeHome);
 
         // All stateless wrappers around an external process, so a single instance is enough.
         services.AddSingleton<IProcessRunner, ProcessRunner>();
@@ -140,7 +143,7 @@ public static class OrchestrationServiceCollectionExtensions
         // writing to it and everyone reading from it have to be looking at the same store.
         // Both interfaces resolve to that one instance: two stores over one file would be two owners.
         services.AddSingleton<SqliteRunStore>(provider => new SqliteRunStore(
-            RunsDatabaseFile.Resolve(configuration[RunsDatabaseFile.PathKey]),
+            dataFolder.RunsDatabase,
             provider.GetRequiredService<ILogger<SqliteRunStore>>(),
             provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IRunStore>(provider => provider.GetRequiredService<SqliteRunStore>());

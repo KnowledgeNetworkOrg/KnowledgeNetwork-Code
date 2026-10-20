@@ -82,16 +82,20 @@ if (launching)
         // No console to configure, which happens when the output is being captured. Not a reason
         // to refuse to start.
     }
-
-    // Started before the host is built, deliberately. The console logger takes hold of the output
-    // stream when it is constructed, so anything installed after it would miss every log line.
-    kept = ConsoleTee.Start(LogFiles.Engine, out keptFailure);
 }
 
 var builder = WebApplication.CreateBuilder(hostArgs);
 
+// Everything this copy keeps, read once and before the settings file is layered in: that file
+// lives inside the folder, so it cannot say where the folder is (#538).
+var dataFolder = DataFolder.Resolve(builder.Configuration[DataFolder.PathKey]);
+
 if (launching)
 {
+    // Started before the host is built, deliberately. The console logger takes hold of the output
+    // stream when it is constructed, so anything installed after it would miss every log line.
+    kept = ConsoleTee.Start(LogFiles.Engine(dataFolder), out keptFailure);
+
     // One line per entry with a clock on it, rather than the framework's two. This window is now
     // shared with a second pane and is narrower for it, and a log you scroll twice as far through
     // is a log you stop reading.
@@ -118,7 +122,7 @@ if (launching)
 // else, and the settings page is how anybody else fixes that without editing a file in the repo.
 // Optional, because a fresh install has none, and watched, so saving one takes effect immediately.
 builder.Configuration.AddJsonFile(
-    SettingsFile.Resolve(builder.Configuration[SettingsFile.PathKey]),
+    dataFolder.SettingsFile,
     optional: true,
     reloadOnChange: true);
 
@@ -127,7 +131,7 @@ builder.Services.AddControllers().AddJsonOptions(options =>
     // renders them directly, and "Succeeded" survives a change to the enum's order where 2 does not.
     options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-builder.Services.AddOrchestration(builder.Configuration);
+builder.Services.AddOrchestration(builder.Configuration, dataFolder);
 
 if (launching)
 {
@@ -152,17 +156,24 @@ var app = builder.Build();
 var exitCode = 0;
 var failedWhileOpening = false;
 
+// Refused rather than ignored; DataFolder.RetiredKeys says why.
+var retiredKeys = DataFolder.RetiredKeysSetIn(builder.Configuration);
+
 // One copy at a time, settled before the clean-up below: it interrupts the previous start's runs,
 // which is only right when no other copy is still running them.
-var databasePath = RunsDatabaseFile.Resolve(builder.Configuration[RunsDatabaseFile.PathKey]);
-var lockPath = InstanceLock.PathFor(databasePath);
-using var instanceLock = InstanceLock.TryAcquire(lockPath);
+using var instanceLock = retiredKeys.Count == 0 ? InstanceLock.TryAcquire(dataFolder) : null;
 
-if (instanceLock is null)
+if (retiredKeys.Count > 0)
+{
+    Console.Out.WriteLine(dataFolder.RetiredKeysRefusal(retiredKeys));
+
+    exitCode = 1;
+}
+else if (instanceLock is null)
 {
     // Said to the window rather than stopping quietly, because the person who started this copy
     // has a board already open somewhere and needs pointing at it.
-    var holder = InstanceLock.HolderOf(lockPath);
+    var holder = InstanceLock.HolderOf(dataFolder);
 
     Console.Out.WriteLine(holder is null
         ? "Another copy of this tool is already running on this machine, so this one did not start."
@@ -179,7 +190,20 @@ else
     // coordinator — and so it runs on both an ordinary start and the one-file start.
     try
     {
-        await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
+        // Before the startup visit, which ends interrupted runs and sweeps: every later act on a
+        // run trusts the working copy its row names, and this copy's lock speaks only for its own.
+        var elsewhere = dataFolder.RunFoldersElsewhere(app.Services.GetRequiredService<IRunStore>().Directories());
+
+        if (elsewhere.Count > 0)
+        {
+            Console.Out.WriteLine(dataFolder.RunFoldersElsewhereRefusal(elsewhere));
+
+            exitCode = 1;
+        }
+        else
+        {
+            await app.Services.GetRequiredService<IRunCoordinator>().EndInterruptedRunsAsync();
+        }
     }
     catch (RunsDatabaseRefusedException ex) when (ex.Problem is RunsDatabaseProblem.Older or RunsDatabaseProblem.Newer)
     {

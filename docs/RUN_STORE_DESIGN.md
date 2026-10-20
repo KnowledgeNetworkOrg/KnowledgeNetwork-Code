@@ -305,7 +305,9 @@ they are lost unnamed.
 
 The lock file `runs.db.lock` is never deleted: the open handle is the lock, not the file, so the
 running copy holds it from start-up until the program exits — or until a failed start lets go to
-wait for a key — and no second start can slip in during the wipe.
+wait for a key — and no second start can slip in during the wipe. *(**Changed 2026-10-19, #538:**
+the lock now covers the whole data folder, not the database alone, and the wipe refuses to delete
+anything unless this copy holds it (§18).)*
 
 A file at version 0 with no tables is started afresh; one with tables and no version is refused and
 left alone, since dropping them would lose rows nobody asked to lose — that one was not made by this
@@ -329,6 +331,8 @@ creation; its two side files beside `runs.db` are the database, not rubbish.
 **Where the file is.** `%LocalAppData%\KnowledgeNetwork-Code\runs.db`, beside `settings.json`,
 `workspaces\` and `logs\`; overridable by a root configuration key, `RunsDatabase`, the way
 `SettingsFile` overrides the settings file's location, so tests point at a temporary folder.
+*(**Changed 2026-10-19, #538:** `RunsDatabase` and `SettingsFile` are no longer settings. The
+file is `runs.db` in the one data folder, and only the whole folder moves (§18).)*
 
 **`IRunStore` does not change.** Same five members, still synchronous: SQLite is in-process and
 its driver's asynchronous methods run synchronously anyway, so an async signature would be a
@@ -908,3 +912,55 @@ Commit trailers and step files name a step by its `Id` (#374). Every step commit
 step by `Step-Position` any more; a step's file is
 `.kncode/runs/<runId>/<NNN>-<stepname>-<performer>.md` with `NNN` the zero-padded `Id`
 (`ADR-007` §2, `ADR-009`).
+
+## 18. Addendum, 2026-10-19 — one data folder, one lock (#538)
+
+**What happened.** On 2026-10-19 a run's Check, asked by its card to start the tool, found the
+running copy's lock and started a second copy with `--RunsDatabase` pointed at a temporary file.
+That copy took the lock beside its own empty database and started. Its working copies still
+defaulted to the running copy's `workspaces\`, so the startup sweep found no stored run owning
+any of them and deleted the live run's working copy and a kept failed one.
+
+**The rule.** Everything this tool keeps on a computer lives in one data folder, set in one place
+and locked as one:
+
+| What | Where, inside the data folder |
+| --- | --- |
+| the runs database and its two side files | `runs.db`, `runs.db-wal`, `runs.db-shm` |
+| the lock | `runs.db.lock`, the name older copies used, so an older copy and a newer one on the same folder still refuse each other |
+| the settings a person saves | `settings.json` |
+| the tool's own logs | `logs\` |
+| working copies, and the shared clones they are cut from | `workspaces\runs\`, `workspaces\repos\` |
+| opencode's configuration home | `opencode-home\` |
+
+- **The folder** is `%LocalAppData%\KnowledgeNetwork-Code` unless the `DataFolder` key names another,
+  from the command line, the environment or `appsettings.json`; never from `settings.json`, which
+  lives inside it. Nothing moved on disk for anybody who never changed a setting. The key chooses
+  where a tool keeps its data; it does not move a folder that already holds runs (below).
+- **The old part-by-part settings are refused.** A start that finds `RunsDatabase`,
+  `SettingsFile`, `Workspaces:Root` or `Opencode:HomeFolder` set says so in a sentence and does
+  not start. Ignoring them would be worse: a copy that ignored a moved database would open an
+  empty one and sweep the moved one's working copies.
+- **The lock covers the whole folder** and is taken before the store is opened or any working copy
+  is touched; only the one-file start's copy of the window into `logs\engine.log` comes earlier. A
+  copy given another data folder is a fully separate tool; one given the same folder is refused.
+- **A copied or moved data folder is refused.** Each run's row names its working copy by full path,
+  so a runs database copied or moved from another folder names that folder's working copies, which
+  this copy's lock says nothing about; so does a store written while the old `Workspaces:Root` put
+  them elsewhere. A start whose store names a working copy outside its own `workspaces\runs\`,
+  on disk or not, says so in a sentence and does not start, before the startup visit: a moved
+  folder's rows all name a place that is gone, and skipping them would let the sweep delete the
+  moved working copies as unowned. A test copy
+  is given an empty data folder, never a copy of the live one; a populated folder stays where it is,
+  or its `runs.db`, its `-wal` and `-shm` side files and `workspaces\runs\` are moved aside together
+  to start with no runs: renaming the database alone would leave the startup sweep every working
+  copy to delete as unowned.
+- **Nothing deletes what this copy does not hold the lock over.** The startup sweep
+  (`WorkspaceProvider.SweepAsync`) skips, with a log line, a runs folder outside every data folder
+  this process holds; releasing a working copy (`ReleaseAsync`, on Discard) and the wipe of an
+  unreadable store (§6) throw rather than delete anything. All three ask `InstanceLock.Covers`, and
+  rebuilding a run's working copy from its row refuses a folder outside this copy's runs folder.
+
+This reverses the choice recorded in #85, "one lock per database … anyone pointing `RunsDatabase`
+at another file gets their own lock automatically": the database was never all that two copies
+must not share.

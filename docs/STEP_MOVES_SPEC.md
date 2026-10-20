@@ -313,6 +313,11 @@ Every ending waits for a person today. What a person can do, and what each leave
 - retry a step that ended while still `Waiting` (B2, C3, D2–D4) without restoring anything: it
   changed nothing, so it has no starting point and needs none;
 - refuse a step that started but has no `startCommit` (its read failed, #190 item 6), with a sentence;
+- refuse a run whose folder holds no `.git`, with "This run's working copy is gone, so run the card
+  again.", before any git runs: a clean-up or a hand deletion can leave a folder behind, such as a
+  build's `bin` Windows held open *(2026-10-19, #538; before, Retry ran `git status` there and
+  failed as "What the run left could not be committed")*. Where the working copies live, and the
+  lock that keeps another copy of the tool from sweeping them, is `RUN_STORE_DESIGN.md` §18;
 - return a person's step to `Waiting`, not `Running`, with the question it was asking when it was
   cancelled put back as its sentence *(2026-10-06, #305)*, and a Land step to `Waiting` too
   *(2026-10-04, #167; 2026-10-10, #270)*;

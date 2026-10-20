@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -50,6 +51,10 @@ public interface IWorkspaceProvider
     /// and is removed with the directory.
     /// </para>
     /// </remarks>
+    /// <exception cref="WorkspaceException">
+    /// This process does not hold the lock on the data folder the directory is in. Nothing is
+    /// deleted.
+    /// </exception>
     Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -61,7 +66,10 @@ public interface IWorkspaceProvider
     /// disk. This is what lets those folders still be given back. It takes plain values rather
     /// than a run on purpose: this code knows nothing about runs, and should not start.
     /// </remarks>
-    /// <exception cref="WorkspaceException">The repository is not a usable name.</exception>
+    /// <exception cref="WorkspaceException">
+    /// The repository is not a usable name, or the directory is not directly inside this copy's
+    /// runs folder.
+    /// </exception>
     Workspace Rebuild(
         string repository,
         string directory,
@@ -76,8 +84,9 @@ public interface IWorkspaceProvider
     /// </summary>
     /// <remarks>
     /// A folder no run names is one nothing will ever come back for. A failed run's folder is kept,
-    /// so somebody can look inside it. Never throws: nothing about the sweep may stop the tool from
-    /// starting.
+    /// so somebody can look inside it. Sweeps nothing unless this process holds the lock on the
+    /// data folder the working copies are in. Never throws: nothing about the sweep may stop the
+    /// tool from starting.
     /// </remarks>
     /// <param name="ownedFolders">The full paths of the folders stored runs name.</param>
     Task SweepAsync(IReadOnlySet<string> ownedFolders, CancellationToken cancellationToken = default);
@@ -168,6 +177,12 @@ public sealed partial class WorkspaceProvider(
 
     public async Task ReleaseAsync(Workspace workspace, CancellationToken cancellationToken = default)
     {
+        if (!InstanceLock.Covers(workspace.Directory))
+        {
+            throw new WorkspaceException(
+                $"The working copy {workspace.Directory} was not released: this copy does not hold the lock on the data folder it is in.");
+        }
+
         var gate = Gates.GetOrAdd(workspace.CachePath, _ => new SemaphoreSlim(1, 1));
         await EnterGateAsync(gate, cancellationToken);
 
@@ -207,6 +222,18 @@ public sealed partial class WorkspaceProvider(
 
         if (!Directory.Exists(runsFolder))
         {
+            return;
+        }
+
+        // The store that named the owned folders is only this copy's; folders outside the data
+        // folder it holds the lock on may be another copy's, owned by runs this store has never
+        // seen (#538).
+        if (!InstanceLock.Covers(runsFolder))
+        {
+            logger.LogWarning(
+                "The working copies under {Runs} were not swept: this copy does not hold the lock on the data folder they are in",
+                runsFolder);
+
             return;
         }
 
@@ -275,6 +302,18 @@ public sealed partial class WorkspaceProvider(
             // An interrupted creation, or a clone since deleted, leaves a folder no worktree
             // registration can be cleared from.
             logger.LogInformation("Removing the unowned working copy {Name}, which no shared clone holds", name);
+            DeleteDirectory(folder);
+
+            return;
+        }
+
+        // A clone outside the data folder this copy holds is another copy's, named by a folder
+        // copied from it, and git is run in none of it (#538).
+        if (!InstanceLock.Covers(cache))
+        {
+            logger.LogInformation(
+                "Removing the unowned working copy {Name}, whose clone {Clone} is outside this copy's data folder, so only the folder is deleted",
+                name, cache);
             DeleteDirectory(folder);
 
             return;
@@ -395,6 +434,14 @@ public sealed partial class WorkspaceProvider(
         DateTimeOffset createdAt)
     {
         var (owner, name) = SplitRepository(repository);
+
+        // A stored path outside this copy's runs folder came from another data folder's database,
+        // and its working copy is that copy's to change and delete (#538).
+        if (!Options.IsRunFolder(directory))
+        {
+            throw new WorkspaceException(
+                $"The working copy {directory} is not in this copy's runs folder, {Options.ResolveRunsFolder()}, so it is not this copy's to use.");
+        }
 
         // Folders are named "<card>-<id>", so the id is whatever follows the last dash. Releasing
         // only uses it in a log line, so a folder named some other way costs nothing but that.

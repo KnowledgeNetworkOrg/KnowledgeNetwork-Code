@@ -115,6 +115,20 @@ copies runs are given.** On a new machine you need the prerequisites above, a
 logged-in GitHub CLI, and one visit to the Settings page. Nothing else is carried
 outside the tree.
 
+**Everything the tool keeps on this machine is in one data folder**,
+`%LOCALAPPDATA%\KnowledgeNetwork-Code`: the settings file, the runs database, the logs,
+the runs' working copies and the clones they are cut from, and opencode's configuration
+home. One copy of the tool runs per data folder; a second start on the same folder is
+refused. To keep the tool's data somewhere else, or a separate tool for a test, give it
+another, empty folder with `--DataFolder <path>` or the `DataFolder` environment variable.
+A folder that already holds runs cannot be copied or moved: each run names its working
+copy by full path, so such a start is refused. Start it where it was, or start empty by
+moving `runs.db`, its `runs.db-wal` and `runs.db-shm` side files and `workspaces\runs`
+aside together: a start deletes every working copy no run names. `start.cmd`
+follows only the plain `DataFolder` environment variable when it tidies the logs. The old
+`RunsDatabase`, `SettingsFile`, `Workspaces:Root` and `Opencode:HomeFolder` settings are
+refused at start (#538).
+
 The shipped defaults name this team's own board. A different team, or a person working
 on their own, changes them, or overrides them from Settings, to point the tool at their
 board (`docs/ADR-012-connectors-not-a-host.md`).
@@ -146,7 +160,7 @@ So the right pane is this same program in its other role: it holds a connection 
 engine open and prints what arrives. Nothing is stored on the way, which is why the pane
 shows this session and no other.
 
-**Both halves' output is also kept**, under `%LOCALAPPDATA%\KnowledgeNetwork-Code\logs` —
+**Both halves' output is also kept**, under the data folder's `logs` —
 `engine.log` is a copy of everything the engine's pane showed, and `page-server.log` is
 everything the page server said, with the colour instructions taken out so it reads
 properly in an editor. They are the tool's own health, not a record of your runs; those

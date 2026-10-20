@@ -582,6 +582,7 @@ public sealed partial class RunCoordinatorTests
             var landing = new PretendLanding();
             var baseMerge = new PretendBaseMerge(["README.md"], []);
             using var folder = new TempFolder("kn-coordinator-");
+            File.WriteAllText(Path.Combine(folder.Path, ".git"), "gitdir: pretend");
 
             var run = RunBuilder.Usual().Build()
                 .Succeeded(0, "Copied the repository and cut a branch.")

@@ -12,6 +12,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
@@ -909,6 +910,39 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
+    [Fact]
+    public async Task RetryAsync_FolderLeftWithoutGit_RefusesAsGone()
+    {
+        // A folder a clean-up left behind is no working copy, and git can be asked nothing there (#538).
+        using var directory = new TempFolder("kn-retry-");
+        Directory.CreateDirectory(Path.Combine(directory.Path, "bin"));
+        var commits = Substitute.For<IStepCommits>();
+
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithCommits(commits)
+                .Build();
+
+            var run = (RunBuilder.Usual().Build() with { Directory = directory.Path })
+                .Succeeded(0, "Copied the repository and cut a branch.")
+                .Succeeded(1, "Wrote a plan.")
+                .Failed(2, "The change step failed.")
+                .WithStep(2, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = "c0ffee1" });
+
+            StoredRuns.AddWithMoves(store, run);
+
+            var before = store.Moves(run.Id).Count;
+            var result = await coordinator.RetryAsync(run.Id);
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeFalse();
+            result.Detail.ShouldBe("This run's working copy is gone, so run the card again.");
+            store.Moves(run.Id).Count.ShouldBe(before);
+            commits.ShouldHaveReceivedNoCallsBut();
+        });
+    }
+
     [NeedsGitFact]
     public async Task RetryAsync_StartedStepWithNoStartCommit_Refuses()
     {
@@ -1066,6 +1100,7 @@ public sealed partial class RunCoordinatorTests
     {
         // A run that recorded no branch cannot have its working copy rebuilt after a restart.
         using var directory = new TempFolder("kn-retry-");
+        File.WriteAllText(Path.Combine(directory.Path, ".git"), "gitdir: elsewhere");
 
         await WithFreshStore(async store =>
         {

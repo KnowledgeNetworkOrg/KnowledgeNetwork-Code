@@ -1,6 +1,7 @@
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -39,7 +40,7 @@ public sealed class SettingsStore(
     IOptionsMonitor<BoardOptions> board,
     IOptionsMonitor<StatusMappingOptions> statusMapping,
     IOptionsMonitor<RunOptions> runs,
-    IOptionsMonitor<SettingsFileOptions> file,
+    DataFolder data,
     ILogger<SettingsStore> logger) : ISettingsStore
 {
     private static readonly JsonSerializerOptions Format = new()
@@ -47,7 +48,7 @@ public sealed class SettingsStore(
         WriteIndented = true,
     };
 
-    public string FilePath => SettingsFile.Resolve(file.CurrentValue.SettingsFile);
+    public string FilePath => data.SettingsFile;
 
     public ToolSettings Read() => new()
     {
@@ -128,10 +129,4 @@ public sealed class SettingsStore(
             CancelRecordLimitMinutes = settings.Runs.CancelRecordLimitMinutes,
         },
     };
-}
-
-/// <summary>Where the settings file lives, bound from the configuration root rather than a section.</summary>
-public sealed class SettingsFileOptions
-{
-    public string? SettingsFile { get; set; }
 }

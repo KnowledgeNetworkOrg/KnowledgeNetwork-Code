@@ -2,10 +2,12 @@ using Dapper;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Startup;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Workspaces;
@@ -68,6 +70,41 @@ public sealed class WorkspaceProviderTests
             "main",
             "9f3b0cbdeadbeef0000000000000000000000000",
             DateTimeOffset.UtcNow)).ShouldBeOfType<WorkspaceException>();
+    }
+
+    [Fact]
+    public void Rebuild_FolderInAnotherDataFolder_Throws()
+    {
+        // A runs database copied from another data folder names that folder's working copies, and
+        // releasing or retrying one would change another copy's work (#538).
+        var mine = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data-mine"));
+        var theirs = DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-data-theirs"));
+
+        Should.Throw<WorkspaceException>(() => NewProvider(mine.Workspaces).Rebuild(
+            "someone/some-repo",
+            Path.Combine(theirs.RunsFolder, "31-a3f21b9c"),
+            "run/31-the-agent-steps-a3f21b9c",
+            "main",
+            "9f3b0cbdeadbeef0000000000000000000000000",
+            DateTimeOffset.UtcNow)).Message.ShouldContain("not this copy's to use", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task ReleaseAsync_LockNotHeld_ThrowsAndLeavesTheFolder()
+    {
+        using var workspace = await TempWorkspace.NewAsync("33-df75be8e");
+
+        var kept = Path.Combine(workspace.Runs, "33-df75be8e");
+        var head = await workspace.Git.RunAsync(workspace.Clone, ["rev-parse", "main"]);
+        var provider = NewProvider(workspace.Root, workspace.Git);
+        var handle = provider.Rebuild(
+            "someone/some-repo", kept, "run/33-df75be8e", "main", head.StandardOutput.Trim(), DateTimeOffset.UtcNow);
+
+        workspace.LetGoOfTheLock();
+
+        await Should.ThrowAsync<WorkspaceException>(() => provider.ReleaseAsync(handle));
+
+        Directory.Exists(kept).ShouldBeTrue();
     }
 
     [NeedsGitFact]
@@ -262,7 +299,7 @@ public sealed class WorkspaceProviderTests
         using var workspace = await TempWorkspace.NewAsync("33-9de10ac5");
 
         var kept = Path.Combine(workspace.Runs, "33-9de10ac5");
-        var database = Path.Combine(workspace.Root, "runs.db");
+        var database = workspace.Data.RunsDatabase;
         var store = new SqliteRunStore(database, NullLogger<SqliteRunStore>.Instance, TimeProvider.System);
         var run = RunBuilder.Usual().Identified("9de10ac5").ForCard(33, "A card").InDirectory(kept).Build();
 
@@ -302,6 +339,72 @@ public sealed class WorkspaceProviderTests
     }
 
     [Fact]
+    public async Task SweepAsync_LockNotHeld_LeavesEveryFolder()
+    {
+        using var workspace = await TempWorkspace.NewAsync("33-df75be8e");
+
+        var unowned = Path.Combine(workspace.Runs, "33-df75be8e");
+        workspace.LetGoOfTheLock();
+
+        await NewProvider(workspace.Root, workspace.Git).SweepAsync(
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        Directory.Exists(unowned).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task SweepAsync_SecondCopyHoldsAnotherDataFolder_LeavesFirstCopysFolders()
+    {
+        // The first copy is running and holds its data folder; a second copy holds a data folder of
+        // its own, with an empty store, and is pointed at the first copy's working copies (#538).
+        using var workspace = await TempWorkspace.NewAsync("33-df75be8e");
+        using var second = new TempFolder("kn-second-copy-");
+
+        var firstCopysRun = Path.Combine(workspace.Runs, "33-df75be8e");
+        workspace.LetGoOfTheLock();
+
+        // The first copy is another process, so its lock is the open file alone.
+        using var firstCopy = new FileStream(
+            workspace.Data.LockFile,
+            FileMode.OpenOrCreate,
+            FileAccess.ReadWrite,
+            FileShare.Read);
+
+        InstanceLock.TryAcquire(workspace.Data).ShouldBeNull();
+
+        using var secondLock = InstanceLock.TryAcquire(DataFolder.Resolve(second.Path));
+        secondLock.ShouldNotBeNull();
+
+        await NewProvider(workspace.Root, workspace.Git).SweepAsync(
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        Directory.Exists(firstCopysRun).ShouldBeTrue();
+    }
+
+    [NeedsGitFact]
+    public async Task SweepAsync_FolderNamingAnotherCopysClone_DeletesItWithoutGit()
+    {
+        // A data folder copied from another keeps working copies whose .git names the other
+        // copy's clone; git must not be run in that clone (#538).
+        using var theirs = await TempWorkspace.NewAsync("33-df75be8e");
+        using var mine = new TempFolder("kn-copied-");
+        var data = DataFolder.Resolve(mine.Path);
+        var copied = Directory.CreateDirectory(Path.Combine(data.RunsFolder, "33-df75be8e")).FullName;
+
+        File.Copy(Path.Combine(theirs.Runs, "33-df75be8e", ".git"), Path.Combine(copied, ".git"));
+        theirs.LetGoOfTheLock();
+
+        using var myLock = InstanceLock.TryAcquire(data);
+        var git = Substitute.For<IGitRunner>();
+
+        await NewProvider(data.Workspaces, git).SweepAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        Directory.Exists(copied).ShouldBeFalse();
+        Directory.Exists(Path.Combine(theirs.Runs, "33-df75be8e")).ShouldBeTrue();
+        git.ShouldHaveReceivedNoCallsBut();
+    }
+
+    [Fact]
     public async Task SweepAsync_RunsFolderEmpty_DoesNothing()
     {
         using var workspace = await TempWorkspace.NewAsync();
@@ -336,13 +439,20 @@ public sealed class WorkspaceProviderTests
     {
         private readonly TempFolder _folder;
 
-        private TempWorkspace(string root, string clone, IGitRunner git, TempFolder folder)
+        /// <summary>Held the way the running tool holds it: the sweep deletes only inside a data folder it holds.</summary>
+        private readonly InstanceLock _lock;
+
+        private TempWorkspace(DataFolder data, string clone, IGitRunner git, TempFolder folder)
         {
-            Root = root;
+            Data = data;
+            Root = data.Workspaces;
             Clone = clone;
             Git = git;
             _folder = folder;
+            _lock = InstanceLock.TryAcquire(data)!;
         }
+
+        public DataFolder Data { get; }
 
         public string Root { get; }
 
@@ -352,10 +462,13 @@ public sealed class WorkspaceProviderTests
 
         public string Runs => Path.Combine(Root, "runs");
 
+        public void LetGoOfTheLock() => _lock.Dispose();
+
         public static async Task<TempWorkspace> NewAsync(params string[] folders)
         {
             var temp = new TempFolder("kn-sweep-");
-            var root = temp.Path;
+            var data = DataFolder.Resolve(temp.Path);
+            var root = data.Workspaces;
             var clone = Path.Combine(root, "repos", "someone", "some-repo");
 
             Directory.CreateDirectory(clone);
@@ -378,7 +491,7 @@ public sealed class WorkspaceProviderTests
                     ["worktree", "add", "-b", $"run/{folder}", Path.Combine(root, "runs", folder)]);
             }
 
-            return new TempWorkspace(root, clone, git, temp);
+            return new TempWorkspace(data, clone, git, temp);
         }
 
         public void Dispose()
@@ -386,6 +499,7 @@ public sealed class WorkspaceProviderTests
             // The pool otherwise keeps a runs database open and the delete fails.
             SqliteConnection.ClearAllPools();
 
+            _lock.Dispose();
             _folder.Dispose();
         }
     }

@@ -271,6 +271,26 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void Check_Always_ForbidsStartingTheToolOrAnythingThatKeepsRunning()
+    {
+        // The steps that run checks are the ones a card's "start the tool and try it" reaches (#538).
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Did the thing.");
+
+        prompt.ShouldContain("Do not start KnowledgeNetwork-Code", Case.Sensitive);
+        prompt.ShouldContain("keeps running after its command ends", Case.Sensitive);
+        prompt.ShouldContain("Where a check needs one, say it was not run and why", Case.Sensitive);
+    }
+
+    [Fact]
+    public void FixAfterCheck_Always_ForbidsStartingTheToolOrAnythingThatKeepsRunning()
+    {
+        var prompt = AgentPrompts.FixAfterCheck(Brief, "FAIL\nThe check could not reach the engine.");
+
+        prompt.ShouldContain("Do not start KnowledgeNetwork-Code", Case.Sensitive);
+        prompt.ShouldContain("Where a check needs one, say it was not run and why", Case.Sensitive);
+    }
+
+    [Fact]
     public void Review_Always_ForbidsGit()
     {
         AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.")

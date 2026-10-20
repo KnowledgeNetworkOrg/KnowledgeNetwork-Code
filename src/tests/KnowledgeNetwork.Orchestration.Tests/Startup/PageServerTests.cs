@@ -85,7 +85,8 @@ public sealed class PageServerTests
             new NoProcesses(),
             new PageServerOutput(),
             starting ?? new PageServerStart(),
-            Options.Create(new StartupOptions { PageUrl = pageUrl }));
+            Options.Create(new StartupOptions { PageUrl = pageUrl }),
+            DataFolder.Resolve(Path.Combine(Path.GetTempPath(), "kn-page-server-unused")));
 
     /// <summary>
     /// Stands in for the thing that launches the dev server, which asking for an address never does.

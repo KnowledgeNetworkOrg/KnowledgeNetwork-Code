@@ -98,7 +98,8 @@ public sealed class PageServer(
     IProcessRunner processes,
     IPageServerOutput output,
     PageServerStart starting,
-    IOptions<StartupOptions> options) : IPageServer
+    IOptions<StartupOptions> options,
+    DataFolder data) : IPageServer
 {
     private readonly StartupOptions _options = options.Value;
 
@@ -414,11 +415,11 @@ public sealed class PageServer(
     /// Appended to rather than emptied, because this is the copy you come back to afterwards and
     /// yesterday's session is often the one you want. A dated banner separates them.
     /// </remarks>
-    private static string PrepareLogFile()
+    private string PrepareLogFile()
     {
-        LogFiles.EnsureFolderExists();
+        var path = LogFiles.PageServer(data);
 
-        var path = LogFiles.PageServer;
+        Directory.CreateDirectory(data.Logs);
 
         File.AppendAllText(
             path,

@@ -1,10 +1,11 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 
 namespace KnowledgeNetwork.Orchestration.Startup;
 
 /// <summary>
-/// One copy of the tool at a time, held by an open file beside the runs database.
+/// One copy of the tool at a time per data folder, held by an open file inside it.
 /// </summary>
 /// <remarks>
 /// <b>An open handle, not a process id.</b> Writing a process id and later asking whether that
@@ -14,25 +15,56 @@ namespace KnowledgeNetwork.Orchestration.Startup;
 /// lock to clean up by hand. The process id is written only so a refusal can name the copy that is
 /// running.
 ///
-/// <b>Beside the runs database, not the network address.</b> The address is a setting and can
-/// differ between two copies; the database is what two copies must not share. Anyone pointing the
-/// database at another file — a test, a second install — gets a lock of their own automatically.
+/// <b>On the whole data folder, not the runs database or the network address</b> (#538). The
+/// address is a setting and can differ between two copies, and the database is only part of what
+/// two copies must not share: that is everything the data folder holds.
 /// </remarks>
 public sealed class InstanceLock : IDisposable
 {
+    /// <summary>The data folders this process holds the lock on, so a clean-up can ask before it deletes.</summary>
+    /// <remarks>
+    /// Static because the lock itself is a fact about the process, not about any one object: the
+    /// operating system holds it for the process until the handle closes.
+    /// </remarks>
+    private static readonly ConcurrentDictionary<InstanceLock, DataFolder> Held = new();
+
     private readonly FileStream _stream;
 
     private InstanceLock(FileStream stream) => _stream = stream;
 
-    /// <summary>The lock file that guards <paramref name="runsDatabasePath"/>.</summary>
-    public static string PathFor(string runsDatabasePath) => runsDatabasePath + ".lock";
+    /// <summary>
+    /// Whether this process holds the lock on a data folder that holds <paramref name="path"/>.
+    /// </summary>
+    /// <remarks>
+    /// Asked by every clean-up that deletes folders: a copy deletes only what it holds the lock
+    /// over, so a store it opened somewhere else can never vouch for another copy's folders.
+    /// </remarks>
+    public static bool Covers(string path) => Held.Values.Any(folder => folder.Holds(path));
 
     /// <summary>
-    /// Takes the lock at <paramref name="lockPath"/>, or returns null when another process holds it.
+    /// Takes the lock on <paramref name="folder"/>, or returns null when another copy holds it.
     /// Any other failure to open the file throws.
     /// </summary>
     /// <remarks>The file is left behind on release: the open handle is the lock, not the file.</remarks>
-    public static InstanceLock? TryAcquire(string lockPath)
+    public static InstanceLock? TryAcquire(DataFolder folder)
+    {
+        var acquired = TryAcquire(folder.LockFile);
+
+        if (acquired is not null)
+        {
+            Held[acquired] = folder;
+        }
+
+        return acquired;
+    }
+
+    /// <summary>
+    /// The process id written into <paramref name="folder"/>'s lock file, or null when none can be read.
+    /// </summary>
+    /// <remarks>It decides nothing: whether the lock is held is the open handle's answer.</remarks>
+    public static int? HolderOf(DataFolder folder) => HolderOf(folder.LockFile);
+
+    private static InstanceLock? TryAcquire(string lockPath)
     {
         var folder = Path.GetDirectoryName(lockPath);
         if (!string.IsNullOrEmpty(folder))
@@ -80,11 +112,7 @@ public sealed class InstanceLock : IDisposable
         return new InstanceLock(stream);
     }
 
-    /// <summary>
-    /// The process id written into <paramref name="lockPath"/>, or null when none can be read.
-    /// </summary>
-    /// <remarks>It decides nothing: whether the lock is held is the open handle's answer.</remarks>
-    public static int? HolderOf(string lockPath)
+    private static int? HolderOf(string lockPath)
     {
         try
         {
@@ -112,5 +140,9 @@ public sealed class InstanceLock : IDisposable
         }
     }
 
-    public void Dispose() => _stream.Dispose();
+    public void Dispose()
+    {
+        Held.TryRemove(this, out _);
+        _stream.Dispose();
+    }
 }

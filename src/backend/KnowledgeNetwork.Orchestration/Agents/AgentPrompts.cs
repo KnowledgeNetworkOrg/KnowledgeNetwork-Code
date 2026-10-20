@@ -283,6 +283,7 @@ public static class AgentPrompts
         - {NarrowTestAfterCheckInstruction}
         - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
+        - {NoLastingProgramsInstruction}
         - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
         - {NotThisChangeInstruction}
         - {LockedFilesInstruction}
@@ -356,6 +357,7 @@ public static class AgentPrompts
 
         Rules for this step:
         - Do not run git, the GitHub CLI or docker.
+        - {NoLastingProgramsInstruction}
         - Where the repository has a lockfile, install dependencies from it without changing it
           (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
         - You may fix a mistake in the change if any of these fails because of it. Do not start new
@@ -629,6 +631,17 @@ public static class AgentPrompts
         "The one exception: after your last edit, run only the failing test the check named, once; if "
         + "it named none, run the narrowest test or build that covers your fix. Never the whole "
         + "repository, even where the card lists it; the check runs again afterwards.";
+
+    /// <summary>
+    /// For Check and a Fix after a Check, the steps that run checks: a copy of this tool, or anything
+    /// else that outlives its command, never returns to the step, and a second copy of the tool
+    /// shares the running one's machine (#538).
+    /// </summary>
+    private const string NoLastingProgramsInstruction =
+        "Do not start KnowledgeNetwork-Code, the tool running this step, nor any program that keeps "
+        + "running after its command ends, such as a web server or a file watcher, even where the card "
+        + "or the plan asks for one. Where a check needs one, say it was not run and why, and do not "
+        + "work around it.";
 
     /// <summary>
     /// For a Fix after a Check: a failure this change did not cause and the card may not touch is

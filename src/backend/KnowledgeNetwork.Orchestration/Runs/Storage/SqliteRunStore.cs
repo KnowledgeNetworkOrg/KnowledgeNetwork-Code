@@ -11,34 +11,6 @@ using Microsoft.Extensions.Logging;
 namespace KnowledgeNetwork.Orchestration.Runs.Storage;
 
 /// <summary>
-/// Where the runs database file lives.
-/// </summary>
-/// <remarks>
-/// Modelled exactly on <c>SettingsFile</c>: a location a person can override, defaulting to the
-/// same local application-data folder everything else this tool owns already lives in. Since
-/// 2026-09-14 this store is the one <c>IRunStore</c> the tool registers, and the path it is
-/// given comes from here.
-/// </remarks>
-public static class RunsDatabaseFile
-{
-    /// <summary>Configuration key that overrides the location, mainly so tests need not touch a real one.</summary>
-    public const string PathKey = "RunsDatabase";
-
-    public static string Resolve(string? configured)
-    {
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            return Path.GetFullPath(configured);
-        }
-
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var baseFolder = string.IsNullOrWhiteSpace(appData) ? Path.GetTempPath() : appData;
-
-        return Path.Combine(baseFolder, "KnowledgeNetwork-Code", "runs.db");
-    }
-}
-
-/// <summary>
 /// The runs database is a file this version will not open. Its message is a sentence for the
 /// person, and its fields say which refusal it is, so a start can act on a layout mismatch while
 /// printing the rest as they stand.

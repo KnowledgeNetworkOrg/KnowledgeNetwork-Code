@@ -51,7 +51,11 @@ rem  server forwards to exactly this one and the engine only accepts calls from
 rem  exactly that one. A default that moved would break both quietly.
 set "ENGINEURL=http://localhost:5000"
 
+rem  The logs are in the engine's data folder (#538). Only the plain DataFolder
+rem  environment variable is followed here; a folder moved any other way keeps
+rem  its logs untidied.
 set "LOGDIR=%LOCALAPPDATA%\KnowledgeNetwork-Code\logs"
+if defined DataFolder set "LOGDIR=%DataFolder%\logs"
 set "PAGELOG=%LOGDIR%\page-server.log"
 set "ENGINELOG=%LOGDIR%\engine.log"
 

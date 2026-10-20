@@ -25,16 +25,21 @@ public sealed class RunsDatabaseWipeTests : IDisposable
     private readonly ScriptedGit _git = new();
     private readonly PretendWorkspaces _workspaces = new();
 
+    /// <summary>Held the way the running tool holds it: a wipe deletes only inside a data folder it holds.</summary>
+    private readonly InstanceLock _lock;
+
     public RunsDatabaseWipeTests()
     {
         _root = _folder.Path;
-        _database = Path.Combine(_root, "runs.db");
+        _database = DataFolder.Resolve(_root).RunsDatabase;
+        _lock = InstanceLock.TryAcquire(DataFolder.Resolve(_root))!;
     }
 
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
 
+        _lock.Dispose();
         _folder.Dispose();
     }
 
@@ -49,12 +54,6 @@ public sealed class RunsDatabaseWipeTests : IDisposable
 
         _git.HeadByDirectory[first.Directory!] = first.BaseCommit!;
         _git.HeadByDirectory[second.Directory!] = second.BaseCommit!;
-
-        // Held the way the running tool holds it, so the wipe is shown to leave it alone and the
-        // copy that is wiping is never unlocked part-way.
-        using var instanceLock = InstanceLock.TryAcquire(InstanceLock.PathFor(_database));
-
-        instanceLock.ShouldNotBeNull();
 
         var settings = Touch("settings.json");
         var log = Touch(Path.Combine("logs", "engine.log"));
@@ -74,14 +73,33 @@ public sealed class RunsDatabaseWipeTests : IDisposable
         RunsDatabaseLayout.FilesToDelete(_database).Count.ShouldBe(3);
         RunsDatabaseLayout.FilesToDelete(_database).ShouldAllBe(file => !File.Exists(file));
 
-        // Still held, so a second copy is still refused after the wipe.
-        File.Exists(InstanceLock.PathFor(_database)).ShouldBeTrue();
-        InstanceLock.TryAcquire(InstanceLock.PathFor(_database)).ShouldBeNull();
+        // Still held, so the copy that wiped is never unlocked part-way and a second copy is still
+        // refused after the wipe.
+        File.Exists(DataFolder.Resolve(_root).LockFile).ShouldBeTrue();
+        InstanceLock.TryAcquire(DataFolder.Resolve(_root)).ShouldBeNull();
 
         // Settings, logs and the shared clones are the things a wipe must never touch.
         File.Exists(settings).ShouldBeTrue();
         File.Exists(log).ShouldBeTrue();
         File.Exists(clone).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task WipeAsync_LockNotHeld_ThrowsAndDeletesNothing()
+    {
+        // #538: whoever calls it, a copy that does not hold the data folder's lock may be wiping
+        // another copy's database and working copies.
+        var run = Copy("11111111");
+
+        Add(run);
+
+        _git.HeadByDirectory[run.Directory!] = run.BaseCommit!;
+        _lock.Dispose();
+
+        await Should.ThrowAsync<InvalidOperationException>(() => NewWipe().WipeAsync(_database));
+
+        Directory.Exists(run.Directory).ShouldBeTrue();
+        File.Exists(_database).ShouldBeTrue();
     }
 
     [Fact]

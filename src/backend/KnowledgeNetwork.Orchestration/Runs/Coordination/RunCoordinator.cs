@@ -792,7 +792,9 @@ public sealed class RunCoordinator(
                 return RetryRefused("This run has no working copy to retry from, so run the card again.");
             }
 
-            if (!Directory.Exists(directory))
+            // A folder with no .git in it is no working copy, only what a deletion left, and git can
+            // be asked nothing there (#538).
+            if (!File.Exists(Path.Combine(directory, ".git")) && !Directory.Exists(Path.Combine(directory, ".git")))
             {
                 return RetryRefused("This run's working copy is gone, so run the card again.");
             }

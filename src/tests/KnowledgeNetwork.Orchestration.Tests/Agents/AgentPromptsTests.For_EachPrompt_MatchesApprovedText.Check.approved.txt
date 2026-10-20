@@ -37,6 +37,7 @@ here — it needs a browser, a person or a service — say so rather than skippi
 
 Rules for this step:
 - Do not run git, the GitHub CLI or docker.
+- Do not start KnowledgeNetwork-Code, the tool running this step, nor any program that keeps running after its command ends, such as a web server or a file watcher, even where the card or the plan asks for one. Where a check needs one, say it was not run and why, and do not work around it.
 - Where the repository has a lockfile, install dependencies from it without changing it
   (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
 - You may fix a mistake in the change if any of these fails because of it. Do not start new

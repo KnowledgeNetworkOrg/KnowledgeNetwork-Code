@@ -1,3 +1,5 @@
+using KnowledgeNetwork.Orchestration.Startup;
+
 namespace KnowledgeNetwork.Orchestration.Agents;
 
 /// <summary>
@@ -40,8 +42,9 @@ public sealed class OpencodeOptions
     public string Variant { get; set; } = "";
 
     /// <summary>
-    /// The configuration home opencode runs under, as <c>XDG_CONFIG_HOME</c>. Empty means a folder
-    /// of this tool's own under the platform's local application data folder.
+    /// The configuration home opencode runs under, as <c>XDG_CONFIG_HOME</c>: the data folder's
+    /// <c>opencode-home</c>, set at start. A test sets it directly. Empty means the default data
+    /// folder's.
     /// </summary>
     /// <remarks>
     /// What the home keeps out, and what is copied in, is <see cref="OpencodeConfig"/>'s to say.
@@ -49,21 +52,8 @@ public sealed class OpencodeOptions
     public string HomeFolder { get; set; } = "";
 
     /// <summary>The configuration home as an absolute path, with the default filled in.</summary>
-    public string ResolveHome()
-    {
-        if (!string.IsNullOrWhiteSpace(HomeFolder))
-        {
-            return Path.GetFullPath(HomeFolder);
-        }
-
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-
-        // Not every platform has that folder configured; a temp folder is a poor home but a
-        // working one, and is better than failing to start.
-        var baseFolder = string.IsNullOrWhiteSpace(appData) ? Path.GetTempPath() : appData;
-
-        return Path.Combine(baseFolder, "KnowledgeNetwork-Code", "opencode-home");
-    }
+    public string ResolveHome() =>
+        string.IsNullOrWhiteSpace(HomeFolder) ? DataFolder.Resolve(null).OpencodeHome : Path.GetFullPath(HomeFolder);
 
     /// <summary>
     /// How long one agent step may take before its process tree is killed. 0, the default, means

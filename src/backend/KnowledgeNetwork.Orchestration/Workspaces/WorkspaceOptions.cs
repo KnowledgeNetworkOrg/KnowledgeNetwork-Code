@@ -1,3 +1,5 @@
+using KnowledgeNetwork.Orchestration.Startup;
+
 namespace KnowledgeNetwork.Orchestration.Workspaces;
 
 /// <summary>
@@ -8,14 +10,17 @@ public sealed class WorkspaceOptions
     public const string SectionName = "Workspaces";
 
     /// <summary>
-    /// The folder everything else hangs off. Empty means the platform's local application data
-    /// folder.
+    /// The folder everything else hangs off: the data folder's <c>workspaces</c>, set at start. A
+    /// test sets it directly. Empty means the default data folder's.
     /// </summary>
     /// <remarks>
     /// Deliberately outside the source tree, for the same reason a build output folder is: these
     /// are large, disposable, specific to one machine, and must never be committed by accident. A
     /// workspace under the repository would also sit inside the repository being analysed, which
     /// is a class of confusion worth never having.
+    /// <para>
+    /// Not a setting of its own: <c>Workspaces:Root</c> is refused at start (<see cref="DataFolder.RetiredKeys"/>).
+    /// </para>
     /// </remarks>
     public string Root { get; set; } = "";
 
@@ -46,20 +51,33 @@ public sealed class WorkspaceOptions
     private const int DefaultGateWaitMinutes = 20;
 
     /// <summary>The root as an absolute path, with the default filled in.</summary>
-    public string ResolveRoot()
+    public string ResolveRoot() =>
+        string.IsNullOrWhiteSpace(Root) ? DataFolder.Resolve(null).Workspaces : Path.GetFullPath(Root);
+
+    /// <summary>The folder every working copy is cut into, one folder per run.</summary>
+    public string ResolveRunsFolder() => Path.Combine(ResolveRoot(), "runs");
+
+    /// <summary>
+    /// Whether <paramref name="directory"/> is one of the folders directly inside the runs folder,
+    /// which is where the tool puts every working copy it makes. A path that cannot be read is not.
+    /// </summary>
+    public bool IsRunFolder(string directory)
     {
-        if (!string.IsNullOrWhiteSpace(Root))
+        string parent;
+
+        try
         {
-            return Path.GetFullPath(Root);
+            parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory))) ?? "";
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
         }
 
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-
-        // Not every platform has that folder configured; a temp folder is a poor home but a
-        // working one, and is better than failing to start.
-        var baseFolder = string.IsNullOrWhiteSpace(appData) ? Path.GetTempPath() : appData;
-
-        return Path.Combine(baseFolder, "KnowledgeNetwork-Code", "workspaces");
+        return string.Equals(
+            Path.TrimEndingDirectorySeparator(parent),
+            Path.TrimEndingDirectorySeparator(ResolveRunsFolder()),
+            StringComparison.OrdinalIgnoreCase);
     }
 
     public TimeSpan NetworkTimeout => TimeSpan.FromSeconds(NetworkTimeoutSeconds);

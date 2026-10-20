@@ -124,32 +124,3 @@ public sealed class ToolSettings
         _ => null,
     };
 }
-
-/// <summary>Where the writable settings file lives.</summary>
-public static class SettingsFile
-{
-    /// <summary>Configuration key that overrides the location, mainly so tests need not touch a real one.</summary>
-    public const string PathKey = "SettingsFile";
-
-    /// <summary>
-    /// The configured path, or the platform's local application data folder.
-    /// </summary>
-    /// <remarks>
-    /// Deliberately not <c>appsettings.json</c>. That file ships with the tool and is
-    /// source-controlled, so a user who edits it is fighting the next update and risks committing
-    /// their own account name into somebody else's repository. This one belongs to the running
-    /// installation, in the same place its working copies already go.
-    /// </remarks>
-    public static string Resolve(string? configured)
-    {
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            return Path.GetFullPath(configured);
-        }
-
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var baseFolder = string.IsNullOrWhiteSpace(appData) ? Path.GetTempPath() : appData;
-
-        return Path.Combine(baseFolder, "KnowledgeNetwork-Code", "settings.json");
-    }
-}

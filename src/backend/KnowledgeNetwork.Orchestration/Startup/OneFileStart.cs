@@ -42,7 +42,8 @@ public interface IOneFileStart
 public sealed class OneFileStart(
     IToolchainCheck toolchain,
     IPageServer pageServer,
-    IOptions<StartupOptions> options) : IOneFileStart
+    IOptions<StartupOptions> options,
+    DataFolder data) : IOneFileStart
 {
     private readonly StartupOptions _options = options.Value;
 
@@ -142,7 +143,7 @@ public sealed class OneFileStart(
 
         // Where both halves are kept. Named every time rather than only on failure, because the
         // moment you want this path is the moment the window has already gone.
-        say.WriteLine($"  Logs kept in   {LogFiles.Folder}");
+        say.WriteLine($"  Logs kept in   {data.Logs}");
 
         say.WriteLine();
         say.WriteLine(page.Outcome == PageServerOutcome.Started

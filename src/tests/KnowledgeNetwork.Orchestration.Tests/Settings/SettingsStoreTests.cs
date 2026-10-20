@@ -2,6 +2,7 @@ using System.Reflection;
 using KnowledgeNetwork.Orchestration.Board;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Settings;
+using KnowledgeNetwork.Orchestration.Startup;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 
@@ -85,7 +86,7 @@ public sealed class SettingsStoreTests
         using var folder = new TempFolder();
 
         var file = FileIn(folder);
-        var path = file.CurrentValue.SettingsFile!;
+        var path = file.SettingsFile;
 
         await File.WriteAllTextAsync(path, """{ "Review": { "Rounds": 2 } }""");
 
@@ -296,11 +297,10 @@ public sealed class SettingsStoreTests
         .Where(property => property.PropertyType == typeof(string))
         .ToArray();
 
-    private static FixedOptions<SettingsFileOptions> FileIn(TempFolder folder) =>
-        new(new SettingsFileOptions { SettingsFile = Path.Combine(folder.Path, "settings.json") });
+    private static DataFolder FileIn(TempFolder folder) => DataFolder.Resolve(folder.Path);
 
     private static SettingsStore NewStore(
-        FixedOptions<SettingsFileOptions> file,
+        DataFolder file,
         FixedOptions<StatusMappingOptions> mapping,
         FixedOptions<RunOptions>? runs = null) =>
         new(

@@ -20,19 +20,11 @@ namespace KnowledgeNetwork.Orchestration.Startup;
 /// </remarks>
 public static class LogFiles
 {
-    /// <summary>Beside the settings and the working copies, because it is the same kind of thing.</summary>
-    public static string Folder { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "KnowledgeNetwork-Code",
-        "logs");
-
     /// <summary>Everything the engine's own pane showed.</summary>
-    public static string Engine => Path.Combine(Folder, "engine.log");
+    public static string Engine(DataFolder data) => Path.Combine(data.Logs, "engine.log");
 
     /// <summary>Everything the page server said, kept for reading back afterwards.</summary>
-    public static string PageServer => Path.Combine(Folder, "page-server.log");
-
-    public static void EnsureFolderExists() => Directory.CreateDirectory(Folder);
+    public static string PageServer(DataFolder data) => Path.Combine(data.Logs, "page-server.log");
 }
 
 /// <summary>
@@ -68,7 +60,7 @@ public sealed class ConsoleTee : IDisposable
     {
         try
         {
-            LogFiles.EnsureFolderExists();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
             // Appended, never truncated: the previous session's tail is often the reason you are
             // reading it at all.
