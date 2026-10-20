@@ -1,5 +1,8 @@
+using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Shouldly;
@@ -164,6 +167,82 @@ public sealed class OpencodeHarnessTests
         environment["OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"].ShouldBe("1");
         environment["OPENCODE_DISABLE_EXTERNAL_SKILLS"].ShouldBe("1");
         environment.ContainsKey("OPENCODE_DISABLE_CLAUDE_CODE").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_ButtonsAddressGiven_PutsTheButtonsInTheConfiguration()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest
+        {
+            WorkingDirectory = ".",
+            Prompt = "hello",
+            ButtonsAddress = "http://127.0.0.1:5000/buttons/abc/mcp",
+        });
+
+        var config = JsonNode.Parse(process.Launched!.Environment![OpencodeConfig.Variable])!.AsObject();
+        var mcp = config["mcp"]!.AsObject();
+
+        mcp.Count.ShouldBe(1);
+        mcp["kncode"]!["url"]!.GetValue<string>().ShouldBe("http://127.0.0.1:5000/buttons/abc/mcp");
+    }
+
+    [Fact]
+    public async Task RunAsync_NoButtonsAddress_PutsNoMcpEntry()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new OpencodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        var config = JsonNode.Parse(process.Launched!.Environment![OpencodeConfig.Variable])!.AsObject();
+
+        config.ContainsKey("mcp").ShouldBeFalse();
+    }
+
+    [NeedsOpencodeCliFact]
+    public async Task RunAsync_RealOpencodeWithButtons_PressesTheVerdict()
+    {
+        using var home = new TempFolder("kn-opencode-");
+        using var workspace = new TempFolder("kn-opencode-");
+
+        await File.WriteAllTextAsync(
+            Path.Combine(workspace.Path, "discount.js"),
+            "function applyDiscount(price, percent) {\n  return price - price * percent;\n}\n");
+
+        var server = new ButtonServer(NullLogger<ButtonServer>.Instance);
+        using var listener = ButtonListener.Start(server);
+        using var buttons = server.Open("run", 1);
+
+        var harness = new OpencodeHarness(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new OpencodeOptions { HomeFolder = home.Path }),
+            NullLogger<OpencodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest
+        {
+            WorkingDirectory = workspace.Path,
+            Prompt = "Review discount.js. applyDiscount(price, percent) should return price minus percent "
+                + "percent of price. Press the submit_verdict button with your verdict, then reply with "
+                + "your findings.",
+            ButtonsAddress = buttons.Address,
+            Timeout = TimeSpan.FromMinutes(5),
+        });
+
+        buttons.Verdict.ShouldNotBeNull("the agent did not press the verdict button");
     }
 
     [NeedsOpencodeCliFact]

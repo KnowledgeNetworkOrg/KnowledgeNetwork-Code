@@ -16,6 +16,7 @@ public sealed class AgentWatch(IRunEventHub events, ILogger<AgentWatch> logger)
         string directory,
         string prompt,
         string? model,
+        string? buttonsAddress,
         CancellationToken cancellationToken)
     {
         var outcome = AgentOutcome.Failed;
@@ -32,7 +33,13 @@ public sealed class AgentWatch(IRunEventHub events, ILogger<AgentWatch> logger)
         try
         {
             await foreach (var next in agent.RunAsync(
-                new AgentRunRequest { WorkingDirectory = directory, Prompt = prompt, Model = model },
+                new AgentRunRequest
+                {
+                    WorkingDirectory = directory,
+                    Prompt = prompt,
+                    Model = model,
+                    ButtonsAddress = buttonsAddress,
+                },
                 cancellationToken))
             {
                 // Every event, not only the three kinds below that this step's own verdict needs.

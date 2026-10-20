@@ -434,7 +434,7 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(After(run, (1, planned)), 2, Brief);
 
-        var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
         var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
@@ -444,7 +444,7 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
 
-        var review = "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.";
+        var review = "Must fix:\n1. src/Reader.cs:2 does not buffer.";
         var answer = "Leave the test alone.";
         var decided = await AnsweredAsync(
             repository, After(run, (1, planned), (2, edited), (3, reviewed), (4, flagged)), 5, answer);

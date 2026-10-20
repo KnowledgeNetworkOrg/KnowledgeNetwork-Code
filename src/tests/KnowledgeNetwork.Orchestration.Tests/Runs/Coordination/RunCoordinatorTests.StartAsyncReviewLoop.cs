@@ -125,6 +125,33 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_ReviewFinishes_StoresItsVerdictOnTheStep()
+    {
+        // The verdict travels back as a value (LoopRules decides by it) and is written onto the
+        // Review step, so the pull request and a restart read it back rather than searching a reply.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Minor))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+
+            var stored = store.Find(started.Id)!
+                .Steps.Where(step => step.Kind == RunStepKind.Review)
+                .Select(step => step.ReviewVerdict)
+                .ToList();
+
+            stored.ShouldBe([ReviewVerdict.Revise, ReviewVerdict.Minor]);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_ReviewNeverClean_WaitsAtADecideAfterTheFifthFix()
     {
         // Five is a ceiling, not a target. Reaching it asks a person rather than failing the run

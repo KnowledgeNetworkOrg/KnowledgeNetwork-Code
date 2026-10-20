@@ -216,8 +216,8 @@ public sealed class LandingStepTests
                     RunStepKind.Edit,
                     RunStepKind.Check,
                     RunStepKind.Land)
-                .Recording(3, first, null)
-                .Recording(5, second, null));
+                .Recording(3, first, null, verdict: ReviewVerdict.Revise)
+                .Recording(5, second, null, verdict: ReviewVerdict.Minor));
 
         var body = github.Asked!.Body;
 
@@ -258,7 +258,7 @@ public sealed class LandingStepTests
                     RunStepKind.Review,
                     RunStepKind.Edit,
                     RunStepKind.Land)
-                .Recording(3, review, null));
+                .Recording(3, review, null, verdict: ReviewVerdict.Revise));
 
         var body = github.Asked!.Body;
 
@@ -293,7 +293,7 @@ public sealed class LandingStepTests
                     RunStepKind.Edit,
                     RunStepKind.Review,
                     RunStepKind.Land)
-                .Recording(3, review, null));
+                .Recording(3, review, null, verdict: ReviewVerdict.Revise));
 
         var body = github.Asked!.Body;
         var reviewerSection = body[

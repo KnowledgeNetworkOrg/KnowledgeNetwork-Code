@@ -14,10 +14,11 @@ public static class ReplyJudge
     /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
     /// change only if the working copy actually differs — unless it is a fix answering a review or
     /// a check, which may correctly find nothing to fix. A check is a pass only if the agent said
-    /// so in the one word it was asked for. A review is a review if the reviewer gave one of its
-    /// three verdicts — and whichever it gave, the review succeeded.
+    /// so in the one word it was asked for. A review is a review if the reviewer pressed one of its
+    /// three verdicts — and whichever it pressed, the review succeeded.
     /// </remarks>
-    internal static StepJudgement Judge(RunStepKind kind, WatchedAgent watched, bool touchedFiles, bool mayChangeNothing)
+    internal static StepJudgement Judge(
+        RunStepKind kind, WatchedAgent watched, bool touchedFiles, bool mayChangeNothing, ReviewVerdict? pressed)
     {
         if (watched.Outcome != AgentOutcome.Succeeded)
         {
@@ -54,16 +55,12 @@ public static class ReplyJudge
                 _ => new StepJudgement(false, false, "the agent did not say whether the check passed"),
             },
 
-            RunStepKind.Review when ReviewReply.VerdictOf(watched.Message) is not null =>
-                new StepJudgement(true, false, null),
-
-            RunStepKind.Review when string.IsNullOrWhiteSpace(watched.Message) =>
-                new StepJudgement(false, false, "the reviewer said nothing"),
+            RunStepKind.Review when pressed is not null => new StepJudgement(true, false, null),
 
             RunStepKind.Review => new StepJudgement(
                 false,
                 false,
-                "the reviewer answered, but the tool could not read a verdict from its answer"),
+                "the reviewer finished without giving a verdict"),
 
             _ => new StepJudgement(false, false, "this step is not the agent's to run"),
         };
@@ -192,8 +189,7 @@ public static class ReplyJudge
     }
 
     /// <summary>
-    /// The flag a reply raised, read off a line on its own the way
-    /// <see cref="ReviewReply.VerdictOf"/> reads a verdict: <c>FLAG: scope: one question</c> becomes
+    /// The flag a reply raised, read off a line of its own: <c>FLAG: scope: one question</c> becomes
     /// a flag whose category is <c>scope</c> and whose question is the words after it. An unknown
     /// category is read as <c>ambiguous</c>, and the question is kept.
     /// </summary>

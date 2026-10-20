@@ -1,0 +1,15 @@
+1. fixed — the names and reasons now go on one single `Assumptions:` line, below.
+
+Person-asked items:
+- One single `Assumptions:` line naming every test — fixed.
+- `ChangeNoReviewSaw` snapshot named with why, and `mustFix: []` explained as unknown — fixed.
+- Earlier claim about the other snapshots corrected — fixed.
+- Edit step’s assumptions repeated on the same line — fixed.
+- `RUN_STORE_DESIGN.md` names `reviewVerdict` — fixed.
+- `StepReply` top summary no longer says it reads a verdict — fixed.
+- `PullRequestWordsTests.cs` example sentence now says “the reviewer finished without giving a verdict” — fixed.
+- No stored verdict no longer opens the reviewer section with a blank line, and the test checks it — fixed.
+- Plan and Check cases added to `RunAsync_EditStep_OffersNoButtons` — fixed.
+- Test `ButtonListener` now answers GET with 405 and DELETE with 200 — fixed.
+
+Assumptions: `PullRequestWordsTests` changes and why: deleted `ReviewerSection_VerdictInItalicsOrCode_BoldsItWithoutThem`, `ReviewerSection_VerdictLineHoldsMarkers_ShowsOneCleanBoldLine` and `ReviewerSection_ReplyOpensWithAPreamble_BoldsTheVerdictLine` because the heading now comes from the step's stored verdict and the reply is quoted as prose, so no reply line is stripped and a preamble no longer matters; changed `ReviewerSection_FixFailedBeforeTheNextReview_QuotesTheReviewBeforeIt`, `ReviewerSection_SucceededReviewWithNoWords_SaysTheyCouldNotBeRead`, `ReviewerSection_ReplyHoldsAssumptions_DropsThatLine` and `ReviewerSection_ReplyOver20k_Truncates` to record `ReviewVerdict.Revise` so `**REVISE**` comes from the step; changed `Body_WithAScopeNotice_ShowsTheScopeHeading`, `Body_WithNoScopeNotice_OmitsTheScopeHeading`, `Body_WithFindingsContinuedWithoutResolution_ShowsTheContinuedHeading` and `Body_WithNoOpenFindings_OmitsTheContinuedHeading` because the shared `BuildBodyAsync` helper now records `ReviewVerdict.Pass`, so their quoted review carries `**PASS**` from the step; changed `BodyAsync_StepSentenceCarriesCommentClose_ReadsBackTheSameSteps` to store `ReviewVerdict.Pass` and assert the run block's `review.verdict`; changed `BodyAsync_EachKindOfRun_MatchesApprovedText` because the review-bearing cases store verdicts and its snapshot set changed; the only snapshot that changed is `ChangeNoReviewSaw`, whose run block now carries `"review":{"verdict":"PASS","mustFix":[]}` because its review step stores PASS while the empty reply leaves the Must fix list unknown, so `mustFix: []` there means unknown, not none; the `Reviewed`, `ContinuedWithOpenFindings` and `AnsweredReviewDecision` snapshots did not change; the edit step's assumptions: `ReviewVerdict` was used instead of `Verdict`, `EngineAddress` is an instance property set through the registered singleton, `OpencodeConfig.Content`'s `buttonsAddress` is optional and `ScriptedAgent.ReviewingAndEditing` was added, the current subfolder paths were used because the card's paths and line numbers are stale, and the frontend was not built.

@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 
 namespace KnowledgeNetwork.Orchestration.Tests.Support.Fakes;
 
@@ -50,6 +52,69 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
     /// <summary>An agent that never starts, the way a missing or broken CLI would not.</summary>
     public static ScriptedAgent ThatCannotStart(string reason) =>
         new(_ => throw new KnowledgeNetwork.Orchestration.Processes.ProcessRunException(reason));
+
+    /// <summary>
+    /// An agent that presses <paramref name="press"/> through <paramref name="buttons"/> before it
+    /// finishes, the way a reviewer presses <c>submit_verdict</c>. A null press presses nothing.
+    /// </summary>
+    public static ScriptedAgent Reviewing(
+        ButtonServer buttons,
+        string? press,
+        string reply,
+        AgentOutcome outcome = AgentOutcome.Succeeded) =>
+        new(request =>
+        {
+            if (press is not null)
+            {
+                Press(buttons, request, press);
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(outcome, reply, TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+    /// <summary>A reviewer that also writes a file, the way one that ignored "do not edit" would.</summary>
+    public static ScriptedAgent ReviewingAndEditing(
+        ButtonServer buttons,
+        string relativePath,
+        string contents,
+        string press,
+        string reply) =>
+        new(async request =>
+        {
+            var full = Path.Combine(request.WorkingDirectory, relativePath);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+
+            await File.WriteAllTextAsync(full, contents);
+            Press(buttons, request, press);
+
+            return [new AgentRunFinished(AgentOutcome.Succeeded, reply, TimeSpan.FromSeconds(4), 6, 0.2m, "session")];
+        });
+
+    /// <summary>
+    /// Sends a <c>tools/call</c> for the verdict button to the step's own address, as the real agent
+    /// would over its MCP connection.
+    /// </summary>
+    internal static void Press(ButtonServer buttons, AgentRunRequest request, string verdict)
+    {
+        if (request.ButtonsAddress is not { Length: > 0 } address)
+        {
+            return;
+        }
+
+        var token = address.Split('/')[^2];
+
+        var body = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = 1,
+            method = "tools/call",
+            @params = new { name = VerdictButton.Name, arguments = new { verdict } },
+        });
+
+        buttons.Answer(token, body);
+    }
 
     /// <summary>An agent that edits the working copy, the way a real one would.</summary>
     public static ScriptedAgent Editing(

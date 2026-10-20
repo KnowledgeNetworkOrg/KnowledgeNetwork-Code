@@ -140,6 +140,11 @@ export interface RunStep {
   /** What a Check step said: Pass, Fail or Blocked. Null for every other step and a Check that said none. */
   checkVerdict: 'Pass' | 'Fail' | 'Blocked' | null
   /**
+   * What a Review step's reviewer pressed (ADR-010 §7). Null for every other step, a review that
+   * gave none, and every step stored before #251.
+   */
+  reviewVerdict: 'Pass' | 'Minor' | 'Revise' | null
+  /**
    * What the agent actually ran with, once it has performed this step. Null for a tool step, a
    * step not yet run, and every step stored before this was recorded.
    */

@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -39,6 +40,31 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
     private IOptionsMonitor<RunOptions> runOptions = new FixedOptions<RunOptions>(new RunOptions());
 
     private TimeProvider time = TimeProvider.System;
+
+    private ButtonServer? buttons = Buttons;
+
+    /// <summary>
+    /// The buttons a built runner offers and a scripted reviewer presses through, at a made-up
+    /// address nothing listens on. One instance, so a press through it reaches the step that opened
+    /// its address — <c>Answer</c> is called directly rather than over a socket.
+    /// </summary>
+    internal static ButtonServer Buttons { get; } =
+        new(NullLogger<ButtonServer>.Instance) { EngineAddress = "http://127.0.0.1:9" };
+
+    public AgentStepRunnerBuilder WithButtons(ButtonServer buttons)
+    {
+        this.buttons = buttons;
+
+        return this;
+    }
+
+    /// <summary>Builds a runner with no button server, the way a step with no buttons sees it.</summary>
+    public AgentStepRunnerBuilder WithoutButtons()
+    {
+        buttons = null;
+
+        return this;
+    }
 
     public AgentStepRunnerBuilder WithRecordFile(IRunRecordFile record)
     {
@@ -123,5 +149,6 @@ internal sealed class AgentStepRunnerBuilder(IAgentHarnessRegistry agents, IStep
             baseMerge,
             lockedFilesGuard,
             runOptions,
-            time);
+            time,
+            buttons);
 }

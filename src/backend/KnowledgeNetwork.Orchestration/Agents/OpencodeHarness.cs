@@ -64,7 +64,8 @@ public sealed class OpencodeHarness(
             Timeout = request.Timeout ?? _options.StepTimeout,
             Environment = new Dictionary<string, string>
             {
-                [OpencodeConfig.Variable] = OpencodeConfig.Content(_options.AgentName, model, personal),
+                [OpencodeConfig.Variable] = OpencodeConfig.Content(
+                    _options.AgentName, model, personal, request.ButtonsAddress),
 
                 // A home of the tool's own, so the person's instructions, commands and plugins
                 // are never read. The skills kept outside that folder — Claude Code's and

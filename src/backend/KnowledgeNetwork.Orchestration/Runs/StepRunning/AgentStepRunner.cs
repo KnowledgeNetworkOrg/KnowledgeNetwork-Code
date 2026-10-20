@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
@@ -68,7 +69,8 @@ public sealed class AgentStepRunner(
     IBaseMerge? baseMerge = null,
     ILockedFilesGuard? lockedFiles = null,
     IOptionsMonitor<RunOptions>? runOptions = null,
-    TimeProvider? time = null) : IAgentStepRunner
+    TimeProvider? time = null,
+    ButtonServer? buttons = null) : IAgentStepRunner
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -142,6 +144,13 @@ public sealed class AgentStepRunner(
 
         WatchedAgent watched;
 
+        // This step's buttons, open only while the agent works, and the last valid press read off
+        // them before they are closed. Opened after the nothing-to-answer guard so a step that
+        // fails without running never offers a button (ADR-010 §2, §7).
+        StepButtons? opened = null;
+        string? buttonsAddress = null;
+        ReviewVerdict? pressed = null;
+
         try
         {
             if (isResolve)
@@ -175,7 +184,41 @@ public sealed class AgentStepRunner(
                 };
             }
 
-            watched = await watch.WatchAsync(agent, run.Id, position, step.Name, directory, prompt, step.Model, cancellationToken);
+            // Only a Review has a button, and only once its address is known: a review whose button
+            // could not be offered would tell its reviewer to press one whose press nobody reads, so
+            // it does not run at all.
+            if (step.Kind == RunStepKind.Review)
+            {
+                if (buttons?.EngineAddress is null)
+                {
+                    return new AgentStepResult
+                    {
+                        Succeeded = false,
+                        Detail = "The review's verdict button could not be offered, so the review did not run.",
+                        Outcome = AgentOutcome.CouldNotRun,
+                    };
+                }
+
+                opened = buttons.Open(run.Id, step.Id);
+                buttonsAddress = opened.Address;
+            }
+
+            try
+            {
+                watched = await watch.WatchAsync(
+                    agent, run.Id, position, step.Name, directory, prompt, step.Model, buttonsAddress, cancellationToken);
+            }
+            finally
+            {
+                if (opened is not null)
+                {
+                    logger.LogInformation(
+                        "Run {RunId} step {StepId}: {Presses} presses, verdict {Verdict}",
+                        run.Id, step.Id, opened.Presses, opened.Verdict);
+                    pressed = opened.Verdict;
+                    opened.Dispose();
+                }
+            }
         }
         catch (GitCommandException ex) when (isResolve)
         {
@@ -273,7 +316,7 @@ public sealed class AgentStepRunner(
 
             var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, afterToken);
 
-            var judged = ReplyJudge.Judge(step.Kind, watched, touchedFiles, mayChangeNothing);
+            var judged = ReplyJudge.Judge(step.Kind, watched, touchedFiles, mayChangeNothing, pressed);
 
             // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
             // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
@@ -325,7 +368,7 @@ public sealed class AgentStepRunner(
             // is not optional: written any earlier, the file would be a change in the working copy, and
             // the tool would believe the agent had edited something when it had not.
             var recordDetail = outcome is not (RunStepState.Succeeded or RunStepState.FixRequested)
-                ? StepSentence.Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false)
+                ? StepSentence.Explain(step, watched, judged, checkVerdict, DiffSize.Nothing, commit: null, changedNothing: false, answersReview: false, reviewVerdict: pressed)
                     + (wordsLost
                         ? " Its words could not be written to its file, so no later step could read them."
                         : "")
@@ -374,7 +417,8 @@ public sealed class AgentStepRunner(
                 ? DiffSize.Nothing
                 : await commits.MeasureAsync(directory, stepBase, commit, afterToken);
 
-            var detail = StepSentence.Explain(step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix);
+            var detail = StepSentence.Explain(
+                step, watched, judged, checkVerdict, size, commit, mayChangeNothing && !touchedFiles, usesFix, pressed);
 
             // The words file is the handover, so losing it is part of what happened rather than only a
             // log line: the board's sentence is the one place a person looks mid-run.
@@ -406,9 +450,7 @@ public sealed class AgentStepRunner(
                 SessionId = watched.SessionId,
                 RanWith = ranWith,
                 Outcome = watched.Outcome,
-                Verdict = step.Kind == RunStepKind.Review && succeeded
-                    ? ReviewReply.VerdictOf(watched.Message)
-                    : null,
+                Verdict = step.Kind == RunStepKind.Review && succeeded ? pressed : null,
                 CheckVerdict = unsealed ? null : checkVerdict,
                 Flag = (step.Kind == RunStepKind.Review || usesFix) && succeeded
                     ? ReplyJudge.FlagOf(watched.Message)

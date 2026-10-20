@@ -3,9 +3,9 @@ using System.Text;
 namespace KnowledgeNetwork.Orchestration.Runs.RunModel;
 
 /// <summary>
-/// The sections of a step's reply and the words each one opens with: the one reader a review's
-/// verdict, the loop's progress check and the pull request's body all share, so they cannot
-/// disagree about where a section starts or ends.
+/// The sections of a step's reply and the words each one opens with: the one reader the loop's
+/// progress check and the pull request's body share, so they cannot disagree about where a
+/// section starts or ends.
 /// </summary>
 /// <remarks>
 /// A heading is the label alone or the label followed by a colon, after markdown is stripped. A
@@ -220,9 +220,6 @@ public static class StepReply
             .Replace("__", "")
             .TrimStart('-', '*', '#', '>', ' ', '\t')
             .Trim();
-
-    /// <summary>A line without the bold, italic, heading or code marks around it.</summary>
-    internal static string WithoutSurroundingMarks(string line) => line.Trim().Trim('*', '_', '#', '`').Trim();
 
     /// <summary>
     /// Adds a collected notice to the list, unless it is empty, says there was none, or was already

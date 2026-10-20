@@ -111,8 +111,11 @@ public static class OpencodeConfig
         return providers;
     }
 
-    /// <summary>The configuration defining <paramref name="agentName"/> with the given model.</summary>
-    public static string Content(string agentName, string model, JsonObject personal)
+    /// <summary>
+    /// The configuration defining <paramref name="agentName"/> with the given model, and this
+    /// step's buttons when it has any.
+    /// </summary>
+    public static string Content(string agentName, string model, JsonObject personal, string? buttonsAddress = null)
     {
         var config = new JsonObject
         {
@@ -137,6 +140,19 @@ public static class OpencodeConfig
                 },
             },
         };
+
+        if (buttonsAddress is { Length: > 0 })
+        {
+            config["mcp"] = new JsonObject
+            {
+                ["kncode"] = new JsonObject
+                {
+                    ["type"] = "remote",
+                    ["url"] = buttonsAddress,
+                    ["enabled"] = true,
+                },
+            };
+        }
 
         foreach (var (key, value) in personal)
         {

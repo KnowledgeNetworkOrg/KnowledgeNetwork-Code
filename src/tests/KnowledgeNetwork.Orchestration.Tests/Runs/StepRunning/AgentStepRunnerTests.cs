@@ -57,8 +57,8 @@ public sealed partial class AgentStepRunnerTests
             Brief);
     }
 
-    /// <summary>The three answers a reviewer may give, and one in a different case.</summary>
-    private static readonly (string Reply, string Recorded, ReviewVerdict Verdict)[] ReviewVerdicts =
+    /// <summary>The three answers a reviewer may press, and one in a different case.</summary>
+    private static readonly (string Press, string Recorded, ReviewVerdict Verdict)[] ReviewVerdicts =
     [
         ("PASS", "PASS", ReviewVerdict.Pass),
         ("MINOR", "MINOR", ReviewVerdict.Minor),
@@ -124,7 +124,8 @@ public sealed partial class AgentStepRunnerTests
 
         edited.Succeeded.ShouldBeTrue();
 
-        var reviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewer = ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
         var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
@@ -156,7 +157,7 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(After(run, (1, planned)), 2, Brief);
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
@@ -186,7 +187,7 @@ public sealed partial class AgentStepRunnerTests
         {
             run = run
                 .Succeeded(position, result.Detail)
-                .Recording(position, result.Commit, result.SessionId, result.RanWith);
+                .Recording(position, result.Commit, result.SessionId, result.RanWith, verdict: result.Verdict);
         }
 
         return run;

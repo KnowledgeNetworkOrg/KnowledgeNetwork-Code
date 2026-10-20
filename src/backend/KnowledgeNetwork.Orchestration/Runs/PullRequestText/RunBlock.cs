@@ -71,13 +71,14 @@ public sealed record RunBlock
     };
 
     /// <summary>The block as the description carries it: the marker, the JSON, and the closing comment.</summary>
-    public static string Write(Run run, string reviewReply, IReadOnlyList<string> assumptions)
+    public static string Write(
+        Run run, string reviewReply, IReadOnlyList<string> assumptions, ReviewVerdict? verdict = null)
     {
         var block = new RunBlock
         {
             Card = run.CardNumber,
             Steps = StepsOf(run),
-            Review = ReviewOf(reviewReply),
+            Review = ReviewOf(reviewReply, verdict),
             Assumptions = assumptions,
         };
 
@@ -139,16 +140,16 @@ public sealed record RunBlock
         _ => "the tool",
     };
 
-    private static RunBlockReview? ReviewOf(string reviewReply)
+    private static RunBlockReview? ReviewOf(string reviewReply, ReviewVerdict? verdict)
     {
-        if (ReviewReply.VerdictOf(reviewReply) is not { } verdict)
+        if (verdict is not { } pressed)
         {
             return null;
         }
 
         return new RunBlockReview
         {
-            Verdict = verdict.ToString().ToUpperInvariant(),
+            Verdict = pressed.ToString().ToUpperInvariant(),
             MustFix = StepReply.MustFixFindingsOf(reviewReply),
         };
     }

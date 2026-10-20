@@ -737,6 +737,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 SessionId = null,
                 RanWith = null,
                 CheckVerdict = null,
+                ReviewVerdict = null,
                 FilesCommittedApart = Array.Empty<string>(),
             },
 
@@ -1128,6 +1129,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 Origin = step.Origin,
                 Round = step.Round,
                 CheckVerdict = step.CheckVerdict,
+                ReviewVerdict = step.ReviewVerdict,
                 RanWith = step.RanWith,
                 Decision = step.Decision,
                 QueueReleasedAt = step.QueueReleasedAt,
@@ -1191,6 +1193,13 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         /// same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public CheckVerdict? CheckVerdict { get; init; }
+
+        /// <summary>
+        /// What a Review's reviewer pressed, or null — in every row written before it was recorded,
+        /// and on every step that is not a Review, by the same no-upgrade reasoning as
+        /// <see cref="Agent"/>.
+        /// </summary>
+        public ReviewVerdict? ReviewVerdict { get; init; }
 
         /// <summary>
         /// The files a Review or a Check left behind, which were committed apart from it, or null —

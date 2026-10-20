@@ -24,12 +24,13 @@ public sealed record AgentStepResult
     public AgentOutcome Outcome { get; init; }
 
     /// <summary>
-    /// What a Review step's reviewer gave as its verdict. Null for every other kind, and for a
-    /// review that gave no verdict.
+    /// What a Review step's reviewer pressed as its verdict. Null for every other kind, and for a
+    /// review that gave none.
     /// </summary>
     /// <remarks>
-    /// Handed back rather than left in the step's sentence, because the review loop decides by it
-    /// (ADR-008): a REVISE goes round again, and anything else lets the run move on.
+    /// The verdict is the button's, not the reply's (ADR-010 §1). Handed back rather than left in
+    /// the step's sentence, because the review loop decides by it (ADR-008): a REVISE goes round
+    /// again, and anything else lets the run move on.
     /// </remarks>
     public ReviewVerdict? Verdict { get; init; }
 
@@ -117,10 +118,10 @@ public enum CheckVerdict
 /// <summary>The three answers a reviewer may give, in the order the prompt lists them.</summary>
 public enum ReviewVerdict
 {
-    /// <summary>No Must fix finding.</summary>
+    /// <summary>No Must fix finding and no Optional finding.</summary>
     Pass,
 
-    /// <summary>Only Optional findings worth reading.</summary>
+    /// <summary>No Must fix finding, and at least one Optional finding.</summary>
     Minor,
 
     /// <summary>At least one Must fix finding.</summary>

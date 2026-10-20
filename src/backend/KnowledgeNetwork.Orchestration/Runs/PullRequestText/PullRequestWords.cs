@@ -118,6 +118,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         string? withoutResolutionCheck;
         string? changedAfterTheLastReview;
         var reply = "";
+        ReviewVerdict? reviewVerdict = null;
 
         try
         {
@@ -127,6 +128,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             scopeNotices = StepReply.ScopeNoticesIn(files);
 
             reply = await LastReviewReplyAsync(run, run.Directory!, cancellationToken);
+            reviewVerdict = LastReview(run)?.Step.ReviewVerdict;
 
             reviewerSection = ReviewerSection(run, reply);
             withoutResolutionFindings = ContinueWithoutResolutionFindingsSection(run, reply);
@@ -145,6 +147,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             withoutResolutionCheck = null;
             changedAfterTheLastReview = null;
             reply = "";
+            reviewVerdict = null;
         }
 
         return Body(
@@ -158,7 +161,7 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             withoutResolutionCheck,
             changedAfterTheLastReview,
             ContinueWithoutResolutionConflictSection(run),
-            RunBlock.Write(run, reply, assumptions));
+            RunBlock.Write(run, reply, assumptions, reviewVerdict));
     }
 
     /// <summary>
@@ -441,9 +444,9 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     }
 
     /// <summary>
-    /// The last review's words as the body's reviewer section shows them: its verdict in bold, its
-    /// Must fix list as written, and its Optional list folded away — or one sentence saying why
-    /// there is nothing to quote.
+    /// The last review's words as the body's reviewer section shows them: the verdict it pressed in
+    /// bold, its Must fix list as written, and its Optional list folded away — or one sentence
+    /// saying why there is nothing to quote.
     /// </summary>
     /// <remarks>
     /// <b>Public because the body is built more than once.</b> Landing writes it, and the
@@ -453,8 +456,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
     /// <para>
     /// The state decides the sentence for a review that is not quotable: a review that failed
     /// never had a verdict to show, and one that has not finished has none yet. A review that
-    /// succeeded gave one by definition — the step only passes when its reply holds a verdict line
-    /// — so words that cannot be read back get their own sentence rather than the failed one's.
+    /// succeeded pressed one by definition — the step only passes when its reviewer pressed — so
+    /// words that cannot be read back get their own sentence rather than the failed one's.
     /// </para>
     /// </remarks>
     /// <returns>
@@ -479,13 +482,13 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             return ReviewDidNotRun;
         }
 
-        // A review that succeeded gave a verdict by definition — the step only passes when its
-        // reply holds a verdict line — so an empty reply means the words could not be read back, not
-        // that the reviewer stayed silent. #149's unsealed commit is the likeliest way to arrive
-        // here, and the board already says so on the step; the body must not contradict it.
+        // A review that succeeded pressed a verdict by definition — the step only passes when its
+        // reviewer pressed — so an empty reply means the words could not be read back, not that the
+        // reviewer stayed silent. #149's unsealed commit is the likeliest way to arrive here, and
+        // the board already says so on the step; the body must not contradict it.
         return reply.Trim().Length == 0
             ? ReviewNotReadable
-            : Quote(reply, EditRanAfter(run, review.Position));
+            : Quote(reply, review.Step.ReviewVerdict, EditRanAfter(run, review.Position));
     }
 
     /// <summary>
@@ -818,10 +821,16 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
                 && !LoopRules.IsResolve(step));
 
     /// <summary>
-    /// A review's reply as the section shows it: the verdict line, the Must fix list, and the
-    /// Optional list folded into a details block.
+    /// A review's reply as the section shows it: the verdict the reviewer pressed in bold, the
+    /// reply as written up to the Optional heading, and the Optional list folded into a details
+    /// block.
     /// </summary>
-    private static string Quote(string reply, bool editRanAfter)
+    /// <remarks>
+    /// The reply is quoted as written rather than re-laid out around a verdict line, because the
+    /// verdict no longer lives in it (ADR-010 §1): a line that looks like a verdict is just prose
+    /// now, and one the reviewer wrote is kept.
+    /// </remarks>
+    private static string Quote(string reply, ReviewVerdict? verdict, bool editRanAfter)
     {
         // GitHub refuses a pull request body over 65,536 characters, and a review is the one
         // section whose length the tool does not control. Cut before the layout, so a truncated
@@ -836,47 +845,30 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             .Select(line => line.TrimEnd('\r'))
             .ToList();
 
-        var verdictAt = ReviewReply.VerdictLineOf(lines)
-            ?? lines.FindIndex(line => line.Trim().Length > 0);
-
-        if (verdictAt < 0)
-        {
-            return ReviewGaveNoVerdict;
-        }
-
-        // Words before the verdict are kept, after the bold line. They hold no open code block: the
-        // verdict is never read inside one.
-        var preamble = Block(lines, 0, verdictAt);
-        var after = lines.GetRange(verdictAt + 1, lines.Count - verdictAt - 1);
-
-        var optionalAt = after.FindIndex(line => StepReply.SectionOf(line) == StepReply.Section.Optional);
+        var optionalAt = lines.FindIndex(line => StepReply.SectionOf(line) == StepReply.Section.Optional);
 
         // Everything before the Optional heading is the Must fix part, as written — including any
         // prose the reviewer put before the heading, because this section carries the reviewer's
         // words and dropping some of them would be the one thing it must not do. The assumptions
         // line is dropped wherever it appears: the assumptions section already collects it from
         // every step's file.
-        var mustFix = WithFencesClosed(Block(after, 0, optionalAt >= 0 ? optionalAt : after.Count));
+        var mustFix = WithFencesClosed(Block(lines, 0, optionalAt >= 0 ? optionalAt : lines.Count));
         var optional = WithFencesClosed(
-            Block(after, optionalAt >= 0 ? optionalAt : after.Count, after.Count));
+            Block(lines, optionalAt >= 0 ? optionalAt : lines.Count, lines.Count));
 
         var section = new StringBuilder();
 
-        section.AppendLine(Bold(lines[verdictAt]));
-
-        if (preamble.Count > 0)
+        if (verdict is { } pressed)
         {
-            section.AppendLine();
-
-            foreach (var line in preamble)
-            {
-                section.AppendLine(line);
-            }
+            section.AppendLine($"**{pressed.ToString().ToUpperInvariant()}**");
         }
 
         if (mustFix.Count > 0)
         {
-            section.AppendLine();
+            if (section.Length > 0)
+            {
+                section.AppendLine();
+            }
 
             foreach (var line in mustFix)
             {
@@ -886,7 +878,11 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
 
         if (optional.Count > 0)
         {
-            section.AppendLine();
+            if (section.Length > 0)
+            {
+                section.AppendLine();
+            }
+
             section.AppendLine("<details><summary>Optional findings</summary>");
             section.AppendLine();
 
@@ -953,18 +949,6 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
         var fences = lines.Count(line => line.TrimStart().StartsWith("```", StringComparison.Ordinal));
 
         return fences % 2 == 1 ? [.. lines, "```"] : lines;
-    }
-
-    /// <summary>The verdict as the body shows it, bold and without any decoration it arrived in.</summary>
-    private static string Bold(string line)
-    {
-        var bare = StepReply.WithoutListHeadingAndEmphasisMarks(line);
-        var markless = StepReply.WithoutSurroundingMarks(bare);
-
-        // Only a verdict alone loses its italic or code marks; a longer line keeps its own.
-        return Enum.GetNames<ReviewVerdict>().Contains(markless, StringComparer.OrdinalIgnoreCase)
-            ? $"**{markless}**"
-            : $"**{bare}**";
     }
 
     private static string Name(string step) => step.ToLowerInvariant();

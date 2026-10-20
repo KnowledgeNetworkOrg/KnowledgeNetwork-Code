@@ -218,6 +218,7 @@ that will exist inside stored rows, taken from the enums in `RunModels.cs` today
 | performers | `Tool`, `Agent` | `Person`, for a step a human resolves (#57) — the trust boundary gains a third party |
 | step states | `Waiting`, `Running`, `Succeeded`, `Failed`, `Skipped`; `Retried`, added 2026-09-24 by #166 for a Check that said FAIL and went round | `Cancelled`, for a step a person ended on purpose (#54): a decision, not a fault. Reserved as `Stopped` when this was written; renamed by the 2026-09-15 addendum to `ADR-003-steps-pushed-and-runs-resumed.md`, before any row held it |
 | step kinds — added 2026-09-14 by ADR-004 | `Prepare`, `Plan`, `Edit`, `Check`, `Review`, `Approve`, `Land`: the fixed vocabulary the engine dispatches on, stored beside the name from the store's first row; the name becomes the label a person sees | a new kind is a new capability of the engine, never a tweak |
+| review verdicts — added 2026-10-19 by #251, stored as `reviewVerdict` | `Pass`, `Minor`, `Revise` | the three do not change (#414 adds a third bucket, `Nit`, to the findings, not to the verdict) |
 
 The run's own state (`Working`, `Idle`, `Failed`, `Finished`) is derived and not stored; when
 `Cancelled` arrives it is derived too.
@@ -658,6 +659,9 @@ is read, so the retired field never needs a reading.
 **2026-10-06, #305:** the stored step gains `askedWhenCancelled`: what a person's step was asking
 (its `detail`) when a cancel replaced it with the cancel's sentence, so a retry can put the question
 back. A row written without it reads it as null, and the layout version does not change (§11).
+
+**2026-10-19, #251:** the stored step gains `reviewVerdict`: what a Review's reviewer pressed
+(ADR-010 §7). A row written before it reads it as null, and the layout version does not change (§11).
 
 ## 14. Addendum, 2026-09-30 — what each agent step cost (#202)
 

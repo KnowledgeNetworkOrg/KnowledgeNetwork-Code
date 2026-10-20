@@ -169,7 +169,7 @@ Everything else is refused.
 Each row was first traced to `main` at `0c4f40a`; a row added or changed since says so with its date
 and card. "Today" is what the code wrote before #190; the moves
 are what it writes after. **2026-09-27:** #190 built the moves, so they are what the code writes
-now, and "Today" is kept as the history of what they replaced. There are 23 endings with a move
+now, and "Today" is kept as the history of what they replaced. There are 24 endings with a move *(23 until #251 added B8)*
 (A4, B7 and D4 no longer reached), one
 stop found and ended at the next start (C4, closed by #194), and two cancels that are refused.
 
@@ -186,7 +186,7 @@ stop found and ended at the next start (C4, closed by #194), and two cancels tha
 | --- | --- | --- | --- |
 | A1 | The agent reported failure, or exited with an error | Waiting `Start` Running `Fail` Failed | "The *step* step failed: …" |
 | A2 | The agent ran past its time limit and was killed | Waiting `Start` Running `Fail` Failed | "The agent was stopped after *n* minutes without finishing." |
-| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing *(2026-10-16, #477: a Fix after a Check may change nothing too, as a Fix after a Review may, when it says why; before, it failed as an Edit that changed nothing)*, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line)*, a Resolve that left a conflict marker *(2026-10-04, #167)*, a Review or Check whose words could not be written to its file or sealed by a commit *(2026-10-08, #196; before, it succeeded with a note, and the Fix after it failed as B7)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files". For lost words, the step's own sentence followed by "Its words could not be sealed by a commit, so no later step could read them." (or "…written to its file…") |
+| A3 | The agent finished, but its result does not count: a Plan with no plan, an Edit that changed nothing, a Fix that said nothing *(2026-10-16, #477: a Fix after a Check may change nothing too, as a Fix after a Review may, when it says why; before, it failed as an Edit that changed nothing)*, a Check with no PASS, FAIL or BLOCKED, a Review with no verdict *(2026-10-02, #217: the verdict may stand on a line of its own anywhere before the findings and outside a code block, not only on the first line; **Changed 2026-10-19, #251:** a Review fails here when its reviewer finished without pressing `submit_verdict`; the reply is no longer read for a verdict, so #217's note describes a reader that is gone.)*, a Resolve that left a conflict marker *(2026-10-04, #167)*, a Review or Check whose words could not be written to its file or sealed by a commit *(2026-10-08, #196; before, it succeeded with a note, and the Fix after it failed as B7)* | Waiting `Start` Running `Fail` Failed | "The *step* step failed: " and the reason, such as "the agent finished but changed no files", or "the reviewer finished without giving a verdict". For lost words, the step's own sentence followed by "Its words could not be sealed by a commit, so no later step could read them." (or "…written to its file…") |
 | A4 | A Check said FAIL, and its loop has no rounds left — **no longer reached since #195 (2026-10-02):** the run stops at a decision (E3) rather than failing | Waiting `Start` Running `Fail` Failed | "The check step failed: " and the Check's first line |
 | A5 | Publishing was refused or went wrong: the push, or the pull request | Waiting `Start` Running `Fail` Failed | "The work could not be published: …", or landing's own sentence. The draft is left open |
 | A6 | The trial merge's fetch failed, so Land was never started *(2026-10-04, #167)* | Waiting `Fail` Failed | "Whether this branch conflicts with *base* could not be checked, so nothing was published. …" A retry returns Land to `Waiting` and tries the trial again, whether or not it started *(2026-10-10, #270)* |
@@ -207,6 +207,7 @@ was started, or reached, and what it left is committed with `Outcome: failed` �
 | B5 | The account's usage allowance ran out | Waiting `Start` Running `RunOutOfAllowance` Interrupted *(2026-10-02, #197)* | "Interrupted because the account's allowance ran out. Nothing is wrong with the work; retry the run once the allowance resets." |
 | B6 | Anything else the tool did not expect while running the step, or no working copy to run in | Waiting `Start` Running `Fail` Failed | "The *step* step could not be run: …", or "There is no working copy to run in." |
 | B7 | A Fix had nothing to answer: the Review or Check before it left no words — **no longer reached since #196 (2026-10-08):** the Review or Check that loses its words fails as A3. The guard stays in the code | Waiting `Start` Running `Fail` Failed | "The review this step answers left no words, so there was nothing to fix. This step did not run." (or "check") |
+| B8 | A Review's verdict button could not be offered: the step runner has no button server, or the engine's address is not known yet *(2026-10-19, #251)* | Waiting `Start` Running `Fail` Failed | "The review's verdict button could not be offered, so the review did not run." |
 
 - **B2 is not a GitHub error.** When GitHub cannot be reached or answers with something unreadable,
   the card reader logs it and the run carries on with the card's title alone. Nothing retries the
@@ -341,6 +342,7 @@ remedy is outside anything the tool can do.
 | B5 | Retry once the allowance resets; while the queue is held, no other run starts until a person releases it | can recover *(2026-10-02, #197; #200 adds that the queue is held)* | yes: a retry once the window resets |
 | B6 | Retry, when the cause was passing | can recover | no |
 | B7 | Not reached since #196. A3's Retry re-runs the Review or Check that lost its words | no longer reached *(2026-10-08, #196)* | no |
+| B8 | Retry: the address is known once the engine's web server has started *(2026-10-19, #251)* | can recover | perhaps: a retry |
 | C1, C2 on Prepare | Run again: the working copy is recorded only when Prepare succeeds, so there is none to retry | can recover | perhaps: a new run at the next start |
 | C1, C2 on any other step; C3 on a tool's or an agent's step | Retry | can recover | **the first candidate:** nothing was wrong with the work, so retrying at the next start is always right |
 | C3 on a person's step | Not an ending: the step is marked reached, and the person answers it | — | — |

@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Shouldly;
@@ -115,6 +117,104 @@ public sealed class ClaudeCodeHarnessTests
         await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
 
         process.Launched!.Arguments.ShouldNotContain(argument => File.Exists(argument));
+    }
+
+    [Fact]
+    public async Task RunAsync_ButtonsAddressGiven_PassesItAsInlineMcpConfig()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest
+        {
+            WorkingDirectory = ".",
+            Prompt = "hello",
+            ButtonsAddress = "http://127.0.0.1:5000/buttons/abc/mcp",
+        });
+
+        var arguments = process.Launched!.Arguments.ToList();
+        var at = arguments.IndexOf("--mcp-config");
+
+        at.ShouldBeGreaterThanOrEqualTo(0, "--mcp-config was not passed");
+
+        var server = JsonNode.Parse(arguments[at + 1])!["mcpServers"]!["kncode"]!;
+
+        server["type"]!.GetValue<string>().ShouldBe("http");
+        server["url"]!.GetValue<string>().ShouldBe("http://127.0.0.1:5000/buttons/abc/mcp");
+
+        // Inline as an argument, never a file: a path would land in the working copy.
+        arguments.ShouldNotContain(argument => File.Exists(argument));
+    }
+
+    [Fact]
+    public async Task RunAsync_NoButtonsAddress_PassesNoMcpConfig()
+    {
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        process.Launched!.Arguments.ShouldNotContain("--mcp-config");
+    }
+
+    [Fact]
+    public async Task RunAsync_Always_ListsToolsWithoutSearch()
+    {
+        // Without this Claude Code lists MCP tools by name only, and the agent has to search for the
+        // button first, which it may skip.
+        var process = new CapturedStreamingProcessRunner();
+        var harness = new ClaudeCodeHarness(
+            process,
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest { WorkingDirectory = ".", Prompt = "hello" });
+
+        process.Launched!.Environment!["ENABLE_TOOL_SEARCH"].ShouldBe("false");
+    }
+
+    [NeedsClaudeCliFact]
+    public async Task RunAsync_RealClaudeWithButtons_PressesTheVerdict()
+    {
+        using var workspace = new TempFolder("kn-claude-buttons-");
+
+        await File.WriteAllTextAsync(
+            Path.Combine(workspace.Path, "discount.js"),
+            "function applyDiscount(price, percent) {\n  return price - price * percent;\n}\n");
+
+        var server = new ButtonServer(NullLogger<ButtonServer>.Instance);
+        using var listener = ButtonListener.Start(server);
+        using var buttons = server.Open("run", 1);
+
+        var harness = new ClaudeCodeHarness(
+            new StreamingProcessRunner(NullLogger<StreamingProcessRunner>.Instance),
+            new ProcessRunner(),
+            Options.Create(new AgentOptions()),
+            NullLogger<ClaudeCodeHarness>.Instance);
+
+        await Drain(harness, new AgentRunRequest
+        {
+            WorkingDirectory = workspace.Path,
+            Prompt = "Review discount.js. applyDiscount(price, percent) should return price minus percent "
+                + "percent of price. Press the submit_verdict button with your verdict, then reply with "
+                + "your findings.",
+            ButtonsAddress = buttons.Address,
+            Timeout = TimeSpan.FromMinutes(5),
+        });
+
+        var pressed = buttons.Verdict;
+
+        pressed.ShouldNotBeNull("the agent did not press the verdict button");
+        pressed.ShouldBeOneOf(ReviewVerdict.Revise, ReviewVerdict.Minor);
     }
 
     [NeedsClaudeCliFact]

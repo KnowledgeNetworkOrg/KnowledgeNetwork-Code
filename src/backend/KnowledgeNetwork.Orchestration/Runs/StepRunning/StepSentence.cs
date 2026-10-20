@@ -16,7 +16,8 @@ public static class StepSentence
         DiffSize size,
         string? commit,
         bool changedNothing,
-        bool answersReview)
+        bool answersReview,
+        ReviewVerdict? reviewVerdict)
     {
         var recorded = commit is null ? "" : $" Recorded as {commit[..7]}.";
 
@@ -72,7 +73,7 @@ public static class StepSentence
                 $"Changed {size.Describe()} in {watched.Duration.TotalSeconds:0}s.{recorded}",
 
             RunStepKind.Review =>
-                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {ReviewReply.VerdictOf(watched.Message)?.ToString().ToUpperInvariant()}.{recorded}",
+                $"Reviewed the change in {watched.Duration.TotalSeconds:0}s: {reviewVerdict?.ToString().ToUpperInvariant()}.{recorded}",
 
             // A passing Check carries its own Verify line, so the pull request never reads "passed"
             // over a plan's check that was not run.

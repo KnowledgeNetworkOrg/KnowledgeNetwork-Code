@@ -19,10 +19,10 @@ public sealed class PullRequestWordsTests
     {
         // The section is built whenever the body is written, and after #144 that is after every step.
         // A failed review speaks in the step's own sentence, so the pull request and the board say
-        // the same thing whatever made it fail — no readable verdict, a timeout or a crash (#217).
+        // the same thing whatever made it fail — no verdict pressed, a timeout or a crash (#217).
         const string sentence =
-            "The review step failed: the reviewer answered, but the tool could not read a verdict "
-            + "from its answer. Recorded as e8577c5.";
+            "The review step failed: the reviewer finished without giving a verdict. "
+            + "Recorded as e8577c5.";
 
         var run = BareRun(
                 RunStepKind.Prepare,
@@ -64,6 +64,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Review,
                 RunStepKind.Land)
             .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise)
             .Failed(4, "The edit step failed: the agent said nothing.");
 
         var section = PullRequestWords.ReviewerSection(run, "REVISE\n\nMust fix:\n1. A gap.");
@@ -93,28 +94,9 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
-    public void ReviewerSection_VerdictInItalicsOrCode_BoldsItWithoutThem()
-    {
-        // Bold around italic or code marks shows the marks themselves on GitHub.
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: PASS.");
-
-        var code = PullRequestWords.ReviewerSection(run, "`PASS`\n\nMust fix: none.");
-        var italics = PullRequestWords.ReviewerSection(run, "_MINOR_\n\nMust fix: none.");
-
-        code.ShouldNotBeNull().ReplaceLineEndings("\n").Split('\n')[0].ShouldBe("**PASS**");
-        italics.ShouldNotBeNull().ReplaceLineEndings("\n").Split('\n')[0].ShouldBe("**MINOR**");
-    }
-
-    [Fact]
     public void ReviewerSection_SucceededReviewWithNoWords_SaysTheyCouldNotBeRead()
     {
-        // A review only succeeds when its reply holds a verdict line, so an empty reply cannot mean
+        // A review only succeeds when its reviewer pressed a verdict, so an empty reply cannot mean
         // the reviewer stayed silent. The words were given and could not be read back — the state
         // #149 leaves behind when the commit that should have sealed them could not be written —
         // and saying "did not give a verdict" would contradict the board.
@@ -124,9 +106,73 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Edit,
                 RunStepKind.Review,
                 RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise);
 
         PullRequestWords.ReviewerSection(run, "").ShouldBe("The review step gave a verdict, but its words could not be read back from its commit.");
+    }
+
+    [Fact]
+    public void ReviewerSection_StoredVerdict_HeadsTheSectionWithIt()
+    {
+        // The verdict comes from the button the reviewer pressed, stored on the step, not from the
+        // reply: the section heads itself with that word (ADR-010 §7).
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Minor);
+
+        var section = PullRequestWords.ReviewerSection(run, "Must fix: none.\n\nOptional:\n1. A finding.");
+
+        section.ShouldNotBeNull().ReplaceLineEndings("\n").Split('\n')[0].ShouldBe("**MINOR**");
+        section.ShouldContain("1. A finding.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ReviewerSection_NoStoredVerdict_QuotesWithoutAHeading()
+    {
+        // A review stored before this card pressed nothing, so the section has no word to head with
+        // and quotes the reply as it stands.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s.")
+            .Recording(3, "review-commit", null);
+
+        var section = PullRequestWords.ReviewerSection(run, "Must fix:\n1. A gap.");
+
+        section.ShouldNotBeNull();
+        section.ShouldNotContain("**", Case.Sensitive);
+        section.ShouldStartWith("Must fix:", Case.Sensitive);
+        section.ShouldContain("1. A gap.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ReviewerSection_ReplyStartsWithAWordLikeAVerdict_QuotesItAsProse()
+    {
+        // The reply no longer holds the verdict, so a word that looks like one is just prose and is
+        // kept in the quote; the heading comes from the stored verdict alone.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise);
+
+        var section = PullRequestWords.ReviewerSection(run, "PASS\n\nMust fix:\n1. A gap.");
+
+        section.ShouldNotBeNull().ReplaceLineEndings("\n").Split('\n')[0].ShouldBe("**REVISE**");
+        section.ShouldContain("PASS", Case.Sensitive);
+        section.ShouldContain("1. A gap.", Case.Sensitive);
     }
 
     [Fact]
@@ -155,68 +201,19 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Edit,
                 RunStepKind.Review,
                 RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise);
 
         var section = PullRequestWords.ReviewerSection(
             run,
-            "REVISE\n\nMust fix:\n1. A finding.\n\nOptional:\n1. Another.\n\n"
+            "Must fix:\n1. A finding.\n\nOptional:\n1. Another.\n\n"
             + "Assumptions: the reviewer had to guess at the card's intent.");
 
         section.ShouldNotBeNull();
+        section.ShouldStartWith("**REVISE**", Case.Sensitive);
         section.ShouldContain("A finding.", Case.Sensitive);
         section.ShouldNotContain("Assumptions:", Case.Sensitive);
         section.ShouldNotContain("the reviewer had to guess", Case.Sensitive);
-    }
-
-    [Fact]
-    public void ReviewerSection_VerdictLineHoldsMarkers_ShowsOneCleanBoldLine()
-    {
-        // The section bolds the verdict itself, so markers the reviewer left inside the line would
-        // double up and show as stray asterisks.
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
-
-        var section = PullRequestWords.ReviewerSection(
-            run,
-            "REVISE** — two gaps\n\nMust fix:\n1. A finding.");
-
-        section.ShouldNotBeNull();
-        section.ShouldContain("**REVISE — two gaps**", Case.Sensitive);
-        section.ShouldNotContain("REVISE**", Case.Sensitive);
-    }
-
-    [Fact]
-    public void ReviewerSection_ReplyOpensWithAPreamble_BoldsTheVerdictLine()
-    {
-        // A reviewer that opens with a sentence of chat still gave its verdict on a line of its own,
-        // and the section must bold that line and keep the preamble rather than quote the chat as the
-        // verdict or drop the reviewer's words (#217).
-        var run = BareRun(
-                RunStepKind.Prepare,
-                RunStepKind.Plan,
-                RunStepKind.Edit,
-                RunStepKind.Review,
-                RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: MINOR.");
-
-        var section = PullRequestWords.ReviewerSection(
-            run,
-            "I've finished the checks. Nothing edits the shared empty notebook in place, so that's safe "
-            + "and doesn't need a finding. Here is the review.\n\nMINOR\n\nMust fix: none.\n\n"
-            + "Optional:\n1. A finding.");
-
-        section.ShouldNotBeNull();
-        section.ShouldStartWith("**MINOR**", Case.Sensitive);
-        section.ShouldContain("I've finished the checks.", Case.Sensitive);
-        section.ShouldNotContain("**I've finished", Case.Sensitive);
-        (section.IndexOf("I've finished the checks.") < section.IndexOf("Must fix: none.")).ShouldBeTrue();
-        section.ShouldContain("<details><summary>Optional findings</summary>", Case.Sensitive);
-        section.ShouldContain("1. A finding.", Case.Sensitive);
     }
 
     [Fact]
@@ -230,11 +227,12 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Edit,
                 RunStepKind.Review,
                 RunStepKind.Land)
-            .Succeeded(3, "Reviewed the change in 9s: REVISE.");
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise);
 
         var section = PullRequestWords.ReviewerSection(
             run,
-            "REVISE\n\nMust fix:\n1. " + new string('x', 25_000));
+            "Must fix:\n1. " + new string('x', 25_000));
 
         section.ShouldNotBeNull();
         section.ShouldContain("(...truncated)", Case.Sensitive);
@@ -976,7 +974,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Land)
             .Succeeded(1, sentence)
             .Succeeded(3, "Reviewed the change in 9s: PASS.")
-            .Recording(3, "review-commit", null) with
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass) with
         {
             Directory = "C:\\does-not-exist",
             BaseBranch = "main",
@@ -984,7 +982,7 @@ public sealed class PullRequestWordsTests
         };
 
         var words = new PullRequestWords(
-            new BodyCommits("PASS\n\nMust fix: none."), NullLogger<PullRequestWords>.Instance);
+            new BodyCommits("Must fix: none."), NullLogger<PullRequestWords>.Instance);
 
         var body = await words.BodyAsync(run, DiffSize.Nothing);
         var block = RunBlockReader.Read(body);
@@ -994,6 +992,33 @@ public sealed class PullRequestWordsTests
         block.Steps.Select(step => step.State).ShouldBe(["next", "done", "next", "done", "next"]);
         block.Steps[1].Sentence.ShouldBe(sentence);
         block.Review.ShouldNotBeNull().Verdict.ShouldBe("PASS");
+    }
+
+    [Fact]
+    public async Task BodyAsync_ReviewWithStoredVerdict_CarriesItInTheRunBlock()
+    {
+        // The run block carries the verdict the reviewer pressed, not a word off the reply: a reply
+        // that opens with another word must not reach it.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var words = new PullRequestWords(
+            new BodyCommits("PASS\n\nMust fix:\n1. A gap."), NullLogger<PullRequestWords>.Instance);
+
+        var body = await words.BodyAsync(run, DiffSize.Nothing);
+
+        RunBlockReader.Read(body).ShouldNotBeNull().Review.ShouldNotBeNull().Verdict.ShouldBe("REVISE");
     }
 
     [Fact]
@@ -1051,13 +1076,13 @@ public sealed class PullRequestWordsTests
                     RunStepKind.Approve,
                     RunStepKind.Land)
                 .Succeeded(3, "Reviewed the change.")
-                .Recording(3, "review-commit", null) with
+                .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass) with
             {
                 Directory = "C:\\does-not-exist",
                 BaseBranch = "main",
                 BaseCommit = "basecafe0",
             },
-            new BodyCommits("PASS\n\nMust fix: none.")),
+            new BodyCommits("Must fix: none.")),
 
         "ContinuedWithOpenFindings" => (
             BareRun(
@@ -1068,7 +1093,7 @@ public sealed class PullRequestWordsTests
                     RunStepKind.Approve,
                     RunStepKind.Land)
                 .Succeeded(3, "Reviewed the change.")
-                .Recording(3, "review-commit", null)
+                .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise)
                 .WithStep(4, step => step with
                 {
                     Origin = RunStepOrigin.ReviewLoop,
@@ -1079,7 +1104,7 @@ public sealed class PullRequestWordsTests
                 BaseBranch = "main",
                 BaseCommit = "basecafe0",
             },
-            new BodyCommits("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.")),
+            new BodyCommits("Must fix:\n1. src/Reader.cs:2 does not buffer.")),
 
         "AnsweredReviewDecision" => (
             BareRun(
@@ -1090,7 +1115,7 @@ public sealed class PullRequestWordsTests
                     RunStepKind.Approve,
                     RunStepKind.Land)
                 .Succeeded(3, "Reviewed the change.")
-                .Recording(3, "review-commit", null)
+                .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
                 .WithStep(4, step => step with
                 {
                     Origin = RunStepOrigin.ReviewLoop,
@@ -1102,7 +1127,7 @@ public sealed class PullRequestWordsTests
                 BaseBranch = "main",
                 BaseCommit = "basecafe0",
             },
-            new BodyCommits("PASS\n\nMust fix: none.")),
+            new BodyCommits("Must fix: none.")),
 
         "CheckContinuedWithoutResolution" => (
             CheckDecisionRun()
@@ -1126,7 +1151,7 @@ public sealed class PullRequestWordsTests
                     RunStepKind.Edit,
                     RunStepKind.Land)
                 .Succeeded(3, "Reviewed the change in 9s: PASS.")
-                .WithStep(3, step => step with { Commit = "review-commit" })
+                .WithStep(3, step => step with { Commit = "review-commit", ReviewVerdict = ReviewVerdict.Pass })
                 .WithStep(4, step => step with
                 {
                     Name = "Fix",
@@ -1308,7 +1333,9 @@ public sealed class PullRequestWordsTests
     /// A body built from a run whose review reply is read back out of its commit, so the sections
     /// that gather what the steps said are exercised without a working copy.
     /// </summary>
-    private static async Task<string> BuildBodyAsync(string reviewReply, bool continuedWithoutResolution = false)
+    private static async Task<string> BuildBodyAsync(
+        string reviewReply,
+        bool continuedWithoutResolution = false)
     {
         // A run with a working copy, the base branch and commit the body's closing lines read, and a
         // review whose reply is read back out of its commit — the only step that needs a commit here.
@@ -1320,7 +1347,7 @@ public sealed class PullRequestWordsTests
                 RunStepKind.Approve,
                 RunStepKind.Land)
             .Succeeded(3, "Reviewed the change.")
-            .Recording(3, "review-commit", null) with
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass) with
         {
             Directory = "C:\\does-not-exist",
             BaseBranch = "main",

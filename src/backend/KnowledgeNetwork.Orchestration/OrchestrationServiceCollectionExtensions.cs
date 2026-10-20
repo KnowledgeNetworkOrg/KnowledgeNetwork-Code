@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Board;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
@@ -103,6 +104,10 @@ public static class OrchestrationServiceCollectionExtensions
         // Holding a step's changes to the repository's locked files until a person allows them
         // (ADR-010, addendum of 2026-10-13).
         services.AddSingleton<ILockedFilesGuard, LockedFilesGuard>();
+
+        // The buttons a step's agent presses (ADR-010). One instance, because a press reaches it
+        // from the engine's web server rather than from the step that opened the address.
+        services.AddSingleton<ButtonServer>();
 
         services.AddSingleton<IAgentStepRunner, AgentStepRunner>();
 

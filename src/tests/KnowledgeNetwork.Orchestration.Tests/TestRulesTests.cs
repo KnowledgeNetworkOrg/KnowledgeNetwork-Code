@@ -68,6 +68,11 @@ public sealed partial class TestRulesTests
             Paths: ["Runs/Coordination/RunCoordinatorTests*"]),
 
         new(
+            Card: 251,
+            Converted: true,
+            Paths: ["Buttons/"]),
+
+        new(
             Card: 467,
             Converted: true,
             Paths: ["Runs/StepRunning/AgentStepRunnerTests*"]),

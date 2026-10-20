@@ -385,7 +385,8 @@ public static class AgentPrompts
     /// A fresh session with no memory of the run, handed the spec rather than the history: the
     /// card, the plan that restated it, the step before this one and the whole change. It reports
     /// and edits nothing, so its commit never carries files. A review never stops a run whichever
-    /// verdict it gives; only a reply with no verdict at all fails the step.
+    /// verdict it gives; only a review whose reviewer never pressed <c>submit_verdict</c> fails it
+    /// (ADR-010).
     /// <para>
     /// A repeat review is also handed the loop's thread — every earlier review, every fix's reply
     /// and every decision — so it judges the change as it now stands, says what is still open
@@ -429,13 +430,14 @@ public static class AgentPrompts
         - Do not run git, the GitHub CLI or docker. They are denied to you.
         - The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.
 
+        Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding. If a press is refused, read why and press again. Do not write the verdict in your reply.
+
         Reply with:
-        1. PASS, MINOR or REVISE on the first line, by itself. PASS: no Must fix findings. MINOR: only Optional findings worth reading. REVISE: at least one Must fix finding.
-        2. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.
-        3. A heading "{StepReply.OptionalHeading}:" and a numbered list of everything else. A finding that cannot meet the {StepReply.MustFixHeading} rule goes here.
-        4. {FlagInstruction}
-        5. {ScopeNoticeInstruction}
-        6. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
+        1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.
+        2. A heading "{StepReply.OptionalHeading}:" and a numbered list of everything else. A finding that cannot meet the {StepReply.MustFixHeading} rule goes here.
+        3. {FlagInstruction}
+        4. {ScopeNoticeInstruction}
+        5. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
 
     /// <summary>

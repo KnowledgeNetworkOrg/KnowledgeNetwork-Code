@@ -97,6 +97,44 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_StepReviewVerdict_RoundTripsIt()
+    {
+        // The verdict a reviewer pressed is stored on its Review step, so the pull request reads it
+        // back rather than searching the reply again. It rides in the one JSON step list, so no
+        // version change is needed.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[3] = steps[3] with { ReviewVerdict = ReviewVerdict.Revise };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Steps[3].ReviewVerdict.ShouldBe(ReviewVerdict.Revise);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutAReviewVerdict_ReadItAsNull()
+    {
+        // A row written before a verdict was recorded has no such field, and it reads as null rather
+        // than making the row unreadable.
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "reviewVerdict");
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.ReviewVerdict == null);
+    }
+
+    [Fact]
     public void Add_StepFilesCommittedApart_RoundTripsThem()
     {
         // A Review's or Check's stray files ride in the one JSON step list, so no version change is
@@ -1038,7 +1076,8 @@ public sealed class SqliteRunStoreTests : IDisposable
         MovedRun(store.Move(
             run.Id, 1, StepEvent.Interrupt, "The tool was stopped before this step finished.",
             otherChanges: current => current.Recording(
-                1, "beefed2", "sess-1", new StepRanWith { Program = "claude-code 2" }, CheckVerdict.Fail)));
+                1, "beefed2", "sess-1", new StepRanWith { Program = "claude-code 2" }, CheckVerdict.Fail,
+                verdict: ReviewVerdict.Revise)));
 
         var retried = MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003")).Steps[1];
 
@@ -1052,6 +1091,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         retried.SessionId.ShouldBeNull();
         retried.RanWith.ShouldBeNull();
         retried.CheckVerdict.ShouldBeNull();
+        retried.ReviewVerdict.ShouldBeNull();
 
         var move = store.Moves(run.Id)[^1];
 

@@ -95,6 +95,7 @@ export function step(
     origin: 'Workflow',
     round: null,
     checkVerdict: null,
+    reviewVerdict: null,
     ranWith: null,
     state: 'Waiting',
     attempt: 1,

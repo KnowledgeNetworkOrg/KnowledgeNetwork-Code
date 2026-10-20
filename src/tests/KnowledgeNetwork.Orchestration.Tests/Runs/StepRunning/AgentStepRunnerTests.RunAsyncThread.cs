@@ -38,7 +38,7 @@ public sealed partial class AgentStepRunnerTests
 
         run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
         run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
-        run = await RanAsync(repository, run, 3, ScriptedAgent.Saying("PASS\n\nMust fix: none."));
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none."));
 
         var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
         var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
@@ -90,7 +90,7 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(After(run, (1, planned)), 2, Brief);
 
-        var firstReviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var firstReviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
         var first = await new AgentStepRunnerBuilder(new TestAgentRegistry(firstReviewer), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
@@ -104,7 +104,7 @@ public sealed partial class AgentStepRunnerTests
 
         fixedResult.Succeeded.ShouldBeTrue();
 
-        var secondReviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var secondReviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         var second = await new AgentStepRunnerBuilder(new TestAgentRegistry(secondReviewer), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited), (3, first), (4, fixedResult)), 5, Brief);
@@ -148,14 +148,14 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(After(run, (1, planned)), 2, Brief);
 
-        var firstReviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var firstReviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
         var first = await new AgentStepRunnerBuilder(new TestAgentRegistry(firstReviewer), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
 
         first.Succeeded.ShouldBeTrue();
 
-        var secondReviewer = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+        var secondReviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.");
         var second = await new AgentStepRunnerBuilder(new TestAgentRegistry(secondReviewer), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited), (3, first)), 4, Brief);
@@ -188,7 +188,7 @@ public sealed partial class AgentStepRunnerTests
             .CutFrom("main", baseCommit)
             .Build();
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(run, 3, Brief);
@@ -218,20 +218,20 @@ public sealed partial class AgentStepRunnerTests
 
         run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
         run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
-        run = await RanAsync(repository, run, 3, ScriptedAgent.Saying(
-            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.\n2. No test for empty files."));
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.\n2. No test for empty files."));
         run = await RanAsync(repository, run, 4, ScriptedAgent.Saying(
             "1. fixed\n2. not fixed: an empty file never reaches the reader."));
-        run = await RanAsync(repository, run, 5, ScriptedAgent.Saying(
-            "REVISE\n\nMust fix:\n1. No test for empty files. (again)"));
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. No test for empty files. (again)"));
         run = await RanAsync(repository, run, 6, ScriptedAgent.Saying("1. not fixed: still unreachable."));
-        run = await RanAsync(repository, run, 7, ScriptedAgent.Saying(
-            "REVISE\n\nMust fix:\n1. The reader leaks its handle."));
+        run = await RanAsync(repository, run, 7, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. The reader leaks its handle."));
 
         var thirdFixer = ScriptedAgent.Saying("1. fixed");
         run = await RanAsync(repository, run, 8, thirdFixer);
 
-        var thirdReviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var thirdReviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         await RanAsync(repository, run, 9, thirdReviewer);
 
         var review = thirdReviewer.Prompts.ShouldHaveSingleItem();
@@ -288,12 +288,12 @@ public sealed partial class AgentStepRunnerTests
         run = await BeforeTheFixAsync(repository, run);
         run = await AnsweredAsync(repository, run, 4, "The first answer: keep the reader.");
         run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed"));
-        run = await RanAsync(repository, run, 6, ScriptedAgent.Saying(
-            "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer. (again)"));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer. (again)"));
         run = await AnsweredAsync(repository, run, 7, "The second answer: one more try.");
         run = await RanAsync(repository, run, 8, ScriptedAgent.Saying("1. fixed"));
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         await RanAsync(repository, run, 9, reviewer);
 
         var prompt = reviewer.Prompts.ShouldHaveSingleItem();
@@ -337,7 +337,7 @@ public sealed partial class AgentStepRunnerTests
         run = await AnsweredAsync(repository, run, 4, "Keep the reader.", choice: null);
         run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed"));
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         await RanAsync(repository, run, 6, reviewer);
 
         var prompt = reviewer.Prompts.ShouldHaveSingleItem();
@@ -426,13 +426,13 @@ public sealed partial class AgentStepRunnerTests
         run = await BeforeTheFixAsync(repository, run);
         run = await AnsweredAsync(repository, run, 4, "");
         run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed, said by the lost file"));
-        run = await RanAsync(repository, run, 6, ScriptedAgent.Saying(
-            "REVISE\n\nMust fix:\n1. Said by the review that sealed nothing."));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. Said by the review that sealed nothing."));
         run = await RanAsync(repository, run, 7, ScriptedAgent.Saying("1. fixed"));
         run = run.WithStep(6, step => step with { Commit = null });
 
         var factory = new RecordingLoggerFactory();
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
 
         var reviewed = await new AgentStepRunnerBuilder(
             new TestAgentRegistry(reviewer),
@@ -487,12 +487,12 @@ public sealed partial class AgentStepRunnerTests
         run = await BeforeTheFixAsync(repository, run);
         run = await AnsweredAsync(repository, run, 4, "Keep the old reader.");
         run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed"));
-        run = await RanAsync(repository, run, 6, ScriptedAgent.Saying(
-            "REVISE\n\nMust fix:\n1. src/Reader.cs:3 still allocates."));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:3 still allocates."));
         run = await RanAsync(repository, run, 7, ScriptedAgent.Saying("1. fixed"));
 
         var factory = new RecordingLoggerFactory();
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
 
         var reviewed = await new AgentStepRunnerBuilder(
             new TestAgentRegistry(reviewer),
@@ -533,7 +533,7 @@ public sealed partial class AgentStepRunnerTests
         fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Fix(
                 Brief,
                 "1. Buffer the reads.\nAssumptions: none",
-                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."));
+                "Must fix:\n1. src/Reader.cs:2 does not buffer."));
     }
 
     [NeedsGitFact]
@@ -575,10 +575,10 @@ public sealed partial class AgentStepRunnerTests
         fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Fix(
                 Brief,
                 "1. Buffer the reads.\nAssumptions: none",
-                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
+                "Must fix:\n1. src/Reader.cs:2 does not buffer.",
                 answer));
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(After(decided, (5, fixedResult)), 6, Brief);
@@ -627,7 +627,7 @@ public sealed partial class AgentStepRunnerTests
         fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Fix(
                 Brief,
                 "1. Buffer the reads.\nAssumptions: none",
-                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer."));
+                "Must fix:\n1. src/Reader.cs:2 does not buffer."));
     }
 
     [NeedsGitFact]
@@ -656,7 +656,7 @@ public sealed partial class AgentStepRunnerTests
 
         var reviewed = await BeforeTheFixAsync(repository, run);
 
-        var second = ScriptedAgent.Saying("REVISE\n\nMust fix:\n1. The second loop's finding.");
+        var second = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. The second loop's finding.");
         var secondReview = await new AgentStepRunnerBuilder(new TestAgentRegistry(second), repository.Commits)
             .Build()
             .RunAsync(reviewed, 4, Brief);
@@ -666,7 +666,7 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(After(reviewed, (4, secondReview)), 5, Brief);
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(After(reviewed, (4, secondReview), (5, fixedResult)), 6, Brief);
@@ -882,7 +882,7 @@ public sealed partial class AgentStepRunnerTests
         fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Fix(
                 Brief,
                 "1. Buffer the reads.\nAssumptions: none",
-                "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.",
+                "Must fix:\n1. src/Reader.cs:2 does not buffer.",
                 answer));
     }
 
@@ -918,7 +918,7 @@ public sealed partial class AgentStepRunnerTests
         var answer = "Unbuffered is what I asked for.";
         var approved = await AnsweredAsync(repository, After(run, (1, planned), (2, edited)), 3, answer);
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(approved, 4, Brief);
@@ -963,7 +963,7 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(approved, 3, Brief);
 
-        var reviewer = ScriptedAgent.Saying("PASS\n\nMust fix: none.");
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
         var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
             .Build()
             .RunAsync(After(approved, (3, edited)), 4, Brief);

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using KnowledgeNetwork.Orchestration;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Settings;
@@ -229,6 +230,17 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
+
+// Its own registration, not the launching one below, so the button address is set on every start
+// — a plain `dotnet run`, which never runs the block below, included. Without it every Review would
+// fail for want of an address to hand the agent (ADR-010).
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    var addresses = app.Services.GetRequiredService<IServer>()
+        .Features.Get<IServerAddressesFeature>()?.Addresses ?? [];
+
+    app.Services.GetRequiredService<ButtonServer>().EngineAddress = ButtonServer.EngineAddressFrom(addresses);
+});
 
 if (launching && instanceLock is not null && exitCode == 0)
 {

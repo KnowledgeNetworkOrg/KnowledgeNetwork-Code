@@ -287,13 +287,16 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Review_Always_AsksForVerdictAndForbidsEdits()
+    public void Review_Always_AsksForAPressAndForbidsEdits()
     {
-        // The three-pile reply is the whole review: one verdict and two lists. The reviewer reports
-        // and never changes code, so it is told that before it starts rather than by being denied.
+        // The verdict is a button press now, not a word the tool reads out of the reply: the reply
+        // carries the two findings lists and nothing the tool has to find. The reviewer reports and
+        // never changes code, so it is told that before it starts rather than by being denied.
         var prompt = AgentPrompts.Review(Brief, "A plan.", "A summary.", "A change.");
 
-        prompt.ShouldContain("PASS, MINOR or REVISE on the first line", Case.Sensitive);
+        prompt.ShouldContain("press the `submit_verdict` button", Case.Sensitive);
+        prompt.ShouldContain("Do not write the verdict in your reply", Case.Sensitive);
+        prompt.ShouldNotContain("on the first line", Case.Sensitive);
         prompt.ShouldContain("Must fix:", Case.Sensitive);
         prompt.ShouldContain("Optional:", Case.Sensitive);
         prompt.ShouldContain("Do NOT create, edit or delete any file", Case.Sensitive);

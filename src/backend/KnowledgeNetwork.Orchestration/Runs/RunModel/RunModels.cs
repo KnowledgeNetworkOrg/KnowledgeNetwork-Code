@@ -371,6 +371,16 @@ public sealed record RunStep
     public CheckVerdict? CheckVerdict { get; init; }
 
     /// <summary>
+    /// What a Review step's reviewer pressed (ADR-010 §7). Null for every other kind, for a review
+    /// that gave none, and for every step stored before it was recorded.
+    /// </summary>
+    /// <remarks>
+    /// Stored rather than read back from the review's words, so the pull request's reviewer section
+    /// and its run block cannot disagree with the press the step was judged by.
+    /// </remarks>
+    public ReviewVerdict? ReviewVerdict { get; init; }
+
+    /// <summary>
     /// This step's round in a loop: its <see cref="Round"/> when its <see cref="Origin"/> is that
     /// loop, and 0 otherwise. A loop reads only its own rounds.
     /// </summary>

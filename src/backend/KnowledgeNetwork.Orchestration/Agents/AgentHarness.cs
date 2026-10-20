@@ -25,6 +25,11 @@ public sealed record AgentRunRequest
     /// <c>ADR-006-agent-identity-is-per-step.md</c>.
     /// </remarks>
     public string? Model { get; init; }
+
+    /// <summary>
+    /// The address of this step's buttons, or null when the step has none (ADR-010).
+    /// </summary>
+    public string? ButtonsAddress { get; init; }
 }
 
 /// <summary>
