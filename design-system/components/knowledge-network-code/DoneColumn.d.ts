@@ -4,8 +4,9 @@ import type { ReactNode } from 'react'
  * The Done column (owner 2026-10-12, `ideas/kn-code-redesign.html` section 5): done cards grouped
  * by when the issue was closed, newest first. "Not closed yet" and "This week" are open; "This week"
  * at the top draws no head, so its first card lines up with the other columns' first cards; older
- * groups are folded to a name and a count. At the foot, "Search all N done cards" searches the
- * column's cards and GitHub's archive.
+ * groups are folded to a name and a count. It has NO SEARCH OF ITS OWN (owner 2026-10-20, option C,
+ * replacing 2026-10-12's "Search all N done cards"): the board's filter reaches the archive, and
+ * at the foot "N archived on GitHub ↗" links out.
  *
  * A GITHUB PROJECT MAY RENAME ITS DONE COLUMN, OR NOT HAVE ONE. So nothing here reads a column's
  * name. `ColumnRoles` says which column plays Done; this component only draws it.
@@ -30,10 +31,14 @@ import type { ReactNode } from 'react'
  *   pass `open` and `onOpenChange` and keep the map yourself (in memory; not remembered).
  * - A DRAG OVER IT: pass the `CardDropLine` as `dropLine`; it shows in "This week", where a card
  *   closed now will land.
- * - SEARCH AND THE ARCHIVE (owner 2026-10-12): `onSearchOpen` fires when the search opens. Read the
- *   project's ARCHIVED items then (not before), and pass the closed ones as `archived`, with
- *   `archivedState` 'loading' while reading and 'failed' if it fails. `archivedCount` (the number
- *   the board header already shows) goes into the foot's "Search all N done cards".
+ * - THE BOARD'S FILTER REACHES THE ARCHIVE (owner 2026-10-20, option C). Pass the board filter's
+ *   words as `filterQuery` (the `query` of the `BoardFilter` that `FilterRow` holds). The first time it has words,
+ *   `onArchiveNeeded` fires once: read the project's ARCHIVED items then (not before), and pass the
+ *   closed ones as `archived`, `archivedState` 'loading' while reading, 'failed' if it fails. While
+ *   the filter has words, the column ends in an "Archived" group of the matches (none at all while
+ *   the project has nothing archived). After a 'failed' read, the next change of words asks again. The board's own
+ *   done cards are filtered by the board as every column's are; this column adds only the archive.
+ * - `archivedCount` and `archivedUrl` together draw the foot: "N archived on GitHub ↗".
  */
 export interface DoneCard {
   itemId?: string
@@ -68,13 +73,22 @@ export interface DoneColumnProps<T extends DoneCard = DoneCard> {
   onOpenChange?: (open: Record<string, boolean>) => void
   /** `CardDropLine` while a card is dragged over the column */
   dropLine?: ReactNode
-  /** the project's archived done items, read when the search opens. An item also on the board
+  /** the board filter's words (owner 2026-10-20): while it has any, archived matches list at the end */
+  filterQuery?: string
+  /** the project's archived done items, read on `onArchiveNeeded`. An item also on the board
    *  (same `repository` and `number`) is shown once, as the board's card */
   archived?: { number: number; title: string; url: string; repository?: string; labels?: DoneCard['labels'] }[]
-  /** how many archived items the project has (the board header's count) */
+  /** how many archived items the project has */
   archivedCount?: number
+  /** the project's archive on GitHub (owner 2026-10-20): with `archivedCount`, the foot is one
+   *  link, "N archived on GitHub ↗". The board's header no longer carries the count */
+  archivedUrl?: string
   archivedState?: 'loading' | 'failed'
-  /** the search opened: read the archive now */
+  /** the board's filter has words for the first time: read the archive now. Fires once */
+  onArchiveNeeded?: () => void
+  /** @deprecated the column's own search is gone (owner 2026-10-20); pass `onArchiveNeeded`. Still
+   *  called in its place when that is absent, and its MEANING CHANGED: it now fires on the board
+   *  filter's first words, not on a button press. Pass `filterQuery` too, or it never fires */
   onSearchOpen?: () => void
 }
 export function DoneColumn<T extends DoneCard>(props: DoneColumnProps<T>): JSX.Element
@@ -82,7 +96,7 @@ export function DoneColumn<T extends DoneCard>(props: DoneColumnProps<T>): JSX.E
 export function DoneGroups<T extends DoneCard>(cards: T[], now?: number): DoneGroup<T>[]
 /** the cards of every open group, in order: the Done column's `CardFocusMove` column */
 export function DoneVisibleCards<T extends DoneCard>(groups: DoneGroup<T>[], open?: Record<string, boolean>): T[]
-/** the search's rule: "218" or "#218" matches numbers that start with it; words must all appear in
+/** the archive's match rule, used with the board filter's words: "218" or "#218" matches numbers that start with it; words must all appear in
  *  the title or a label, any case; an empty query matches all */
 export function DoneSearchHit(card: { number?: number; title?: string; labels?: DoneCard['labels'] }, query: string): boolean
 /** our own Done column's title: "Done" and a ? (a drawn mark in a ring, quiet ink) whose tooltip is `OWN_DONE_WORDS`.
@@ -93,7 +107,7 @@ export function OwnDoneName(): JSX.Element
 export function DoneGroupBare(group: DoneGroup<any>, i: number, open?: boolean): boolean
 /** true when no column has the done role: add `OWN_DONE_COLUMN` */
 export function NeedsOwnDone(roles: string[]): boolean
-/** an archived done item in the search results: the done face, "archived", a link to GitHub */
+/** an archived done item under "Archived" while the board's filter has words: the done face, "archived", a link to GitHub */
 export function ArchivedDoneCard(props: { number: number; title: string; url: string }): JSX.Element
 /** our own Done column's key ('kn:own-done', never a GitHub name) and title ("Done") */
 export const OWN_DONE_COLUMN: { key: string; name: string }

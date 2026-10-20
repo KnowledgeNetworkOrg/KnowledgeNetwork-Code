@@ -25,9 +25,11 @@ import type { ReactNode, RefObject } from 'react'
  *   rule or a solid background under the title.
  * - DRAW COLUMNS ONLY THROUGH `columns`. Each title and its well are one element here; do not
  *   draw a column header or a well of your own, and do not give a well a height.
- * - PUT `FilterRow` IN `filters` (its own line, left-aligned) and `RefreshButton` IN `tools` (the
- *   title row's right end). Never the two together: beside the filters, refresh read as one
- *   (owner 2026-10-05). `NoMatchNote`, a red `Notice` or `GitHubUnreachable` go in `notice`. All
+ * - PUT `FilterRow` IN `filters` and `RefreshButton` IN `tools`. With no `title` and no `meta` (the
+ *   KN Code board since 2026-10-20, the brand saying the board) they share ONE row: the filters on
+ *   the left, the tools at its FAR RIGHT END, a 24px gap at least between them, wrapping under on a
+ *   narrow window (owner 2026-10-20, reversing 2026-10-05's "never together": the distance and
+ *   the "updated" time before Refresh are what keep it from reading as a filter). `NoMatchNote`, a red `Notice` or `GitHubUnreachable` go in `notice`. All
  *   stay put above the columns.
  * - FIRST READ: pass the real columns with `CardPlaceholder`s as children and `BoardLoading` as
  *   `notice` (`BoardStates.d.ts`).
@@ -62,14 +64,31 @@ export interface BoardFrameColumn {
    *  no button. Called with the NEW value (direction included): store it as given, per column, and remember it (`ColumnSortStore`) */
   onSort?: (sort: string) => void
 }
+/** one project board the menu offers (owner 2026-10-20): `key` a stable id (the project's node id),
+ *  `name` its title on GitHub, `detail` an optional quieter second line (the repository it reads;
+ *  cut with an ellipsis when long), `open` how many of its items are open, drawn after `detail` as
+ *  "· N open" and NEVER cut (owner 2026-10-20: a long repository name was cutting the count); pass
+ *  the number, never fold it into `detail`, `group` the heading it is listed under (its owner on GitHub; boards with the same group sit
+ *  together, groups in first-seen order), `layout` the project's FIRST view's layout on GitHub, lower-
+ *  cased: 'board', 'table' or 'roadmap' (GraphQL `ProjectV2View.layout` BOARD_LAYOUT / TABLE_LAYOUT /
+ *  ROADMAP_LAYOUT, minus the suffix); it picks GitHub's own icon for the tile, and anything else
+ *  draws the board icon. `mark` replaces the icon outright */
+export interface BoardProject { key: string; name: string; detail?: string; open?: number; group?: string; layout?: string; mark?: ReactNode }
 export interface BoardFrameProps {
-  /** the board's name, from GitHub */
-  title: ReactNode
-  /** the line beside it: "69 cards · KnowledgeNetwork-Code · updated 18:59" as the host words it */
+  /** the board's name, from GitHub. OPTIONAL, AND OMITTED WHERE THE HEADER CARRIES `ProjectMenu`
+   *  (owner 2026-10-20): the brand at the top left already says the shown board's name, so a title
+   *  here repeats it. Omitted, the row starts with `meta` */
+  title?: ReactNode
+  /** the line beside the title. OMIT IT where the header carries `ProjectMenu` (owner 2026-10-20):
+   *  its parts all live elsewhere now. The read time goes in `RefreshButton`'s `updated`; the
+   *  archive link in `DoneColumn`'s `archivedUrl`; each board's repository in the side menu's rows;
+   *  the card count is left to the columns' own counts */
   meta?: ReactNode
-  /** the title row's right end: `RefreshButton`, nothing else */
+  /** `RefreshButton`, nothing else: the title row's right end, or with no title and no meta, the
+   *  filter row's far right end */
   tools?: ReactNode
-  /** a line of its own under the title row, left-aligned: `FilterRow` */
+  /** `FilterRow`, left-aligned: under the title row, or with no title and no meta, sharing its row
+   *  with `tools` */
   filters?: ReactNode
   /** between the title row and the columns, not scrolling */
   notice?: ReactNode
@@ -101,6 +120,58 @@ export interface BoardFrameProps {
   style?: Record<string, string | number>
 }
 export function BoardFrame(props: BoardFrameProps): JSX.Element
+/** THE PROJECT MENU (owner 2026-10-20). WHERE IT GOES: the app header (`Navigation.tsx`), IN PLACE
+ *  OF THE BRAND LINK (the `Link to="/"` with `LayoutGrid` and "Knowledge Network Code") AND the
+ *  "Project board" `Tab` group: delete both. Pass the brand's icon as `mark`
+ *  (`<LayoutGrid size={18} className="text-primary" />`): drawn only while no project is known. Once
+ *  one is, the brand's mark is THAT BOARD'S GitHub icon (`ProjectIcon` for its `layout`), in moss,
+ *  so the brand and the side menu's row say the same thing (owner 2026-10-20). Put `data-app-header=""` on the header (it
+ *  is there today): the menu finds the header's bottom edge by it. Put `data-app-shell=""` on the
+ *  element the header and the board share (App.tsx's full-height column): the side menu runs from
+ *  the header's bottom to that element's bottom, across its width, and slides in from its LEFT EDGE.
+ *  Without it the menu uses the window. The header must stay `position: relative` with its z-index
+ *  above the board (z 41 today), or the menu paints under the columns. The menu hangs from the brand
+ *  as `position: absolute`, so it scrolls with the page in the same frame (owner 2026-10-20: a fixed
+ *  one re-measured on scroll jiggled); so nothing between the brand and the shell may clip it
+ *  (`overflow: hidden` on the header or the brand's wrapper would cut the menu off at the header).
+ *  - `projects`: every project board the app can show, in order; `detail` an optional second line
+ *    (the owner, or the repository it reads).
+ *  - `project`: the shown one's `key`; unknown or omitted, the first is ticked.
+ *  - `onProject(key)`: called after the menu starts closing, never for the one already shown. Set
+ *    `project` to the new key AT ONCE, then load that board; the frame's columns follow when the read
+ *    lands. Remember it with `ProjectStore.write(key)`; read it back with `ProjectStore.read()` on start.
+ *  ITS WIDTH IS THE PERSON'S, AND BUILT IN (owner 2026-10-20): the menu's right border drags
+ *  (`PaneDivider`; keyboard ← → on it too, double-click or Enter resets to 320), 260 to 560 and never
+ *  past 86% of the shell, kept on this computer under `PROJECT_WIDTH_KEY`. Pass nothing; never
+ *  store or set the width yourself.
+ *  KEYBOARD FOCUS on a row draws a 2px moss ring (`:focus-visible` only), the ticked row included.
+ *  Opened by a pointer, focus lands on the panel, not a row, so no ring shows until ↑/↓.
+ *  TOOLTIPS ONLY WHEN CUT (owner 2026-10-20): a row's tooltip appears only if its name or detail line
+ *  is cut off, measured on pointer entry; the same for the brand. Never add a `title` round it.
+ *  THE BRAND SAYS THE SHOWN BOARD (owner 2026-10-20): its words are the shown project's `name`, with
+ *  NO WIDTH CAP: it takes the header's free width and cuts only when the header is full (give the
+ *  brand's slot `min-width: 0`; never a fixed or max width); `name` is only the fallback while no project is known. So drop `BoardFrame`'s
+ *  `title` on this screen: it would say the same name twice.
+ *  THE SLIDE IS BUILT IN: never animate the menu yourself, and never fade it. A press on the dimmed
+ *  board closes the menu and does nothing else (it never reaches a card). KEYBOARD built in. */
+export function ProjectMenu(props: { projects: BoardProject[]; project?: string; onProject?: (key: string) => void; name?: string; mark?: ReactNode; label?: string }): JSX.Element
+/** the side menu's panel alone, as `ProjectMenu` draws it. `slide` 0 (off the left edge) to 1
+ *  (fully in); it fills its box's height. For specimens only: in the app, mount `ProjectMenu` */
+export function ProjectMenuPanel(props: { projects: BoardProject[]; project?: string; onPick?: (key: string) => void; onClose?: () => void; slide?: number; label?: string; transition?: string; width?: number; resize?: { onDrag?: (d: number) => void; onDragEnd?: (d: number) => void; onReset?: () => void; now?: number; min?: number; max?: number } }): JSX.Element
+/** a project's GitHub icon (Octicons project-16 / table-16 / project-roadmap-16, MIT), filled in
+ *  `currentColor`: `layout` 'board' | 'table' | 'roadmap', anything else the board icon; `size` 16 */
+export function ProjectIcon(props: { layout?: string; size?: number }): JSX.Element
+/** `width` 320, the starting and reset width; `minWidth` 260 and `maxWidth` 560, the drag's span (and
+ *  never past 86% of the shell); `row` 52, `tile` 32, `head` 52, `trigger` 34 (the bell's box), `scrim` 0.5
+ *  (the board dims to half a dialog's `--scrim`): CHOSEN. `side` 'left'. The slide's timing, as token
+ *  NAMES: in `--dur-enter` on `--ease-settle`, out `--dur-move` on `--ease-soft`, the dimming on the
+ *  same (both 1ms under reduced motion) */
+export const PROJECT_MENU: { width: number; minWidth: number; maxWidth: number; row: number; tile: number; head: number; trigger: number; scrim: number; side: 'left'; enter: string; enterEase: string; leave: string; leaveEase: string }
+/** the shown project, remembered on this computer: `read()` the key or null, `write(key)`. localStorage under `PROJECT_STORE_KEY` */
+export const ProjectStore: { read(): string | null; write(key: string | null): void; readWidth(): number | null; writeWidth(px: number | null): void }
+/** where the menu's dragged width is kept (localStorage) */
+export const PROJECT_WIDTH_KEY: string
+export const PROJECT_STORE_KEY: string
 /** scrolls the card's column, then the board sideways, just enough to show the whole card with
  *  `CARD_INTO_VIEW_MARGIN` (10, CHOSEN) of air; smooth unless reduced motion. False when the element
  *  is not inside a `BoardFrame` */
@@ -131,7 +202,10 @@ export const DRAG_SCROLL_SLOP: number
 /** the board's refresh: a raised, bordered button with `RefreshMark` and "Refresh". `busy` while
  *  the read is on its way: the mark becomes the spinner and the button is disabled; the label
  *  stays. Pass the host's own loading state; never spin it on a timer */
-export function RefreshButton(props: { busy?: boolean; onClick?: () => void; title?: string }): JSX.Element
+/** `updated` (owner 2026-10-20): the read time as the host formats it ("1:31 PM"), drawn quiet just
+ *  before the button as "updated 1:31 PM", "reading…" while `busy`. Pass it wherever the board's
+ *  meta line is gone; it is the one fact that line carried that needs to stay in view */
+export function RefreshButton(props: { busy?: boolean; onClick?: () => void; title?: string; updated?: string }): JSX.Element
 /** the drawn refresh mark, 14px */
 export function RefreshMark(props?: { size?: number }): JSX.Element
 /** what a column can be sorted by (owner 2026-10-12), in menu order. A sort is a TEMPORARY VIEW:
