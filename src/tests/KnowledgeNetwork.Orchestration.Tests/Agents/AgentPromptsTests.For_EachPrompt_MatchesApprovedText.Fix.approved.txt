@@ -34,7 +34,7 @@ Rules for this step:
 - Do not change a file listed under [locked] in .kncode/locked-files, if the repository has one, even where the card or the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, under Assumptions:, what you would have changed there and why; the person makes that change.
 
 Reply with:
-1. One line per Must fix finding, by its number: "fixed", or "not fixed:" and why, citing the file and line. Write "Nothing to fix." if there were none.
+1. One line per Must fix finding, by its id, or by its number when it has none: "fixed", or "not fixed:" and why, citing the file and line. Write "Nothing to fix." if there were none.
 2. If this step is stuck in a way more rounds will not fix — the reviewer and the fixer cannot agree, the card is ambiguous, a fix would change what a test promises, and so on — end your reply with one line on its own: `FLAG: <category>: <one question>`. The category is one of: conflict, scope, ambiguous, test-contract, adr, risky, unverifiable. When nothing is stuck, leave the line out; do not write it with "none".
 3. A change outside this card's scope, one that does not block your answer, goes under a heading "Noticed outside this card's scope" rather than beside the findings.
 4. A line beginning "Assumptions:" naming anything you had to decide for yourself.

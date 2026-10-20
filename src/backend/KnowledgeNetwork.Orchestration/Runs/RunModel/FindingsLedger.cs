@@ -1,0 +1,467 @@
+namespace KnowledgeNetwork.Orchestration.Runs.RunModel;
+
+/// <summary>
+/// Every finding a run's Reviews and Checks raised, and what each answer made of it (#213).
+/// </summary>
+/// <remarks>
+/// Only reads a run, as <see cref="LoopRules"/> only decides: it never touches the store or git. The
+/// presses are stored on the steps; this is the one place they become findings with IDs and statuses.
+/// </remarks>
+public static class FindingsLedger
+{
+    /// <summary>The number one more than the highest any finding ID already uses, or 1.</summary>
+    /// <remarks>A dropped step's numbers count too, so one is never given again.</remarks>
+    public static int NextNumber(Run run)
+    {
+        var highest = 0;
+
+        foreach (var step in run.Steps.Concat(run.DroppedSteps))
+        {
+            foreach (var report in step.Findings?.Reports ?? [])
+            {
+                if (NumberIn(report.Id) is { } number)
+                {
+                    highest = Math.Max(highest, number);
+                }
+            }
+        }
+
+        return highest + 1;
+    }
+
+    /// <summary>Every finding the run's steps recorded, in the order they were first raised.</summary>
+    public static IReadOnlyList<LedgerFinding> Of(Run run)
+    {
+        var state = Apply(run, run.Steps.Count);
+
+        return state.Order.Select(id => state.Findings[id].ToLedgerFinding()).ToList();
+    }
+
+    /// <summary>What a step at <paramref name="position"/> is handed and may press about.</summary>
+    public static FindingsHanded ForStep(Run run, int position)
+    {
+        var state = Apply(run, position);
+        var step = run.Steps[position];
+        var known = state.Order.Select(id => state.Findings[id].ToLedgerFinding()).ToList();
+        var open = known
+            .Where(finding => finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed)
+            .OrderBy(finding => finding.Id, IdOrder.Instance)
+            .ToList();
+
+        var isReview = step.Kind == RunStepKind.Review
+            && LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop;
+        var isFix = IsFix(run, position);
+
+        if (isReview)
+        {
+            var mine = open.Where(finding => SameReviewer(finding.RaisedByKind, step)).ToList();
+
+            return new FindingsHanded(
+                open,
+                mine,
+                mine,
+                known.Where(finding => finding.RaisedByKind == RunStepKind.Review
+                    && finding.Status is not (FindingStatus.Duplicate or FindingStatus.Left)).ToList(),
+                known);
+        }
+
+        if (isFix)
+        {
+            var toAnswer = open.Where(finding => finding.Status == FindingStatus.Open).ToList();
+
+            return new FindingsHanded(
+                open,
+                toAnswer,
+                toAnswer.Where(finding => finding.Bucket == FindingBucket.MustFix).ToList(),
+                [],
+                known);
+        }
+
+        return new FindingsHanded(open, [], [], [], known);
+    }
+
+    /// <summary>Whether a Review may answer a finding another Review raised.</summary>
+    /// <remarks>
+    /// Until #416 records which reviewer each Review step is, every Review is the same reviewer. It
+    /// is the one place that rule lives.
+    /// </remarks>
+    public static bool SameReviewer(RunStep raisedBy, RunStep answering) =>
+        SameReviewer(raisedBy.Kind, answering);
+
+    private static bool SameReviewer(RunStepKind raisedBy, RunStep answering) =>
+        raisedBy == RunStepKind.Review && answering.Kind == RunStepKind.Review;
+
+    /// <summary>The number in an ID such as <c>R3-4</c>, or null when it has none.</summary>
+    public static int? NumberIn(string? id)
+    {
+        if (id is null)
+        {
+            return null;
+        }
+
+        var dash = id.LastIndexOf('-');
+
+        return dash >= 0 && int.TryParse(id[(dash + 1)..], out var number) ? number : null;
+    }
+
+    private static bool IsFix(Run run, int position)
+    {
+        // A Resolve is an Edit too but answers a merge, never a review or a check.
+        if (run.Steps[position].Kind != RunStepKind.Edit || LoopRules.IsResolve(run.Steps[position]))
+        {
+            return false;
+        }
+
+        return AnsweredBy(run, position)?.Kind is RunStepKind.Review or RunStepKind.Check;
+    }
+
+    private static RunStep? AnsweredBy(Run run, int position)
+    {
+        var answers = run.Steps[position].Kind == RunStepKind.Edit;
+
+        for (var at = position - 1; at >= 0; at--)
+        {
+            var earlier = run.Steps[at];
+
+            if (earlier.Performer != RunPerformer.Agent)
+            {
+                continue;
+            }
+
+            if (answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow })
+            {
+                continue;
+            }
+
+            return earlier;
+        }
+
+        return null;
+    }
+
+    private static State Apply(Run run, int count)
+    {
+        var steps = run.Steps.Concat(run.DroppedSteps)
+            .GroupBy(step => step.Id)
+            .ToDictionary(group => group.Key, group => group.First());
+        var state = new State();
+
+        for (var position = 0; position < count && position < run.Steps.Count; position++)
+        {
+            var step = run.Steps[position];
+            var pressed = step.Findings;
+
+            if (pressed is not null)
+            {
+                if (step.Kind == RunStepKind.Check)
+                {
+                    ApplyCheck(state, step, pressed);
+                }
+                else if (step.Kind == RunStepKind.Review)
+                {
+                    var mustAnswer = state.Values
+                        .Where(finding => finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
+                            && SameReviewer(finding.RaisedByKind, step))
+                        .Select(finding => finding.Id)
+                        .ToHashSet(StringComparer.Ordinal);
+
+                    ApplyReports(state, step, pressed.Reports);
+                    ApplyAnswers(state, step, pressed.Answers, steps);
+
+                    foreach (var id in mustAnswer)
+                    {
+                        if (state.Findings.TryGetValue(id, out var finding)
+                            && finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
+                            && !pressed.Answers.Any(answer => answer.Id == id)
+                            && !pressed.Reports.Any(report => report.RaisedAgain && report.Id == id))
+                        {
+                            finding.Status = FindingStatus.Open;
+                            finding.History.Add(new FindingHistory
+                            {
+                                Step = step.Id,
+                                Answer = new FindingAnswer { Id = id, Answer = FindingAnswerKind.StillOpen },
+                                Missed = true,
+                            });
+                        }
+                    }
+                }
+                else if (IsFix(run, position))
+                {
+                    var mustAnswer = state.Values
+                        .Where(finding => finding.Status == FindingStatus.Open
+                            && finding.Bucket == FindingBucket.MustFix)
+                        .Select(finding => finding.Id)
+                        .ToHashSet(StringComparer.Ordinal);
+
+                    ApplyReports(state, step, pressed.Reports);
+                    ApplyAnswers(state, step, pressed.Answers, steps);
+
+                    foreach (var id in mustAnswer)
+                    {
+                        if (state.Findings.TryGetValue(id, out var finding)
+                            && !pressed.Answers.Any(answer => answer.Id == id))
+                        {
+                            finding.History.Add(new FindingHistory
+                            {
+                                Step = step.Id,
+                                Answer = new FindingAnswer { Id = id, Answer = FindingAnswerKind.NotFixed },
+                                Missed = true,
+                            });
+                        }
+                    }
+                }
+            }
+
+            if (LoopRules.IsDecision(step) && LoopRules.AnswerAt(step) == DecideAnswer.ContinueWithoutResolution)
+            {
+                LeaveLoop(state, step, steps);
+            }
+        }
+
+        return state;
+    }
+
+    private static void ApplyReports(State state, RunStep step, IReadOnlyList<FindingReport> reports)
+    {
+        foreach (var report in reports)
+        {
+            if (report.Id is { } id && state.Findings.TryGetValue(id, out var existing))
+            {
+                existing.Status = FindingStatus.Open;
+                existing.Bucket = report.Bucket;
+                existing.History.Add(new FindingHistory { Step = step.Id, Report = report });
+
+                continue;
+            }
+
+            var newId = report.Id ?? NewId(state, step);
+
+            state.Add(new MutableFinding
+            {
+                Id = newId,
+                RaisedBy = step.Id,
+                RaisedByKind = step.Kind,
+                Round = step.Round ?? 0,
+                Bucket = report.Bucket,
+                What = report.What,
+                File = report.File,
+                Line = report.Line,
+                Breaks = report.Breaks,
+                Failure = report.Failure,
+            });
+        }
+    }
+
+    private static void ApplyCheck(State state, RunStep step, StepFindings pressed)
+    {
+        if (step.CheckVerdict == CheckVerdict.Blocked)
+        {
+            return;
+        }
+
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var report in pressed.Reports)
+        {
+            var failure = report.Failure?.Trim();
+
+            var existing = state.Values.FirstOrDefault(finding =>
+                finding.Failure is not null
+                && string.Equals(finding.Failure.Trim(), failure, StringComparison.Ordinal));
+
+            if (existing is not null)
+            {
+                existing.Status = FindingStatus.Open;
+                existing.Bucket = FindingBucket.MustFix;
+                existing.History.Add(new FindingHistory { Step = step.Id, Report = report });
+                reported.Add(existing.Id);
+
+                continue;
+            }
+
+            var id = report.Id ?? NewId(state, step);
+
+            state.Add(new MutableFinding
+            {
+                Id = id,
+                RaisedBy = step.Id,
+                RaisedByKind = RunStepKind.Check,
+                Round = step.Round ?? 0,
+                Bucket = FindingBucket.MustFix,
+                What = report.What,
+                File = report.File,
+                Line = report.Line,
+                Breaks = report.Breaks,
+                Failure = report.Failure,
+            });
+
+            reported.Add(id);
+        }
+
+        foreach (var finding in state.Values)
+        {
+            if (finding.Failure is not null
+                && finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
+                && !reported.Contains(finding.Id))
+            {
+                finding.Status = FindingStatus.Fixed;
+            }
+        }
+    }
+
+    private static void ApplyAnswers(
+        State state,
+        RunStep step,
+        IReadOnlyList<FindingAnswer> answers,
+        IReadOnlyDictionary<int, RunStep> steps)
+    {
+        foreach (var answer in answers)
+        {
+            if (!state.Findings.TryGetValue(answer.Id, out var finding))
+            {
+                continue;
+            }
+
+            if (step.Kind == RunStepKind.Review)
+            {
+                if (!steps.TryGetValue(finding.RaisedBy, out var raisedBy)
+                    || !SameReviewer(raisedBy, step))
+                {
+                    continue;
+                }
+
+                finding.Status = answer.Answer switch
+                {
+                    FindingAnswerKind.StillOpen => FindingStatus.Open,
+                    FindingAnswerKind.Fixed => FindingStatus.Fixed,
+                    FindingAnswerKind.Dropped => FindingStatus.Dropped,
+                    _ => finding.Status,
+                };
+
+                finding.History.Add(new FindingHistory { Step = step.Id, Answer = answer });
+
+                continue;
+            }
+
+            switch (answer.Answer)
+            {
+                case FindingAnswerKind.Fixed:
+                    finding.Status = FindingStatus.ClaimedFixed;
+                    break;
+                case FindingAnswerKind.NotFixed:
+                    finding.Status = FindingStatus.Open;
+                    break;
+                case FindingAnswerKind.Duplicate:
+                    finding.Status = FindingStatus.Duplicate;
+                    finding.DuplicateOf = answer.DuplicateOf;
+                    break;
+                default:
+                    continue;
+            }
+
+            finding.History.Add(new FindingHistory { Step = step.Id, Answer = answer });
+        }
+    }
+
+    private static void LeaveLoop(
+        State state,
+        RunStep decision,
+        IReadOnlyDictionary<int, RunStep> steps)
+    {
+        foreach (var finding in state.Values)
+        {
+            if (finding.Status is not (FindingStatus.Open or FindingStatus.ClaimedFixed)
+                || !steps.TryGetValue(finding.RaisedBy, out var raisedBy))
+            {
+                continue;
+            }
+
+            if (LoopRules.OwnerOf(raisedBy)?.Name == decision.Origin)
+            {
+                finding.Status = FindingStatus.Left;
+            }
+        }
+    }
+
+    private static string NewId(State state, RunStep step)
+    {
+        var highest = state.Values.Select(finding => NumberIn(finding.Id) ?? 0).DefaultIfEmpty(0).Max();
+        var prefix = step.Kind == RunStepKind.Check ? "C" : "R";
+
+        return $"{prefix}{step.Round ?? 0}-{highest + 1}";
+    }
+
+    private sealed class State
+    {
+        public Dictionary<string, MutableFinding> Findings { get; } = new(StringComparer.Ordinal);
+
+        public List<string> Order { get; } = [];
+
+        public IEnumerable<MutableFinding> Values => Order.Select(id => Findings[id]);
+
+        public void Add(MutableFinding finding)
+        {
+            Findings[finding.Id] = finding;
+            Order.Add(finding.Id);
+        }
+    }
+
+    private sealed class MutableFinding
+    {
+        public required string Id { get; init; }
+
+        public required int RaisedBy { get; init; }
+
+        public required RunStepKind RaisedByKind { get; init; }
+
+        public required int Round { get; init; }
+
+        public FindingBucket Bucket { get; set; }
+
+        public required string What { get; init; }
+
+        public string? File { get; init; }
+
+        public int? Line { get; init; }
+
+        public string? Breaks { get; init; }
+
+        public string? Failure { get; init; }
+
+        public FindingStatus Status { get; set; } = FindingStatus.Open;
+
+        public string? DuplicateOf { get; set; }
+
+        public List<FindingHistory> History { get; } = [];
+
+        public LedgerFinding ToLedgerFinding() => new()
+        {
+            Id = Id,
+            RaisedBy = RaisedBy,
+            RaisedByKind = RaisedByKind,
+            Round = Round,
+            Bucket = Bucket,
+            What = What,
+            File = File,
+            Line = Line,
+            Breaks = Breaks,
+            Failure = Failure,
+            Status = Status,
+            DuplicateOf = DuplicateOf,
+            History = History,
+        };
+    }
+
+    private sealed class IdOrder : IComparer<string>
+    {
+        public static readonly IdOrder Instance = new();
+
+        public int Compare(string? x, string? y)
+        {
+            var left = NumberIn(x) ?? int.MaxValue;
+            var right = NumberIn(y) ?? int.MaxValue;
+
+            return left != right ? left.CompareTo(right) : string.CompareOrdinal(x, y);
+        }
+    }
+}

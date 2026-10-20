@@ -135,6 +135,95 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Find_StepWithFindings_ReadsThemBack()
+    {
+        // Every field of a report and an answer rides in the step's own JSON, so a restart reads the
+        // same presses the review made.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[3] = steps[3] with
+        {
+            Findings = new StepFindings
+            {
+                Reports =
+                [
+                    new FindingReport
+                    {
+                        Id = "R1-1",
+                        RaisedAgain = true,
+                        Bucket = FindingBucket.Optional,
+                        What = "the reader does not buffer",
+                        File = "src/Reader.cs",
+                        Line = 2,
+                        Breaks = "the card asks for buffering",
+                    },
+                    new FindingReport
+                    {
+                        Bucket = FindingBucket.Nit,
+                        What = "naming",
+                        Failure = "ReaderTests.Buffers",
+                    },
+                ],
+                Answers =
+                [
+                    new FindingAnswer { Id = "R1-1", Answer = FindingAnswerKind.Fixed, Because = "buffered it" },
+                    new FindingAnswer { Id = "R1-2", Answer = FindingAnswerKind.NotFixed, Because = "src/Reader.cs:2" },
+                    new FindingAnswer { Id = "R1-3", Answer = FindingAnswerKind.Dropped, Because = "the fix is right" },
+                    new FindingAnswer { Id = "R1-4", Answer = FindingAnswerKind.StillOpen },
+                    new FindingAnswer { Id = "R1-5", Answer = FindingAnswerKind.Duplicate, DuplicateOf = "R1-1" },
+                ],
+            },
+        };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+
+        var findings = found!.Steps[3].Findings;
+
+        findings.ShouldNotBeNull();
+        findings!.Reports.Count.ShouldBe(2);
+        findings.Reports[0].Id.ShouldBe("R1-1");
+        findings.Reports[0].RaisedAgain.ShouldBeTrue();
+        findings.Reports[0].Bucket.ShouldBe(FindingBucket.Optional);
+        findings.Reports[0].File.ShouldBe("src/Reader.cs");
+        findings.Reports[0].Line.ShouldBe(2);
+        findings.Reports[0].Breaks.ShouldBe("the card asks for buffering");
+        findings.Reports[1].Failure.ShouldBe("ReaderTests.Buffers");
+        findings.Answers.Select(answer => answer.Answer).ShouldBe(
+        [
+            FindingAnswerKind.Fixed,
+            FindingAnswerKind.NotFixed,
+            FindingAnswerKind.Dropped,
+            FindingAnswerKind.StillOpen,
+            FindingAnswerKind.Duplicate,
+        ]);
+        findings.Answers[4].DuplicateOf.ShouldBe("R1-1");
+    }
+
+    [Fact]
+    public void Find_StepStoredWithoutFindings_ReadsAsNone()
+    {
+        // A row written before findings were recorded has no such field, and it reads as none rather
+        // than making the row unreadable.
+        var store = NewStore();
+        var run = NewRun();
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "findings");
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.Findings == null);
+    }
+
+    [Fact]
     public void Add_StepFilesCommittedApart_RoundTripsThem()
     {
         // A Review's or Check's stray files ride in the one JSON step list, so no version change is

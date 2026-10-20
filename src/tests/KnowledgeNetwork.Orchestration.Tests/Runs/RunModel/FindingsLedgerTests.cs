@@ -1,0 +1,398 @@
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using Shouldly;
+
+namespace KnowledgeNetwork.Orchestration.Tests.Runs.RunModel;
+
+public sealed class FindingsLedgerTests
+{
+    [Fact]
+    public void NextNumber_TwoReviewersInOneRound_GiveEveryFindingADifferentId()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 3),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 3))
+            .Build();
+
+        var first = run.Recording(0, null, null, findings: Reported(Report(), Report()));
+        var both = first.Recording(1, null, null, findings: Reported(Report()));
+
+        var ids = both.Steps.SelectMany(step => step.Findings!.Reports)
+            .Select(report => report.Id)
+            .ToList();
+
+        ids.ShouldBe(["R3-1", "R3-2", "R3-3"]);
+        ids.Distinct().Count().ShouldBe(3);
+    }
+
+    [Fact]
+    public void NextNumber_AfterADroppedStepHeldFindings_NeverGivesItsNumbersAgain()
+    {
+        var dropped = StepBuilder.Review().Build() with
+        {
+            Id = 9,
+            Findings = Reported(Report("R3-5")),
+        };
+        var run = RunBuilder.Usual().Build() with { DroppedSteps = [dropped] };
+
+        FindingsLedger.NextNumber(run).ShouldBe(6);
+    }
+
+    [Fact]
+    public void Of_WorkflowReviewFinding_IsRoundZero()
+    {
+        var run = RunBuilder.WithSteps(StepBuilder.Review()).Build()
+            .Recording(0, null, null, findings: Reported(Report()));
+
+        run.Findings.ShouldHaveSingleItem().Id.ShouldBe("R0-1");
+    }
+
+    [Fact]
+    public void Of_FixSaysFixed_LeavesTheFindingClaimedFixed()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "changed it")));
+
+        run.Findings.Single(finding => finding.Id == "R1-1").Status.ShouldBe(FindingStatus.ClaimedFixed);
+    }
+
+    [Fact]
+    public void Of_ReviewerSaysFixedAfterTheFix_ClosesIt()
+    {
+        var run = ReviewFixReview(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "changed it")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed)));
+
+        run.Findings.Single(finding => finding.Id == "R1-1").Status.ShouldBe(FindingStatus.Fixed);
+    }
+
+    [Fact]
+    public void Of_ReviewerSaysStillOpenAfterTheFix_ReopensIt()
+    {
+        var run = ReviewFixReview(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "changed it")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.StillOpen)));
+
+        run.Findings.Single(finding => finding.Id == "R1-1").Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void Of_ReviewerDrops_KeepsTheReasonItAccepted()
+    {
+        var run = ReviewFixReview(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.NotFixed, "the files are tiny")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.Dropped, "the files are tiny")));
+
+        var finding = run.Findings.Single(finding => finding.Id == "R1-1");
+
+        finding.Status.ShouldBe(FindingStatus.Dropped);
+        finding.History[^1].Answer!.Because.ShouldBe("the files are tiny");
+    }
+
+    [Fact]
+    public void Of_FixSaysNotFixed_KeepsItOpenWithTheReason()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.NotFixed, "src/Reader.cs:2 is fine")));
+
+        var finding = run.Findings.Single(finding => finding.Id == "R1-1");
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History[^1].Answer!.Answer.ShouldBe(FindingAnswerKind.NotFixed);
+        finding.History[^1].Answer!.Because.ShouldBe("src/Reader.cs:2 is fine");
+    }
+
+    [Fact]
+    public void Of_ReviewRaisesAgainByItsId_ReopensWithTheNewBucket()
+    {
+        var run = ReviewFixReview(
+            Reported(Report("R1-2", FindingBucket.Optional)),
+            Answered(),
+            Reported(Report("R1-2", FindingBucket.MustFix, again: true)));
+
+        var finding = run.Findings.Single();
+
+        finding.Id.ShouldBe("R1-2");
+        finding.Bucket.ShouldBe(FindingBucket.MustFix);
+        finding.Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void Of_FixMarksADuplicate_MergesItIntoTheOther()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-1"), Report("R1-2")),
+            Answered(AnswerAt("R1-2", FindingAnswerKind.Duplicate, duplicateOf: "R1-1")));
+
+        run.Findings.Single(finding => finding.Id == "R1-2").Status.ShouldBe(FindingStatus.Duplicate);
+        run.Findings.Single(finding => finding.Id == "R1-1").Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void Of_CheckFailure_IsAMustFixNamedByItsFailure()
+    {
+        var run = RunBuilder.WithSteps(StepBuilder.Check()).Build()
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C1-2", failure: "ReaderTests.Buffers")),
+            });
+
+        var finding = run.Findings.ShouldHaveSingleItem();
+
+        finding.Bucket.ShouldBe(FindingBucket.MustFix);
+        finding.Failure.ShouldBe("ReaderTests.Buffers");
+    }
+
+    [Fact]
+    public void Of_NextCheckDoesNotReportAFailure_ClosesIt()
+    {
+        var run = TwoChecks(
+            Reported(Report("C1-2", failure: "ReaderTests.Buffers")),
+            new StepFindings());
+
+        run.Findings.Single(finding => finding.Id == "C1-2").Status.ShouldBe(FindingStatus.Fixed);
+    }
+
+    [Fact]
+    public void Of_NextCheckReportsAFailureAgain_ReopensItUnderItsFirstId()
+    {
+        // The middle Check does not report it, so it is closed before the last one reopens it.
+        var run = RunBuilder.WithSteps(StepBuilder.Check(), StepBuilder.Check(), StepBuilder.Check()).Build();
+        run = run.WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C1-2", failure: "ReaderTests.Buffers")),
+            })
+            .WithStep(1, step => step with { CheckVerdict = CheckVerdict.Pass, Findings = new StepFindings() });
+
+        run.Findings.Single().Status.ShouldBe(FindingStatus.Fixed);
+
+        run = run.WithStep(2, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report(failure: "  ReaderTests.Buffers  ")),
+        });
+
+        var finding = run.Findings.ShouldHaveSingleItem();
+
+        finding.Id.ShouldBe("C1-2");
+        finding.Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void Of_FixClaimedACheckFailureFixed_StaysClaimedFixedUntilACheckReportsItAgain()
+    {
+        var run = RunBuilder.WithSteps(StepBuilder.Check(), StepBuilder.Edit(), StepBuilder.Check()).Build();
+        run = run.WithStep(0, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report("C1-1", failure: "ReaderTests.Buffers")),
+        });
+        run = run.WithStep(1, step => step with
+        {
+            Findings = Answered(AnswerAt("C1-1", FindingAnswerKind.Fixed, "changed it")),
+        });
+
+        run.Findings.Single().Status.ShouldBe(FindingStatus.ClaimedFixed);
+
+        run = run.WithStep(2, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report(failure: "ReaderTests.Buffers")),
+        });
+
+        run.Findings.Single().Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void Of_BlockedCheck_ClosesNothing()
+    {
+        var run = RunBuilder.WithSteps(StepBuilder.Check(), StepBuilder.Check()).Build();
+        run = run.WithStep(0, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report("C1-1", failure: "ReaderTests.Buffers")),
+        });
+        run = run.WithStep(1, step => step with
+        {
+            CheckVerdict = CheckVerdict.Blocked,
+            Findings = new StepFindings(),
+        });
+
+        run.Findings.Single().Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void Of_ContinueWithoutResolution_LeavesWhatWasOpenInThatLoop()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review),
+                StepBuilder.Decide(RunStepOrigin.ReviewLoop))
+            .Build();
+        run = run.WithStep(0, step => step with { Findings = Reported(Report("R0-1")) });
+        run = run.WithStep(1, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
+
+        run.Findings.Single().Status.ShouldBe(FindingStatus.Left);
+    }
+
+    [Fact]
+    public void Of_StepStoredBeforeFindings_AddsNothing()
+    {
+        RunBuilder.Usual().Build().Findings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ForStep_Review_OwnsOnlyFindingsAReviewRaised()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review),
+                StepBuilder.Check(),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .Build();
+        run = run.WithStep(0, step => step with { Findings = Reported(Report("R0-1")) });
+        run = run.WithStep(1, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report("C1-1", failure: "ReaderTests.Buffers")),
+        });
+
+        var handed = FindingsLedger.ForStep(run, 2);
+
+        handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["R0-1"]);
+    }
+
+    [Fact]
+    public void ForStep_Fix_MustAnswerTheOpenMustFixFindings()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-1"), Report("R1-2", FindingBucket.Optional)),
+            new StepFindings());
+
+        var handed = FindingsLedger.ForStep(run, 1);
+
+        handed.MustAnswer.Select(finding => finding.Id).ShouldBe(["R1-1"]);
+        handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["R1-1", "R1-2"]);
+    }
+
+    [Fact]
+    public void Of_ReviewerLeavesItsFindingUnanswered_KeepsItOpen()
+    {
+        var run = ReviewFixReview(
+            Reported(Report("R1-1")),
+            Answered(),
+            new StepFindings());
+
+        var finding = run.Findings.Single();
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History[^1].Answer!.Answer.ShouldBe(FindingAnswerKind.StillOpen);
+        finding.History[^1].Missed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Of_FixLeavesAFindingUnanswered_ReadsAsNotFixedWithNoReason()
+    {
+        var run = ReviewAndFix(Reported(Report("R1-1")), new StepFindings());
+
+        var finding = run.Findings.Single();
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History[^1].Answer!.Answer.ShouldBe(FindingAnswerKind.NotFixed);
+        finding.History[^1].Answer!.Because.ShouldBeNull();
+        finding.History[^1].Missed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Of_StepPressedTheAnswer_IsNotMissed()
+    {
+        var run = ReviewAndFix(
+            Reported(Report("R1-1")),
+            Answered(AnswerAt("R1-1", FindingAnswerKind.NotFixed, "src/Reader.cs:2 is fine")));
+
+        run.Findings.Single().History.ShouldHaveSingleItem().Missed.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void ForStep_ResolveAfterAReview_IsNotAFix()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.LandLoop, 1))
+            .Build();
+        run = run.WithStep(0, step => step with { Findings = Reported(Report("R1-1")) });
+
+        var handed = FindingsLedger.ForStep(run, 1);
+
+        handed.ToAnswer.ShouldBeEmpty();
+        handed.MustAnswer.ShouldBeEmpty();
+    }
+
+    private static Run ReviewAndFix(StepFindings review, StepFindings fix)
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .Build();
+
+        return run.WithStep(0, step => step with { Findings = review })
+            .WithStep(1, step => step with { Findings = fix });
+    }
+
+    private static Run ReviewFixReview(StepFindings review, StepFindings fix, StepFindings later)
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 2))
+            .Build();
+
+        return run.WithStep(0, step => step with { Findings = review })
+            .WithStep(1, step => step with { Findings = fix })
+            .WithStep(2, step => step with { Findings = later });
+    }
+
+    private static Run TwoChecks(StepFindings first, StepFindings second)
+    {
+        var run = RunBuilder.WithSteps(StepBuilder.Check(), StepBuilder.Check()).Build();
+
+        return run.WithStep(0, step => step with { CheckVerdict = CheckVerdict.Fail, Findings = first })
+            .WithStep(1, step => step with { CheckVerdict = CheckVerdict.Pass, Findings = second });
+    }
+
+    private static StepFindings Reported(params FindingReport[] reports) => new() { Reports = reports };
+
+    private static StepFindings Answered(params FindingAnswer[] answers) => new() { Answers = answers };
+
+    private static FindingReport Report(
+        string? id = null,
+        FindingBucket bucket = FindingBucket.MustFix,
+        bool again = false,
+        string? failure = null) => new()
+        {
+            Id = id,
+            RaisedAgain = again,
+            Bucket = bucket,
+            What = "something is wrong",
+            File = failure is null ? "src/Reader.cs" : null,
+            Line = failure is null ? 2 : null,
+            Breaks = failure is null ? "the card says so" : null,
+            Failure = failure,
+        };
+
+    private static FindingAnswer AnswerAt(
+        string id,
+        FindingAnswerKind answer,
+        string? because = null,
+        string? duplicateOf = null) => new()
+        {
+            Id = id,
+            Answer = answer,
+            Because = because,
+            DuplicateOf = duplicateOf,
+        };
+}

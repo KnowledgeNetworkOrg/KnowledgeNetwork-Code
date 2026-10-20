@@ -555,7 +555,7 @@ public sealed class AgentPromptsTests
         // An older review's numbered Must fix list is in the thread too, and is not the work.
         prompt.ShouldContain(
             "The thread is background: fix only what the review below lists under \"Must fix\", and"
-            + " number your reply by that review's list.",
+            + " answer each finding by its id where it has one.",
             Case.Sensitive);
     }
 
@@ -728,7 +728,7 @@ public sealed class AgentPromptsTests
         prompt.ShouldNotContain("as if the review listed it under", Case.Sensitive);
         prompt.ShouldNotContain("One line per thing the person asked for", Case.Sensitive);
         prompt.ShouldContain("You may leave findings under \"Optional\" and \"Nit\" alone. If a", Case.Sensitive);
-        prompt.ShouldContain("1. One line per Must fix finding, by its number", Case.Sensitive);
+        prompt.ShouldContain("1. One line per Must fix finding, by its id", Case.Sensitive);
         prompt.ShouldContain("and why, citing the file and line", Case.Sensitive);
         prompt.ShouldContain("2. If this step is stuck", Case.Sensitive);
     }
@@ -1254,6 +1254,134 @@ public sealed class AgentPromptsTests
         prompt.ShouldContain("Keep the other branch's fix.", Case.Sensitive);
         prompt.ShouldContain("It does not widen what this step may change", Case.Sensitive);
         prompt.ShouldNotContain("follow the person's answer", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_WithOpenFindings_ListsEachWithItsIdBucketAndLine()
+    {
+        var prompt = AgentPrompts.Review(
+            Brief,
+            "the plan",
+            "the previous",
+            "the change",
+            findings: Handed(Finding()));
+
+        prompt.ShouldContain("<open-findings>", Case.Sensitive);
+        prompt.ShouldContain("R1-2", Case.Sensitive);
+        prompt.ShouldContain("MUST_FIX", Case.Sensitive);
+        prompt.ShouldContain("src/Reader.cs:2", Case.Sensitive);
+        prompt.ShouldContain("yours-to-answer", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_Always_SaysToPressReportFindingAndThatANewIdIsForANewProblemOnly()
+    {
+        var prompt = AgentPrompts.Review(
+            Brief, "the plan", "the previous", "the change", findings: FindingsHanded.None);
+
+        prompt.ShouldContain("`report_finding` button", Case.Sensitive);
+        prompt.ShouldContain("a new id is for a new problem only", Case.Sensitive);
+        prompt.ShouldContain("Write your findings in your reply too", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_WithoutFindingsHanded_HasNoReportFindingSentence()
+    {
+        AgentPrompts.Review(Brief, "the plan", "the previous", "the change")
+            .ShouldNotContain("`report_finding` button", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Fix_WithOpenFindings_SaysToAnswerEachByIdWithAnswerFinding()
+    {
+        var prompt = AgentPrompts.Fix(
+            Brief,
+            "the plan",
+            "the review",
+            findings: Handed(Finding()));
+
+        prompt.ShouldContain("<open-findings>", Case.Sensitive);
+        prompt.ShouldContain("`answer_finding` button", Case.Sensitive);
+        prompt.ShouldContain("R1-2", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Fix_Always_NumbersItsReplyById()
+    {
+        var prompt = AgentPrompts.Fix(Brief, "the plan", "the review");
+
+        prompt.ShouldContain("One line per Must fix finding, by its id", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_NothingOpen_HasNoOpenFindingsBlock()
+    {
+        AgentPrompts.Review(Brief, "the plan", "the previous", "the change")
+            .ShouldNotContain("<open-findings>", Case.Sensitive);
+    }
+
+    private static LedgerFinding Finding() => new()
+    {
+        Id = "R1-2",
+        RaisedBy = 4,
+        RaisedByKind = RunStepKind.Review,
+        Round = 1,
+        Bucket = FindingBucket.MustFix,
+        What = "the reader does not buffer",
+        File = "src/Reader.cs",
+        Line = 2,
+        Breaks = "the card asks for buffering",
+        Status = FindingStatus.Open,
+    };
+
+    private static FindingsHanded Handed(params LedgerFinding[] findings) =>
+        new(findings, findings, findings, findings, findings);
+
+    [Fact]
+    public void Fix_WithAnOptionalFindingOpen_MarksOnlyTheMustFixYoursToAnswer()
+    {
+        var optional = Finding() with { Id = "R1-3", Bucket = FindingBucket.Optional };
+        var handed = new FindingsHanded(
+            [Finding(), optional], [Finding(), optional], [Finding()], [], [Finding(), optional]);
+
+        var prompt = AgentPrompts.Fix(Brief, "the plan", "the review", findings: handed);
+
+        prompt.ShouldContain("<finding id=\"R1-2\" bucket=\"MUST_FIX\" raised-by=\"a review, round 1\" status=\"open\" yours-to-answer=\"true\">", Case.Sensitive);
+        prompt.ShouldContain("<finding id=\"R1-3\" bucket=\"OPTIONAL\" raised-by=\"a review, round 1\" status=\"open\">", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Fix_WithOpenFindings_SaysToAnswerThemAsWellAsEdit()
+    {
+        AgentPrompts.Fix(Brief, "the plan", "the review", findings: Handed(Finding()))
+            .ShouldContain("- Edit files, and answer the findings above with the `answer_finding` button. That is all you do.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Fix_FindingTheReviewerMissed_ShowsTheFixsReasonNotTheMissedAnswer()
+    {
+        // A reviewer's silence reads as still open (decision 3 (b)), but the reason the last Fix
+        // pressed is what the next Fix answers against.
+        var finding = Finding() with
+        {
+            History =
+            [
+                new FindingHistory
+                {
+                    Step = 5,
+                    Answer = new FindingAnswer { Id = "R1-2", Answer = FindingAnswerKind.NotFixed, Because = "src/Reader.cs:2 already buffers" },
+                },
+                new FindingHistory
+                {
+                    Step = 6,
+                    Answer = new FindingAnswer { Id = "R1-2", Answer = FindingAnswerKind.StillOpen },
+                    Missed = true,
+                },
+            ],
+        };
+
+        AgentPrompts.Fix(Brief, "the plan", "the review", findings: Handed(finding))
+            .ShouldContain("status=\"not fixed: src/Reader.cs:2 already buffers\"", Case.Sensitive);
     }
 
     /// <summary>

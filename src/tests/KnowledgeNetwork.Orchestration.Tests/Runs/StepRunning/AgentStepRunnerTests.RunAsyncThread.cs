@@ -1025,6 +1025,85 @@ public sealed partial class AgentStepRunnerTests
             entry.Level == LogLevel.Warning && entry.Message.Contains("could not read the answer"));
     }
 
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewInTheLoop_IsHandedTheOpenFindingsWithTheirIds()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 0),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+        run = run.WithStep(0, step => step with { Findings = Reported(Report("R0-1")) });
+
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+
+        var prompt = reviewer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldContain("<open-findings>", Case.Sensitive);
+        prompt.ShouldContain("R0-1", Case.Sensitive);
+        prompt.ShouldContain("yours-to-answer", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAnsweringAReview_IsHandedTheOpenFindings()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var before = await BeforeTheFixAsync(repository, run);
+        before = before.WithStep(3, step => step with { Findings = Reported(Report("R0-1")) });
+
+        var fixer = ScriptedAgent.Saying("Nothing to fix.");
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(before, 4, Brief);
+
+        fixedResult.Succeeded.ShouldBeTrue(fixedResult.Detail);
+
+        var prompt = fixer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldContain("<open-findings>", Case.Sensitive);
+        prompt.ShouldContain("R0-1", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_NothingOpen_HandsNoFindingsBlock()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        reviewer.Prompts.ShouldHaveSingleItem().ShouldNotContain("<open-findings>", Case.Sensitive);
+    }
+
     /// <summary>
     /// A run whose workflow Review at 3 is followed by the review loop's steps, alternating Fix and
     /// Review from 4, each with the origin and round given, then Check and Land.

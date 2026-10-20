@@ -187,9 +187,45 @@ public sealed partial class AgentStepRunnerTests
         {
             run = run
                 .Succeeded(position, result.Detail)
-                .Recording(position, result.Commit, result.SessionId, result.RanWith, verdict: result.Verdict);
+                .Recording(
+                    position,
+                    result.Commit,
+                    result.SessionId,
+                    result.RanWith,
+                    result.CheckVerdict,
+                    verdict: result.Verdict,
+                    findings: result.Findings);
         }
 
         return run;
+    }
+
+    private static FindingReport Report(string id, FindingBucket bucket = FindingBucket.MustFix) => new()
+    {
+        Id = id,
+        Bucket = bucket,
+        What = "the reader does not buffer",
+        File = "src/Reader.cs",
+        Line = 2,
+        Breaks = "the card asks for buffering",
+    };
+
+    private static StepFindings Reported(params FindingReport[] reports) => new() { Reports = reports };
+
+    /// <summary>The tool names the step's own address offers, read the way a real agent would.</summary>
+    private static IReadOnlyList<string> ToolsOf(AgentRunRequest request)
+    {
+        if (request.ButtonsAddress is not { Length: > 0 } address)
+        {
+            return [];
+        }
+
+        var token = address.Split('/')[^2];
+        var reply = AgentStepRunnerBuilder.Buttons.Answer(
+            token, """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+
+        return System.Text.Json.Nodes.JsonNode.Parse(reply.Body!)!["result"]!["tools"]!.AsArray()
+            .Select(tool => tool!["name"]!.GetValue<string>())
+            .ToList();
     }
 }

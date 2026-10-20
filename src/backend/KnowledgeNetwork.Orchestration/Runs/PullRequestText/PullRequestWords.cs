@@ -436,8 +436,8 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
                 continue;
             }
 
-            files.Add(await commits.FileAsync(
-                directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken));
+            files.Add(StepFiles.WithoutFindings(await commits.FileAsync(
+                directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken)));
         }
 
         return files;
@@ -506,11 +506,11 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             return "";
         }
 
-        return await commits.FileAsync(
+        return StepFiles.WithoutFindings(await commits.FileAsync(
             directory,
             commit,
             StepFiles.PathOf(run, review.Step.Id, review.Step),
-            cancellationToken);
+            cancellationToken));
     }
 
     /// <summary>
@@ -772,11 +772,11 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             return "";
         }
 
-        return await commits.FileAsync(
+        return StepFiles.WithoutFindings(await commits.FileAsync(
             directory,
             commit,
             StepFiles.PathOf(run, check.Step.Id, check.Step),
-            cancellationToken);
+            cancellationToken));
     }
 
     /// <summary>

@@ -15,22 +15,40 @@ public sealed class StepButtons : IDisposable
     private readonly ButtonServer _server;
     private readonly object _gate = new();
 
+    private readonly List<FindingReport> _reports = [];
+    private readonly List<FindingAnswer> _answers = [];
+
     private ReviewVerdict? _verdict;
     private int _presses;
 
-    internal StepButtons(ButtonServer server, string token, string runId, int stepId, string address)
+    internal StepButtons(
+        ButtonServer server,
+        string token,
+        string runId,
+        int stepId,
+        string address,
+        ButtonSet set,
+        FindingsHanded? handed)
     {
         _server = server;
         Token = token;
         RunId = runId;
         StepId = stepId;
         Address = address;
+        Set = set;
+        Handed = handed;
     }
 
     /// <summary>The full address the agent is told, <c>&lt;engine&gt;/buttons/&lt;token&gt;/mcp</c>.</summary>
     public string Address { get; }
 
-    /// <summary>The last valid press, or null when none arrived.</summary>
+    /// <summary>The buttons this step is offered.</summary>
+    public ButtonSet Set { get; }
+
+    /// <summary>The findings this step was handed, or null when it was handed none.</summary>
+    public FindingsHanded? Handed { get; }
+
+    /// <summary>The last valid verdict press, or null when none arrived.</summary>
     public ReviewVerdict? Verdict
     {
         get
@@ -38,6 +56,30 @@ public sealed class StepButtons : IDisposable
             lock (_gate)
             {
                 return _verdict;
+            }
+        }
+    }
+
+    /// <summary>The findings the step reported, in press order, with the last press about one kept.</summary>
+    public IReadOnlyList<FindingReport> Reports
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _reports];
+            }
+        }
+    }
+
+    /// <summary>The answers the step pressed, with the last press about one kept.</summary>
+    public IReadOnlyList<FindingAnswer> Answers
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _answers];
             }
         }
     }
@@ -73,6 +115,45 @@ public sealed class StepButtons : IDisposable
         lock (_gate)
         {
             _verdict = verdict;
+        }
+    }
+
+    internal void Record(FindingReport report)
+    {
+        lock (_gate)
+        {
+            var at = report.Id is { } id
+                ? _reports.FindIndex(held => held.Id == id)
+                : report.Failure is { } failure
+                    ? _reports.FindIndex(held => held.Failure is { } heldFailure
+                        && string.Equals(heldFailure.Trim(), failure.Trim(), StringComparison.Ordinal))
+                    : -1;
+
+            if (at >= 0)
+            {
+                _reports[at] = report;
+            }
+            else
+            {
+                _reports.Add(report);
+            }
+        }
+    }
+
+    internal void Record(FindingAnswer answer)
+    {
+        lock (_gate)
+        {
+            var at = _answers.FindIndex(held => held.Id == answer.Id);
+
+            if (at >= 0)
+            {
+                _answers[at] = answer;
+            }
+            else
+            {
+                _answers.Add(answer);
+            }
         }
     }
 

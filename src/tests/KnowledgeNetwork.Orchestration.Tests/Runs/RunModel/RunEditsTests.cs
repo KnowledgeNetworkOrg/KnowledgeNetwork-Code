@@ -369,6 +369,70 @@ public sealed class RunEditsTests
         ],
     };
 
+    [Fact]
+    public void Recording_NewFindings_GetTheNextIdsInPressOrder()
+    {
+        var run = NewRun();
+
+        var recorded = run.Recording(3, "abc", null, findings: new StepFindings
+        {
+            Reports =
+            [
+                Report(),
+                Report(),
+            ],
+        });
+
+        var ids = recorded.Steps[3].Findings!.Reports.Select(report => report.Id).ToList();
+
+        ids.ShouldBe(["R0-1", "R0-2"]);
+    }
+
+    [Fact]
+    public void Recording_CheckFailureReportedBefore_KeepsItsId()
+    {
+        var run = RunBuilder.WithSteps(StepBuilder.Check(), StepBuilder.Check()).Build();
+        run = run.WithStep(0, step => step with
+        {
+            Findings = new StepFindings
+            {
+                Reports = [Report("C1-2", failure: "ReaderTests.Buffers")],
+            },
+        });
+
+        var recorded = run.Recording(1, "abc", null, findings: new StepFindings
+        {
+            Reports = [Report(failure: "  ReaderTests.Buffers  ")],
+        });
+
+        var report = recorded.Steps[1].Findings!.Reports.ShouldHaveSingleItem();
+
+        report.Id.ShouldBe("C1-2");
+        report.RaisedAgain.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Recording_NoFindings_LeavesTheStepsFindingsAlone()
+    {
+        var findings = new StepFindings { Reports = [Report("R1-9")] };
+        var run = NewRun().WithStep(3, step => step with { Findings = findings });
+
+        var recorded = run.Recording(3, "abc", null);
+
+        recorded.Steps[3].Findings.ShouldBe(findings);
+    }
+
+    private static FindingReport Report(string? id = null, string? failure = null) => new()
+    {
+        Id = id,
+        Bucket = FindingBucket.MustFix,
+        What = "something is wrong",
+        File = failure is null ? "src/Reader.cs" : null,
+        Line = failure is null ? 2 : null,
+        Breaks = failure is null ? "the card says so" : null,
+        Failure = failure,
+    };
+
     private static RunStep Step(string name, RunStepKind kind, RunStepOrigin origin, int? round) =>
         StepBuilder.Of(kind).Named(name).InsertedBy(origin, round).Build();
 

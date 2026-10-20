@@ -1088,6 +1088,42 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task BodyAsync_ReviewWordsEndingWithPressedFindings_QuotesThemWithoutTheSection()
+    {
+        // A loop Review's words file ends with the findings it pressed (#213); the pull request
+        // quotes the words a person reads, never that machine-readable section.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Revise) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+        var file = StepFiles.WithFindings(
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.\nAssumptions: none",
+            new StepFindings
+            {
+                Reports =
+                [
+                    new FindingReport { Id = "R1-1", Bucket = FindingBucket.MustFix, What = "the reader does not buffer" },
+                ],
+            });
+
+        var body = await new PullRequestWords(new BodyCommits(file), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+        body.ShouldNotContain(StepFiles.FindingsStart, Case.Sensitive);
+        body.ShouldNotContain("\"what\"", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task BodyAsync_RunWithAPullRequest_ReadsBackFromItsPullHead()
     {
         // GitHub deletes the run's branch at merge, so a description naming it points at nothing.

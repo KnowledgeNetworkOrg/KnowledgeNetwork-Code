@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 
@@ -93,6 +94,10 @@ public static class AgentPrompts
     /// The files a merge of the base branch conflicted in, for a Resolve step. Null for every
     /// other Edit, which is what tells an ordinary change from a conflict resolution.
     /// </param>
+    /// <param name="Findings">
+    /// The findings ledger holds open for this step, with their IDs (#213). Null or empty for a
+    /// step that was handed none.
+    /// </param>
     public sealed record PromptInput(
         string Previous,
         string Plan = "",
@@ -100,7 +105,8 @@ public static class AgentPrompts
         RunStepKind? AfterAgentStep = null,
         IReadOnlyList<ThreadEntry>? Thread = null,
         string Answer = "",
-        IReadOnlyList<string>? Conflicted = null);
+        IReadOnlyList<string>? Conflicted = null,
+        FindingsHanded? Findings = null);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
     /// <param name="Label">Which step it was, such as "Review, round 2".</param>
@@ -119,13 +125,14 @@ public static class AgentPrompts
         RunStepKind.Edit when input.Conflicted is not null => Resolve(brief, input.Conflicted, input.Answer),
         RunStepKind.Edit => input.AfterAgentStep switch
         {
-            RunStepKind.Review => Fix(brief, input.Plan, input.Previous, input.Answer, input.Thread),
+            RunStepKind.Review => Fix(
+                brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings),
             RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer),
             _ => Edit(brief, input.Previous, input.Answer),
         },
         RunStepKind.Check => Check(brief, input.Plan, input.Previous, input.Answer),
         RunStepKind.Review => Review(
-            brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer),
+            brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer, input.Findings),
         _ => throw new ArgumentOutOfRangeException(
             nameof(kind), kind, "Only plan, edit, check and review steps run here."),
     };
@@ -194,13 +201,17 @@ public static class AgentPrompts
     /// that reason rather than argued again from nothing. The first round's Fix has no earlier
     /// round, and its prompt is exactly what it was before the thread existed.
     /// </para>
+    /// <para>
+    /// Its answers are pressed by ID (#213), and its reply numbers each finding by that ID too.
+    /// </para>
     /// </remarks>
     public static string Fix(
         TaskBrief brief,
         string plan,
         string review,
         string answer = "",
-        IReadOnlyList<ThreadEntry>? thread = null) =>
+        IReadOnlyList<ThreadEntry>? thread = null,
+        FindingsHanded? findings = null) =>
         $"""
         {Header(brief)}
 
@@ -210,7 +221,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix)}This is what a fresh reviewer said about the change:
+        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix)}{OpenFindings(findings, FixFindingsRule)}This is what a fresh reviewer said about the change:
 
         <review>
         {Trim(review, MaxBodyLength)}
@@ -219,7 +230,7 @@ public static class AgentPrompts
         Do this now: a fresh reviewer has read the change made for this card. Fix every finding under "{StepReply.MustFixHeading}". You may leave findings under "{StepReply.OptionalHeading}" and "{StepReply.NitHeading}" alone{(answer.Length > 0 ? ", unless the person's answer above asks for them" : "")}. If a {StepReply.MustFixHeading} finding is wrong, do not change code for it; say why.
 
         Rules for this step:
-        - Edit files. That is the only thing you do.
+        - {FixEditRule(findings)}
         - {NarrowTestInstruction}
         - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
@@ -238,7 +249,7 @@ public static class AgentPrompts
     {
         var lines = new List<string>
         {
-            $"1. One line per {StepReply.MustFixHeading} finding, by its number: \"fixed\", or \"not fixed:\" and why, citing the file and line. Write \"Nothing to fix.\" if there were none.",
+            $"1. One line per {StepReply.MustFixHeading} finding, by its id, or by its number when it has none: \"fixed\", or \"not fixed:\" and why, citing the file and line. Write \"Nothing to fix.\" if there were none.",
         };
 
         if (answer.Length > 0)
@@ -396,6 +407,10 @@ public static class AgentPrompts
     /// rather than overruling a reason it never read (#212). The thread is final replies only: the
     /// reviewer still reads the change itself, and no earlier session's thinking.
     /// </para>
+    /// <para>
+    /// Findings are pressed, not read out of the reply (#213): the prompt names the two buttons,
+    /// while the reply keeps them for people and the thread.
+    /// </para>
     /// </remarks>
     public static string Review(
         TaskBrief brief,
@@ -403,7 +418,8 @@ public static class AgentPrompts
         string previous,
         string change,
         IReadOnlyList<ThreadEntry>? thread = null,
-        string answer = "") =>
+        string answer = "",
+        FindingsHanded? findings = null) =>
         $"""
         {Header(brief)}
 
@@ -413,7 +429,7 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerToJudgeBy)}{ReviewThread(thread, ThreadForReview)}This is what the agent step before this one said:
+        {PersonAnswer(answer, AnswerToJudgeBy)}{ReviewThread(thread, ThreadForReview)}{OpenFindings(findings, ReviewFindingsRule)}This is what the agent step before this one said:
 
         <previous-step>
         {Trim(previous, MaxBodyLength)}
@@ -434,7 +450,7 @@ public static class AgentPrompts
 
         Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
 
-        Reply with:
+        {ReviewFindingPresses(findings)}Reply with:
         1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states; a change that breaks something that worked is always a {StepReply.MustFixHeading}. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} or {StepReply.NitHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.
         2. A heading "{StepReply.OptionalHeading}:" and a numbered list of findings worth fixing: the change is right without it, and better with it. Each names the file and line.
         3. A heading "{StepReply.NitHeading}:" and a numbered list of minor findings, such as wording, naming and layout. Each names the file and line. A finding that does not meet the {StepReply.MustFixHeading} rule goes under {StepReply.OptionalHeading} or {StepReply.NitHeading}, whichever fits.
@@ -506,12 +522,124 @@ public static class AgentPrompts
     private const string ThreadForReview =
         "Read the change itself: the thread says what was raised and answered, not whether it holds now.";
 
+    /// <summary>For a Review: what it does with each finding the ledger marks as its own to answer.</summary>
+    private const string ReviewFindingsRule =
+        "Answer each finding marked yours to answer with the `answer_finding` button: STILL_OPEN, FIXED, or DROPPED with the reason from the fix that you accept.";
+
+    /// <summary>
+    /// A Fix's first rule: it edits files, and when it was handed open findings it also answers
+    /// them by button, since a Fix that only edits reads as leaving every finding not fixed.
+    /// </summary>
+    private static string FixEditRule(FindingsHanded? findings) =>
+        findings is { Open.Count: > 0 }
+            ? "Edit files, and answer the findings above with the `answer_finding` button. That is all you do."
+            : "Edit files. That is the only thing you do.";
+
+    /// <summary>For a Fix: what it answers, and that leaving one alone is an answer too.</summary>
+    private const string FixFindingsRule =
+        "Answer each finding above that you are asked to fix, and each the person's answer names, with the `answer_finding` button before you end: FIXED and what you changed; NOT_FIXED and why, citing the file and line; or DUPLICATE and the id of the finding it repeats. A finding you leave alone in a bucket you were asked to fix is answered NOT_FIXED with why.";
+
     /// <summary>
     /// For a Fix: the review below is the work, the thread only its history, and a finding that
     /// comes back is answered against what was said about it.
     /// </summary>
     private static readonly string ThreadForFix =
-        $"The thread is background: fix only what the review below lists under \"{StepReply.MustFixHeading}\", and number your reply by that review's list. Where the person's answer names more, the answer wins. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
+        $"The thread is background: fix only what the review below lists under \"{StepReply.MustFixHeading}\", and answer each finding by its id where it has one. Where the person's answer names more, the answer wins. That review may be older than the thread's last entries, which may already answer it. Where the review below raises a finding again that an earlier fixing step said was wrong, fix it now or say why that reason still holds; do not repeat the same answer without reading why it was not accepted.";
+
+    /// <summary>
+    /// The findings the ledger holds open, each with its lasting ID, or nothing when none are open.
+    /// </summary>
+    /// <remarks>
+    /// It sits on top of the thread for a Review and a Fix (ADR-013 §4): the thread says what was
+    /// said, this says what the tool counts as still open, and the two are read as one.
+    /// </remarks>
+    private static string OpenFindings(FindingsHanded? handed, string rule)
+    {
+        if (handed is not { Open.Count: > 0 })
+        {
+            return "";
+        }
+
+        var entries = new List<string>();
+
+        foreach (var finding in handed.Open)
+        {
+            var raised = finding.RaisedByKind == RunStepKind.Check
+                ? "a check"
+                : $"a review, round {finding.Round}";
+            var mine = handed.MustAnswer.Any(answer => answer.Id == finding.Id);
+            var lines = new List<string>
+            {
+                $"what: {finding.What}",
+            };
+
+            if (finding.File is { } file)
+            {
+                lines.Add($"file: {file}{(finding.Line is { } line ? $":{line}" : "")}");
+            }
+
+            if (finding.Breaks is { } breaks)
+            {
+                lines.Add($"breaks: {breaks}");
+            }
+
+            if (finding.Failure is { } failure)
+            {
+                lines.Add($"failing test: {failure}");
+            }
+
+            entries.Add($"""
+                <finding id="{finding.Id}" bucket="{ReportFindingButton.Word(finding.Bucket)}" raised-by="{raised}" status="{StatusOf(finding)}"{(mine ? " yours-to-answer=\"true\"" : "")}>
+                {string.Join(Environment.NewLine, lines)}
+                </finding>
+                """);
+        }
+
+        return $"""
+            These are the findings still open on this change, from the tool's findings ledger. Each has an id that stays the same across rounds.
+
+            <open-findings>
+            {string.Join(Environment.NewLine, entries)}
+            </open-findings>
+
+            {rule}
+
+
+            """;
+    }
+
+    /// <summary>
+    /// For Review: how findings are pressed and kept in the reply, or nothing when the step was
+    /// offered only the verdict.
+    /// </summary>
+    private static string ReviewFindingPresses(FindingsHanded? findings) =>
+        findings is null
+            ? ""
+            : """
+              Report every finding with the `report_finding` button, once per finding, before you end: its bucket, what is wrong, the file and line, and the card line it breaks or the behaviour that goes wrong. A problem the open findings above already hold is raised again by its id, never under a new one: a new id is for a new problem only. Only what you press is recorded. Write your findings in your reply too, under the headings below, each beginning with its id when it has one.
+
+
+              """;
+
+    private static string StatusOf(LedgerFinding finding) => finding.Status switch
+    {
+        FindingStatus.Open => LastAnswer(finding) is
+            { Answer: FindingAnswerKind.NotFixed, Because: { Length: > 0 } because }
+            ? $"not fixed: {because}"
+            : "open",
+        FindingStatus.ClaimedFixed => "claimed fixed",
+        FindingStatus.Fixed => "fixed",
+        FindingStatus.Dropped => LastAnswer(finding) is
+            { Answer: FindingAnswerKind.Dropped, Because: { Length: > 0 } because }
+            ? $"dropped: {because}"
+            : "dropped",
+        FindingStatus.Duplicate => $"duplicate of {finding.DuplicateOf}",
+        FindingStatus.Left => "left",
+        _ => finding.Status.ToString().ToLowerInvariant(),
+    };
+
+    private static FindingAnswer? LastAnswer(LedgerFinding finding) =>
+        finding.History.LastOrDefault(entry => entry.Answer is not null && !entry.Missed)?.Answer;
 
     /// <summary>
     /// What a person said at the nearest gate before this step, as a block for any agent step's

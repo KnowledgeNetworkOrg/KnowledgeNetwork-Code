@@ -561,6 +561,116 @@ public sealed partial class RunCoordinatorTests
         landing.WasAsked.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task StartAsync_ReviewFixReview_LedgerFollowsEachAnswer()
+    {
+        // Round 0's review raises R0-1, the Fix says it is fixed, and round 1's review accepts that:
+        // the ledger read back from the store says Fixed rather than the Fix's claim.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FindingsLedgerSteps())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+
+            var finding = store.Find(started.Id)!.Findings.ShouldHaveSingleItem();
+
+            finding.Id.ShouldBe("R0-1");
+            finding.Status.ShouldBe(FindingStatus.Fixed);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_FindingsAfterARestart_KeepTheirIds()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FindingsLedgerSteps())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForEnd(store, started.Id);
+
+            var before = store.Find(started.Id)!.Findings
+                .Select(finding => (finding.Id, finding.Status))
+                .ToList();
+
+            using var restarted = new RunCoordinatorBuilder(store).Build();
+
+            var after = restarted.Find(started.Id)!.Findings
+                .Select(finding => (finding.Id, finding.Status))
+                .ToList();
+
+            after.ShouldBe(before);
+            after.ShouldBe([("R0-1", FindingStatus.Fixed)]);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    /// <summary>
+    /// Steps whose first review raises a finding the tool numbers R0-1, the fix claims it, and the
+    /// next review closes it.
+    /// </summary>
+    private static PretendSteps FindingsLedgerSteps()
+    {
+        var reviews = 0;
+
+        return new PretendSteps(step => step switch
+        {
+            "Review" when reviews++ == 0 => PretendSteps.Fine(step) with
+            {
+                Verdict = ReviewVerdict.Revise,
+                Findings = new StepFindings
+                {
+                    Reports =
+                    [
+                        // No Id: the tool gives it R0-1 when it records the step.
+                        new FindingReport
+                        {
+                            Bucket = FindingBucket.MustFix,
+                            What = "the reader does not buffer",
+                            File = "src/Reader.cs",
+                            Line = 2,
+                            Breaks = "the card asks for buffering",
+                        },
+                    ],
+                },
+            },
+            "Review" => PretendSteps.Fine(step) with
+            {
+                Verdict = ReviewVerdict.Pass,
+                Findings = new StepFindings
+                {
+                    Answers = [new FindingAnswer { Id = "R0-1", Answer = FindingAnswerKind.Fixed }],
+                },
+            },
+            "Fix" => PretendSteps.Fine(step) with
+            {
+                Findings = new StepFindings
+                {
+                    Answers =
+                    [
+                        new FindingAnswer
+                        {
+                            Id = "R0-1",
+                            Answer = FindingAnswerKind.Fixed,
+                            Because = "it buffers now",
+                        },
+                    ],
+                },
+            },
+            _ => PretendSteps.Fine(step),
+        });
+    }
+
     /// <summary>
     /// Steps whose first Review reports no progress — a Must fix finding marked <c>(again)</c> —
     /// then every later Review passes.

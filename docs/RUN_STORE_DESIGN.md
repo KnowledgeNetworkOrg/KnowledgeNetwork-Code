@@ -219,6 +219,7 @@ that will exist inside stored rows, taken from the enums in `RunModels.cs` today
 | step states | `Waiting`, `Running`, `Succeeded`, `Failed`, `Skipped`; `Retried`, added 2026-09-24 by #166 for a Check that said FAIL and went round | `Cancelled`, for a step a person ended on purpose (#54): a decision, not a fault. Reserved as `Stopped` when this was written; renamed by the 2026-09-15 addendum to `ADR-003-steps-pushed-and-runs-resumed.md`, before any row held it |
 | step kinds — added 2026-09-14 by ADR-004 | `Prepare`, `Plan`, `Edit`, `Check`, `Review`, `Approve`, `Land`: the fixed vocabulary the engine dispatches on, stored beside the name from the store's first row; the name becomes the label a person sees | a new kind is a new capability of the engine, never a tweak |
 | review verdicts — added 2026-10-19 by #251, stored as `reviewVerdict` | `Pass`, `Minor`, `Revise` | the three do not change (#414 adds a third bucket, `Nit`, to the findings, not to the verdict) |
+| findings — added 2026-10-13 by #213, stored as `findings` on a step | buckets `MustFix`, `Optional`, `Nit`; answers `StillOpen`, `Fixed`, `Dropped`, `NotFixed`, `Duplicate` | a finding's status is computed from these presses and never stored |
 
 The run's own state (`Working`, `Idle`, `Failed`, `Finished`) is derived and not stored; when
 `Cancelled` arrives it is derived too.

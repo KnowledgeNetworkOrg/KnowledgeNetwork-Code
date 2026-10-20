@@ -136,18 +136,26 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
 
         if (answeringReview)
         {
+            var reviewOwned = handed is { Step: { Kind: RunStepKind.Review } review }
+                && LoopRules.OwnerOf(review)?.Name == RunStepOrigin.ReviewLoop;
+
             return (
                 AgentPrompts.For(step.Kind, brief, new AgentPrompts.PromptInput(
                     handedOver,
                     plan.Length > 0 ? plan : "(No plan was recorded for this run.)",
                     AfterAgentStep: afterAgentStep,
                     Thread: thread,
-                    Answer: answer)),
+                    Answer: answer,
+                    Findings: reviewOwned ? FindingsLedger.ForStep(run, position) : null)),
                 previous.Length == 0);
         }
 
         var change = run.BaseCommit is { } started
             ? await commits.DiffAsync(directory, started, cancellationToken)
+            : null;
+
+        var reviewFindings = LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop
+            ? FindingsLedger.ForStep(run, position)
             : null;
 
         return (
@@ -163,7 +171,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                 },
                 afterAgentStep,
                 thread,
-                answer)),
+                answer,
+                Findings: reviewFindings)),
             false);
     }
 
@@ -486,6 +495,6 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         RunStep step,
         string directory,
         CancellationToken cancellationToken) =>
-        await commits.FileAsync(
-            directory, step.Commit!, StepFiles.PathOf(run, step.Id, step), cancellationToken);
+        StepFiles.WithoutFindings(await commits.FileAsync(
+            directory, step.Commit!, StepFiles.PathOf(run, step.Id, step), cancellationToken));
 }

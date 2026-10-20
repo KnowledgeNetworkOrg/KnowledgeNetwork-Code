@@ -381,6 +381,13 @@ public sealed record RunStep
     public ReviewVerdict? ReviewVerdict { get; init; }
 
     /// <summary>
+    /// What the step pressed about findings (#213): the findings it reported and its answers. Null
+    /// for a step offered no finding buttons, for one whose presses did not count (ADR-010 §4), and
+    /// for every step stored before it was recorded.
+    /// </summary>
+    public StepFindings? Findings { get; init; }
+
+    /// <summary>
     /// This step's round in a loop: its <see cref="Round"/> when its <see cref="Origin"/> is that
     /// loop, and 0 otherwise. A loop reads only its own rounds.
     /// </summary>
@@ -778,6 +785,9 @@ public sealed record Run
     /// <summary>Every decision a loop stopped this run at, in order. Computed, never stored.</summary>
     public IReadOnlyList<PauseFacts> Pauses => LoopRules.PausesOf(this);
 
+    /// <summary>The run's findings ledger (#213). Computed, never stored.</summary>
+    public IReadOnlyList<LedgerFinding> Findings => FindingsLedger.Of(this);
+
     public RunState State
     {
         get
@@ -799,6 +809,147 @@ public sealed record Run
         State.IsEnded()
             ? Steps.Where(step => step.FinishedAt is not null).Max(step => step.FinishedAt)
             : null;
+}
+
+/// <summary>Which of the three buckets a finding sits in (ADR-013 §2).</summary>
+public enum FindingBucket
+{
+    /// <summary>Wrong, or missing something the card requires.</summary>
+    MustFix,
+
+    /// <summary>Worth fixing, but the change is right without it.</summary>
+    Optional,
+
+    /// <summary>Minor, such as wording, naming or layout.</summary>
+    Nit,
+}
+
+/// <summary>What a Review or a Fix pressed about one finding.</summary>
+public enum FindingAnswerKind
+{
+    StillOpen,
+    Fixed,
+    Dropped,
+    NotFixed,
+    Duplicate,
+}
+
+/// <summary>Where a finding stands after every press about it. Computed, never stored.</summary>
+public enum FindingStatus
+{
+    Open,
+    ClaimedFixed,
+    Fixed,
+    Dropped,
+    Duplicate,
+    Left,
+}
+
+/// <summary>One finding a Review or a Check pressed, before or after the tool gives it its id.</summary>
+public sealed record FindingReport
+{
+    /// <summary>The finding's lasting id; null until the tool records a new one, or the id named again.</summary>
+    public string? Id { get; init; }
+
+    /// <summary>Whether the press names an existing finding rather than raising a new one.</summary>
+    public bool RaisedAgain { get; init; }
+
+    public FindingBucket Bucket { get; init; }
+
+    public required string What { get; init; }
+
+    public string? File { get; init; }
+
+    public int? Line { get; init; }
+
+    public string? Breaks { get; init; }
+
+    /// <summary>A Check's failing test name, or its file and error code. Null for a Review's finding.</summary>
+    public string? Failure { get; init; }
+}
+
+/// <summary>One answer a Review or a Fix pressed about a finding.</summary>
+public sealed record FindingAnswer
+{
+    public required string Id { get; init; }
+
+    public FindingAnswerKind Answer { get; init; }
+
+    public string? Because { get; init; }
+
+    public string? DuplicateOf { get; init; }
+}
+
+/// <summary>What one step pressed about findings, as recorded with its ending.</summary>
+public sealed record StepFindings
+{
+    public IReadOnlyList<FindingReport> Reports { get; init; } = [];
+
+    public IReadOnlyList<FindingAnswer> Answers { get; init; } = [];
+}
+
+/// <summary>One press about a finding after the first, with the step that made it.</summary>
+public sealed record FindingHistory
+{
+    public required int Step { get; init; }
+
+    public FindingReport? Report { get; init; }
+
+    public FindingAnswer? Answer { get; init; }
+
+    /// <summary>
+    /// True when the step pressed nothing about the finding it had to answer, and the ledger reads
+    /// its silence as <see cref="Answer"/> (#213, decision 3 (b)), so a reader such as the conflict
+    /// judge can tell a missed answer from a pressed one.
+    /// </summary>
+    public bool Missed { get; init; }
+}
+
+/// <summary>One finding as the ledger reads it, computed from the presses on the run's steps.</summary>
+public sealed record LedgerFinding
+{
+    public required string Id { get; init; }
+
+    public required int RaisedBy { get; init; }
+
+    public required RunStepKind RaisedByKind { get; init; }
+
+    public required int Round { get; init; }
+
+    public FindingBucket Bucket { get; init; }
+
+    public required string What { get; init; }
+
+    public string? File { get; init; }
+
+    public int? Line { get; init; }
+
+    public string? Breaks { get; init; }
+
+    public string? Failure { get; init; }
+
+    public FindingStatus Status { get; init; }
+
+    public string? DuplicateOf { get; init; }
+
+    /// <summary>
+    /// Every report and answer about it after the first, in order, each with the step that pressed
+    /// it, and a missed answer read from a step's silence marked <see cref="FindingHistory.Missed"/>.
+    /// </summary>
+    public IReadOnlyList<FindingHistory> History { get; init; } = [];
+}
+
+/// <summary>What a step is handed and may press about, computed from the ledger before it runs.</summary>
+public sealed record FindingsHanded(
+    IReadOnlyList<LedgerFinding> Open,
+    IReadOnlyList<LedgerFinding> ToAnswer,
+    IReadOnlyList<LedgerFinding> MustAnswer,
+    IReadOnlyList<LedgerFinding> RaisableAgain,
+    IReadOnlyList<LedgerFinding> Known)
+{
+    public static readonly FindingsHanded None = new([], [], [], [], []);
+
+    public bool IsEmpty => Open.Count == 0 && Known.Count == 0;
 }
 
 /// <summary>What a caller must say to start a run. Plain fields, so this does not depend on the board.</summary>

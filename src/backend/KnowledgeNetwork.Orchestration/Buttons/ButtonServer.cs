@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging;
 
 namespace KnowledgeNetwork.Orchestration.Buttons;
@@ -81,7 +82,11 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
     /// identity, <c>RunStep.Id</c>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The engine's address is not known yet.</exception>
-    public StepButtons Open(string runId, int stepId)
+    public StepButtons Open(
+        string runId,
+        int stepId,
+        ButtonSet set = ButtonSet.Verdict,
+        FindingsHanded? handed = null)
     {
         if (EngineAddress is not { } address)
         {
@@ -90,7 +95,8 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         }
 
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        var buttons = new StepButtons(this, token, runId, stepId, $"{address}/buttons/{token}/mcp");
+        var buttons = new StepButtons(
+            this, token, runId, stepId, $"{address}/buttons/{token}/mcp", set, handed);
 
         lock (_gate)
         {
@@ -197,15 +203,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                 return Answer(new JsonObject());
 
             case "tools/list":
-                return Answer(new JsonObject
-                {
-                    ["tools"] = new JsonArray(new JsonObject
-                    {
-                        ["name"] = VerdictButton.Name,
-                        ["description"] = VerdictButton.Description,
-                        ["inputSchema"] = JsonNode.Parse(VerdictButton.Schema),
-                    }),
-                });
+                return Answer(new JsonObject { ["tools"] = Tools(buttons.Set) });
 
             case "tools/call":
                 return Call(buttons, request, Answer);
@@ -213,6 +211,44 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             default:
                 return Error(-32601, $"Method not found: {method}");
         }
+    }
+
+    private static JsonArray Tools(ButtonSet set)
+    {
+        var tools = new JsonArray();
+
+        foreach (var name in ButtonSets.NamesOf(set))
+        {
+            if (name == VerdictButton.Name)
+            {
+                tools.Add(new JsonObject
+                {
+                    ["name"] = VerdictButton.Name,
+                    ["description"] = VerdictButton.Description,
+                    ["inputSchema"] = JsonNode.Parse(VerdictButton.Schema),
+                });
+            }
+            else if (name == ReportFindingButton.Name)
+            {
+                tools.Add(new JsonObject
+                {
+                    ["name"] = ReportFindingButton.Name,
+                    ["description"] = ReportFindingButton.Description,
+                    ["inputSchema"] = JsonNode.Parse(ReportFindingButton.Schema),
+                });
+            }
+            else if (name == AnswerFindingButton.Name)
+            {
+                tools.Add(new JsonObject
+                {
+                    ["name"] = AnswerFindingButton.Name,
+                    ["description"] = AnswerFindingButton.Description,
+                    ["inputSchema"] = JsonNode.Parse(AnswerFindingButton.Schema),
+                });
+            }
+        }
+
+        return tools;
     }
 
     private JsonObject Call(
@@ -223,30 +259,86 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         buttons.Pressed();
 
         var name = TextOf(Member(Member(request, "params"), "name")) ?? "";
-        var said = TextOf(Member(Member(Member(request, "params"), "arguments"), "verdict"));
+        var arguments = Member(Member(request, "params"), "arguments") as JsonObject;
 
         string text;
+
+        // What the log says when it must not repeat the reply: a Check's failure is the finding's
+        // text, which is never logged (#213).
+        string? logged = null;
         var refused = false;
 
-        if (!string.Equals(name, VerdictButton.Name, StringComparison.Ordinal))
+        if (!ButtonSets.NamesOf(buttons.Set).Contains(name, StringComparer.Ordinal))
         {
             text = $"No such button: {name}.";
             refused = true;
         }
-        else if (VerdictButton.Read(said) is not { } verdict)
+        else if (name == VerdictButton.Name)
         {
-            text = "Not recorded: verdict must be one of PASS, MINOR, REVISE.";
-            refused = true;
+            var said = ButtonArguments.Text(arguments, "verdict");
+
+            if (VerdictButton.Read(said) is not { } verdict)
+            {
+                text = "Not recorded: verdict must be one of PASS, MINOR, REVISE.";
+                refused = true;
+            }
+            else
+            {
+                buttons.Record(verdict);
+                text = $"Recorded: {verdict.ToString().ToUpperInvariant()}. You may press again to change it; the last press counts.";
+            }
+        }
+        else if (name == ReportFindingButton.Name)
+        {
+            var check = buttons.Set == ButtonSet.Check;
+            var (report, refusal) = ReportFindingButton.Read(arguments, check, buttons.Handed);
+
+            if (report is null)
+            {
+                text = refusal ?? "Not recorded.";
+                refused = true;
+            }
+            else
+            {
+                buttons.Record(report);
+
+                if (check)
+                {
+                    text = $"Recorded: {report.Failure}.";
+                    logged = "Recorded a failure.";
+                }
+                else if (report.Id is { } id)
+                {
+                    text = $"Recorded: {id} raised again as {ReportFindingButton.Word(report.Bucket)}.";
+                }
+                else
+                {
+                    var count = buttons.Reports.Count(held => !held.RaisedAgain);
+
+                    text = $"Recorded: {ReportFindingButton.Word(report.Bucket)} finding, the step's finding {count}. The tool gives it its id when the step is recorded.";
+                }
+            }
         }
         else
         {
-            buttons.Record(verdict);
-            text = $"Recorded: {verdict.ToString().ToUpperInvariant()}. You may press again to change it; the last press counts.";
+            var review = buttons.Set == ButtonSet.Review;
+            var (pressed, refusal) = AnswerFindingButton.Read(arguments, review, buttons.Handed, buttons.Answers);
+
+            if (pressed is null)
+            {
+                text = refusal ?? "Not recorded.";
+                refused = true;
+            }
+            else
+            {
+                buttons.Record(pressed);
+                text = $"Recorded: {pressed.Id} {AnswerFindingButton.Word(pressed.Answer)}. The last press about {pressed.Id} counts.";
+            }
         }
 
         logger.LogInformation(
             "Run {RunId} step {StepId} pressed {Button}: {Outcome}",
-            buttons.RunId, buttons.StepId, name, text);
+            buttons.RunId, buttons.StepId, name, logged ?? text);
 
         var result = new JsonObject
         {

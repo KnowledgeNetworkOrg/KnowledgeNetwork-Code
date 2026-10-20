@@ -96,7 +96,11 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
     /// Sends a <c>tools/call</c> for the verdict button to the step's own address, as the real agent
     /// would over its MCP connection.
     /// </summary>
-    internal static void Press(ButtonServer buttons, AgentRunRequest request, string verdict)
+    internal static void Press(ButtonServer buttons, AgentRunRequest request, string verdict) =>
+        Press(buttons, request, VerdictButton.Name, new { verdict });
+
+    /// <summary>Sends a <c>tools/call</c> for one named button, as the real agent would.</summary>
+    internal static void Press(ButtonServer buttons, AgentRunRequest request, string name, object arguments)
     {
         if (request.ButtonsAddress is not { Length: > 0 } address)
         {
@@ -110,11 +114,31 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
             jsonrpc = "2.0",
             id = 1,
             method = "tools/call",
-            @params = new { name = VerdictButton.Name, arguments = new { verdict } },
+            @params = new { name, arguments },
         });
 
         buttons.Answer(token, body);
     }
+
+    /// <summary>
+    /// An agent that presses each of <paramref name="presses"/> through <paramref name="buttons"/>
+    /// before it finishes, and then says <paramref name="reply"/>.
+    /// </summary>
+    public static ScriptedAgent Pressing(
+        ButtonServer buttons,
+        IReadOnlyList<(string Name, object Arguments)> presses,
+        string reply,
+        AgentOutcome outcome = AgentOutcome.Succeeded) =>
+        new(request =>
+        {
+            foreach (var (name, arguments) in presses)
+            {
+                Press(buttons, request, name, arguments);
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(outcome, reply, TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
 
     /// <summary>An agent that edits the working copy, the way a real one would.</summary>
     public static ScriptedAgent Editing(

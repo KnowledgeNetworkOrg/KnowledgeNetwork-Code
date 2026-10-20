@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -17,8 +19,93 @@ namespace KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 /// </remarks>
 public static class StepFiles
 {
+    /// <summary>The opening line of the section a step's file records its pressed findings in.</summary>
+    public const string FindingsStart = "<!-- kncode-findings";
+
+    /// <summary>The closing line of that section.</summary>
+    public const string FindingsEnd = "-->";
+
+    /// <summary>
+    /// How the section is written and read: words for buckets and answers, as the run store writes
+    /// them, so the file still reads right if the enums are ever reordered. The default encoder
+    /// escapes <c>&gt;</c>, so the line can never hold the section's own closing <c>--&gt;</c>.
+    /// </summary>
+    private static readonly JsonSerializerOptions FindingsFormat = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
     /// <summary>The folder a run's step files live in, as git names a path.</summary>
     public static string FolderOf(Run run) => $"{RunRecordFile.Folder}/runs/{run.Id}";
+
+    /// <summary>
+    /// A step's words with the findings it pressed added at the end, so its commit carries them
+    /// (#213). Words with nothing pressed are unchanged.
+    /// </summary>
+    public static string WithFindings(string words, StepFindings? findings)
+    {
+        if (findings is null || (findings.Reports.Count == 0 && findings.Answers.Count == 0))
+        {
+            return words;
+        }
+
+        return $"{words}\n\n{FindingsStart}\n{JsonSerializer.Serialize(findings, FindingsFormat)}\n{FindingsEnd}\n";
+    }
+
+    /// <summary>
+    /// A step's words without the pressed-findings section its file may end with (#213), so the
+    /// thread, the pull request's quotes and the run page keep reading and showing the agent's words.
+    /// </summary>
+    public static string WithoutFindings(string words)
+    {
+        var lines = words.Split('\n');
+
+        for (var start = lines.Length - 1; start >= 0; start--)
+        {
+            if (lines[start].TrimEnd('\r') != FindingsStart || start + 2 >= lines.Length)
+            {
+                continue;
+            }
+
+            if (lines[start + 2].TrimEnd('\r') != FindingsEnd)
+            {
+                continue;
+            }
+
+            if (lines.Skip(start + 3).Any(line => line.Trim().Length > 0))
+            {
+                continue;
+            }
+
+            if (!ReadsAsFindings(lines[start + 1].TrimEnd('\r')))
+            {
+                continue;
+            }
+
+            return string.Join('\n', lines.Take(start)).TrimEnd();
+        }
+
+        return words;
+    }
+
+    /// <summary>
+    /// Whether a line is the findings a step pressed, as <see cref="WithFindings"/> writes them, so
+    /// words that merely mention the marker are never mistaken for a section.
+    /// </summary>
+    private static bool ReadsAsFindings(string json)
+    {
+        try
+        {
+            var findings = JsonSerializer.Deserialize<StepFindings>(json, FindingsFormat);
+
+            return findings is not null
+                && (findings.Reports.Count > 0 || findings.Answers.Count > 0);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>The path of one step's file, as git names a path.</summary>
     public static string PathOf(Run run, int id, RunStep step) =>

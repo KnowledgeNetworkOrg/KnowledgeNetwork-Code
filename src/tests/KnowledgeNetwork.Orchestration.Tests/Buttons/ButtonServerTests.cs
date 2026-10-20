@@ -224,7 +224,7 @@ public sealed class ButtonServerTests
             $"[{Message("initialize", id: 1)}, {Message("ping", id: 2)}]");
 
         reply.Status.ShouldBe(200);
-        JsonNode.Parse(reply.Body!).AsArray().Count.ShouldBe(2);
+        JsonNode.Parse(reply.Body!)!.AsArray().Count.ShouldBe(2);
     }
 
     [Fact]
@@ -258,4 +258,455 @@ public sealed class ButtonServerTests
 
     private static string Text(ButtonReply reply) =>
         JsonNode.Parse(reply.Body!)!["result"]!["content"]![0]!["text"]!.GetValue<string>();
+
+    private static JsonNode Result(ButtonReply reply) =>
+        JsonNode.Parse(reply.Body!)!["result"]!;
+
+    private static string PressWith(string name, object arguments, int id = 1) =>
+        Message("tools/call", id, JsonSerializer.Serialize(new { name, arguments }));
+
+    private static LedgerFinding Finding(
+        string id,
+        FindingStatus status = FindingStatus.Open,
+        FindingBucket bucket = FindingBucket.MustFix,
+        RunStepKind raisedBy = RunStepKind.Review) =>
+        new()
+        {
+            Id = id,
+            RaisedBy = 1,
+            RaisedByKind = raisedBy,
+            Round = 1,
+            Bucket = bucket,
+            What = "something is wrong",
+            Status = status,
+        };
+
+    private static FindingsHanded Handed(
+        IReadOnlyList<LedgerFinding>? known = null,
+        IReadOnlyList<LedgerFinding>? toAnswer = null,
+        IReadOnlyList<LedgerFinding>? raisable = null)
+    {
+        known ??= [];
+        toAnswer ??= [];
+        raisable ??= [];
+
+        return new FindingsHanded(known, toAnswer, toAnswer, raisable, known);
+    }
+
+    private static IReadOnlyList<string> ToolNames(ButtonReply reply) =>
+        JsonNode.Parse(reply.Body!)!["result"]!["tools"]!.AsArray()
+            .Select(tool => tool!["name"]!.GetValue<string>())
+            .ToList();
+
+    [Fact]
+    public void Answer_ToolsListForAReview_OffersTheVerdictAndBothFindingButtons()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Review);
+
+        ToolNames(server.Answer(TokenOf(buttons), Message("tools/list")))
+            .ShouldBe([VerdictButton.Name, ReportFindingButton.Name, AnswerFindingButton.Name]);
+    }
+
+    [Fact]
+    public void Answer_ToolsListForAFix_OffersOnlyAnswerFinding()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Fix);
+
+        ToolNames(server.Answer(TokenOf(buttons), Message("tools/list")))
+            .ShouldBe([AnswerFindingButton.Name]);
+    }
+
+    [Fact]
+    public void Answer_ToolsListForAReviewOutsideTheLoop_OffersOnlyTheVerdict()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Verdict);
+
+        ToolNames(server.Answer(TokenOf(buttons), Message("tools/list"))).ShouldBe([VerdictButton.Name]);
+    }
+
+    [Fact]
+    public void Answer_ReviewReportsAFinding_RecordsItWithNoIdYet()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Review);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "the reader does not buffer",
+            file = "src/Reader.cs",
+            line = 2,
+            breaks = "the card asks for buffering",
+        }));
+
+        Result(reply)["isError"].ShouldBeNull();
+        Text(reply).ShouldContain("the step's finding 1");
+
+        var report = buttons.Reports.ShouldHaveSingleItem();
+
+        report.Id.ShouldBeNull();
+        report.Bucket.ShouldBe(FindingBucket.MustFix);
+        report.File.ShouldBe("src/Reader.cs");
+        report.Line.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData("file")]
+    [InlineData("line")]
+    [InlineData("breaks")]
+    public void Answer_ReviewReportWithoutFileLineOrBreaks_RefusesAndSaysWhatIsMissing(string missing)
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Review);
+        var arguments = new Dictionary<string, object?>
+        {
+            ["bucket"] = "MUST_FIX",
+            ["what"] = "the reader does not buffer",
+            ["file"] = "src/Reader.cs",
+            ["line"] = 2,
+            ["breaks"] = "the card asks for buffering",
+        };
+
+        arguments.Remove(missing);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, arguments));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("needs its file, its line");
+        buttons.Reports.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_ReviewReportNamingAFailure_Refuses()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Review);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "the reader does not buffer",
+            file = "src/Reader.cs",
+            line = 2,
+            breaks = "the card asks for buffering",
+            failure = "ReaderTests.Buffers",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("only a check names a failure");
+    }
+
+    [Fact]
+    public void Answer_ReviewRaisesAnUnknownIdAgain_Refuses()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Review, Handed());
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "still wrong",
+            file = "src/Reader.cs",
+            line = 2,
+            breaks = "the card asks for buffering",
+            id = "R1-9",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("R1-9 is not a finding a review raised");
+    }
+
+    [Fact]
+    public void Answer_CheckReportsAFailingTestWithoutFileOrLine_RecordsItAsMustFix()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "the loop does not stop",
+            failure = "KnowledgeNetwork.Orchestration.Tests.LoopRulesTests.AfterStepEnded_Fail_AddsAFix",
+        }));
+
+        Result(reply)["isError"].ShouldBeNull();
+        Text(reply).ShouldContain("Recorded: KnowledgeNetwork.Orchestration.Tests.LoopRulesTests.AfterStepEnded_Fail_AddsAFix.");
+
+        var report = buttons.Reports.ShouldHaveSingleItem();
+
+        report.Bucket.ShouldBe(FindingBucket.MustFix);
+        report.File.ShouldBeNull();
+        report.Line.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Answer_CheckReportsABuildErrorByFileAndCode_RecordsIt()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "the build fails",
+            failure = "src/backend/Foo.cs CS0103",
+        }));
+
+        Result(reply)["isError"].ShouldBeNull();
+        buttons.Reports.ShouldHaveSingleItem().Failure.ShouldBe("src/backend/Foo.cs CS0103");
+    }
+
+    [Fact]
+    public void Answer_CheckReportsAnOptionalFinding_Refuses()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "OPTIONAL",
+            what = "the loop is slow",
+            failure = "ReaderTests.Buffers",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("every failure a check reports is MUST_FIX");
+    }
+
+    [Fact]
+    public void Answer_CheckReportWithoutAFailure_Refuses()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "the build fails",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("name the failure");
+    }
+
+    [Fact]
+    public void Answer_CheckReportsTheSameFailureTwice_KeepsTheLast()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "first",
+            failure = "ReaderTests.Buffers",
+        }));
+        server.Answer(token, PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "second",
+            failure = "ReaderTests.Buffers",
+        }, id: 2));
+
+        buttons.Reports.ShouldHaveSingleItem().What.ShouldBe("second");
+        buttons.Presses.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Answer_ReviewAnswersACheckFailure_Refuses()
+    {
+        var server = Server();
+        var check = Finding("C1-1", raisedBy: RunStepKind.Check);
+        var buttons = server.Open("run", 1, ButtonSet.Review, Handed([check], [], [check]));
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(AnswerFindingButton.Name, new
+        {
+            id = "C1-1",
+            answer = "FIXED",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("only the reviewer that raised C1-1 answers it");
+    }
+
+    [Fact]
+    public void Answer_ReviewDropsWithoutAReason_Refuses()
+    {
+        var server = Server();
+        var finding = Finding("R1-1");
+        var buttons = server.Open("run", 1, ButtonSet.Review, Handed([finding], [finding], [finding]));
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "DROPPED",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("say which reason from the fix you accept");
+    }
+
+    [Fact]
+    public void Answer_FixAnswersNotFixedWithoutAReason_Refuses()
+    {
+        var server = Server();
+        var finding = Finding("R1-1");
+        var buttons = server.Open("run", 1, ButtonSet.Fix, Handed([finding], [finding]));
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "NOT_FIXED",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("say what you changed, or why not");
+    }
+
+    [Fact]
+    public void Answer_FixAnswersAFindingNotOpen_Refuses()
+    {
+        var server = Server();
+        var finding = Finding("R1-1", FindingStatus.Fixed);
+        var buttons = server.Open("run", 1, ButtonSet.Fix, Handed([finding], []));
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "FIXED",
+            because = "changed it",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("R1-1 is not an open finding");
+    }
+
+    [Fact]
+    public void Answer_FixAnswersDuplicateOfItself_Refuses()
+    {
+        var server = Server();
+        var finding = Finding("R1-1");
+        var buttons = server.Open("run", 1, ButtonSet.Fix, Handed([finding], [finding]));
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "DUPLICATE",
+            duplicate_of = "R1-1",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("name the id of the other finding this one repeats");
+    }
+
+    [Fact]
+    public void Answer_FixAnswersDuplicateOfAnOpenFinding_Records()
+    {
+        var server = Server();
+        var first = Finding("R1-1");
+        var second = Finding("R1-2");
+        var buttons = server.Open("run", 1, ButtonSet.Fix, Handed([first, second], [first, second]));
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-2",
+            answer = "DUPLICATE",
+            duplicate_of = "R1-1",
+        }));
+
+        Text(reply).ShouldBe("Recorded: R1-2 DUPLICATE. The last press about R1-2 counts.");
+        buttons.Answers.ShouldHaveSingleItem().DuplicateOf.ShouldBe("R1-1");
+    }
+
+    [Fact]
+    public void Answer_FixAnswersDuplicateOfAFindingNotOpen_Refuses()
+    {
+        var server = Server();
+        var open = Finding("R1-1");
+        var closed = Finding("R1-2", FindingStatus.Fixed);
+        var buttons = server.Open("run", 1, ButtonSet.Fix, new FindingsHanded([open], [open], [open], [], [open, closed]));
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "DUPLICATE",
+            duplicate_of = "R1-2",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: R1-2 is not open, so it cannot be the finding this one repeats.");
+        buttons.Answers.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_FixAnswersTwoFindingsDuplicatesOfEachOther_RefusesTheSecond()
+    {
+        var server = Server();
+        var first = Finding("R1-1");
+        var second = Finding("R1-2");
+        var buttons = server.Open("run", 1, ButtonSet.Fix, Handed([first, second], [first, second]));
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "DUPLICATE",
+            duplicate_of = "R1-2",
+        }));
+        var reply = server.Answer(token, PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-2",
+            answer = "DUPLICATE",
+            duplicate_of = "R1-1",
+        }, id: 2));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: you answered R1-1 as a duplicate, so it cannot be the finding this one repeats.");
+        buttons.Answers.ShouldHaveSingleItem().Id.ShouldBe("R1-1");
+    }
+
+    [Fact]
+    public void Answer_FixAnswersTheSameIdTwice_KeepsTheLast()
+    {
+        var server = Server();
+        var finding = Finding("R1-1");
+        var buttons = server.Open("run", 1, ButtonSet.Fix, Handed([finding], [finding]));
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "FIXED",
+            because = "changed it",
+        }));
+        server.Answer(token, PressWith(AnswerFindingButton.Name, new
+        {
+            id = "R1-1",
+            answer = "NOT_FIXED",
+            because = "src/Reader.cs:2 is fine",
+        }, id: 2));
+
+        buttons.Answers.ShouldHaveSingleItem().Answer.ShouldBe(FindingAnswerKind.NotFixed);
+        buttons.Presses.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Answer_FixPressesReportFinding_RefusesAsNoSuchButton()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Fix);
+
+        var reply = server.Answer(TokenOf(buttons), PressWith(ReportFindingButton.Name, new
+        {
+            bucket = "MUST_FIX",
+            what = "something",
+        }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("No such button: report_finding.");
+    }
 }

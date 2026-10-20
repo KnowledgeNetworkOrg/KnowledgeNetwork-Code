@@ -417,8 +417,8 @@ public sealed class RunCoordinator(
 
             try
             {
-                text = await commits.FileAsync(
-                    directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken);
+                text = StepFiles.WithoutFindings(await commits.FileAsync(
+                    directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken));
             }
             catch (GitCommandException)
             {

@@ -194,8 +194,8 @@ public static class RunEdits
     }
 
     /// <summary>
-    /// Records the commit a step ended on, the agent's session id, what the agent ran with and what
-    /// a Check said, without disturbing anything else about the step.
+    /// Records the commit a step ended on, the agent's session id, what the agent ran with, what
+    /// a Check said and the findings it pressed, without disturbing anything else about the step.
     /// </summary>
     /// <remarks>
     /// Null means "nothing new to say" rather than "clear this": the fields start null and are only
@@ -210,7 +210,8 @@ public static class RunEdits
         StepRanWith? ranWith = null,
         CheckVerdict? checkVerdict = null,
         IReadOnlyList<string>? filesCommittedApart = null,
-        ReviewVerdict? verdict = null) =>
+        ReviewVerdict? verdict = null,
+        StepFindings? findings = null) =>
         run.WithStep(position, step => step with
         {
             Commit = commit ?? step.Commit,
@@ -219,7 +220,66 @@ public static class RunEdits
             CheckVerdict = checkVerdict ?? step.CheckVerdict,
             FilesCommittedApart = filesCommittedApart ?? step.FilesCommittedApart,
             ReviewVerdict = verdict ?? step.ReviewVerdict,
+            Findings = findings is null ? step.Findings : NumberedFindings(run, position, step, findings),
         });
+
+    /// <summary>
+    /// Gives every new finding its lasting ID from the run as stored, in press order, and keeps the
+    /// ID a Check's repeated failure or a Review's raise-again already has.
+    /// </summary>
+    internal static StepFindings NumberedFindings(Run run, int position, RunStep step, StepFindings findings)
+    {
+        var next = FindingsLedger.NextNumber(run);
+        var reports = new List<FindingReport>(findings.Reports.Count);
+
+        foreach (var report in findings.Reports)
+        {
+            if (report.Id is { } id)
+            {
+                reports.Add(report with { Id = id, RaisedAgain = true });
+
+                continue;
+            }
+
+            if (report.Failure is { } failure && EarlierCheckId(run, position, failure) is { } earlier)
+            {
+                reports.Add(report with { Id = earlier, RaisedAgain = true });
+
+                continue;
+            }
+
+            var prefix = step.Kind == RunStepKind.Check ? "C" : "R";
+
+            reports.Add(report with
+            {
+                Id = $"{prefix}{step.Round ?? 0}-{next}",
+                RaisedAgain = false,
+            });
+
+            next++;
+        }
+
+        return findings with { Reports = reports };
+    }
+
+    private static string? EarlierCheckId(Run run, int position, string failure)
+    {
+        foreach (var step in run.Steps.Take(position).Concat(run.DroppedSteps))
+        {
+            foreach (var report in step.Findings?.Reports ?? [])
+            {
+                if (report.Failure is { } held
+                    && step.Kind == RunStepKind.Check
+                    && string.Equals(held.Trim(), failure.Trim(), StringComparison.Ordinal)
+                    && report.Id is { } id)
+                {
+                    return id;
+                }
+            }
+        }
+
+        return null;
+    }
 
     private static void Within(Run run, int position)
     {

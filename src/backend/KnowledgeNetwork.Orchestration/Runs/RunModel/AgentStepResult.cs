@@ -35,6 +35,12 @@ public sealed record AgentStepResult
     public ReviewVerdict? Verdict { get; init; }
 
     /// <summary>
+    /// The findings and answers the step pressed, when its presses count. Null for a step offered no
+    /// finding buttons, and for one that did not finish.
+    /// </summary>
+    public StepFindings? Findings { get; init; }
+
+    /// <summary>
     /// What a Check step's agent said: PASS, FAIL or BLOCKED. Null for every other kind, for a
     /// check that said none of the three, and for an agent that did not finish.
     /// </summary>

@@ -115,7 +115,8 @@ public sealed class AgentStepRunner(
         // Check again. A Resolve is an Edit too but answers a merge, never a review or a check. See
         // <see cref="AnsweredBy"/> for why a fix that raised a flag and was continued from is still
         // read as answering its review rather than the flagging fix that now sits before it.
-        var afterAgentStep = StepInstructions.AnsweredBy(run, position)?.Step.Kind;
+        var answeredStep = StepInstructions.AnsweredBy(run, position);
+        var afterAgentStep = answeredStep?.Step.Kind;
         var usesFix = step.Kind == RunStepKind.Edit && afterAgentStep == RunStepKind.Review;
         var mayChangeNothing = step.Kind == RunStepKind.Edit
             && !LoopRules.IsResolve(step)
@@ -150,6 +151,7 @@ public sealed class AgentStepRunner(
         StepButtons? opened = null;
         string? buttonsAddress = null;
         ReviewVerdict? pressed = null;
+        StepFindings? findingsPressed = null;
 
         try
         {
@@ -184,22 +186,41 @@ public sealed class AgentStepRunner(
                 };
             }
 
-            // Only a Review has a button, and only once its address is known: a review whose button
-            // could not be offered would tell its reviewer to press one whose press nobody reads, so
-            // it does not run at all.
-            if (step.Kind == RunStepKind.Review)
+            // A Review has the verdict button, a loop's Review the finding buttons too, and a Fix
+            // answering a loop's Review the answer button (#213); each only once its address is known:
+            // a step whose buttons could not be offered would be told to press ones whose presses
+            // nobody reads, so it does not run at all.
+            var reviewOwned = step.Kind == RunStepKind.Review
+                && LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop;
+            var fixOwned = usesFix
+                && !isResolve
+                && answeredStep is { Step: { Kind: RunStepKind.Review } reviewStep }
+                && LoopRules.OwnerOf(reviewStep)?.Name == RunStepOrigin.ReviewLoop;
+
+            var buttonSet = reviewOwned ? ButtonSet.Review
+                : step.Kind == RunStepKind.Review ? ButtonSet.Verdict
+                : fixOwned ? ButtonSet.Fix
+                : (ButtonSet?)null;
+
+            if (buttonSet is { } set)
             {
                 if (buttons?.EngineAddress is null)
                 {
                     return new AgentStepResult
                     {
                         Succeeded = false,
-                        Detail = "The review's verdict button could not be offered, so the review did not run.",
+                        Detail = set == ButtonSet.Fix
+                            ? "The fix's finding buttons could not be offered, so the fix did not run."
+                            : "The review's verdict button could not be offered, so the review did not run.",
                         Outcome = AgentOutcome.CouldNotRun,
                     };
                 }
 
-                opened = buttons.Open(run.Id, step.Id);
+                var handed = set is ButtonSet.Review or ButtonSet.Fix
+                    ? FindingsLedger.ForStep(run, position)
+                    : null;
+
+                opened = buttons.Open(run.Id, step.Id, set, handed);
                 buttonsAddress = opened.Address;
             }
 
@@ -216,6 +237,13 @@ public sealed class AgentStepRunner(
                         "Run {RunId} step {StepId}: {Presses} presses, verdict {Verdict}",
                         run.Id, step.Id, opened.Presses, opened.Verdict);
                     pressed = opened.Verdict;
+                    findingsPressed = opened.Set == ButtonSet.Verdict
+                        ? null
+                        : new StepFindings
+                        {
+                            Reports = opened.Reports,
+                            Answers = opened.Answers,
+                        };
                     opened.Dispose();
                 }
             }
@@ -314,8 +342,6 @@ public sealed class AgentStepRunner(
             // the record is.
             var wordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith });
 
-            var wroteWords = await WriteWordsAsync(run, wordsFile, watched.Message, directory, afterToken);
-
             var judged = ReplyJudge.Judge(step.Kind, watched, touchedFiles, mayChangeNothing, pressed);
 
             // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
@@ -340,6 +366,26 @@ public sealed class AgentStepRunner(
                     await baseMerge!.AbortAsync(directory, afterToken);
                 }
             }
+
+            // The file carries the presses too, so the branch keeps the findings once the run's row
+            // is gone (#213). It carries them under the rule the result below records them by, short of
+            // the commit that seals the file, so a step whose presses do not count never commits IDs
+            // its Retry would give again. They are numbered from the same run the ending is recorded
+            // against, so the file and the store name each finding the same. Written after the
+            // judgement, which reads only the agent's reply and the question above, never this file.
+            var findingsCount = findingsPressed is not null
+                && watched.Outcome == AgentOutcome.Succeeded
+                && (step.Kind == RunStepKind.Check
+                    ? ReplyJudge.CheckVerdictOf(watched.Message) is CheckVerdict.Pass or CheckVerdict.Fail
+                    : judged.Succeeded);
+
+            var wroteWords = await WriteWordsAsync(
+                run,
+                wordsFile,
+                watched.Message,
+                directory,
+                afterToken,
+                findingsCount ? RunEdits.NumberedFindings(run, position, step, findingsPressed!) : null);
 
             // A Review or a Check hands its words to the next step, so losing the file fails it: the
             // failure is charged to the step that lost them, and an ordinary retry re-runs that step.
@@ -452,6 +498,14 @@ public sealed class AgentStepRunner(
                 Outcome = watched.Outcome,
                 Verdict = step.Kind == RunStepKind.Review && succeeded ? pressed : null,
                 CheckVerdict = unsealed ? null : checkVerdict,
+                Findings = findingsPressed is not null
+                    && watched.Outcome == AgentOutcome.Succeeded
+                    && commit is not null
+                    && (step.Kind == RunStepKind.Check
+                        ? checkVerdict is CheckVerdict.Pass or CheckVerdict.Fail
+                        : succeeded)
+                    ? findingsPressed
+                    : null,
                 Flag = (step.Kind == RunStepKind.Review || usesFix) && succeeded
                     ? ReplyJudge.FlagOf(watched.Message)
                     : null,
@@ -500,12 +554,17 @@ public sealed class AgentStepRunner(
         string relative,
         string message,
         string directory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        StepFindings? findings = null)
     {
         try
         {
             await StepFiles.WriteAsync(
-                directory, relative, message.Length > 0 ? message : "The agent said nothing.", cancellationToken);
+                directory,
+                relative,
+                StepFiles.WithFindings(
+                    message.Length > 0 ? message : "The agent said nothing.", findings),
+                cancellationToken);
 
             return true;
         }

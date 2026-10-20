@@ -413,7 +413,7 @@ public sealed class RunWalking(
                     {
                         var recorded = run.Recording(
                             position, result.Commit, result.SessionId, result.RanWith, result.CheckVerdict,
-                            result.FilesCommittedApart, result.Verdict);
+                            result.FilesCommittedApart, result.Verdict, result.Findings);
 
                         return decision.Change is { } change ? recorded.Applying(change) : recorded;
                     });
@@ -437,7 +437,8 @@ public sealed class RunWalking(
                     result.RanWith,
                     slept: power.Read().SleptSince(asleep),
                     alsoChanging: run => run.Recording(
-                        position, null, null, checkVerdict: result.CheckVerdict, verdict: result.Verdict),
+                        position, null, null, checkVerdict: result.CheckVerdict, verdict: result.Verdict,
+                        findings: result.Findings),
                     filesCommittedApart: result.FilesCommittedApart);
 
                 return;

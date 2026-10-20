@@ -1,6 +1,8 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -455,5 +457,233 @@ public sealed partial class AgentStepRunnerTests
             .RunAsync(decided, 6, Brief);
 
         fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.Fix(Brief, "1. Buffer the reads.\nAssumptions: none", review, answer));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAnsweringAReview_OffersAnswerFinding()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var before = await BeforeTheFixAsync(repository, run);
+
+        IReadOnlyList<string>? tools = null;
+        var fixer = new ScriptedAgent(request =>
+        {
+            tools = ToolsOf(request);
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "Nothing to fix.", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(before, 4, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        tools.ShouldBe([AnswerFindingButton.Name]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAnswers_HandsThemBack()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var planned = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none")),
+                repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
+
+        var edited = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.")),
+                repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var reviewer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the reader does not buffer",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+                (VerdictButton.Name, new { verdict = "REVISE" }),
+            ],
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
+
+        reviewed.Succeeded.ShouldBeTrue(reviewed.Detail);
+
+        var fixer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [(AnswerFindingButton.Name, new { id = "R0-1", answer = "FIXED", because = "it buffers now" })],
+            "1. fixed");
+
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+
+        fixedResult.Succeeded.ShouldBeTrue(fixedResult.Detail);
+        fixedResult.Findings.ShouldNotBeNull();
+        fixedResult.Findings!.Answers.ShouldHaveSingleItem().Id.ShouldBe("R0-1");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixWithoutButtons_DoesNotRunTheAgent()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var before = await BeforeTheFixAsync(repository, run);
+        var fixer = ScriptedAgent.Saying("Nothing to fix.");
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .WithoutButtons()
+            .Build()
+            .RunAsync(before, 4, Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldContain(
+            "The fix's finding buttons could not be offered, so the fix did not run.", Case.Sensitive);
+        fixer.Prompts.ShouldBeEmpty();
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_EditAfterAPlanReview_OffersNoFindingButtons()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Plan(),
+                StepBuilder.Review().InStage(RunStage.PlanReview),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var planned = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none")),
+                repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        var reviewed = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.")),
+                repository.Commits)
+            .Build()
+            .RunAsync(After(run, (0, planned)), 1, Brief);
+
+        var editor = ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.");
+        var edited = await new AgentStepRunnerBuilder(new TestAgentRegistry(editor), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (0, planned), (1, reviewed)), 2, Brief);
+
+        edited.Succeeded.ShouldBeTrue(edited.Detail);
+        editor.Requests.ShouldHaveSingleItem().ButtonsAddress.ShouldBeNull();
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterAReviewThatPressedFindings_IsNotHandedTheFindingsSection()
+    {
+        // The review's words file ends with its pressed findings; the Fix reads the review's words
+        // without them, and is handed the findings as the open-findings block instead.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var planned = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none")),
+                repository.Commits)
+            .Build()
+            .RunAsync(run, 1, Brief);
+
+        var edited = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.")),
+                repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned)), 2, Brief);
+
+        var reviewer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the reader does not buffer",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+                (VerdictButton.Name, new { verdict = "REVISE" }),
+            ],
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.");
+        var reviewed = await new AgentStepRunnerBuilder(new TestAgentRegistry(reviewer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
+
+        reviewed.Succeeded.ShouldBeTrue(reviewed.Detail);
+
+        var fixer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [(AnswerFindingButton.Name, new { id = "R0-1", answer = "FIXED", because = "it buffers now" })],
+            "1. fixed");
+
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);
+
+        var prompt = fixer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldNotContain(StepFiles.FindingsStart, Case.Sensitive);
+        prompt.ShouldContain("<finding id=\"R0-1\"", Case.Sensitive);
+        prompt.ShouldContain("1. src/Reader.cs:2 does not buffer.", Case.Sensitive);
     }
 }

@@ -878,4 +878,210 @@ public sealed partial class AgentStepRunnerTests
         fixer.Prompts.ShouldBeEmpty();
         fixedResult.Detail.ShouldContain("left no words", Case.Sensitive);
     }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewInTheLoop_OffersTheFindingButtons()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        IReadOnlyList<string>? tools = null;
+        var agent = new ScriptedAgent(request =>
+        {
+            tools = ToolsOf(request);
+            ScriptedAgent.Press(AgentStepRunnerBuilder.Buttons, request, "PASS");
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "Must fix: none.", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        tools.ShouldBe([VerdictButton.Name, ReportFindingButton.Name, AnswerFindingButton.Name]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewOutsideAnyLoop_OffersOnlyTheVerdict()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        IReadOnlyList<string>? tools = null;
+        var agent = new ScriptedAgent(request =>
+        {
+            tools = ToolsOf(request);
+            ScriptedAgent.Press(AgentStepRunnerBuilder.Buttons, request, "PASS");
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "Must fix: none.", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.PlanReview))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        tools.ShouldBe([VerdictButton.Name]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewPressesFindings_HandsThemBack()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the reader does not buffer",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+                (VerdictButton.Name, new { verdict = "REVISE" }),
+            ],
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        result.Findings.ShouldNotBeNull();
+        result.Findings!.Reports.ShouldHaveSingleItem().Bucket.ShouldBe(FindingBucket.MustFix);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewPressedFindingsThenTimedOut_HandsBackNone()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the reader does not buffer",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+                (VerdictButton.Name, new { verdict = "REVISE" }),
+            ],
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.",
+            AgentOutcome.TimedOut);
+
+        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Findings.ShouldBeNull();
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewPressesFindings_CommitsThemNumberedInItsWordsFile()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the reader does not buffer",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+                (VerdictButton.Name, new { verdict = "REVISE" }),
+            ],
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+
+        var file = await repository.Commits.FileAsync(
+            repository.Path,
+            result.Commit!,
+            StepFiles.PathOf(run, run.Steps[0].Id, run.Steps[0] with { RanWith = result.RanWith }));
+
+        file.ShouldContain(StepFiles.FindingsStart, Case.Sensitive);
+        file.ShouldContain("\"id\":\"R1-1\"", Case.Sensitive);
+        file.ShouldContain("\"bucket\":\"MustFix\"", Case.Sensitive);
+        StepFiles.WithoutFindings(file).ShouldBe("Must fix:\n1. src/Reader.cs:2 does not buffer.");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewFinishesWithoutAVerdict_CommitsNoFindings()
+    {
+        // Its presses do not count, so its file must not carry IDs its Retry would give again.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (ReportFindingButton.Name, new
+                {
+                    bucket = "MUST_FIX",
+                    what = "the reader does not buffer",
+                    file = "src/Reader.cs",
+                    line = 2,
+                    breaks = "the card asks for buffering",
+                }),
+            ],
+            "Must fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        var run = RunBuilder.WithSteps(StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1))
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, 0, Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Findings.ShouldBeNull();
+
+        var file = await repository.Commits.FileAsync(
+            repository.Path,
+            result.Commit!,
+            StepFiles.PathOf(run, run.Steps[0].Id, run.Steps[0] with { RanWith = result.RanWith }));
+
+        file.ShouldNotContain(StepFiles.FindingsStart, Case.Sensitive);
+    }
 }

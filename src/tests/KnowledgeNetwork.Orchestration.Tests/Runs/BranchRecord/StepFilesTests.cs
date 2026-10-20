@@ -120,6 +120,49 @@ public sealed class StepFilesTests
     }
 
     [Fact]
+    public void WithoutFindings_WordsMentionTheMarkerWithoutASection_KeepsThemWhole()
+    {
+        const string words =
+            "1. Fixed the naming.\n\nAssumptions: the block sits between <!-- kncode-findings and -->.";
+
+        StepFiles.WithoutFindings(words).ShouldBe(words);
+    }
+
+    [Fact]
+    public void WithoutFindings_AfterWithFindings_GivesBackTheOriginalWords()
+    {
+        const string words = "1. Fixed the naming.\n\nAssumptions: nothing.";
+        var findings = new StepFindings
+        {
+            Reports =
+            [
+                new FindingReport
+                {
+                    Id = "R1-1",
+                    Bucket = FindingBucket.MustFix,
+                    What = "The name is wrong.",
+                    File = "src/backend/Foo.cs",
+                    Line = 12,
+                    Breaks = "The card's naming rule.",
+                },
+            ],
+            Answers =
+            [
+                new FindingAnswer
+                {
+                    Id = "R1-1",
+                    Answer = FindingAnswerKind.Fixed,
+                    Because = "Renamed it.",
+                },
+            ],
+        };
+
+        var written = StepFiles.WithFindings(words, findings);
+
+        StepFiles.WithoutFindings(written).ShouldBe(words);
+    }
+
+    [Fact]
     public async Task WriteAsync_FolderMissing_MakesItAndWritesTheText()
     {
         using var folder = new TempFolder();
