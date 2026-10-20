@@ -8,6 +8,7 @@ using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -64,6 +65,33 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
     private IMachinePower? power;
 
     private TimeProvider? time;
+
+    private IOptionsMonitor<JudgeOptions>? judgeOptions;
+
+    private IConflictJudge? judge;
+
+    private IJudgeSessions? judgeSessions;
+
+    public RunCoordinatorBuilder WithJudge(IConflictJudge judge)
+    {
+        this.judge = judge;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithJudgeOptions(IOptionsMonitor<JudgeOptions> judgeOptions)
+    {
+        this.judgeOptions = judgeOptions;
+
+        return this;
+    }
+
+    public RunCoordinatorBuilder WithJudgeSessions(IJudgeSessions judgeSessions)
+    {
+        this.judgeSessions = judgeSessions;
+
+        return this;
+    }
 
     public RunCoordinatorBuilder WithAgentSteps(IAgentStepRunner agentSteps)
     {
@@ -223,7 +251,10 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             pullRequests ?? new PretendPullRequests(),
             branches ?? new PretendBranches(),
             stepCommits,
-            new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
+            new PullRequestWords(
+                stepCommits,
+                NullLogger<PullRequestWords>.Instance,
+                judgeSessions is null ? null : new JudgeSessionList(judgeSessions)),
             reporter ?? new PretendReporter(),
             board ?? new PretendBoardWriter(),
             events ?? new PretendEventHub(),
@@ -232,6 +263,9 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             runOptions ?? new FixedOptions<RunOptions>(new RunOptions { RunsAtOnce = 5 }),
             time ?? TimeProvider.System,
             logger ?? NullLogger<RunCoordinator>.Instance,
-            loggerFactory ?? NullLoggerFactory.Instance);
+            loggerFactory ?? NullLoggerFactory.Instance,
+            judgeOptions ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
+            judge,
+            judgeSessions);
     }
 }

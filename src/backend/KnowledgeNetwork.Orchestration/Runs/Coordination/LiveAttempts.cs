@@ -103,6 +103,38 @@ public sealed class LiveAttempts(IRunStore runs, TimeProvider time)
     internal bool IsStopping(string id) => _attempts.TryGetValue(id, out var attempt) && !attempt.Work.IsCompleted;
 
     /// <summary>
+    /// Stops an end-of-run judge session and waits for its pass, so a retry, discard or merge does
+    /// not meet the run as "still stopping" (ADR-014 §2, decision 4).
+    /// </summary>
+    internal async Task StopJudgingAsync(string id, CancellationToken stopWaiting, CancellationToken token)
+    {
+        if (!_attempts.TryGetValue(id, out var attempt))
+        {
+            return;
+        }
+
+        lock (attempt)
+        {
+            if (!attempt.JudgingAfterEnd || attempt.Settled)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            attempt.Source.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The pass settled between the check and the cancel, so the session has already ended.
+            return;
+        }
+
+        await UnwoundAsync(id, stopWaiting, token);
+    }
+
+    /// <summary>
     /// Waits for an ended run's pass to unwind, up to <see cref="UnwindWait"/>: a finished run still
     /// rebuilds its description after landing, and a Merge clicked then would otherwise be refused.
     /// </summary>

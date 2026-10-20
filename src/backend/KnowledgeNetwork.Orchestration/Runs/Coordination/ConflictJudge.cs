@@ -1,0 +1,637 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Settings;
+using KnowledgeNetwork.Orchestration.Startup;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
+
+/// <summary>Runs one conflict judge session and records what it saw (ADR-014 §2, §3).</summary>
+public interface IConflictJudge
+{
+    /// <summary>
+    /// Runs one session for a run at a moment, unless the same run, moment, step and attempt
+    /// already has one. Never throws.
+    /// </summary>
+    /// <param name="round">
+    /// For an <see cref="JudgeMoment.AfterRound"/> session, the round that ended, as its caller
+    /// decided it: the walk's <c>decision.Loop</c> and the step's round, or the Land loop and the
+    /// round its trial merge added. Null at every other moment, where the session takes the
+    /// followed step's own loop and round.
+    /// </param>
+    Task RunAsync(
+        string runId,
+        JudgeMoment moment,
+        int followedPosition,
+        JudgeRound? round,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Removes judge folders a stopped tool left behind.</summary>
+    void RemoveLeftoverFolders();
+}
+
+/// <summary>A loop round that ended, as the caller that ended it names it.</summary>
+public sealed record JudgeRound(RunStepOrigin Loop, int? Round);
+
+/// <summary>
+/// The conflict judge: a reading agent beside a run, whose presses become a report file and a row.
+/// </summary>
+/// <remarks>
+/// Every call is wrapped, because nothing about the judge may fail the run. Its working folder is
+/// outside the run's working copy, and the agent is launched through the same harness as every
+/// step, so it has the same isolation (ADR-010 §6).
+/// </remarks>
+public sealed class ConflictJudge(
+    IRunStore runs,
+    IRunRecordFile runRecord,
+    ITaskBriefBuilder briefs,
+    IStepCommits commits,
+    ILockedFilesGuard lockedFiles,
+    IJudgeSessions sessions,
+    IAgentHarnessRegistry agents,
+    ButtonServer buttons,
+    IOptionsMonitor<JudgeOptions> judgeOptions,
+    DataFolder data,
+    TimeProvider time,
+    ILogger<ConflictJudge> logger) : IConflictJudge
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    public async Task RunAsync(
+        string runId,
+        JudgeMoment moment,
+        int followedPosition,
+        JudgeRound? round,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var run = runs.Find(runId);
+
+            if (run?.Judge is null || followedPosition < 0 || followedPosition >= run.Steps.Count)
+            {
+                return;
+            }
+
+            var followed = run.Steps[followedPosition];
+
+            // A retry, a resume or an answer walks the run again; a session that already ran for
+            // this moment, step and attempt is never run twice (ADR-014 §6).
+            if (sessions.Has(runId, moment, followed.Id, followed.Attempt))
+            {
+                return;
+            }
+
+            // Only the caller knows a round's loop and number: by now the round's change has been
+            // written, so the steps around the followed one no longer show where it ended (a trial
+            // merge's Resolve or decision already sits before Land).
+            var given = moment == JudgeMoment.AfterRound ? round : null;
+
+            await RunSessionAsync(
+                run,
+                moment,
+                followed,
+                given?.Loop ?? LoopRules.OwnerOf(followed)?.Name,
+                given is not null ? given.Round : followed.Round,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not run its conflict judge at {Moment}", runId, moment);
+        }
+    }
+
+    private async Task RunSessionAsync(
+        Run run,
+        JudgeMoment moment,
+        RunStep followed,
+        RunStepOrigin? loop,
+        int? round,
+        CancellationToken cancellationToken)
+    {
+        var options = judgeOptions.CurrentValue;
+        var startedAt = time.GetUtcNow();
+        var harness = agents.Get(run.Judge!.Agent);
+        var number = sessions.Begin(new JudgeSessionStart
+        {
+            RunId = run.Id,
+            Moment = moment,
+            Loop = loop,
+            Round = round,
+            StepId = followed.Id,
+            StepAttempt = followed.Attempt,
+            StartedAt = startedAt,
+            Agent = run.Judge.Agent,
+            Model = run.Judge.Model,
+            Effort = harness.Effort,
+        });
+
+        var folder = Path.Combine(data.Judge, run.Id, number.ToString(CultureInfo.InvariantCulture));
+        JudgeSessionButtons? pressed = null;
+        var situations = new List<JudgeSituation>();
+        IReadOnlyList<string> filesLeft = [];
+        IReadOnlyList<string> filesPutBack = [];
+        var outcome = JudgeSessionOutcome.DidNotRun;
+        var reason = "The session failed: the agent did not finish.";
+        AgentRunFinished? finished = null;
+        string? actualModel = null;
+        var cancelled = false;
+        IReadOnlyList<string>? changedBefore = null;
+        Exception? failure = null;
+
+        try
+        {
+            // What the working copy already held, so only what the session itself left is the
+            // judge's: a failed step can leave files behind that are not.
+            changedBefore = await ChangedNowAsync(run, cancellationToken);
+
+            Directory.CreateDirectory(folder);
+
+            await CopyRecordAsync(run, folder, cancellationToken);
+            await CopyWordsAsync(run, folder, cancellationToken);
+            await WriteCardAsync(run, folder, cancellationToken);
+            await WriteChangeAsync(run, folder, cancellationToken);
+
+            pressed = buttons.OpenJudge(run.Id, number);
+
+            var request = new AgentRunRequest
+            {
+                WorkingDirectory = folder,
+                Prompt = AgentPrompts.Judge(await SafeBriefAsync(run, cancellationToken)),
+                Model = run.Judge.Model,
+                Timeout = TimeSpan.FromMinutes(options.TimeLimitMinutes),
+                ButtonsAddress = pressed.Address,
+            };
+
+            try
+            {
+                await foreach (var next in harness.RunAsync(request, cancellationToken))
+                {
+                    switch (next)
+                    {
+                        case AgentRunStarted started:
+                            actualModel = started.Model ?? actualModel;
+                            break;
+
+                        case AgentRunFinished ended:
+                            finished = ended;
+                            break;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                reason = $"The session failed: {ex.Message}";
+            }
+
+            situations.AddRange(pressed.Situations);
+
+            if (cancelled)
+            {
+                outcome = JudgeSessionOutcome.Dropped;
+            }
+            else if (finished is null)
+            {
+                outcome = JudgeSessionOutcome.DidNotRun;
+            }
+            else if (finished.Outcome != AgentOutcome.Succeeded)
+            {
+                reason = finished.Outcome switch
+                {
+                    AgentOutcome.TimedOut =>
+                        $"The session ran past its time limit of {options.TimeLimitMinutes} minutes and was stopped.",
+                    AgentOutcome.CouldNotRun => "The session failed: the agent could not start.",
+                    AgentOutcome.OutOfAllowance => "The session failed: the account's allowance ran out.",
+                    _ => "The session failed: the agent reported a failure.",
+                };
+            }
+            else if (!pressed.Done)
+            {
+                reason = "The session ended without pressing done.";
+            }
+            else
+            {
+                outcome = JudgeSessionOutcome.Done;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            cancelled = true;
+            outcome = JudgeSessionOutcome.Dropped;
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            reason = $"The session failed: {ex.Message}";
+            outcome = JudgeSessionOutcome.Dropped == outcome ? JudgeSessionOutcome.Dropped : JudgeSessionOutcome.DidNotRun;
+        }
+        finally
+        {
+            if (outcome == JudgeSessionOutcome.DidNotRun)
+            {
+                logger.LogWarning(
+                    failure,
+                    "Run {RunId} judge session {Session} did not run: {Reason}",
+                    run.Id,
+                    number,
+                    reason);
+            }
+
+            pressed?.Dispose();
+
+            // Checked after a stopped session too, on a token of its own: a retry would otherwise
+            // commit what the judge left as the failed step's, a locked file included.
+            try
+            {
+                (filesLeft, filesPutBack) = await HandleWorkingCopyAsync(
+                    run, number, changedBefore, cancelled ? CancellationToken.None : cancellationToken);
+
+                if (filesLeft.Count > 0 || filesPutBack.Count > 0)
+                {
+                    situations.Add(ReaderEdited(filesLeft, filesPutBack));
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not check what judge session {Session} left", run.Id, number);
+            }
+
+            if (outcome == JudgeSessionOutcome.DidNotRun)
+            {
+                situations.Add(new JudgeSituation
+                {
+                    Criterion = JudgeCriteria.DidNotRun,
+                    Seen = reason,
+                    Evidence = "The tool wrote this; the judge did not run to completion.",
+                    WrittenBy = "tool",
+                });
+            }
+
+            var endedAt = time.GetUtcNow();
+
+            if (outcome != JudgeSessionOutcome.Dropped)
+            {
+                try
+                {
+                    await WriteReportAsync(
+                        run, moment, followed, loop, round, number, outcome, situations,
+                        actualModel ?? run.Judge!.Model, endedAt);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Run {RunId} could not write the report for judge session {Session}", run.Id, number);
+                }
+            }
+
+            try
+            {
+                sessions.Complete(run.Id, number, new JudgeSessionEnd
+                {
+                    FinishedAt = endedAt,
+                    Outcome = outcome,
+                    Situations = situations,
+                    FilesLeft = filesLeft,
+                    FilesPutBack = filesPutBack,
+
+                    // Each session's cost is #440's: its columns stay null until then.
+                });
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not complete judge session {Session}", run.Id, number);
+            }
+
+            DeleteFolder(folder);
+            DeleteEmptyRunFolder(Path.GetDirectoryName(folder));
+        }
+    }
+
+    private void DeleteEmptyRunFolder(string? folder)
+    {
+        if (folder is null
+            || string.Equals(
+                Path.TrimEndingDirectorySeparator(folder),
+                Path.TrimEndingDirectorySeparator(data.Judge),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                Directory.Delete(folder);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "A conflict judge run folder could not be removed at {Folder}", folder);
+        }
+    }
+
+    private static string? LoopWord(RunStepOrigin? loop) => loop switch
+    {
+        RunStepOrigin.ReviewLoop => "review",
+        RunStepOrigin.CheckLoop => "check",
+        RunStepOrigin.LandLoop => "land",
+        _ => null,
+    };
+
+    private async Task<TaskBrief> SafeBriefAsync(Run run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await briefs.BuildAsync(run, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return new TaskBrief { Repository = run.Repository, Title = run.CardTitle, Body = $"(The card could not be read: {ex.Message})" };
+        }
+    }
+
+    private async Task CopyRecordAsync(Run run, string folder, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await runRecord.WriteAsync(run, folder, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The conflict judge could not copy run {RunId}'s page", run.Id);
+        }
+    }
+
+    private async Task CopyWordsAsync(Run run, string folder, CancellationToken cancellationToken)
+    {
+        if (run.Directory is not { Length: > 0 } directory)
+        {
+            return;
+        }
+
+        var relative = StepFiles.FolderOf(run).Replace('/', Path.DirectorySeparatorChar);
+        var source = Path.Combine(directory, relative);
+
+        if (!Directory.Exists(source))
+        {
+            return;
+        }
+
+        var target = Path.Combine(folder, relative);
+        Directory.CreateDirectory(target);
+
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            var name = Path.GetFileName(file);
+            await using var from = File.OpenRead(file);
+            await using var to = File.Create(Path.Combine(target, name));
+            await from.CopyToAsync(to, cancellationToken);
+        }
+    }
+
+    private async Task WriteCardAsync(Run run, string folder, CancellationToken cancellationToken)
+    {
+        string text;
+
+        try
+        {
+            var brief = await briefs.BuildAsync(run, cancellationToken);
+            text = $"# {brief.Title}\n\n{brief.Body}";
+        }
+        catch (Exception ex)
+        {
+            text = $"(The card could not be read: {ex.Message})";
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(folder, "card.md"), text, cancellationToken);
+    }
+
+    private async Task WriteChangeAsync(Run run, string folder, CancellationToken cancellationToken)
+    {
+        var change = "";
+
+        if (run.Directory is { Length: > 0 } directory && run.BaseCommit is { Length: > 0 } baseCommit)
+        {
+            try
+            {
+                change = await commits.DiffAsync(directory, baseCommit, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                change = $"(The change could not be read: {ex.Message})";
+            }
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(folder, "change.diff"), change, cancellationToken);
+    }
+
+    /// <summary>
+    /// Commits apart what a judge left, and puts back what the locked list holds. After a successful
+    /// run nothing is changed: the files are only recorded.
+    /// </summary>
+    private async Task<(IReadOnlyList<string> Left, IReadOnlyList<string> PutBack)> HandleWorkingCopyAsync(
+        Run run,
+        int number,
+        IReadOnlyList<string>? changedBefore,
+        CancellationToken cancellationToken)
+    {
+        // Without knowing what was there before, nothing can be told apart as the judge's.
+        if (changedBefore is null
+            || run.Directory is not { Length: > 0 } directory
+            || !Directory.Exists(directory))
+        {
+            return ([], []);
+        }
+
+        var changed = (await commits.ChangedPathsAsync(directory, cancellationToken))
+            .Except(changedBefore, StringComparer.Ordinal)
+            .ToList();
+
+        if (changed.Count == 0)
+        {
+            return ([], []);
+        }
+
+        if (run.State is RunState.Finished)
+        {
+            return (changed, []);
+        }
+
+        // An empty card holds every locked file, a file the card names included, because the judge
+        // is not a step and may edit nothing (ADR-014 §3, decision 2).
+        var locked = await lockedFiles.HeldAsync(directory, "", cancellationToken);
+        var putBack = changed.Intersect(locked, StringComparer.Ordinal).ToList();
+
+        if (putBack.Count > 0)
+        {
+            await lockedFiles.PutBackAsync(directory, "HEAD", putBack, cancellationToken);
+        }
+
+        var left = changed.Except(putBack, StringComparer.Ordinal).ToList();
+
+        if (left.Count > 0)
+        {
+            var card = run.CardNumber is { } cardNumber ? $"#{cardNumber} {run.CardTitle}" : run.CardTitle;
+
+            await commits.WriteAsync(
+                new StepCommitRequest
+                {
+                    Directory = directory,
+                    Subject = $"Left by the conflict judge, session {number} {card}".TrimEnd(),
+                    AlsoStage = left,
+                    Trailers =
+                    [
+                        new KeyValuePair<string, string>("Run-Id", run.Id),
+                        new KeyValuePair<string, string>("Judge-Session", number.ToString(CultureInfo.InvariantCulture)),
+                        new KeyValuePair<string, string>("Outcome", "succeeded"),
+                    ],
+                },
+                cancellationToken);
+        }
+
+        return (left, putBack);
+    }
+
+    /// <summary>The files the run's working copy has changed and not committed, or none without one.</summary>
+    private async Task<IReadOnlyList<string>> ChangedNowAsync(Run run, CancellationToken cancellationToken) =>
+        run.Directory is { Length: > 0 } directory && Directory.Exists(directory)
+            ? await commits.ChangedPathsAsync(directory, cancellationToken)
+            : [];
+
+    private static JudgeSituation ReaderEdited(
+        IReadOnlyList<string> left,
+        IReadOnlyList<string> putBack)
+    {
+        var parts = new List<string>();
+
+        if (left.Count > 0)
+        {
+            parts.Add($"It changed {FileListText.FilesNamed(left)}, which the tool committed apart.");
+        }
+
+        if (putBack.Count > 0)
+        {
+            parts.Add($"It changed the locked file {FileListText.FilesNamed(putBack)}, which was put back.");
+        }
+
+        return new JudgeSituation
+        {
+            Criterion = "reader-edited",
+            Seen = string.Join(" ", parts),
+            Evidence = string.Join(", ", left.Concat(putBack)),
+            WrittenBy = "tool",
+        };
+    }
+
+    private async Task WriteReportAsync(
+        Run run,
+        JudgeMoment moment,
+        RunStep followed,
+        RunStepOrigin? loop,
+        int? round,
+        int number,
+        JudgeSessionOutcome outcome,
+        IReadOnlyList<JudgeSituation> situations,
+        string? model,
+        DateTimeOffset writtenAt)
+    {
+        Directory.CreateDirectory(data.ConflictReports);
+
+        var edit = run.Steps.FirstOrDefault(step => step.Kind == RunStepKind.Edit);
+        var review = run.Steps.FirstOrDefault(step => step.Kind == RunStepKind.Review);
+
+        var report = new
+        {
+            formatVersion = 1,
+            writtenAt = writtenAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            repository = run.Repository,
+            cardNumber = run.CardNumber,
+            cardTitle = run.CardTitle,
+            runId = run.Id,
+            session = number,
+            judge = new
+            {
+                agent = run.Judge!.Agent,
+                model,
+                effort = agents.Get(run.Judge.Agent).Effort,
+            },
+            moment,
+            followed = new
+            {
+                id = followed.Id,
+                attempt = followed.Attempt,
+                name = followed.Name,
+                kind = followed.Kind,
+            },
+            loop = LoopWord(loop),
+            round,
+            level = (string?)null,
+            picks = new
+            {
+                writer = new { agent = run.Agent, model = edit?.Model },
+                reviewer = new { agent = review?.Agent, model = review?.Model },
+                secondReviewer = (object?)null,
+            },
+            numbers = new
+            {
+                roundsSinceLastDecision = (int?)null,
+                openFindings = (int?)null,
+                lowestOpenFindings = (int?)null,
+                runCostSoFar = (decimal?)null,
+                stepsWithoutCost = (int?)null,
+            },
+            outcome = outcome == JudgeSessionOutcome.Done ? "done" : "didNotRun",
+            situations,
+        };
+
+        var name = $"{writtenAt.ToUniversalTime().ToString("yyyyMMddTHHmmssZ", CultureInfo.InvariantCulture)}-{run.Id}-{number}.json";
+
+        await File.WriteAllTextAsync(
+            Path.Combine(data.ConflictReports, name),
+            JsonSerializer.Serialize(report, JsonOptions));
+    }
+
+    public void RemoveLeftoverFolders()
+    {
+        if (!Directory.Exists(data.Judge))
+        {
+            return;
+        }
+
+        foreach (var folder in Directory.EnumerateDirectories(data.Judge))
+        {
+            DeleteFolder(folder);
+        }
+    }
+
+    private void DeleteFolder(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "A conflict judge folder could not be removed at {Folder}", folder);
+        }
+    }
+}

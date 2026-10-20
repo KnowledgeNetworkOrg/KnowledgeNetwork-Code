@@ -21,6 +21,7 @@ public sealed class ToolSettingsTests
     [InlineData("""{"board":null,"statusMapping":{},"runs":{"runsAtOnce":5}}""", "The board section is missing.")]
     [InlineData("""{"board":{"owner":"someone","projectNumber":7},"statusMapping":null,"runs":{"runsAtOnce":5}}""", "The status mapping section is missing.")]
     [InlineData("""{"board":{"owner":"someone","projectNumber":7},"statusMapping":{},"runs":null}""", "The runs section is missing.")]
+    [InlineData("""{"board":{"owner":"someone","projectNumber":7},"statusMapping":{},"runs":{"runsAtOnce":5},"judge":null}""", "The judge section is missing.")]
     public void WhyRefused_SectionSentAsNull_SaysWhichIsMissing(string body, string expected)
     {
         var settings = JsonSerializer.Deserialize<ToolSettings>(body, Web)!;
@@ -92,6 +93,17 @@ public sealed class ToolSettingsTests
         settings.Runs = new RunOptions { RunsAtOnce = 2, ReviewRounds = review, CheckFixes = check, ConflictRounds = conflict };
 
         settings.WhyRefused().ShouldBe("Each loop's rounds must be 1 or more.");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void WhyRefused_JudgeTimeLimitBelowOne_Refuses(int minutes)
+    {
+        var settings = Complete();
+        settings.Judge = new JudgeOptions { TimeLimitMinutes = minutes };
+
+        settings.WhyRefused().ShouldBe("The conflict judge's time limit must be 1 minute or more.");
     }
 
     [Fact]

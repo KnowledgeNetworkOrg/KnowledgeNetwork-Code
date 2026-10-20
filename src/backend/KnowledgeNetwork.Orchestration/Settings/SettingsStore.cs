@@ -40,6 +40,7 @@ public sealed class SettingsStore(
     IOptionsMonitor<BoardOptions> board,
     IOptionsMonitor<StatusMappingOptions> statusMapping,
     IOptionsMonitor<RunOptions> runs,
+    IOptionsMonitor<JudgeOptions> judge,
     DataFolder data,
     ILogger<SettingsStore> logger) : ISettingsStore
 {
@@ -72,6 +73,12 @@ public sealed class SettingsStore(
             StartupSweepLimitMinutes = runs.CurrentValue.StartupSweepLimitMinutes,
             CancelWaitSeconds = runs.CurrentValue.CancelWaitSeconds,
             CancelRecordLimitMinutes = runs.CurrentValue.CancelRecordLimitMinutes,
+        },
+        Judge = new JudgeOptions
+        {
+            Agent = judge.CurrentValue.Agent?.Trim(),
+            Model = judge.CurrentValue.Model?.Trim(),
+            TimeLimitMinutes = judge.CurrentValue.TimeLimitMinutes,
         },
     };
 
@@ -127,6 +134,12 @@ public sealed class SettingsStore(
             StartupSweepLimitMinutes = settings.Runs.StartupSweepLimitMinutes,
             CancelWaitSeconds = settings.Runs.CancelWaitSeconds,
             CancelRecordLimitMinutes = settings.Runs.CancelRecordLimitMinutes,
+        },
+        Judge = new JudgeOptions
+        {
+            Agent = settings.Judge.Agent?.Trim(),
+            Model = settings.Judge.Model?.Trim(),
+            TimeLimitMinutes = settings.Judge.TimeLimitMinutes,
         },
     };
 }

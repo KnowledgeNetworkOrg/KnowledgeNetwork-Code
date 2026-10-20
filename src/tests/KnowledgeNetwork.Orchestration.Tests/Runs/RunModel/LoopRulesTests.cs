@@ -1703,6 +1703,30 @@ public sealed class LoopRulesTests
         return Around([.. steps]) with { BaseBranch = "main" };
     }
 
+    [Theory]
+    [InlineData(RunStepKind.Check, RunStepOrigin.Workflow, false, true)]
+    [InlineData(RunStepKind.Check, RunStepOrigin.CheckLoop, false, true)]
+    [InlineData(RunStepKind.Review, RunStepOrigin.Workflow, false, false)]
+    [InlineData(RunStepKind.Review, RunStepOrigin.Workflow, true, true)]
+    [InlineData(RunStepKind.Review, RunStepOrigin.ReviewLoop, false, true)]
+    [InlineData(RunStepKind.Edit, RunStepOrigin.ReviewLoop, false, false)]
+    [InlineData(RunStepKind.Plan, RunStepOrigin.Workflow, false, false)]
+    public void EndsARound_EachKindAndOrigin_IsTheLoopsRoundEnd(
+        RunStepKind kind,
+        RunStepOrigin origin,
+        bool withLimit,
+        bool expected)
+    {
+        var step = StepBuilder.Of(kind).Named(kind.ToString()).InsertedBy(origin);
+
+        if (withLimit)
+        {
+            step = step.AllowingFixes(3);
+        }
+
+        LoopRules.EndsARound(step.Build()).ShouldBe(expected);
+    }
+
     /// <summary>The run these steps make, under a fixed id.</summary>
     /// <remarks>
     /// It takes steps already built, some carrying a decision's answer and state the builders set

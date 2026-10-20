@@ -39,7 +39,7 @@ public sealed class RunsDatabaseRefusedException(
 /// sections turned into code. No in-memory mirror: every read opens its own connection and goes
 /// to the file, because a cache in front of a database is a second copy of the same field.
 /// </remarks>
-public sealed class SqliteRunStore : IRunStore, IStepCosts
+public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -84,6 +84,39 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         );
         """;
 
+    /// <summary>The JudgeSessions table the fresh start makes (§19).</summary>
+    private const string JudgeSessionsTable =
+        """
+        CREATE TABLE JudgeSessions (
+            RunId               TEXT    NOT NULL COLLATE NOCASE,
+            Number              INTEGER NOT NULL,
+            Moment              TEXT    NOT NULL,
+            Loop                TEXT,
+            Round               INTEGER,
+            StepId              INTEGER NOT NULL,
+            StepAttempt         INTEGER NOT NULL,
+            StartedAt           TEXT    NOT NULL,
+            FinishedAt          TEXT,
+            Agent               TEXT    NOT NULL,
+            Model               TEXT,
+            Effort              TEXT,
+            Outcome             TEXT,
+            Situations          TEXT    NOT NULL,
+            FilesLeft           TEXT    NOT NULL,
+            FilesPutBack        TEXT    NOT NULL,
+            Turns               INTEGER,
+            DurationMs          INTEGER,
+            ModelMs             INTEGER,
+            SizeInDollars       REAL,
+            InputTokens         INTEGER,
+            OutputTokens        INTEGER,
+            CacheReadTokens     INTEGER,
+            CacheWriteTokens    INTEGER,
+            ReasoningTokens     INTEGER,
+            PRIMARY KEY (RunId, Number)
+        );
+        """;
+
     private readonly string _connectionString;
     private readonly ILogger<SqliteRunStore> _logger;
     private readonly TimeProvider _time;
@@ -107,11 +140,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         var version = connection.ExecuteScalar<long>("PRAGMA user_version");
 
-        // Read only where it can matter: a file at this version is read as it stands, and any other
-        // is judged by whether it carries tables, and this tool's table among them.
-        var tables = version == RunsDatabaseLayout.Version
-            ? []
-            : connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ToList();
+        // The version is not enough on its own: another program keeps its own number in the same
+        // place, so the tables are read too, at every version.
+        var tables = connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table'").ToList();
 
         var holdsTables = tables.Count > 0;
 
@@ -208,6 +239,126 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         transaction.Commit();
     }
 
+    public int Begin(JudgeSessionStart start)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        var number = connection.ExecuteScalar<int>(
+            "SELECT COALESCE(MAX(Number), 0) + 1 FROM JudgeSessions WHERE RunId = @RunId",
+            new { start.RunId },
+            transaction);
+
+        connection.Execute(
+            """
+            INSERT INTO JudgeSessions
+                (RunId, Number, Moment, Loop, Round, StepId, StepAttempt, StartedAt, FinishedAt, Agent, Model, Effort,
+                 Outcome, Situations, FilesLeft, FilesPutBack)
+            VALUES
+                (@RunId, @Number, @Moment, @Loop, @Round, @StepId, @StepAttempt, @StartedAt, NULL, @Agent, @Model, @Effort,
+                 NULL, '[]', '[]', '[]')
+            """,
+            new
+            {
+                start.RunId,
+                Number = number,
+                Moment = start.Moment.ToString(),
+                Loop = start.Loop?.ToString(),
+                start.Round,
+                start.StepId,
+                StepAttempt = start.StepAttempt,
+                StartedAt = start.StartedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                start.Agent,
+                start.Model,
+                start.Effort,
+            },
+            transaction);
+
+        transaction.Commit();
+
+        return number;
+    }
+
+    public void Complete(string runId, int number, JudgeSessionEnd end)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        connection.Execute(
+            """
+            UPDATE JudgeSessions SET
+                FinishedAt = @FinishedAt,
+                Outcome = @Outcome,
+                Situations = @Situations,
+                FilesLeft = @FilesLeft,
+                FilesPutBack = @FilesPutBack,
+                Turns = @Turns,
+                DurationMs = @DurationMs,
+                ModelMs = @ModelMs,
+                SizeInDollars = @SizeInDollars,
+                InputTokens = @InputTokens,
+                OutputTokens = @OutputTokens,
+                CacheReadTokens = @CacheReadTokens,
+                CacheWriteTokens = @CacheWriteTokens,
+                ReasoningTokens = @ReasoningTokens
+            WHERE RunId = @RunId AND Number = @Number
+            """,
+            new
+            {
+                RunId = runId,
+                Number = number,
+                FinishedAt = end.FinishedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                Outcome = end.Outcome.ToString(),
+                Situations = JsonSerializer.Serialize(end.Situations, JsonOptions),
+                FilesLeft = JsonSerializer.Serialize(end.FilesLeft, JsonOptions),
+                FilesPutBack = JsonSerializer.Serialize(end.FilesPutBack, JsonOptions),
+                end.Turns,
+                end.DurationMs,
+                end.ModelMs,
+                SizeInDollars = (double?)end.SizeInDollars,
+                end.InputTokens,
+                end.OutputTokens,
+                end.CacheReadTokens,
+                end.CacheWriteTokens,
+                end.ReasoningTokens,
+            },
+            transaction);
+
+        transaction.Commit();
+    }
+
+    public bool Has(string runId, JudgeMoment moment, int stepId, int attempt)
+    {
+        using var connection = OpenConnection();
+
+        return connection.ExecuteScalar<long>(
+            """
+            SELECT COUNT(*) FROM JudgeSessions
+            WHERE RunId = @RunId AND Moment = @Moment AND StepId = @StepId AND StepAttempt = @Attempt
+            """,
+            new { RunId = runId, Moment = moment.ToString(), StepId = stepId, Attempt = attempt }) > 0;
+    }
+
+    public IReadOnlyList<JudgeSession> Of(string runId)
+    {
+        using var connection = OpenConnection();
+
+        var rows = connection.Query<JudgeSessionRow>(
+            "SELECT * FROM JudgeSessions WHERE RunId = @RunId ORDER BY Number",
+            new { RunId = runId });
+
+        return rows.Select(row => row.ToSession()).ToList();
+    }
+
+    public void DropUnfinished()
+    {
+        using var connection = OpenConnection();
+
+        connection.Execute(
+            "UPDATE JudgeSessions SET Outcome = @Outcome WHERE Outcome IS NULL",
+            new { Outcome = JudgeSessionOutcome.Dropped.ToString() });
+    }
+
     public Run Add(Run run, bool start = true)
     {
         if (run.Steps.Count == 0)
@@ -242,11 +393,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         connection.Execute(
             """
             INSERT INTO Runs
-                (Id, Repository, Agent, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
+                (Id, Repository, Agent, Judge, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
                  Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps, NextStepId,
                  DroppedSteps)
             VALUES
-                (@Id, @Repository, @Agent, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
+                (@Id, @Repository, @Agent, @Judge, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
                  @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps, @NextStepId,
                  @DroppedSteps)
             """,
@@ -463,6 +614,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
 
         connection.Execute("DELETE FROM StepMoves WHERE RunId = @Id", new { Id = id }, transaction);
         connection.Execute("DELETE FROM StepCosts WHERE RunId = @Id", new { Id = id }, transaction);
+        connection.Execute("DELETE FROM JudgeSessions WHERE RunId = @Id", new { Id = id }, transaction);
 
         transaction.Commit();
 
@@ -470,8 +622,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
     }
 
     /// <summary>
-    /// Makes version 8's three tables, and the triggers that keep their history as written, in one
-    /// transaction, for a brand-new file (<c>RUN_STORE_DESIGN.md</c> §11, §14 and §17, ADR-009 §8).
+    /// Makes version 9's four tables, and the triggers that keep their history as written, in one
+    /// transaction, for a brand-new file (<c>RUN_STORE_DESIGN.md</c> §11, §14, §17 and §19, ADR-009 §8).
     /// </summary>
     /// <remarks>
     /// Reached only for an empty file at version 0. A file at any other version is refused before
@@ -487,6 +639,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
                 Id                TEXT    NOT NULL PRIMARY KEY COLLATE NOCASE,
                 Repository        TEXT    NOT NULL,
                 Agent             TEXT    NOT NULL,
+                Judge             TEXT,
                 CardNumber        INTEGER,
                 CardTitle         TEXT    NOT NULL,
                 CardUrl           TEXT,
@@ -520,6 +673,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             transaction: transaction);
 
         connection.Execute(StepCostsTable, transaction: transaction);
+        connection.Execute(JudgeSessionsTable, transaction: transaction);
 
         // A run's history is written once (#373; RUN_STORE_DESIGN.md §17).
         connection.Execute(
@@ -544,6 +698,18 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             WHEN EXISTS (SELECT 1 FROM Runs WHERE Id = OLD.RunId)
             BEGIN
                 SELECT RAISE(ABORT, 'A step cost is deleted only with its run.');
+            END;
+
+            CREATE TRIGGER JudgeSessionsAreCompletedOnce BEFORE UPDATE ON JudgeSessions
+            WHEN OLD.Outcome IS NOT NULL
+            BEGIN
+                SELECT RAISE(ABORT, 'A judge session is completed once and never changed.');
+            END;
+
+            CREATE TRIGGER JudgeSessionsStayWhileTheirRunDoes BEFORE DELETE ON JudgeSessions
+            WHEN EXISTS (SELECT 1 FROM Runs WHERE Id = OLD.RunId)
+            BEGIN
+                SELECT RAISE(ABORT, 'A judge session is deleted only with its run.');
             END;
             """,
             transaction: transaction);
@@ -661,6 +827,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             UPDATE Runs SET
                 Repository = @Repository,
                 Agent = @Agent,
+                Judge = @Judge,
                 CardNumber = @CardNumber,
                 CardTitle = @CardTitle,
                 CardUrl = @CardUrl,
@@ -1293,6 +1460,91 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         }
     }
 
+    /// <summary>One row of <c>JudgeSessions</c>, read back as a <see cref="JudgeSession"/>.</summary>
+    private sealed class JudgeSessionRow
+    {
+        public required string RunId { get; init; }
+
+        public required int Number { get; init; }
+
+        public required string Moment { get; init; }
+
+        public string? Loop { get; init; }
+
+        public int? Round { get; init; }
+
+        public required int StepId { get; init; }
+
+        public required int StepAttempt { get; init; }
+
+        public required string StartedAt { get; init; }
+
+        public string? FinishedAt { get; init; }
+
+        public required string Agent { get; init; }
+
+        public string? Model { get; init; }
+
+        public string? Effort { get; init; }
+
+        public string? Outcome { get; init; }
+
+        public required string Situations { get; init; }
+
+        public required string FilesLeft { get; init; }
+
+        public required string FilesPutBack { get; init; }
+
+        public int? Turns { get; init; }
+
+        public long? DurationMs { get; init; }
+
+        public long? ModelMs { get; init; }
+
+        public double? SizeInDollars { get; init; }
+
+        public long? InputTokens { get; init; }
+
+        public long? OutputTokens { get; init; }
+
+        public long? CacheReadTokens { get; init; }
+
+        public long? CacheWriteTokens { get; init; }
+
+        public long? ReasoningTokens { get; init; }
+
+        public JudgeSession ToSession() => new()
+        {
+            RunId = RunId,
+            Number = Number,
+            Moment = Enum.Parse<JudgeMoment>(Moment),
+            Loop = string.IsNullOrWhiteSpace(Loop) ? null : Enum.Parse<RunStepOrigin>(Loop),
+            Round = Round,
+            StepId = StepId,
+            StepAttempt = StepAttempt,
+            StartedAt = DateTimeOffset.Parse(StartedAt, CultureInfo.InvariantCulture),
+            FinishedAt = string.IsNullOrWhiteSpace(FinishedAt)
+                ? null
+                : DateTimeOffset.Parse(FinishedAt, CultureInfo.InvariantCulture),
+            Agent = Agent,
+            Model = Model,
+            Effort = Effort,
+            Outcome = string.IsNullOrWhiteSpace(Outcome) ? null : Enum.Parse<JudgeSessionOutcome>(Outcome),
+            Situations = JsonSerializer.Deserialize<List<JudgeSituation>>(Situations, JsonOptions) ?? [],
+            FilesLeft = JsonSerializer.Deserialize<List<string>>(FilesLeft, JsonOptions) ?? [],
+            FilesPutBack = JsonSerializer.Deserialize<List<string>>(FilesPutBack, JsonOptions) ?? [],
+            Turns = Turns,
+            DurationMs = DurationMs,
+            ModelMs = ModelMs,
+            SizeInDollars = (decimal?)SizeInDollars,
+            InputTokens = InputTokens,
+            OutputTokens = OutputTokens,
+            CacheReadTokens = CacheReadTokens,
+            CacheWriteTokens = CacheWriteTokens,
+            ReasoningTokens = ReasoningTokens,
+        };
+    }
+
     /// <summary>
     /// The plain strings and numbers one row of the <c>Runs</c> table holds, and the one place a
     /// <see cref="Run"/> is converted to and from them.
@@ -1304,6 +1556,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
         public required string Repository { get; init; }
 
         public required string Agent { get; init; }
+
+        /// <summary>The judge pick as JSON, or null when the run has no judge.</summary>
+        public string? Judge { get; init; }
 
         public int? CardNumber { get; init; }
 
@@ -1343,6 +1598,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             Id = run.Id,
             Repository = run.Repository,
             Agent = run.Agent,
+            Judge = run.Judge is null ? null : JsonSerializer.Serialize(run.Judge, JsonOptions),
             CardNumber = run.CardNumber,
             CardTitle = run.CardTitle,
             CardUrl = run.CardUrl,
@@ -1365,6 +1621,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts
             Id = Id,
             Repository = Repository,
             Agent = Agent,
+            Judge = string.IsNullOrWhiteSpace(Judge)
+                ? null
+                : JsonSerializer.Deserialize<JudgePick>(Judge, JsonOptions),
             CardNumber = CardNumber,
             CardTitle = CardTitle,
             CardUrl = CardUrl,

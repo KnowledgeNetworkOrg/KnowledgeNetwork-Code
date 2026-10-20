@@ -17,7 +17,10 @@ namespace KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 /// commit while the draft is open (#144). Both go through here, so the account a person reads
 /// mid-run and the one they read at the end cannot disagree.
 /// </remarks>
-public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWords> logger)
+public sealed class PullRequestWords(
+    IStepCommits commits,
+    ILogger<PullRequestWords> logger,
+    IJudgeSessionList? judgeSessions = null)
 {
     /// <summary>
     /// How much of the last review's reply, and of a Check continued without resolution, the pull
@@ -660,6 +663,48 @@ public sealed class PullRequestWords(IStepCommits commits, ILogger<PullRequestWo
             if (step.FilesCommittedApart.Count > 0)
             {
                 line += $" It left {FileListText.FilesNamed(step.FilesCommittedApart)}.";
+            }
+
+            named.Add(line);
+        }
+
+        // A judge session that left files is a change no review saw, listed by the same rule as a
+        // step's: no Review succeeded after the step it followed. A locked file it touched was put
+        // back, which the line names so a reader knows nothing of it stayed.
+        foreach (var session in judgeSessions?.Of(run.Id) ?? [])
+        {
+            if (session.FilesLeft.Count == 0 && session.FilesPutBack.Count == 0)
+            {
+                continue;
+            }
+
+            var position = run.Steps.ToList().FindIndex(step => step.Id == session.StepId);
+
+            if (position < 0
+                || run.Steps.Skip(position + 1)
+                    .Any(later => later is { Kind: RunStepKind.Review, State: RunStepState.Succeeded }))
+            {
+                continue;
+            }
+
+            var followed = run.Steps[position];
+            var after = followed.Round is { } round
+                ? $"after {followed.Name} (round {round})"
+                : $"after {followed.Name}";
+            var line = $"The conflict judge's session {session.Number}, {after}, ";
+
+            if (session.FilesLeft.Count > 0)
+            {
+                line += $"changed {FileListText.FilesNamed(session.FilesLeft)}; it was committed apart.";
+            }
+            else
+            {
+                line += "changed no file the tool kept.";
+            }
+
+            if (session.FilesPutBack.Count > 0)
+            {
+                line += $" It also changed the locked file {FileListText.FilesNamed(session.FilesPutBack)}, which was put back.";
             }
 
             named.Add(line);

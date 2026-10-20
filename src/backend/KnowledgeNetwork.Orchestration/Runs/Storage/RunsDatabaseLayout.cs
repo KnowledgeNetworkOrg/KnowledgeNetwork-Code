@@ -23,7 +23,7 @@ public enum RunsDatabaseProblem
 public static class RunsDatabaseLayout
 {
     /// <summary>The layout this code reads and writes: <c>RUN_STORE_DESIGN.md</c> §11 and §14.</summary>
-    public const long Version = 8;
+    public const long Version = 9;
 
     /// <summary>
     /// The columns every layout of this tool's <c>Runs</c> table has carried since the first one.
@@ -53,9 +53,9 @@ public static class RunsDatabaseLayout
     /// else's.
     /// </remarks>
     public static RunsDatabaseProblem Classify(long version, bool holdsTables, bool holdsRunsTable) =>
-        version == Version ? RunsDatabaseProblem.None
-        : version == 0 ? (holdsTables ? RunsDatabaseProblem.ForeignTables : RunsDatabaseProblem.None)
+        version == 0 ? (holdsTables ? RunsDatabaseProblem.ForeignTables : RunsDatabaseProblem.None)
         : !holdsRunsTable ? RunsDatabaseProblem.ForeignTables
+        : version == Version ? RunsDatabaseProblem.None
         : version > Version ? RunsDatabaseProblem.Newer
         : RunsDatabaseProblem.Older;
 

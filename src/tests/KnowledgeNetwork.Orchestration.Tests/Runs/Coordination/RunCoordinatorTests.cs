@@ -11,6 +11,7 @@ using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -154,7 +155,9 @@ public sealed partial class RunCoordinatorTests
         IAgentModels? agentModels = null,
         IBaseMerge? baseMerge = null,
         IMachinePower? power = null,
-        bool discard = true)
+        bool discard = true,
+        IConflictJudge? judge = null,
+        IOptionsMonitor<JudgeOptions>? judgeOptions = null)
     {
         return await WithFreshStore(async store =>
         {
@@ -213,6 +216,16 @@ public sealed partial class RunCoordinatorTests
             if (power is not null)
             {
                 builder.WithPower(power);
+            }
+
+            if (judge is not null)
+            {
+                builder.WithJudge(judge);
+            }
+
+            if (judgeOptions is not null)
+            {
+                builder.WithJudgeOptions(judgeOptions);
             }
 
             using var coordinator = builder.Build();

@@ -40,7 +40,9 @@ public sealed class CoordinatorParts
         IMachinePower power,
         IOptionsMonitor<RunOptions> runOptions,
         TimeProvider time,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        IConflictJudge? judge = null,
+        IJudgeSessions? judgeSessions = null)
     {
         DraftPullRequests = new(
             runs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
@@ -63,7 +65,8 @@ public sealed class CoordinatorParts
         Queueing = new(runs, runOptions, time, loggerFactory.CreateLogger<RunQueueing>());
 
         Stopping = new(
-            runs, StepMoves, DraftPullRequests, reporter, events, time, loggerFactory.CreateLogger<StepStopping>());
+            runs, StepMoves, DraftPullRequests, reporter, events, Live, time, judge,
+            loggerFactory.CreateLogger<StepStopping>());
 
         CommitPoints = new(commits, loggerFactory.CreateLogger<StepCommitPoints>());
 
@@ -82,6 +85,7 @@ public sealed class CoordinatorParts
             Stopping,
             CommitPoints,
             time,
+            judge,
             loggerFactory.CreateLogger<RunLanding>());
 
         Walking = new(
@@ -102,6 +106,7 @@ public sealed class CoordinatorParts
             Workspaces,
             Landing,
             CommitPoints,
+            judge,
             loggerFactory.CreateLogger<RunWalking>());
 
         Cancelling = new(
@@ -116,7 +121,8 @@ public sealed class CoordinatorParts
             loggerFactory.CreateLogger<RunCancelling>());
 
         Restart = new(
-            runs, StepMoves, events, Sweep, runOptions, time, loggerFactory.CreateLogger<RestartVisit>());
+            runs, StepMoves, events, Sweep, runOptions, time, judge, judgeSessions,
+            loggerFactory.CreateLogger<RestartVisit>());
     }
 
     internal DraftPullRequestUpkeep DraftPullRequests { get; }

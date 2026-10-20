@@ -985,6 +985,76 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task Body_AJudgeSessionThatLeftFiles_IsListedWithItsPutBackLockedFile()
+    {
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var sessions = new SessionList(
+        [
+            new JudgeSessionSummary
+            {
+                Number = 3,
+                StepId = run.Steps[3].Id,
+                FilesLeft = ["src/A.cs"],
+                FilesPutBack = ["CLAUDE.md"],
+            },
+        ]);
+
+        var body = await new PullRequestWords(
+                new BodyCommits(""), NullLogger<PullRequestWords>.Instance, sessions)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        var section = Section(body, "Changed after the last review");
+
+        section.ShouldContain("The conflict judge's session 3, after Review", Case.Sensitive);
+        section.ShouldContain("changed src/A.cs; it was committed apart.", Case.Sensitive);
+        section.ShouldContain("locked file CLAUDE.md, which was put back", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AJudgeSessionThatLeftNothing_GetsNoLine()
+    {
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Check,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: PASS.")
+            .WithStep(3, step => step with { Commit = "review-commit" }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var sessions = new SessionList(
+        [
+            new JudgeSessionSummary { Number = 1, StepId = run.Steps[3].Id },
+        ]);
+
+        var body = await new PullRequestWords(
+                new BodyCommits(""), NullLogger<PullRequestWords>.Instance, sessions)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldNotContain("The conflict judge's session", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task Body_AFixGitCannotMeasure_IsListedAndTheRestOfTheBodyStays()
     {
         // What the Fix changed cannot be told, so it is named rather than left out: the section
@@ -1469,6 +1539,12 @@ public sealed class PullRequestWordsTests
             new BodyCommits(reviewReply), NullLogger<PullRequestWords>.Instance);
 
         return await words.BodyAsync(run, DiffSize.Nothing);
+    }
+
+    /// <summary>The judge sessions the pull request's words read, fixed by the test.</summary>
+    private sealed class SessionList(IReadOnlyList<JudgeSessionSummary> sessions) : IJudgeSessionList
+    {
+        public IReadOnlyList<JudgeSessionSummary> Of(string runId) => sessions;
     }
 
     /// <summary>

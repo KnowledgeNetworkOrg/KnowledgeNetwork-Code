@@ -43,6 +43,8 @@ internal sealed class RunBuilder
 
     private IReadOnlyList<StepBuilder>? steps;
 
+    private JudgePick? judge;
+
     private RunBuilder()
     {
     }
@@ -70,6 +72,13 @@ internal sealed class RunBuilder
     public RunBuilder ByAgent(string agent)
     {
         this.agent = agent;
+
+        return this;
+    }
+
+    public RunBuilder JudgedBy(string agent, string? model = null)
+    {
+        judge = new JudgePick { Agent = agent, Model = model };
 
         return this;
     }
@@ -139,6 +148,7 @@ internal sealed class RunBuilder
             Id = id,
             Repository = repository,
             Agent = agent,
+            Judge = judge,
             CardNumber = cardNumber,
             CardTitle = cardTitle,
             CardUrl = cardUrl,

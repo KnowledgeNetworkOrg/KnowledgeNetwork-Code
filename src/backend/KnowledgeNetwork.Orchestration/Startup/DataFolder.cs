@@ -74,6 +74,12 @@ public sealed class DataFolder
 
     public string OpencodeHome => Inside("opencode-home");
 
+    /// <summary>One folder per conflict judge session, holding its copies of the run.</summary>
+    public string Judge => Inside("judge");
+
+    /// <summary>The conflict reports, one file per judge session, kept across runs.</summary>
+    public string ConflictReports => Inside("conflict-reports");
+
     /// <summary>The file whose open handle is the lock on this whole folder.</summary>
     /// <remarks>
     /// The name older copies gave the lock beside the runs database, which by default sat in this

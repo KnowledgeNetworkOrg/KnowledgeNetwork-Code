@@ -31,6 +31,7 @@ public sealed class RunWalking(
     RunWorkspaces workspaces,
     RunLanding landing,
     StepCommitPoints commitPoints,
+    IConflictJudge? judge,
     ILogger<RunWalking> logger)
 {
     /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
@@ -471,6 +472,29 @@ public sealed class RunWalking(
                         "Run {RunId} ran out of time keeping its pull request current after {Step}",
                         runId,
                         step.Name);
+                }
+            }
+
+            // The judge looks after the round's one write and before anything follows it, a decision
+            // the round added included. When the round changed nothing and Land is next, the
+            // BeforeLand session is the round's, so it does not run twice with only the trial between.
+            if (judge is not null
+                && run.Judge is not null
+                && LoopRules.EndsARound(step)
+                && !(decision.Change is null && position + 1 == ended.Steps.Count - 1))
+            {
+                try
+                {
+                    await judge.RunAsync(
+                        runId,
+                        JudgeMoment.AfterRound,
+                        position,
+                        decision.Loop is { } loop ? new JudgeRound(loop, step.Round) : null,
+                        attempt.Token);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after {Step}", runId, step.Name);
                 }
             }
 

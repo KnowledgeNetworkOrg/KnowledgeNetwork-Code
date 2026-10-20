@@ -471,18 +471,18 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_UserVersionAboveEight_Throws()
+    public void Constructor_UserVersionAboveTheCurrent_Throws()
     {
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 9;");
+            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 10;");
         }
 
         var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
         exception.Problem.ShouldBe(RunsDatabaseProblem.Newer);
-        exception.Version.ShouldBe(9);
+        exception.Version.ShouldBe(10);
         exception.Message.ShouldContain("newer version of this tool", Case.Sensitive);
     }
 
@@ -643,15 +643,15 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
-    public void Constructor_NewFile_CreatesVersionEightWithThreeTables()
+    public void Constructor_NewFile_CreatesTheCurrentVersionWithItsTables()
     {
         NewStore();
 
         using var connection = Open();
 
-        connection.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(8);
+        connection.ExecuteScalar<long>("PRAGMA user_version").ShouldBe(RunsDatabaseLayout.Version);
 
-        connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").ShouldBe(["Runs", "StepCosts", "StepMoves"]);
+        connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").ShouldBe(["JudgeSessions", "Runs", "StepCosts", "StepMoves"]);
 
         // Exactly RUN_STORE_DESIGN.md §11's columns, in its order.
         connection.Query<string>("SELECT name FROM pragma_table_info('StepMoves') ORDER BY cid").ShouldBe([
@@ -671,6 +671,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         // tables are guarded by the database itself.
         connection.Query<string>("SELECT name FROM pragma_table_info('Runs') ORDER BY cid").TakeLast(3).ShouldBe(["Steps", "NextStepId", "DroppedSteps"]);
         connection.Query<string>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").ShouldBe([
+                "JudgeSessionsAreCompletedOnce", "JudgeSessionsStayWhileTheirRunDoes",
                 "StepCostsAreNeverChanged", "StepCostsStayWhileTheirRunDoes",
                 "StepMovesAreNeverChanged", "StepMovesStayWhileTheirRunDoes",
             ]);
@@ -737,6 +738,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [InlineData(5)]
     [InlineData(6)]
     [InlineData(7)]
+    [InlineData(8)]
     public void Constructor_PreviousVersionFile_IsRefusedAsOlder(int version)
     {
         // The old words are not the new ones, an old Resume row must never be read as un-pausing a
@@ -2701,6 +2703,102 @@ public sealed class SqliteRunStoreTests : IDisposable
             "UPDATE Runs SET Steps = @Steps WHERE Id = @Id",
             new { Steps = steps.ToJsonString(), Id = id });
     }
+
+    [Fact]
+    public void Find_AfterRestart_KeepsTheJudgePick()
+    {
+        var pick = new JudgePick { Agent = "opencode", Model = "a-model" };
+
+        NewStore().Add(NewRun() with { Judge = pick });
+
+        NewStore().Find("a3f21b9c")!.Judge.ShouldBe(pick);
+    }
+
+    [Fact]
+    public void Find_RunWithNoJudge_KeepsItNull()
+    {
+        NewStore().Add(NewRun());
+
+        NewStore().Find("a3f21b9c")!.Judge.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Begin_EachRun_NumbersItsSessionsFromOne()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        store.Begin(Start(run, JudgeMoment.AfterRound)).ShouldBe(1);
+        store.Begin(Start(run, JudgeMoment.BeforeLand)).ShouldBe(2);
+        store.Begin(Start(run, JudgeMoment.AfterSuccess)).ShouldBe(3);
+
+        store.Of(run.Id).Select(session => session.Number).ShouldBe([1, 2, 3]);
+    }
+
+    [Fact]
+    public void Has_SessionInAnyOutcome_FindsIt()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var step = run.Steps[3];
+        var number = store.Begin(Start(run, JudgeMoment.AfterRound, step));
+
+        store.Has(run.Id, JudgeMoment.AfterRound, step.Id, step.Attempt).ShouldBeTrue();
+
+        store.Complete(run.Id, number, End(JudgeSessionOutcome.Dropped));
+
+        store.Has(run.Id, JudgeMoment.AfterRound, step.Id, step.Attempt).ShouldBeTrue();
+        store.Has(run.Id, JudgeMoment.BeforeLand, step.Id, step.Attempt).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Complete_Twice_IsRefusedByTheDatabase()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var number = store.Begin(Start(run, JudgeMoment.AfterRound));
+
+        store.Complete(run.Id, number, End(JudgeSessionOutcome.Done));
+
+        Should.Throw<SqliteException>(() => store.Complete(run.Id, number, End(JudgeSessionOutcome.Done)))
+            .Message.ShouldContain("completed once", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Remove_ASessionOfAStoredRun_IsRefusedUntilTheRunGoes()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+
+        store.Begin(Start(run, JudgeMoment.AfterRound));
+
+        using var connection = Open();
+
+        Should.Throw<SqliteException>(() => connection.Execute(
+                "DELETE FROM JudgeSessions WHERE RunId = @Id", new { run.Id }))
+            .Message.ShouldContain("deleted only with its run", Case.Sensitive);
+
+        store.Remove(run.Id).ShouldBeTrue();
+
+        connection.ExecuteScalar<long>(
+            "SELECT COUNT(*) FROM JudgeSessions WHERE RunId = @Id", new { run.Id }).ShouldBe(0);
+    }
+
+    private static JudgeSessionStart Start(Run run, JudgeMoment moment, RunStep? step = null) => new()
+    {
+        RunId = run.Id,
+        Moment = moment,
+        StepId = (step ?? run.Steps[0]).Id,
+        StepAttempt = (step ?? run.Steps[0]).Attempt,
+        StartedAt = DateTimeOffset.UtcNow,
+        Agent = "opencode",
+    };
+
+    private static JudgeSessionEnd End(JudgeSessionOutcome outcome) => new()
+    {
+        FinishedAt = DateTimeOffset.UtcNow,
+        Outcome = outcome,
+    };
 
     private static Run NewRun(string id = "a3f21b9c") =>
         RunBuilder.Usual()

@@ -113,6 +113,34 @@ public static class AgentPrompts
     /// <param name="Words">Its final reply, or one sentence saying why there is none.</param>
     public sealed record ThreadEntry(string Label, string Words);
 
+    /// <summary>
+    /// What a conflict judge session is told (ADR-014 §3). It watches beside the run and records
+    /// situations; it is never one of the run's steps and never changes anything.
+    /// </summary>
+    public static string Judge(TaskBrief brief) =>
+        $"""
+        {JudgeHeader(brief)}
+
+        You are the conflict judge: you watch this run from the side and record what goes wrong. You are not one of the run's steps, and the card is not your task.
+
+        Rules for this session:
+        - Read only. Do NOT edit, create or delete any file anywhere, in this folder or in any other.
+        - Do not run git, the GitHub CLI or docker. They are denied to you.
+        - You are not reviewing the change for correctness. Record only situations that match the criteria below.
+
+        Your folder holds:
+        - `.kncode/runs/`: the run's own page, with every step, its state and what it said, and every step's words file exactly as the run wrote it.
+        - `card.md`: the card's title and text, or one line saying it could not be read.
+        - `change.diff`: everything the run changed from the base commit to its head.
+
+        The criteria, each with where in the record it shows:
+        {string.Join(Environment.NewLine, JudgeCriteria.Rows.Select(row => $"- `{row.Id}`: {row.LooksFor}. Where: {row.Where}."))}
+
+        Press `{JudgeButtons.ReportSituation}` once for each situation you find, quoting the record as evidence in `evidence`, and saying what you saw in `seen`. Use `other` only when no row fits, and then give a short `proposedName` for a new row.
+
+        Press `{JudgeButtons.Done}` once at the end, whether or not you named anything. Nothing you write in your reply is read; only your presses count.
+        """;
+
     /// <summary>The prompt for a step, chosen by its kind.</summary>
     /// <remarks>
     /// The one place the mapping from <see cref="RunStepKind"/> to prompt lives, so the engine and
@@ -793,8 +821,30 @@ public static class AgentPrompts
             .AppendLine("The whole repository is in the current directory.")
             .AppendLine()
             .AppendLine($"Your task is {card}, below.")
-            .AppendLine()
-            .AppendLine($"<card title=\"{brief.Title}\">");
+            .AppendLine();
+
+        return CardAndComments(text, brief);
+    }
+
+    /// <summary>
+    /// The judge is not asked to do the card, so its opening says what it is and where it stands
+    /// rather than naming the card as its task.
+    /// </summary>
+    private static string JudgeHeader(TaskBrief brief)
+    {
+        var card = brief.CardNumber is { } number ? $"#{number}" : "a card with no issue behind it";
+
+        var text = new StringBuilder()
+            .AppendLine($"You are the conflict judge watching a run of KnowledgeNetwork-Code on the repository {brief.Repository}.")
+            .AppendLine($"The run works on {card}, below. The card is not your task: the run's steps do it, and you do not.")
+            .AppendLine();
+
+        return CardAndComments(text, brief);
+    }
+
+    private static string CardAndComments(StringBuilder text, TaskBrief brief)
+    {
+        text.AppendLine($"<card title=\"{brief.Title}\">");
 
         if (brief.Body.Length > 0)
         {

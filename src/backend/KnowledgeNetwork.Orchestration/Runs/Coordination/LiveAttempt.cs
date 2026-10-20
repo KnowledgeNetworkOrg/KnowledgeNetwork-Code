@@ -30,4 +30,10 @@ public sealed class LiveAttempt
 
     /// <summary>The attempt is over and its source disposed, so nothing may cancel it now.</summary>
     public bool Settled { get; set; }
+
+    /// <summary>
+    /// An end-of-run judge session is running inside this pass. A retry, discard or merge stops it
+    /// and waits for the pass before going on (ADR-014 §2, decision 4).
+    /// </summary>
+    public bool JudgingAfterEnd { get; set; }
 }

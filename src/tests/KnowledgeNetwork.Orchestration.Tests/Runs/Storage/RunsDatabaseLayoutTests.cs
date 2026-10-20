@@ -21,6 +21,7 @@ public sealed class RunsDatabaseLayoutTests
     [InlineData(1)]
     [InlineData(6)]
     [InlineData(7)]
+    [InlineData(8)]
     public void Classify_OlderVersionWithARunsTable_IsOlder(int version) =>
         RunsDatabaseLayout.Classify(version, holdsTables: true, holdsRunsTable: true).ShouldBe(RunsDatabaseProblem.Older);
 

@@ -73,6 +73,25 @@ public sealed class StatusMappingOptions
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
+/// <summary>How the conflict judge runs, when a person has turned it on (ADR-014).</summary>
+/// <remarks>
+/// An empty <see cref="Agent"/> turns the judge off. The pick is read when a run starts and stamped
+/// on the run, so changing this never changes a run already going.
+/// </remarks>
+public sealed class JudgeOptions
+{
+    public const string SectionName = "Judge";
+
+    /// <summary>The agent that judges a run, or empty for no judge.</summary>
+    public string? Agent { get; set; } = "opencode";
+
+    /// <summary>The model that agent runs with, or empty for its configured model.</summary>
+    public string? Model { get; set; } = "opencode-go/deepseek-v4.1-flash";
+
+    /// <summary>How long one judge session may run before it is stopped.</summary>
+    public int TimeLimitMinutes { get; set; } = 15;
+}
+
 /// <summary>
 /// Everything a person can change about how this tool behaves, in the shape it is stored in.
 /// </summary>
@@ -96,6 +115,8 @@ public sealed class ToolSettings
 
     public RunOptions Runs { get; set; } = new();
 
+    public JudgeOptions Judge { get; set; } = new();
+
     /// <summary>
     /// Why these settings cannot be saved, in a sentence a person reads, or null when they can.
     /// </summary>
@@ -108,6 +129,7 @@ public sealed class ToolSettings
         { Board: null } => "The board section is missing.",
         { StatusMapping: null } => "The status mapping section is missing.",
         { Runs: null } => "The runs section is missing.",
+        { Judge: null } => "The judge section is missing.",
         _ when string.IsNullOrWhiteSpace(Board.Owner) =>
             "A board owner is needed — the GitHub user or organisation that owns the project.",
         _ when Board.ProjectNumber <= 0 =>
@@ -121,6 +143,8 @@ public sealed class ToolSettings
             && Runs.SilenceStopMinutes > 0
             && Runs.SilenceStopMinutes <= Runs.SilenceNoteMinutes =>
             "The second silence must be longer than the first.",
+        _ when Judge.TimeLimitMinutes < 1 =>
+            "The conflict judge's time limit must be 1 minute or more.",
         _ => null,
     };
 }

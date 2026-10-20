@@ -96,4 +96,43 @@ public sealed partial class RunCoordinatorTests
         result.Detail.ShouldContain("not paused", Case.Sensitive);
         store.Moves(id).Count.ShouldBe(before);
     }
+
+    [Fact]
+    public async Task ResumeAsync_RunPausedAtADecision_RepeatsNoJudgeSession()
+    {
+        // Never twice, through the real judge (ADR-014 §6): pausing and resuming walks the run
+        // again, and no moment is judged twice for the same step and attempt.
+        using var folder = new TempFolder("kn-judge-");
+
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithPersonSteps(new PretendPersonSteps())
+                .WithJudge(RealJudge(store, folder))
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            var rounds = store.Of(started.Id).Count(session => session.Moment == JudgeMoment.AfterRound);
+            rounds.ShouldBe(1);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();
+            (await coordinator.ResumeAsync(started.Id))!.Succeeded.ShouldBeTrue();
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!.Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            var sessions = store.Of(started.Id);
+
+            sessions.Count(session => session.Moment == JudgeMoment.AfterRound).ShouldBe(rounds);
+            sessions.Select(session => (session.Moment, session.StepId, session.StepAttempt)).ShouldBeUnique();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
 }

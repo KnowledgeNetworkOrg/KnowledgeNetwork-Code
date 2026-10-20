@@ -37,6 +37,7 @@ public static class OrchestrationServiceCollectionExtensions
         services.Configure<StartupOptions>(configuration.GetSection(StartupOptions.SectionName));
         services.Configure<DiagnosticsOptions>(configuration.GetSection(DiagnosticsOptions.SectionName));
         services.Configure<RunOptions>(configuration.GetSection(RunOptions.SectionName));
+        services.Configure<JudgeOptions>(configuration.GetSection(JudgeOptions.SectionName));
 
         // Every place this tool keeps something comes from the one data folder, never from a
         // setting of its own (#538).
@@ -135,6 +136,10 @@ public static class OrchestrationServiceCollectionExtensions
         // Resolve step. Git's own work, never the agent's.
         services.AddSingleton<IBaseMerge, BaseMerge>();
 
+        // The judge watches a run beside its steps and records what it saw (ADR-014). One instance,
+        // because its sessions and the run's store must see the same rows.
+        services.AddSingleton<IConflictJudge, ConflictJudge>();
+
         // Saying so on the project board, where a person put the card in the first place.
         services.AddSingleton<IRunStatusReporter, RunStatusReporter>();
 
@@ -148,6 +153,8 @@ public static class OrchestrationServiceCollectionExtensions
             provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<IRunStore>(provider => provider.GetRequiredService<SqliteRunStore>());
         services.AddSingleton<IStepCosts>(provider => provider.GetRequiredService<SqliteRunStore>());
+        services.AddSingleton<IJudgeSessions>(provider => provider.GetRequiredService<SqliteRunStore>());
+        services.AddSingleton<IJudgeSessionList, JudgeSessionList>();
         // The built-in list. The card that stores the workflow replaces this line.
         services.AddSingleton<IWorkflowSource, DefaultWorkflowSource>();
 

@@ -1438,6 +1438,24 @@ public sealed class AgentPromptsTests
             .ShouldBeTrue("the rule is out of place");
     }
 
+    [Fact]
+    public void Judge_Always_NamesEveryCriterionBothButtonsAndForbidsEdits()
+    {
+        var prompt = AgentPrompts.Judge(Brief);
+
+        foreach (var row in JudgeCriteria.Rows)
+        {
+            prompt.ShouldContain($"`{row.Id}`", Case.Sensitive);
+        }
+
+        prompt.ShouldContain("report_situation", Case.Sensitive);
+        prompt.ShouldContain("done", Case.Sensitive);
+        prompt.ShouldContain("Do NOT edit, create or delete any file", Case.Sensitive);
+        prompt.ShouldContain("not one of the run's steps", Case.Sensitive);
+        prompt.ShouldNotContain("Your task is", Case.Sensitive);
+        prompt.ShouldNotContain("judge-did-not-run", Case.Sensitive);
+    }
+
     /// <summary>
     /// The comment rule is the writer's next rule directly after the narrow-test one it accompanies,
     /// and appears exactly once. Matching the whole line says no word was added to it.

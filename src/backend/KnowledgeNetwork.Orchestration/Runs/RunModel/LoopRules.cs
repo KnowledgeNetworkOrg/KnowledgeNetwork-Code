@@ -212,6 +212,20 @@ public static class LoopRules
     // After the three forms it lists: declared above them, it would be filled with nulls.
     public static readonly IReadOnlyList<LoopForm> Forms = [Review, Check, Land];
 
+    /// <summary>
+    /// Whether this step's ending ends a loop round, which is where the conflict judge looks after
+    /// the round's one write (ADR-014 §2).
+    /// </summary>
+    /// <remarks>
+    /// Every Check is the check loop's, including the one after a Resolve. A Review is a round's end
+    /// only when a review loop is running: one the loop added, or one whose own limit starts it. A
+    /// Review with no limit outside the loop, a Fix, a Plan and an Edit end no round.
+    /// </remarks>
+    public static bool EndsARound(RunStep step) =>
+        step.Kind == RunStepKind.Check
+        || (step.Kind == RunStepKind.Review
+            && (step.Origin == RunStepOrigin.ReviewLoop || step.MaxFixes is not null));
+
     /// <summary>Whether a step is a decision the tool inserted, recognised by its origin and not its name.</summary>
     public static bool IsDecision(RunStep step) =>
         step.Kind == RunStepKind.Approve

@@ -4,7 +4,9 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -329,5 +331,64 @@ public sealed partial class RunCoordinatorTests
         run.Steps.Skip(2).Take(3).Select(step => step.Stage).ShouldBe([RunStage.Implementation, RunStage.Implementation, RunStage.Implementation]);
 
         run.State.ShouldBe(RunState.Finished);
+    }
+
+    [Fact]
+    public async Task StartAsync_JudgeSettingsChangedAfterStart_KeepsTheStoredPick()
+    {
+        await WithFreshStore(async store =>
+        {
+            var options = new FixedOptions<JudgeOptions>(
+                new JudgeOptions { Agent = "claude", Model = "haiku" });
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithJudgeOptions(options)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            started.Judge.ShouldNotBeNull();
+            started.Judge!.Agent.ShouldBe("claude");
+            started.Judge.Model.ShouldBe("haiku");
+
+            options.Set(new JudgeOptions { Agent = "opencode", Model = "another-model" });
+
+            var stored = store.Find(started.Id)!;
+
+            stored.Judge.ShouldNotBeNull();
+            stored.Judge!.Agent.ShouldBe("claude");
+            stored.Judge.Model.ShouldBe("haiku");
+
+            await WaitForEnd(store, started.Id);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_JudgeAgentThisToolCannotRun_LogsAWarningAndStartsWithoutAJudge()
+    {
+        await WithFreshStore(async store =>
+        {
+            var logger = new RecordingLogger<RunCoordinator>();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithJudge(new RecordingJudge())
+                .WithJudgeOptions(new FixedOptions<JudgeOptions>(
+                    new JudgeOptions { Agent = "no-such-agent" }))
+                .WithLogger(logger)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            started.Judge.ShouldBeNull();
+            logger.Entries.ShouldContain(entry =>
+                entry.Level == LogLevel.Warning
+                && entry.Message.Contains("no-such-agent", StringComparison.OrdinalIgnoreCase));
+
+            await WaitForEnd(store, started.Id);
+            await Cleared(coordinator, started.Id);
+        });
     }
 }

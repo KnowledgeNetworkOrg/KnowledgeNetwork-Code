@@ -101,6 +101,31 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_JudgeSet_KeepsItAndTrimsTheNames()
+    {
+        using var folder = new TempFolder();
+
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()));
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Judge = new JudgeOptions
+            {
+                Agent = "  opencode  ",
+                Model = "  a-model  ",
+                TimeLimitMinutes = 7,
+            },
+        });
+
+        stored.Judge.Agent.ShouldBe("opencode");
+        stored.Judge.Model.ShouldBe("a-model");
+        stored.Judge.TimeLimitMinutes.ShouldBe(7);
+    }
+
+    [Fact]
     public async Task SaveAsync_RunsAtOnceSet_KeepsIt()
     {
         // The store copies each section by hand, so a section it forgets is dropped before it
@@ -307,6 +332,7 @@ public sealed class SettingsStoreTests
             new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 7 }),
             mapping,
             runs ?? new FixedOptions<RunOptions>(new RunOptions()),
+            new FixedOptions<JudgeOptions>(new JudgeOptions()),
             file,
             NullLogger<SettingsStore>.Instance);
 

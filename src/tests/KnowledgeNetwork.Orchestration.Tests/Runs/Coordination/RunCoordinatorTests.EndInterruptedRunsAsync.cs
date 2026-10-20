@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -801,5 +802,69 @@ public sealed partial class RunCoordinatorTests
             steps.Ran.ShouldBeEmpty();
             coordinator.Queue().Working.ShouldBe(0);
         });
+    }
+
+    [Fact]
+    public async Task EndInterruptedRunsAsync_UnfinishedJudgeSession_DropsItAndRemovesLeftoverFolders()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var folder = new TempFolder("kn-judge-");
+
+            var run = StoredRuns.AddWithMoves(
+                store,
+                RunBuilder.Usual().JudgedBy("claude").Build()
+                    .Succeeded(0, "Copied the repository and cut a branch.")
+                    .Succeeded(1, "Wrote a plan.")
+                    .Succeeded(2, "Made the change.")
+                    .Succeeded(3, "Reviewed the change: PASS.")
+                    .Succeeded(4, "The checks passed.")
+                    .Succeeded(5, "Pushed the branch and opened pull request #50."));
+
+            store.Begin(new JudgeSessionStart
+            {
+                RunId = run.Id,
+                Moment = JudgeMoment.AfterRound,
+                StepId = run.Steps[3].Id,
+                StepAttempt = run.Steps[3].Attempt,
+                StartedAt = DateTimeOffset.UtcNow,
+                Agent = "claude",
+            });
+
+            var judgeFolder = Path.Combine(folder.Path, "judge", run.Id, "1");
+
+            Directory.CreateDirectory(judgeFolder);
+            File.WriteAllText(Path.Combine(judgeFolder, "card.md"), "The card.");
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithJudge(new RemovingJudge(Path.Combine(folder.Path, "judge")))
+                .WithJudgeSessions(store)
+                .Build();
+
+            await coordinator.EndInterruptedRunsAsync();
+
+            store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.Dropped);
+            Directory.Exists(judgeFolder).ShouldBeFalse();
+        });
+    }
+
+    /// <summary>A judge stand-in that removes the folders a stopped tool left.</summary>
+    private sealed class RemovingJudge(string folder) : IConflictJudge
+    {
+        public Task RunAsync(
+            string runId,
+            JudgeMoment moment,
+            int followedPosition,
+            JudgeRound? round,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public void RemoveLeftoverFolders()
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
     }
 }

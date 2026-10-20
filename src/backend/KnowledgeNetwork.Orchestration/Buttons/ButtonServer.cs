@@ -20,7 +20,7 @@ public sealed record ButtonReply(int Status, string? Body);
 /// </remarks>
 public sealed class ButtonServer(ILogger<ButtonServer> logger)
 {
-    private readonly Dictionary<string, StepButtons> _open = [];
+    private readonly Dictionary<string, object> _open = [];
 
     private readonly object _gate = new();
 
@@ -106,7 +106,28 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         return buttons;
     }
 
-    /// <summary>Closes one step's address, so a press after it is answered 404.</summary>
+    /// <summary>Registers one conflict judge session and hands back its address.</summary>
+    /// <exception cref="InvalidOperationException">The engine's address is not known yet.</exception>
+    public JudgeSessionButtons OpenJudge(string runId, int session)
+    {
+        if (EngineAddress is not { } address)
+        {
+            throw new InvalidOperationException(
+                "The engine's web address is not known, so a judge session's buttons cannot be offered.");
+        }
+
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        var buttons = new JudgeSessionButtons(this, token, runId, session, $"{address}/buttons/{token}/mcp");
+
+        lock (_gate)
+        {
+            _open[token] = buttons;
+        }
+
+        return buttons;
+    }
+
+    /// <summary>Closes one step's or judge session's address, so a press after it is answered 404.</summary>
     internal void Close(string token)
     {
         lock (_gate)
@@ -118,7 +139,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
     /// <summary>Answers one request to a step's buttons, or refuses it.</summary>
     public ButtonReply Answer(string token, string body)
     {
-        StepButtons buttons;
+        object buttons;
 
         lock (_gate)
         {
@@ -149,7 +170,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
             {
                 if (message is JsonObject request && request.ContainsKey("id"))
                 {
-                    answers.Add(Handle(buttons, request));
+                    answers.Add(buttons is StepButtons step ? Handle(step, request) : Handle((JudgeSessionButtons)buttons, request));
                 }
             }
 
@@ -161,7 +182,10 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         if (root is JsonObject single)
         {
             return single.ContainsKey("id")
-                ? new ButtonReply(200, Handle(buttons, single).ToJsonString())
+                ? new ButtonReply(
+                    200,
+                    (buttons is StepButtons step2 ? Handle(step2, single) : Handle((JudgeSessionButtons)buttons, single))
+                        .ToJsonString())
                 : new ButtonReply(202, null);
         }
 
@@ -339,6 +363,109 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         logger.LogInformation(
             "Run {RunId} step {StepId} pressed {Button}: {Outcome}",
             buttons.RunId, buttons.StepId, name, logged ?? text);
+
+        var result = new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }),
+        };
+
+        if (refused)
+        {
+            result["isError"] = true;
+        }
+
+        return answer(result);
+    }
+
+    private JsonObject Handle(JudgeSessionButtons buttons, JsonObject request)
+    {
+        var id = request["id"]?.DeepClone();
+        var method = TextOf(Member(request, "method"));
+
+        JsonObject Answer(JsonNode result) =>
+            new() { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
+
+        JsonObject Error(int code, string message) =>
+            new()
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
+            };
+
+        switch (method)
+        {
+            case "initialize":
+                return Answer(new JsonObject
+                {
+                    ["protocolVersion"] =
+                        TextOf(Member(Member(request, "params"), "protocolVersion")) ?? "2025-06-18",
+                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
+                    ["serverInfo"] = new JsonObject
+                    {
+                        ["name"] = "knowledge-network-code",
+                        ["version"] = "1",
+                    },
+                });
+
+            case "ping":
+                return Answer(new JsonObject());
+
+            case "tools/list":
+                return Answer(new JsonObject
+                {
+                    ["tools"] = new JsonArray(
+                        [.. JudgeButtons.All.Select(button => (JsonNode)new JsonObject
+                        {
+                            ["name"] = button.Name,
+                            ["description"] = button.Description,
+                            ["inputSchema"] = JsonNode.Parse(button.Schema),
+                        })]),
+                });
+
+            case "tools/call":
+                return CallJudge(buttons, request, Answer);
+
+            default:
+                return Error(-32601, $"Method not found: {method}");
+        }
+    }
+
+    private JsonObject CallJudge(
+        JudgeSessionButtons buttons,
+        JsonObject request,
+        Func<JsonNode, JsonObject> answer)
+    {
+        buttons.Pressed();
+
+        var name = TextOf(Member(Member(request, "params"), "name")) ?? "";
+        var arguments = Member(Member(request, "params"), "arguments");
+
+        string text;
+        bool refused;
+
+        if (string.Equals(name, JudgeButtons.Done, StringComparison.Ordinal))
+        {
+            refused = !buttons.TryDone(out text);
+        }
+        else if (string.Equals(name, JudgeButtons.ReportSituation, StringComparison.Ordinal))
+        {
+            refused = !buttons.TryReport(
+                TextOf(Member(arguments, "criterion")),
+                TextOf(Member(arguments, "seen")),
+                TextOf(Member(arguments, "evidence")),
+                TextOf(Member(arguments, "proposedName")),
+                out text);
+        }
+        else
+        {
+            text = $"No such button: {name}.";
+            refused = true;
+        }
+
+        logger.LogInformation(
+            "Run {RunId} judge session {Session} pressed {Button}: {Outcome}",
+            buttons.RunId, buttons.Session, name, text);
 
         var result = new JsonObject
         {

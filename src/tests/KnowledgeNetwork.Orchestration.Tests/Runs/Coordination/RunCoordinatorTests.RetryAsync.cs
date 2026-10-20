@@ -5,8 +5,10 @@ using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -1474,5 +1476,56 @@ public sealed partial class RunCoordinatorTests
             .Succeeded(4, "The checks passed.")
             .Failed(5, "The work could not be published: GitHub refused.")
             .WithStep(5, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start });
+    }
+
+    [NeedsGitFact]
+    public async Task RetryAsync_LandCouldNotPublishAgain_RunsNoSecondBeforeLandAndASecondAfterFailure()
+    {
+        // Never twice, through the real judge (ADR-014 §6). The Retry walks back to Land, and the
+        // step before it is the same step at the same attempt, so BeforeLand is not run again. Land
+        // itself runs as a new attempt, so its second failure is judged again.
+        using var repository = await TempRepository.NewAsync();
+        using var folder = new TempFolder("kn-judge-");
+
+        var start = await RevAsync(repository, "HEAD");
+        var run = FailedLand(repository, start) with { Judge = new JudgePick { Agent = "claude", Model = "haiku" } };
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var judge = RealJudge(store, folder, repository.Commits);
+
+            // What the first attempt judged: the step before Land, and Land's failure.
+            await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+            await judge.RunAsync(run.Id, JudgeMoment.AfterFailure, 5, null);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(new PretendLanding(new LandingResult
+                {
+                    Succeeded = false,
+                    Detail = "The work could not be published.",
+                }))
+                .WithCommits(repository.Commits)
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            (await WaitForEnd(store, run.Id)).State.ShouldBe(RunState.Failed);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            var sessions = store.Of(run.Id);
+
+            sessions.Count(session => session.Moment == JudgeMoment.BeforeLand).ShouldBe(1);
+            sessions
+                .Where(session => session.Moment == JudgeMoment.AfterFailure)
+                .Select(session => session.StepAttempt)
+                .ShouldBe([1, 2]);
+
+            await coordinator.DiscardAsync(run.Id);
+        });
     }
 }

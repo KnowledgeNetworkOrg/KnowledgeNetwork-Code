@@ -14,6 +14,15 @@ public sealed class ButtonServerTests
 
     private static string TokenOf(StepButtons buttons) => buttons.Address.Split('/')[^2];
 
+    private static string TokenOf(JudgeSessionButtons buttons) => buttons.Address.Split('/')[^2];
+
+    private static string PressJudge(string name, object arguments, int id = 1) =>
+        Message("tools/call", id, JsonSerializer.Serialize(new { name, arguments }));
+
+    private static IReadOnlyList<string> ToolsOf(ButtonReply reply) =>
+        [.. JsonNode.Parse(reply.Body!)!["result"]!["tools"]!.AsArray()
+            .Select(tool => tool!["name"]!.GetValue<string>())];
+
     private static string Message(string method, int id = 1, string? @params = null) =>
         @params is null
             ? $"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"{method}\"}}"
@@ -254,6 +263,79 @@ public sealed class ButtonServerTests
         buttons.Dispose();
 
         server.Answer(token, Press("PASS")).Status.ShouldBe(404);
+    }
+
+    [Fact]
+    public void OpenJudge_Always_ListsOnlyItsOwnTwoButtons()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1);
+
+        ToolsOf(server.Answer(TokenOf(session), Message("tools/list")))
+            .ShouldBe([JudgeButtons.ReportSituation, JudgeButtons.Done]);
+
+        var step = server.Open("run", 1);
+
+        ToolsOf(server.Answer(TokenOf(step), Message("tools/list"))).ShouldBe([VerdictButton.Name]);
+    }
+
+    [Fact]
+    public void Answer_AnInvalidCriterion_IsRefusedAndNamesTheAllowedOnes()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.ReportSituation, new { criterion = "made-up", seen = "x", evidence = "y" }));
+
+        reply.Body.ShouldNotBeNull();
+        JsonNode.Parse(reply.Body!)!["result"]!["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain(string.Join(", ", JudgeCriteria.Ids), Case.Sensitive);
+    }
+
+    [Fact]
+    public void Answer_OtherWithoutAProposedName_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.ReportSituation, new { criterion = "other", seen = "x", evidence = "y" }));
+
+        reply.Body.ShouldNotBeNull();
+        JsonNode.Parse(reply.Body!)!["result"]!["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: other needs a proposedName.");
+    }
+
+    [Fact]
+    public void Answer_APressAfterDone_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1);
+
+        server.Answer(TokenOf(session), PressJudge(JudgeButtons.Done, new { })).Status.ShouldBe(200);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.ReportSituation, new { criterion = "rule-gap", seen = "x", evidence = "y" }));
+
+        reply.Body.ShouldNotBeNull();
+        JsonNode.Parse(reply.Body!)!["result"]!["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: done was already pressed.");
+    }
+
+    [Fact]
+    public void Answer_AfterTheJudgeSessionClosed_Returns404()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1);
+        var token = TokenOf(session);
+
+        session.Dispose();
+
+        server.Answer(token, PressJudge(JudgeButtons.Done, new { })).Status.ShouldBe(404);
     }
 
     private static string Text(ButtonReply reply) =>

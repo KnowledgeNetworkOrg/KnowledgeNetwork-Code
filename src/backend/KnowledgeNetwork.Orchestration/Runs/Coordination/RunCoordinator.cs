@@ -9,6 +9,7 @@ using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
+using KnowledgeNetwork.Orchestration.Settings;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -218,7 +219,10 @@ public sealed class RunCoordinator(
     IOptionsMonitor<RunOptions> runOptions,
     TimeProvider time,
     ILogger<RunCoordinator> logger,
-    ILoggerFactory loggerFactory) : IRunCoordinator, IDisposable
+    ILoggerFactory loggerFactory,
+    IOptionsMonitor<JudgeOptions>? judgeOptions = null,
+    IConflictJudge? judge = null,
+    IJudgeSessions? judgeSessions = null) : IRunCoordinator, IDisposable
 {
     /// <summary>
     /// Steps outlive the web request that asked for them, so they must not be cancelled when it
@@ -244,7 +248,9 @@ public sealed class RunCoordinator(
         power,
         runOptions,
         time,
-        loggerFactory);
+        loggerFactory,
+        judge,
+        judgeSessions);
 
     public async Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {
@@ -312,11 +318,25 @@ public sealed class RunCoordinator(
         var limits = runOptions.CurrentValue;
         var numbered = Workflow.NewSteps(steps.Select(step => AgentAndModelChoice.Limited(step, limits)));
 
+        // The judge's pick is read now and kept on the run, so a setting changed later never moves
+        // it under a run already going (ADR-014 §1). A bad judge setting never refuses a run.
+        var picked = judgeOptions is null ? null : JudgePick.From(judgeOptions.CurrentValue);
+
+        if (picked is not null && !agents.Supports(picked.Agent))
+        {
+            logger.LogWarning(
+                "The conflict judge names an agent this tool cannot run ({Agent}), so this run has no judge.",
+                picked.Agent);
+
+            picked = null;
+        }
+
         var run = new Run
         {
             Id = WorkspaceNames.NewId(),
             Repository = request.Repository.Trim(),
             Agent = writing.Agent,
+            Judge = picked,
             CardNumber = request.CardNumber,
             CardTitle = request.CardTitle?.Trim() ?? "",
             CardUrl = request.CardUrl,
@@ -484,6 +504,7 @@ public sealed class RunCoordinator(
             return DiscardRefused("This run has not ended, so cancel it first, then discard it.");
         }
 
+        await _parts.Live.StopJudgingAsync(id, stopWaiting, _stopping.Token);
         await _parts.Live.UnwoundAsync(id, stopWaiting, _stopping.Token);
 
         if (_parts.Live.IsStopping(id))
@@ -782,6 +803,11 @@ public sealed class RunCoordinator(
                 return RetryRefused("This run has finished, so there is nothing to retry.");
             }
 
+            // An end-of-run judge session keeps the ended run's pass alive; it is stopped and
+            // waited for before the retry goes on, and never for a retry refused above (ADR-014 §2,
+            // decision 4).
+            await _parts.Live.StopJudgingAsync(id, _stopping.Token, _stopping.Token);
+
             // The ended step is the run's one step that failed, was interrupted or was cancelled.
             if (run.CurrentPosition is not { } position)
             {
@@ -1076,6 +1102,7 @@ public sealed class RunCoordinator(
         }
 
         // Checked before merging, so the discard after the merge is never refused.
+        await _parts.Live.StopJudgingAsync(id, stopWaiting, _stopping.Token);
         await _parts.Live.UnwoundAsync(id, stopWaiting, _stopping.Token);
 
         if (_parts.Live.IsStopping(id))

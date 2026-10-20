@@ -17,7 +17,9 @@ public sealed class StepStopping(
     DraftPullRequestUpkeep draftPullRequests,
     IRunStatusReporter reporter,
     IRunEventHub events,
+    LiveAttempts live,
     TimeProvider time,
+    IConflictJudge? judge,
     ILogger<StepStopping> logger)
 {
     /// <summary>
@@ -114,6 +116,8 @@ public sealed class StepStopping(
         Func<Run, Run>? alsoChanging = null,
         IReadOnlyList<string>? filesCommittedApart = null)
     {
+        Run? judged = null;
+
         try
         {
             detail = await draftPullRequests.CloseDraftIfAnyAsync(runId, position, detail, @event, stopping) + SleepClause(slept);
@@ -174,6 +178,8 @@ public sealed class StepStopping(
             }
 
             await reporter.ReportAsync(stopped, RunMoment.Failed, stopping);
+
+            judged = stopped;
         }
         finally
         {
@@ -181,6 +187,51 @@ public sealed class StepStopping(
             // this is the one place a run that ends early closes the transcript out — whatever
             // happened on the way, or a watching tab waits forever for an end that never arrives.
             events.Close(runId);
+
+            // A failure session records only, and a failure at Prepare has no working copy to judge
+            // (ADR-014 §2, decision 5). The ending is written first, so the board already says Failed.
+            if (judged is not null && judged.Judge is not null && judge is not null && position != 0)
+            {
+                await JudgeFailureAsync(runId, position);
+            }
+        }
+    }
+
+    private async Task JudgeFailureAsync(string runId, int position)
+    {
+        if (live.TryGet(runId, out var attempt))
+        {
+            lock (attempt)
+            {
+                attempt.JudgingAfterEnd = true;
+            }
+
+            try
+            {
+                await judge!.RunAsync(runId, JudgeMoment.AfterFailure, position, null, attempt.Token);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after failing", runId);
+            }
+            finally
+            {
+                lock (attempt)
+                {
+                    attempt.JudgingAfterEnd = false;
+                }
+            }
+
+            return;
+        }
+
+        try
+        {
+            await judge!.RunAsync(runId, JudgeMoment.AfterFailure, position, null, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after failing", runId);
         }
     }
 

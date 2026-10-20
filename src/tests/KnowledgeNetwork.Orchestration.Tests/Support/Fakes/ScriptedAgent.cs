@@ -121,6 +121,40 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
     }
 
     /// <summary>
+    /// A conflict judge that presses its reports and then done, the way a real one would.
+    /// </summary>
+    public static ScriptedAgent Judging(
+        ButtonServer buttons,
+        IReadOnlyList<(string Criterion, string Seen, string Evidence, string? ProposedName)> reports,
+        bool done = true,
+        AgentOutcome outcome = AgentOutcome.Succeeded) =>
+        new(request =>
+        {
+            foreach (var report in reports)
+            {
+                Press(
+                    buttons,
+                    request,
+                    JudgeButtons.ReportSituation,
+                    new
+                    {
+                        criterion = report.Criterion,
+                        seen = report.Seen,
+                        evidence = report.Evidence,
+                        proposedName = report.ProposedName,
+                    });
+            }
+
+            if (done)
+            {
+                Press(buttons, request, JudgeButtons.Done, new { });
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(outcome, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+    /// <summary>
     /// An agent that presses each of <paramref name="presses"/> through <paramref name="buttons"/>
     /// before it finishes, and then says <paramref name="reply"/>.
     /// </summary>

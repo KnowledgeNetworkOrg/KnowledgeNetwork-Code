@@ -1,3 +1,5 @@
+using KnowledgeNetwork.Orchestration.Settings;
+
 namespace KnowledgeNetwork.Orchestration.Runs.RunModel;
 
 /// <summary>The fixed kind of a step — what it is, as opposed to what a person calls it.</summary>
@@ -671,6 +673,63 @@ public sealed record Workflow
         new() { Kind = kind, Name = kind.ToString(), Performer = PerformerOf(kind) };
 }
 
+/// <summary>When a conflict judge session runs (ADR-014 §2).</summary>
+public enum JudgeMoment
+{
+    AfterRound,
+    BeforeLand,
+    AfterSuccess,
+    AfterFailure,
+}
+
+/// <summary>How a conflict judge session ended.</summary>
+public enum JudgeSessionOutcome
+{
+    Done,
+    DidNotRun,
+    Dropped,
+}
+
+/// <summary>One situation a session named, or one the tool wrote into its file.</summary>
+public sealed record JudgeSituation
+{
+    public required string Criterion { get; init; }
+
+    public string? ProposedName { get; init; }
+
+    public required string Seen { get; init; }
+
+    public required string Evidence { get; init; }
+
+    /// <summary><c>judge</c> or <c>tool</c>.</summary>
+    public required string WrittenBy { get; init; }
+
+    /// <summary>False in this card; #433 sets it when the judge asked the person.</summary>
+    public bool Asked { get; init; }
+}
+
+/// <summary>Which agent and model judge a run, copied from the settings when the run starts.</summary>
+/// <remarks>
+/// Stored on the run rather than read from the settings while it runs, so a setting changed later
+/// never changes who judges a run already going (ADR-014 §1).
+/// </remarks>
+public sealed record JudgePick
+{
+    public required string Agent { get; init; }
+
+    public string? Model { get; init; }
+
+    /// <summary>The pick as the settings hold it, or null when no agent is set.</summary>
+    public static JudgePick? From(JudgeOptions options) =>
+        string.IsNullOrWhiteSpace(options.Agent)
+            ? null
+            : new JudgePick
+            {
+                Agent = options.Agent.Trim(),
+                Model = string.IsNullOrWhiteSpace(options.Model) ? null : options.Model.Trim(),
+            };
+}
+
 /// <summary>
 /// One attempt at one card.
 /// </summary>
@@ -703,6 +762,9 @@ public sealed record Run
     /// keeps its own choice, so a step that names none survives a restart and a workflow edit.
     /// </remarks>
     public string Agent { get; init; } = "claude";
+
+    /// <summary>Who judges this run, or null when it has no judge (ADR-014 §1).</summary>
+    public JudgePick? Judge { get; init; }
 
     /// <summary>The issue number this run is doing, when the card has one behind it.</summary>
     public int? CardNumber { get; init; }

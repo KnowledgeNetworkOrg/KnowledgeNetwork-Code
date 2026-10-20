@@ -23,6 +23,7 @@ public sealed class RunLanding(
     StepStopping stepStopping,
     StepCommitPoints commitPoints,
     TimeProvider time,
+    IConflictJudge? judge,
     ILogger<RunLanding> logger)
 {
     /// <summary>
@@ -58,6 +59,7 @@ public sealed class RunLanding(
         // A Land the person continued without resolution runs without a trial.
         if (!LoopRules.TriesBeforeLand(run))
         {
+            await JudgeBeforeLandAsync(runId, run, attempt, stopping);
             await LandAsync(runId, attempt, stopping);
 
             return false;
@@ -102,6 +104,7 @@ public sealed class RunLanding(
 
         if (decision.Change is not { } change)
         {
+            await JudgeBeforeLandAsync(runId, run, attempt, stopping);
             await LandAsync(runId, attempt, stopping);
 
             return false;
@@ -131,6 +134,24 @@ public sealed class RunLanding(
         // its reason in the pull request's account of the run (#194, #268).
         await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping);
 
+        if (judge is not null && run.Judge is not null)
+        {
+            try
+            {
+                // The trial is where the Land loop's round, or the round before Land, ends (ADR-014 §2).
+                await judge.RunAsync(
+                    runId,
+                    JudgeMoment.AfterRound,
+                    change.InsertAfterPosition,
+                    new JudgeRound(RunStepOrigin.LandLoop, change.Added.FirstOrDefault()?.Round),
+                    attempt.Token);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after its trial merge", runId);
+            }
+        }
+
         // A decision is reached only once the pull request shows why the run stopped, so a person
         // cannot answer it while the update is still running (#194).
         if (change.AddsADecision)
@@ -149,6 +170,23 @@ public sealed class RunLanding(
         logger.LogInformation("Run {RunId} decides at a Decide step after {Position}.", runId, change.InsertAfterPosition);
 
         return false;
+    }
+
+    private async Task JudgeBeforeLandAsync(string runId, Run run, LiveAttempt attempt, CancellationToken stopping)
+    {
+        if (judge is null || run.Judge is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await judge.RunAsync(runId, JudgeMoment.BeforeLand, run.Steps.Count - 2, null, attempt.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not run its conflict judge before landing", runId);
+        }
     }
 
     /// <summary>
@@ -274,5 +312,36 @@ public sealed class RunLanding(
         // The run is over. A tab still watching its transcript needs to be told so, rather than
         // sit open waiting for a live tail that will now never arrive.
         events.Close(runId);
+
+        // The ending is written first, so the board shows the run finished at once; the session
+        // keeps the run's place until it ends (ADR-014 §2, decision 4).
+        if (landed is not null && judge is not null && walked.Judge is not null)
+        {
+            await JudgeAfterEndAsync(runId, land, attempt);
+        }
+    }
+
+    private async Task JudgeAfterEndAsync(string runId, int land, LiveAttempt attempt)
+    {
+        lock (attempt)
+        {
+            attempt.JudgingAfterEnd = true;
+        }
+
+        try
+        {
+            await judge!.RunAsync(runId, JudgeMoment.AfterSuccess, land, null, attempt.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after finishing", runId);
+        }
+        finally
+        {
+            lock (attempt)
+            {
+                attempt.JudgingAfterEnd = false;
+            }
+        }
     }
 }
