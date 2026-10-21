@@ -389,7 +389,7 @@ public static class FindingsLedger
                 continue;
             }
 
-            if (LoopRules.OwnerOf(raisedBy)?.Name == decision.Origin)
+            if (LoopRules.OwnerOf(raisedBy)?.Name == (decision.EndedLoop ?? decision.Origin))
             {
                 finding.Status = FindingStatus.Left;
             }

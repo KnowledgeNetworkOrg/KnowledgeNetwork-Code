@@ -108,7 +108,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
 
     /// <summary>Registers one conflict judge session and hands back its address.</summary>
     /// <exception cref="InvalidOperationException">The engine's address is not known yet.</exception>
-    public JudgeSessionButtons OpenJudge(string runId, int session)
+    public JudgeSessionButtons OpenJudge(string runId, int session, JudgeMoment moment)
     {
         if (EngineAddress is not { } address)
         {
@@ -117,7 +117,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         }
 
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        var buttons = new JudgeSessionButtons(this, token, runId, session, $"{address}/buttons/{token}/mcp");
+        var buttons = new JudgeSessionButtons(this, token, runId, session, $"{address}/buttons/{token}/mcp", moment);
 
         lock (_gate)
         {
@@ -457,7 +457,7 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                 return Answer(new JsonObject
                 {
                     ["tools"] = new JsonArray(
-                        [.. JudgeButtons.All.Select(button => (JsonNode)new JsonObject
+                        [.. JudgeButtons.Offered(buttons.Moment).Select(button => (JsonNode)new JsonObject
                         {
                             ["name"] = button.Name,
                             ["description"] = button.Description,
@@ -497,6 +497,16 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                 TextOf(Member(arguments, "seen")),
                 TextOf(Member(arguments, "evidence")),
                 TextOf(Member(arguments, "proposedName")),
+                out text);
+        }
+        else if (string.Equals(name, JudgeButtons.AskPerson, StringComparison.Ordinal)
+            && buttons.Moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand)
+        {
+            refused = !buttons.TryAsk(
+                TextOf(Member(arguments, "criterion")),
+                TextOf(Member(arguments, "seen")),
+                TextOf(Member(arguments, "evidence")),
+                TextOf(Member(arguments, "question")),
                 out text);
         }
         else

@@ -151,6 +151,26 @@ export function StepStop({
           </p>
         )}
 
+        {pause !== undefined && step.concerns !== null && pause.concerns.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className={LABEL}>what the run is asking about</span>
+            <ul className="flex flex-col gap-2">
+              {pause.concerns.map((concern) => (
+                <li
+                  key={concern.id}
+                  className="rounded-lg border border-rule bg-raised px-3.5 py-3 text-[13px] leading-relaxed text-ink-1"
+                >
+                  <span className="mr-2 font-mono text-[12px] text-ink-3">{concern.id}</span>
+                  <span className="break-words">{concern.sentence}</span>
+                  {concern.seen !== null && concern.seen.length > 0 && (
+                    <span className="mt-1 block text-[12.5px] text-ink-2">It saw: {concern.seen}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {said && (
           <div className="flex flex-col gap-1.5">
             <span className={LABEL}>{label ?? 'what it said'}</span>

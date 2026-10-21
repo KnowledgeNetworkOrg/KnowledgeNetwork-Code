@@ -487,7 +487,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         if (!StepsAddedOrDroppedOnlyDirectlyAfterTheLastFinished(current, next))
         {
             throw new InvalidOperationException(
-                "Steps are added or dropped only directly after the step that just finished.");
+                "Steps are added or dropped only directly after the step that just finished, or after a waiting pause outside a loop.");
         }
 
         // An update moves no step, so it may only redraw the list between steps: nothing running,
@@ -773,14 +773,17 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 "A move's other changes may add or drop steps only directly after the moved step.");
         }
 
-        // An answer drops only its own loop's steps, as RunEdits.RemovingLoopStepsAfter does.
+        // An answer drops only the loop it ends, as RunEdits.RemovingLoopStepsAfter does: its own,
+        // or the one a judge's decision names in EndedLoop.
+        var dropLoop = next.Steps[position].EndedLoop ?? moved.Steps[position].Origin;
+
         if (!DropsOnlyWaitingLoopSteps(moved, next)
             || DroppedAfter(moved, next, LastLeftWaiting(moved)).Any(
-                dropped => dropped.Origin != moved.Steps[position].Origin))
+                dropped => dropped.Origin != dropLoop))
         {
             throw new InvalidOperationException(
                 "A move's other changes may drop only waiting steps of the moved step's own loop, "
-                + "never a step from the person's list or Land.");
+                + "or the loop a judge's decision ends, never a step from the person's list or Land.");
         }
 
         if (IdentityProblem(moved, next) is { } identity)
@@ -945,11 +948,27 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             return true;
         }
 
-        var anchor = LastLeftWaiting(before);
+        var anchor = changed - 1;
+        var lastFinished = LastLeftWaiting(before);
 
-        if (changed != anchor + 1)
+        if (anchor < lastFinished)
         {
             return false;
+        }
+
+        // An anchor past the last finished step must itself be a pause outside a loop, so an add
+        // sits under a decision rather than deeper in the waiting tail.
+        if (anchor != lastFinished && !IsWaitingPauseOutsideALoop(before.Steps[anchor]))
+        {
+            return false;
+        }
+
+        for (var position = lastFinished + 1; position < anchor; position++)
+        {
+            if (!IsWaitingPauseOutsideALoop(before.Steps[position]))
+            {
+                return false;
+            }
         }
 
         var added = AddedAfter(before, after, anchor);
@@ -957,18 +976,32 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         return !DroppedAfter(before, after, anchor).Any(dropped => added.Any(step => SameShape(step, dropped)));
     }
 
+    /// <summary>Whether a step is a locked-files or judge's decision still waiting to be reached.</summary>
+    private static bool IsWaitingPauseOutsideALoop(RunStep step) =>
+        step is { State: RunStepState.Waiting, StartedAt: null }
+        && step.Origin is RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge;
+
+    /// <summary>
+    /// The step a change adds or drops after: the one before the first shape difference, or the last
+    /// that left waiting when only a state changed.
+    /// </summary>
+    private static int ChangeAnchor(Run before, Run after) =>
+        FirstShapeDifference(before.Steps, after.Steps) is { } changed
+            ? changed - 1
+            : LastLeftWaiting(before);
+
     /// <summary>
     /// Whether a change drops only waiting steps a loop added, never a workflow step.
     /// </summary>
     /// <remarks>
-    /// The anchor is the last step that has left waiting. A workflow step is the person's own list —
+    /// The anchor is the step the change sits after. A workflow step is the person's own list —
     /// Land included — and is never dropped, so an answer cannot take one off that list; only a
     /// step a loop inserted may go, and only while it still waits (ADR-009 §1; #269). A pure add
     /// drops nothing and always passes.
     /// </remarks>
     private static bool DropsOnlyWaitingLoopSteps(Run before, Run after)
     {
-        var anchor = LastLeftWaiting(before);
+        var anchor = ChangeAnchor(before, after);
 
         return DroppedAfter(before, after, anchor)
             .All(step => step.State == RunStepState.Waiting && step.Origin != RunStepOrigin.Workflow);
@@ -1116,7 +1149,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             return ids;
         }
 
-        var anchor = LastLeftWaiting(before);
+        var anchor = ChangeAnchor(before, after);
         var dropped = DroppedAfter(before, after, anchor);
         var added = AddedAfter(before, after, anchor);
 
@@ -1279,6 +1312,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 HeldFiles = step.HeldFiles,
                 ForACheck = step.ForACheck,
                 ConflictedFiles = step.ConflictedFiles,
+                Concerns = step.Concerns,
+                EndedLoop = step.EndedLoop,
+                ReviewerQuestion = step.ReviewerQuestion,
                 QueueReleasedAt = step.QueueReleasedAt,
                 FilesCommittedApart = step.FilesCommittedApart is { Length: > 0 } apart
                     ? apart
@@ -1420,6 +1456,24 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// every row written before they were recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public string[]? ConflictedFiles { get; init; }
+
+        /// <summary>
+        /// The concerns a decision carries, or null — in every row written before they were kept,
+        /// by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public PauseConcern[]? Concerns { get; init; }
+
+        /// <summary>
+        /// The loop a Continue without resolution at this decision ended, or null — in every row
+        /// written before it was recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public RunStepOrigin? EndedLoop { get; init; }
+
+        /// <summary>
+        /// Whether this is a review-loop decision a reviewer's flag raised, false in every row
+        /// written before it was recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public bool ReviewerQuestion { get; init; }
 
         /// <summary>
         /// When a person released the queue this step's allowance interruption held, or null in every

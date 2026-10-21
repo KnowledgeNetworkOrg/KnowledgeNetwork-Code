@@ -39,7 +39,13 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
  * inserts after a step that changed locked files, answered Allow or Drop (ADR-010, addendum of
  * 2026-10-13). Never null.
  */
-export type RunStepOrigin = 'Workflow' | 'ReviewLoop' | 'CheckLoop' | 'LandLoop' | 'LockedFiles'
+export type RunStepOrigin =
+  | 'Workflow'
+  | 'ReviewLoop'
+  | 'CheckLoop'
+  | 'LandLoop'
+  | 'LockedFiles'
+  | 'ConflictJudge'
 
 /**
  * Who does a step. The tool's steps are deterministic git and GitHub calls; the agent's edit
@@ -177,7 +183,23 @@ export interface RunStep {
   sessionId: string | null
   /** When a person released the queue this step's allowance interruption held. Not shown yet. */
   queueReleasedAt: string | null
+  /** Everything this decision asks the person about; null on a decision with only its own reason. */
+  concerns: RunPauseConcern[] | null
   durationSeconds: number | null
+}
+
+export type PauseConcernKind = 'LoopReason' | 'ReviewerQuestion' | 'JudgeQuestion' | 'LockedFiles'
+
+/** One thing a pause asks the person about, with its own lasting id. */
+export interface RunPauseConcern {
+  id: string
+  kind: PauseConcernKind
+  sentence: string
+  /** What the judge saw, on a judge's question; null on every other kind. */
+  seen: string | null
+  reason: string | null
+  session: number | null
+  place: number | null
 }
 
 /** What an agent step actually ran with, recorded when the step ends. */
@@ -199,6 +221,8 @@ export interface RunPause {
   choices: DecideAnswer[]
   waiting: boolean
   answer: DecideAnswer | null
+  /** Every concern this pause asks about, each with its own id. */
+  concerns: RunPauseConcern[]
 }
 
 export interface Run {
@@ -438,6 +462,7 @@ export interface JudgeSituation {
   evidence: string
   writtenBy: 'judge' | 'tool'
   asked: boolean
+  question: string | null
 }
 
 /** One conflict judge session, as the run page reads it. */

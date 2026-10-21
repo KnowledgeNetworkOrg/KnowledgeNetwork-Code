@@ -114,6 +114,7 @@ export function step(
     decision: null,
     sessionId: null,
     queueReleasedAt: null,
+    concerns: null,
     durationSeconds: null,
     ...over,
   }
@@ -186,6 +187,19 @@ function pausesOf(steps: RunStep[], at: number | null): RunPause[] {
       choices: DECISION_CHOICES,
       waiting: position === at && (one.state === 'Waiting' || one.state === 'Paused'),
       answer: one.decision,
+      concerns:
+        one.concerns ??
+        [
+          {
+            id: `${one.id}.1`,
+            kind: one.origin === 'LockedFiles' ? 'LockedFiles' : 'LoopReason',
+            sentence: reasonOf(one.detail ?? '', one.decision),
+            seen: null,
+            reason: null,
+            session: null,
+            place: null,
+          },
+        ],
     }))
 }
 
@@ -283,6 +297,43 @@ export const decidingRun = (over: Partial<Run> = {}) =>
 /** The run above after Pause run: resting at its decision, its draft pull request still open. */
 export const pausedRun = (over: Partial<Run> = {}) =>
   run('Paused', progress(decisionSteps(), 4, 'Paused'), { ...DRAFT, ...over })
+
+/** A run waiting at the conflict judge's pause, which carries two of the judge's questions. */
+export const judgeAskingRun = (over: Partial<Run> = {}) => {
+  const steps = [
+    step('Prepare', 'Prepare', 'Plan', 'Tool'),
+    step('Plan', 'Plan', 'Plan', 'Agent'),
+    step('Edit', 'Edit', 'Implementation', 'Agent'),
+    step('Review', 'Review', 'Review', 'Agent', { maxFixes: 3 }),
+    step('Decide', 'Approve', 'Review', 'Person', {
+      origin: 'ConflictJudge',
+      detail: 'The conflict judge has something to ask the person.',
+      concerns: [
+        {
+          id: '5.1',
+          kind: 'JudgeQuestion',
+          sentence: 'Is this allowed?',
+          seen: 'The change ignores the card.',
+          reason: 'rule-gap',
+          session: 1,
+          place: 0,
+        },
+        {
+          id: '5.2',
+          kind: 'JudgeQuestion',
+          sentence: 'Should the reader stay unbuffered?',
+          seen: 'The plan and the card disagree on buffering.',
+          reason: 'rule-gap',
+          session: 1,
+          place: 1,
+        },
+      ],
+    }),
+    step('Land', 'Land', 'Delivery', 'Tool'),
+  ]
+
+  return run('Idle', progress(steps, 4, 'Waiting'), { ...DRAFT, ...over })
+}
 
 /** A run a person cancelled while its edit was working. */
 export const cancelledRun = () =>

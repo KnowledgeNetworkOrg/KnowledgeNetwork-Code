@@ -29,6 +29,7 @@ const step = (id: number, name: string): RunStep => ({
   decision: null,
   sessionId: null,
   queueReleasedAt: null,
+  concerns: null,
   durationSeconds: 60,
 })
 
@@ -67,6 +68,7 @@ const situation = (over: Partial<JudgeSituation> = {}): JudgeSituation => ({
   evidence: 'The same test failed twice.',
   writtenBy: 'judge',
   asked: false,
+  question: null,
   ...over,
 })
 

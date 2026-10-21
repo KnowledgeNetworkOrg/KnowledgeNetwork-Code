@@ -219,6 +219,33 @@ public sealed class ConflictJudgeTests
     }
 
     [Fact]
+    public async Task RunAsync_AnAsk_RecordsItAndReturnsItToTheWalk()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(
+            buttons,
+            [],
+            asks: [("rule-gap", "The change ignores the card.", "card.md:1", "Should the run go on?")]));
+
+        var run = StoredRun(store, folder);
+
+        var asked = await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        asked.ShouldHaveSingleItem().Question.ShouldBe("Should the run go on?");
+
+        var situation = store.Of(run.Id).ShouldHaveSingleItem().Situations.ShouldHaveSingleItem();
+
+        situation.Asked.ShouldBeTrue();
+        situation.Question.ShouldBe("Should the run go on?");
+
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+        var reported = json.RootElement.GetProperty("situations")[0];
+
+        reported.GetProperty("asked").GetBoolean().ShouldBeTrue();
+        reported.GetProperty("question").GetString().ShouldBe("Should the run go on?");
+    }
+
+    [Fact]
     public async Task RunAsync_ASessionThatNamedNothing_StillWritesAFile()
     {
         using var folder = new TempFolder("kn-judge-");
@@ -929,11 +956,72 @@ public sealed class ConflictJudgeTests
         (Directory.Exists(reports) ? Directory.EnumerateFiles(reports) : []).ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task RunAsync_ASecondSession_IsHandedTheFirstQuestionAndAnswer()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? questions = null;
+
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            if (request.WorkingDirectory.EndsWith(Path.DirectorySeparatorChar + "2", StringComparison.Ordinal))
+            {
+                var file = Path.Combine(request.WorkingDirectory, "questions.json");
+
+                if (File.Exists(file))
+                {
+                    questions = File.ReadAllText(file);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+
+        var answered = new RunStep
+        {
+            Name = "Decide",
+            Kind = RunStepKind.Approve,
+            Performer = RunPerformer.Person,
+            Stage = RunStage.Delivery,
+            Origin = RunStepOrigin.ConflictJudge,
+            Detail = "The conflict judge has something to ask the person.",
+            Decision = DecideAnswer.ContinueWithFeedback,
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = "7.1",
+                    Kind = PauseConcernKind.JudgeQuestion,
+                    Sentence = "Should the run go on?",
+                    Seen = "The change ignores the card.",
+                    Reason = "rule-gap",
+                    Session = 1,
+                    Place = 0,
+                },
+            ],
+        };
+
+        var run = StoredRun(store, folder, finished: true, extra: answered);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        questions.ShouldNotBeNull();
+
+        using var json = JsonDocument.Parse(questions!);
+
+        json.RootElement.GetArrayLength().ShouldBe(1);
+        json.RootElement[0].GetProperty("question").GetString().ShouldBe("Should the run go on?");
+        json.RootElement[0].GetProperty("answer").GetString().ShouldBe("continueWithFeedback");
+    }
+
     private static Run StoredRun(
         SqliteRunStore store,
         TempFolder folder,
         bool finished = false,
-        string? effort = null)
+        string? effort = null,
+        RunStep? extra = null)
     {
         var work = Path.Combine(folder.Path, "work");
         Directory.CreateDirectory(Path.Combine(work, ".kncode", "runs"));
@@ -947,10 +1035,14 @@ public sealed class ConflictJudgeTests
 
         if (finished)
         {
-            run = run with
+            var succeeded = run.Steps.Select(step => step with { State = RunStepState.Succeeded }).ToList();
+
+            if (extra is not null)
             {
-                Steps = [.. run.Steps.Select(step => step with { State = RunStepState.Succeeded })],
-            };
+                succeeded.Add(extra with { State = RunStepState.Succeeded });
+            }
+
+            run = run with { Steps = succeeded };
         }
 
         var words = Path.Combine(work, ".kncode", "runs", run.Id);
@@ -1008,12 +1100,13 @@ public sealed class ConflictJudgeTests
 
     private sealed class RecordingJudge : IConflictJudge
     {
-        public Task RunAsync(
+        public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
             JudgeMoment moment,
             int followedPosition,
             JudgeRound? round,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
 
         public void RemoveLeftoverFolders()
         {

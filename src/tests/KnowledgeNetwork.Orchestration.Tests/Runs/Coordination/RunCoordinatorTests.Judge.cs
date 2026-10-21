@@ -17,11 +17,18 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
 public sealed partial class RunCoordinatorTests
 {
     /// <summary>A judge that records every call a run makes and does nothing else.</summary>
-    private sealed class RecordingJudge(Func<string, JudgeMoment, int, Task>? onRun = null) : IConflictJudge
+    private sealed class RecordingJudge(
+        Func<string, JudgeMoment, int, Task>? onRun = null,
+        IReadOnlyList<JudgeQuestion>? asked = null,
+        JudgeMoment? askAt = null,
+        bool askOnce = false,
+        int? askWhenFollowed = null) : IConflictJudge
     {
+        private bool _askedOnce;
+
         public ConcurrentQueue<(string RunId, JudgeMoment Moment, int Followed, RunStepOrigin? Loop, int? Round)> Calls { get; } = new();
 
-        public async Task RunAsync(
+        public async Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
             JudgeMoment moment,
             int followedPosition,
@@ -34,6 +41,18 @@ public sealed partial class RunCoordinatorTests
             {
                 await onRun(runId, moment, followedPosition);
             }
+
+            if (asked is null
+                || (askAt is not null && moment != askAt)
+                || (askWhenFollowed is not null && followedPosition != askWhenFollowed)
+                || (askOnce && _askedOnce))
+            {
+                return [];
+            }
+
+            _askedOnce = true;
+
+            return asked;
         }
 
         public void RemoveLeftoverFolders()
@@ -54,7 +73,7 @@ public sealed partial class RunCoordinatorTests
 
         public void Release() => _release.TrySetResult();
 
-        public async Task RunAsync(
+        public async Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
             JudgeMoment moment,
             int followedPosition,
@@ -63,7 +82,7 @@ public sealed partial class RunCoordinatorTests
         {
             if (moment != gateAt)
             {
-                return;
+                return [];
             }
 
             _started.TrySetResult();
@@ -78,6 +97,8 @@ public sealed partial class RunCoordinatorTests
 
                 throw;
             }
+
+            return [];
         }
 
         public void RemoveLeftoverFolders()
@@ -88,7 +109,7 @@ public sealed partial class RunCoordinatorTests
     /// <summary>A judge that fails every session the way a broken stand-in would.</summary>
     private sealed class ThrowingJudge : IConflictJudge
     {
-        public Task RunAsync(
+        public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
             JudgeMoment moment,
             int followedPosition,
@@ -451,6 +472,52 @@ public sealed partial class RunCoordinatorTests
             decideReached.ShouldBeFalse();
             judge.Calls.ShouldContain(call =>
                 call.Moment == JudgeMoment.AfterRound && call.Followed == 3);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewHeldALockedFileWithAnAsk_WaitsAtTheLockedFilesDecisionFirst()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+
+            var steps = new PretendSteps(step => step == "Review"
+                ? PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass, Held = ["CLAUDE.md"] }
+                : PretendSteps.Fine(step));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var lockedAt = waiting.Steps.ToList().FindIndex(step => step.Origin == RunStepOrigin.LockedFiles);
+            var judgeAt = waiting.Steps.ToList().FindIndex(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            lockedAt.ShouldBeGreaterThanOrEqualTo(0);
+            judgeAt.ShouldBeGreaterThan(lockedAt);
+            waiting.CurrentPosition.ShouldBe(lockedAt);
+            waiting.Steps[lockedAt].StartedAt.ShouldNotBeNull();
+            waiting.Steps[judgeAt].StartedAt.ShouldBeNull();
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+
+            var reached = await WaitUntil(store, started.Id, run => run.Steps[judgeAt].StartedAt is not null);
+
+            reached.CurrentPosition.ShouldBe(judgeAt);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
 
             await Cleared(coordinator, started.Id);
         });
@@ -950,5 +1017,687 @@ public sealed partial class RunCoordinatorTests
             (await coordinator.DiscardAsync(started.Id))!.Succeeded.ShouldBeTrue();
             judge.Cancelled.ShouldBeTrue();
         });
+    }
+
+    private static JudgeQuestion Question(int session = 1, int place = 0) => new()
+    {
+        Session = session,
+        Place = place,
+        Question = "Should the run go on?",
+        Reason = "rule-gap",
+        Seen = "The change ignores the card.",
+        Evidence = "card.md:1",
+    };
+
+    [Fact]
+    public async Task StartAsync_ReviewAsksForAnotherRound_AskPersonAddsADecisionBeforeTheFix()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+            var at = waiting.Steps.ToList().IndexOf(decision);
+
+            waiting.Steps[at + 1].Name.ShouldBe("Fix");
+            decision.Concerns.ShouldNotBeNull();
+            decision.Concerns!.ShouldHaveSingleItem().Kind.ShouldBe(PauseConcernKind.JudgeQuestion);
+            decision.Concerns![0].Id.ShouldBe($"{decision.Id}.1");
+            decision.Concerns[0].Sentence.ShouldBe("Should the run go on?");
+
+            (await coordinator.AnswerAsync(started.Id, "Carry on.", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewFlagAndAskPerson_JoinOneDecisionWithTwoConcerns()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FlaggingOnce())
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ReviewLoop);
+
+            decision.Concerns.ShouldNotBeNull();
+            decision.Concerns!.Count.ShouldBe(2);
+            decision.Concerns[0].Kind.ShouldBe(PauseConcernKind.ReviewerQuestion);
+            decision.Concerns[0].Id.ShouldBe($"{decision.Id}.1");
+            decision.Concerns[1].Kind.ShouldBe(PauseConcernKind.JudgeQuestion);
+            decision.Concerns[1].Id.ShouldBe($"{decision.Id}.2");
+
+            (await coordinator.AnswerAsync(started.Id, "Both answered.", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_BeforeLandAskPerson_AddsADecisionDirectlyBeforeLand()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.BeforeLand, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+            var at = waiting.Steps.ToList().IndexOf(decision);
+
+            waiting.Steps[at + 1].Kind.ShouldBe(RunStepKind.Land);
+            waiting.State.ShouldBe(RunState.Idle);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AskPersonBeforeAWorkflowStep_ContinueWithoutResolutionRunsIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.BeforeLand, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!
+                .Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.Last().Kind.ShouldBe(RunStepKind.Land);
+            finished.Steps.Last().State.ShouldBe(RunStepState.Succeeded);
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AskPersonBeforeAReviewLoopFix_ContinueWithoutResolutionEndsTheLoop()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            var answered = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution);
+
+            answered!.Succeeded.ShouldBeTrue(answered.Detail);
+
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.ReviewLoop);
+            finished.Steps.Single(step => step.Id == decision.Id).EndedLoop.ShouldBe(RunStepOrigin.ReviewLoop);
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AskPersonPauseThenResume_BringsTheSamePauseBack()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();
+
+            store.Find(started.Id)!.State.ShouldBe(RunState.Paused);
+
+            (await coordinator.ResumeAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            var resumed = store.Find(started.Id)!;
+
+            resumed.State.ShouldBe(RunState.Idle);
+            resumed.Steps.Single(step => step.Id == decision.Id).State.ShouldBe(RunStepState.Waiting);
+            resumed.Steps.Single(step => step.Id == decision.Id).Concerns.ShouldNotBeNull();
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_JudgeThatThrows_AddsNoPause()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithJudge(new ThrowingJudge())
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ARoundWithAStoredQuestion_AddsThePauseAStoppedToolNeverWrote()
+    {
+        await WithFreshStore(async store =>
+        {
+            var sessions = new StoredQuestions([AskedSession()]);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .WithJudge(new RecordingJudge())
+                .WithJudgeSessions(sessions)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            decision.Concerns.ShouldNotBeNull();
+            decision.Concerns!.ShouldHaveSingleItem().Kind.ShouldBe(PauseConcernKind.JudgeQuestion);
+            decision.Concerns[0].Sentence.ShouldBe(Question().Question);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AtLandWithAStoredQuestion_AddsThePauseBeforeLand()
+    {
+        await WithFreshStore(async store =>
+        {
+            var sessions = new StoredQuestions([AskedSession()]);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithWorkflows(NoReviewList())
+                .WithJudge(new RecordingJudge())
+                .WithJudgeSessions(sessions)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+            var at = waiting.Steps.ToList().IndexOf(decision);
+
+            waiting.Steps[at + 1].Kind.ShouldBe(RunStepKind.Land);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AfterSuccess_AskPersonAddsNoPause()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterSuccess);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AfterFailure_AskPersonAddsNoPause()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterFailure);
+
+            var steps = new PretendSteps(step => step == "Edit"
+                ? new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The edit step failed: the agent said nothing.",
+                }
+                : PretendSteps.Fine(step));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var failed = await WaitForEnd(store, started.Id);
+
+            failed.State.ShouldBe(RunState.Failed);
+            failed.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AConflictingTrialAndAnAsk_PutsTheDecisionBeforeTheResolve()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(
+                asked: [Question()],
+                askAt: JudgeMoment.AfterRound,
+                askWhenFollowed: 4);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(step => step == "Check"
+                    ? PretendSteps.Fine(step) with { CheckVerdict = CheckVerdict.Pass }
+                    : step == "Review"
+                        ? PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass }
+                        : PretendSteps.Fine(step)))
+                .WithBaseMerge(new PretendBaseMerge(["README.md"], []))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+            var at = waiting.Steps.ToList().IndexOf(decision);
+
+            waiting.Steps[at + 1].Name.ShouldBe("Resolve");
+            waiting.Steps[at + 1].Origin.ShouldBe(RunStepOrigin.LandLoop);
+            waiting.CurrentPosition.ShouldBe(at);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_AnAnsweredPauseBeforeLand_RunsTheBeforeLandSessionAgain()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.BeforeLand, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            judge.Calls.Count(call => call.Moment == JudgeMoment.BeforeLand).ShouldBe(2);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_JudgeDecisionOverAReviewFix_ContinueWithoutResolutionNamesTheLeftFindings()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var commits = new WordsCommits((_, path) => path.Contains("review", StringComparison.OrdinalIgnoreCase)
+                ? "Must fix:\n1. src/Reader.cs:2 does not buffer."
+                : "");
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
+                .WithCommits(commits)
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            pullRequests.Updated.Select(update => update.Body).Any(body =>
+                body.Contains("Continued with open findings", StringComparison.Ordinal)
+                && body.Contains("does not buffer", StringComparison.Ordinal)).ShouldBeTrue();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewHeldALockedFileAndAsked_ContinueWithoutResolutionEndsTheReviewLoop()
+    {
+        await WithFreshStore(async store =>
+        {
+            var reviews = 0;
+            var steps = new PretendSteps(step => step == "Review"
+                ? reviews++ == 0
+                    ? PretendSteps.Fine(step) with
+                    {
+                        Verdict = ReviewVerdict.Revise,
+                        Held = ["CLAUDE.md"],
+                    }
+                    : PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass }
+                : PretendSteps.Fine(step));
+
+            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var judgeAt = waiting.Steps.ToList().FindIndex(step => step.Origin == RunStepOrigin.ConflictJudge);
+            var lockedAt = waiting.Steps.ToList().FindIndex(step => step.Origin == RunStepOrigin.LockedFiles);
+
+            lockedAt.ShouldBeGreaterThanOrEqualTo(0);
+            judgeAt.ShouldBeGreaterThan(lockedAt);
+            waiting.CurrentPosition.ShouldBe(lockedAt);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+
+            await WaitUntil(store, started.Id, run => run.Steps[judgeAt].StartedAt is not null);
+
+            var answered = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution);
+
+            answered!.Succeeded.ShouldBeTrue(answered.Detail);
+
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.ReviewLoop);
+            finished.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge)
+                .EndedLoop.ShouldBe(RunStepOrigin.ReviewLoop);
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ConflictBeforeLand_ContinueWithoutResolutionLandsWithAConflict()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var judge = new RecordingJudge(
+                asked: [Question()],
+                askAt: JudgeMoment.AfterRound,
+                askWhenFollowed: 4);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(step => step == "Check"
+                    ? PretendSteps.Fine(step) with { CheckVerdict = CheckVerdict.Pass }
+                    : step == "Review"
+                        ? PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass }
+                        : PretendSteps.Fine(step)))
+                .WithBaseMerge(new PretendBaseMerge(["README.md"], []))
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!
+                .Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+
+            pullRequests.Updated.Select(update => update.Body).Any(body =>
+                body.Contains("Landed with a conflict", StringComparison.Ordinal)).ShouldBeTrue();
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_FailingLandCheckAndAnAsk_ContinueWithoutResolutionContinuesWithoutAPassingCheck()
+    {
+        await WithFreshStore(async store =>
+        {
+            var pullRequests = new PretendPullRequests();
+            var landChecks = 0;
+            var steps = new ShapedSteps((run, position) =>
+            {
+                var step = run.Steps[position];
+
+                if (step is { Kind: RunStepKind.Check, Origin: RunStepOrigin.LandLoop })
+                {
+                    landChecks++;
+
+                    return landChecks == 1
+                        ? new AgentStepResult
+                        {
+                            Succeeded = false,
+                            Detail = "The check step failed: the resolution broke the build.",
+                            Commit = "abcdef1234567890",
+                            CheckVerdict = CheckVerdict.Fail,
+                        }
+                        : PretendSteps.Fine(step.Name) with { CheckVerdict = CheckVerdict.Pass };
+                }
+
+                return step.Kind == RunStepKind.Check
+                    ? PretendSteps.Fine(step.Name) with { CheckVerdict = CheckVerdict.Pass }
+                    : PretendSteps.Fine(step.Name);
+            });
+
+            var judge = new RecordingJudge(
+                asked: [Question()],
+                askAt: JudgeMoment.AfterRound,
+                askWhenFollowed: 6);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithBaseMerge(new PretendBaseMerge(["README.md"], []))
+                .WithPullRequests(pullRequests)
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+            decision.ForACheck.ShouldBeNull();
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithoutResolution))!
+                .Succeeded.ShouldBeTrue();
+
+            var finished = await WaitForEnd(store, started.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+
+            pullRequests.Updated.Select(update => update.Body).Any(body =>
+                body.Contains("Continued without a passing check", StringComparison.Ordinal)).ShouldBeTrue();
+
+            await WaitUntilNoPassUnderWay(coordinator);
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    private static JudgeSession AskedSession(int number = 1) => new()
+    {
+        RunId = "stored",
+        Number = number,
+        Moment = JudgeMoment.AfterRound,
+        StepId = 1,
+        StepAttempt = 1,
+        StartedAt = DateTimeOffset.UnixEpoch,
+        Agent = "claude",
+        Outcome = JudgeSessionOutcome.Done,
+        Situations =
+        [
+            new JudgeSituation
+            {
+                Criterion = Question().Reason,
+                Seen = Question().Seen,
+                Evidence = Question().Evidence,
+                WrittenBy = "judge",
+                Asked = true,
+                Question = Question().Question,
+            },
+        ],
+    };
+
+    /// <summary>The stored sessions a tool stopped before writing its pause left behind.</summary>
+    private sealed class StoredQuestions(IReadOnlyList<JudgeSession> sessions) : IJudgeSessions
+    {
+        public int Begin(JudgeSessionStart start) => throw new NotSupportedException();
+
+        public void Complete(string runId, int number, JudgeSessionEnd end) => throw new NotSupportedException();
+
+        public bool Has(string runId, JudgeMoment moment, int stepId, int attempt) => false;
+
+        public IReadOnlyList<JudgeSession> Of(string runId) => sessions;
+
+        public void DropUnfinished()
+        {
+        }
     }
 }

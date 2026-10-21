@@ -47,6 +47,7 @@ function SituationList({ session }: { session: JudgeSession }) {
                 {situation.writtenBy === 'tool' && (
                   <span className="text-[11px] text-ink-3">written by the tool</span>
                 )}
+                {situation.asked && <span className="text-[11px] text-ink-3">asked the person</span>}
               </div>
               <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{situation.seen}</p>
               <blockquote className="mt-2 border-l-2 border-rule pl-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-ink-2">

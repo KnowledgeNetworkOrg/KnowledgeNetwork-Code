@@ -142,6 +142,8 @@ public sealed class JudgeSessionList(IJudgeSessions sessions) : IJudgeSessionLis
             Number = session.Number,
             StepId = session.StepId,
             Round = session.Round,
+            Moment = session.Moment,
+            Situations = session.Situations,
             FilesLeft = session.FilesLeft,
             FilesPutBack = session.FilesPutBack,
         })];

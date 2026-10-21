@@ -8,11 +8,18 @@ public static class JudgeButtons
 {
     public const string ReportSituation = "report_situation";
 
+    public const string AskPerson = "ask_person";
+
     public const string Done = "done";
 
     public const string ReportDescription =
         "Report one situation you found, once per situation, quoting the record as evidence. "
         + "Use the criterion that fits, or other with a proposedName for a new row.";
+
+    public const string AskDescription =
+        "Ask the person about one thing, once per question, quoting the record as evidence. "
+        + "Use the criterion that fits. Ask only when the run would otherwise spend effort that "
+        + "cannot lead anywhere, or has done something the rules forbid.";
 
     public const string DoneDescription =
         "Press this once at the end, whether or not you named anything. It closes this session.";
@@ -32,15 +39,39 @@ public static class JudgeButtons
             additionalProperties = false,
         })!;
 
+    private static readonly string AskSchema =
+        JsonSerializer.Serialize(new
+        {
+            type = "object",
+            properties = new
+            {
+                criterion = new { type = "string", @enum = JudgeCriteria.Ids },
+                seen = new { type = "string" },
+                evidence = new { type = "string" },
+                question = new { type = "string" },
+            },
+            required = new[] { "criterion", "seen", "evidence", "question" },
+            additionalProperties = false,
+        })!;
+
     private static readonly string DoneSchema =
         """{"type":"object","properties":{},"additionalProperties":false}""";
 
-    /// <summary>The two buttons' names and schemas, as MCP tools/list wants them.</summary>
+    /// <summary>The two buttons every session offers, as MCP tools/list wants them.</summary>
     public static IReadOnlyList<(string Name, string Description, string Schema)> All { get; } =
     [
         (ReportSituation, ReportDescription, ReportSchema),
         (Done, DoneDescription, DoneSchema),
     ];
+
+    /// <summary>
+    /// The buttons one session offers: asking only where something can still be paused, which is
+    /// after a round and before Land.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Description, string Schema)> Offered(JudgeMoment moment) =>
+        moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand
+            ? [.. All, (AskPerson, AskDescription, AskSchema)]
+            : All;
 
     /// <summary>The criterion a press names, or null when it is not one of the rows.</summary>
     public static string? ReadCriterion(string? said) =>

@@ -122,8 +122,21 @@ public static class AgentPrompts
     /// What a conflict judge session is told (ADR-014 §3). It watches beside the run and records
     /// situations; it is never one of the run's steps and never changes anything.
     /// </summary>
-    public static string Judge(TaskBrief brief) =>
-        $"""
+    public static string Judge(TaskBrief brief, JudgeMoment moment)
+    {
+        var asking = moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand;
+        var questionsFile = asking
+            ? "- `questions.json`: the questions you asked earlier in this run, with their reasons, the person's answers and any words they gave.\n"
+            : "";
+        var askRule = asking
+            ? $"""
+
+              Ask the person with `{JudgeButtons.AskPerson}` when the run would otherwise spend effort that cannot lead anywhere, or has done something the rules forbid. Ask about one thing per press, quoting the record as evidence in `evidence`, saying what you saw in `seen`, and putting the question in `question`. Do not ask again about something `questions.json` already shows answered, unless something new has happened. There is no limit on how often you ask.
+
+              """
+            : "";
+
+        return $"""
         {JudgeHeader(brief)}
 
         You are the conflict judge: you watch this run from the side and record what goes wrong. You are not one of the run's steps, and the card is not your task.
@@ -138,7 +151,7 @@ public static class AgentPrompts
         - `card.md`: the card's title and text, or one line saying it could not be read.
         - `change.diff`: everything the run changed from the base commit to its head.
         - `numbers.json`: the tool's own numbers about this run.
-
+        {questionsFile}
         These are what the numbers mean:
         - `roundsSinceLastDecision`: how many rounds the loop has added since its last decision. It is 0 after the workflow's own Review or Check.
         - `openFindings` and `lowestOpenFindings`: how many findings the run holds open, and the lowest that count has been. Empty until the tool keeps them.
@@ -150,11 +163,12 @@ public static class AgentPrompts
         {string.Join(Environment.NewLine, JudgeCriteria.Rows.Select(row => $"- `{row.Id}`: {row.LooksFor}. Where: {row.Where}."))}
 
         Press `{JudgeButtons.ReportSituation}` once for each situation you find, quoting the record as evidence in `evidence`, and saying what you saw in `seen`. When a situation rests on one of the numbers, quote that number in `evidence`. Use `other` only when no row fits, and then give a short `proposedName` for a new row.
-
+        {askRule}
         Name `{JudgeCriteria.NoCostFigure}` only when `stepsWithoutCost` is above zero. While that number is empty or 0, the tool drops the press.
 
         Press `{JudgeButtons.Done}` once at the end, whether or not you named anything. Nothing you write in your reply is read; only your presses count.
         """;
+    }
 
     /// <summary>The prompt for a step, chosen by its kind.</summary>
     /// <remarks>

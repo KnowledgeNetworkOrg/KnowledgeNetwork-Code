@@ -274,10 +274,10 @@ public sealed class ButtonServerTests
     }
 
     [Fact]
-    public void OpenJudge_Always_ListsOnlyItsOwnTwoButtons()
+    public void OpenJudge_AfterSuccess_ListsOnlyItsOwnTwoButtons()
     {
         var server = Server();
-        var session = server.OpenJudge("run", 1);
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterSuccess);
 
         ToolsOf(server.Answer(TokenOf(session), Message("tools/list")))
             .ShouldBe([JudgeButtons.ReportSituation, JudgeButtons.Done]);
@@ -291,7 +291,7 @@ public sealed class ButtonServerTests
     public void Answer_AnInvalidCriterion_IsRefusedAndNamesTheAllowedOnes()
     {
         var server = Server();
-        var session = server.OpenJudge("run", 1);
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
 
         var reply = server.Answer(
             TokenOf(session),
@@ -306,7 +306,7 @@ public sealed class ButtonServerTests
     public void Answer_NoCostFigure_IsRecorded()
     {
         var server = Server();
-        var session = server.OpenJudge("run", 1);
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
 
         var reply = server.Answer(
             TokenOf(session),
@@ -321,7 +321,7 @@ public sealed class ButtonServerTests
     public void Answer_OtherWithoutAProposedName_IsRefused()
     {
         var server = Server();
-        var session = server.OpenJudge("run", 1);
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
 
         var reply = server.Answer(
             TokenOf(session),
@@ -336,7 +336,7 @@ public sealed class ButtonServerTests
     public void Answer_APressAfterDone_IsRefused()
     {
         var server = Server();
-        var session = server.OpenJudge("run", 1);
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
 
         server.Answer(TokenOf(session), PressJudge(JudgeButtons.Done, new { })).Status.ShouldBe(200);
 
@@ -353,12 +353,52 @@ public sealed class ButtonServerTests
     public void Answer_AfterTheJudgeSessionClosed_Returns404()
     {
         var server = Server();
-        var session = server.OpenJudge("run", 1);
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
         var token = TokenOf(session);
 
         session.Dispose();
 
         server.Answer(token, PressJudge(JudgeButtons.Done, new { })).Status.ShouldBe(404);
+    }
+
+    [Fact]
+    public void Answer_AskPersonAtAfterRound_ListsAndRecordsTheQuestion()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterRound);
+
+        ToolsOf(server.Answer(TokenOf(session), Message("tools/list")))
+            .ShouldBe([JudgeButtons.ReportSituation, JudgeButtons.Done, JudgeButtons.AskPerson]);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(
+                JudgeButtons.AskPerson,
+                new { criterion = "rule-gap", seen = "x", evidence = "y", question = "Is this allowed?" }));
+
+        Result(reply)["isError"].ShouldBeNull();
+
+        var situation = session.Situations.ShouldHaveSingleItem();
+
+        situation.Asked.ShouldBeTrue();
+        situation.Question.ShouldBe("Is this allowed?");
+    }
+
+    [Fact]
+    public void Answer_AskPersonAtAfterSuccess_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterSuccess);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(
+                JudgeButtons.AskPerson,
+                new { criterion = "rule-gap", seen = "x", evidence = "y", question = "Is this allowed?" }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("No such button", Case.Sensitive);
+        session.Situations.ShouldBeEmpty();
     }
 
     private static string Text(ButtonReply reply) =>

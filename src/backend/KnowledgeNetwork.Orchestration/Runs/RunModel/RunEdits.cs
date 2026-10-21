@@ -133,12 +133,17 @@ public static class RunEdits
 
         if (change.Answer is { } answer)
         {
-            applied = applied.WithStep(change.InsertAfterPosition, step => step with { Decision = answer });
+            applied = applied.WithStep(change.InsertAfterPosition, step => step with
+            {
+                Decision = answer,
+                EndedLoop = change.EndedLoop ?? step.EndedLoop,
+                ForACheck = change.ForACheck ?? step.ForACheck,
+            });
         }
 
         if (change.DropsTheLoopsWaitingSteps)
         {
-            applied = applied.RemovingLoopStepsAfter(change.InsertAfterPosition);
+            applied = applied.RemovingLoopStepsAfter(change.InsertAfterPosition, change.EndedLoop);
         }
 
         applied = applied.InsertingAfter(change.InsertAfterPosition, change.Stage, change.Added);
@@ -155,13 +160,14 @@ public static class RunEdits
     /// decision, and nothing is dropped, or every workflow step after it would be. A dropped step
     /// is kept in <see cref="Run.DroppedSteps"/>.
     /// </summary>
-    public static Run RemovingLoopStepsAfter(this Run run, int position)
+    public static Run RemovingLoopStepsAfter(this Run run, int position, RunStepOrigin? endedLoop = null)
     {
         Within(run, position);
 
         var pause = run.Steps[position];
+        var loop = endedLoop ?? pause.Origin;
 
-        if (pause.Origin == RunStepOrigin.Workflow)
+        if (loop == RunStepOrigin.Workflow)
         {
             return run;
         }
@@ -178,7 +184,7 @@ public static class RunEdits
                 continue;
             }
 
-            if (step.Origin == pause.Origin)
+            if (step.Origin == loop)
             {
                 dropped.Add(step);
 

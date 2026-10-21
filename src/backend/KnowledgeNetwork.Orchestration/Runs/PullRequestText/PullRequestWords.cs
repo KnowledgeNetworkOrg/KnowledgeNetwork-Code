@@ -102,6 +102,12 @@ public sealed class PullRequestWords(
     /// <summary>The heading the draft names each locked file still waiting for the person under.</summary>
     private const string LockedFilesWaitingHeading = "Locked files waiting for the person";
 
+    /// <summary>The heading every question the judge asked the person is listed under.</summary>
+    private const string ConflictJudgeQuestionsHeading = "Raised by the conflict judge";
+
+    /// <summary>The heading every pause, and what was answered at it, is listed under.</summary>
+    private const string AskedThePersonHeading = "Where the run asked the person";
+
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
     public static string Title(Run run) =>
         run.CardTitle is { Length: > 0 } title ? title : $"Run {run.Id} on {run.Repository}";
@@ -130,6 +136,8 @@ public sealed class PullRequestWords(
         string? withoutResolutionCheck;
         string? changedAfterTheLastReview;
         string? lockedFilesWaiting;
+        string? judgeQuestions;
+        string? askedThePerson;
         var reply = "";
         ReviewVerdict? reviewVerdict = null;
 
@@ -149,6 +157,8 @@ public sealed class PullRequestWords(
                 run, await LastContinueWithoutResolutionCheckReplyAsync(run, run.Directory!, cancellationToken));
             changedAfterTheLastReview = await ChangedAfterTheLastReviewSectionAsync(run, run.Directory!, cancellationToken);
             lockedFilesWaiting = await LockedFilesWaitingSectionAsync(run, card, cancellationToken);
+            judgeQuestions = await ConflictJudgeQuestionsSectionAsync(run, run.Directory!, cancellationToken);
+            askedThePerson = await AskedThePersonSectionAsync(run, run.Directory!, cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -161,6 +171,8 @@ public sealed class PullRequestWords(
             withoutResolutionCheck = null;
             changedAfterTheLastReview = null;
             lockedFilesWaiting = null;
+            judgeQuestions = null;
+            askedThePerson = null;
             reply = "";
             reviewVerdict = null;
         }
@@ -177,6 +189,8 @@ public sealed class PullRequestWords(
             changedAfterTheLastReview,
             lockedFilesWaiting,
             ContinueWithoutResolutionConflictSection(run),
+            judgeQuestions,
+            askedThePerson,
             RunBlock.Write(run, reply, assumptions, reviewVerdict));
     }
 
@@ -196,6 +210,8 @@ public sealed class PullRequestWords(
         string? changedAfterTheLastReview,
         string? lockedFilesWaiting,
         string? withoutResolutionConflict,
+        string? judgeQuestions,
+        string? askedThePerson,
         string runBlock)
     {
         var body = new StringBuilder();
@@ -285,6 +301,22 @@ public sealed class PullRequestWords(
             body.AppendLine($"## {ContinueWithoutResolutionConflictHeading}");
             body.AppendLine();
             body.AppendLine(withoutResolutionConflict);
+        }
+
+        if (judgeQuestions is not null)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {ConflictJudgeQuestionsHeading}");
+            body.AppendLine();
+            body.AppendLine(judgeQuestions);
+        }
+
+        if (askedThePerson is not null)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {AskedThePersonHeading}");
+            body.AppendLine();
+            body.AppendLine(askedThePerson);
         }
 
         // The changes no review saw: a Fix or Resolve after the last review, or the stray files a
@@ -656,6 +688,158 @@ public sealed class PullRequestWords(
 
         return $"A person chose to land without merging {baseBranch} in. This pull request conflicts "
             + $"with {baseBranch}, and the conflict is resolved on GitHub.";
+    }
+
+    /// <summary>
+    /// Every question the judge asked, with what it saw and the person's answer, then one line
+    /// counting the situations it recorded without asking. Null when it did neither.
+    /// </summary>
+    private async Task<string?> ConflictJudgeQuestionsSectionAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var asked = run.Steps
+            .SelectMany(step => (step.Concerns ?? [])
+                .Where(concern => concern.Kind == PauseConcernKind.JudgeQuestion)
+                .Select(concern => (Step: step, Concern: concern)))
+            .ToList();
+
+        var recorded = judgeSessions?.Of(run.Id)
+            .Where(session => session.Moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand)
+            .SelectMany(session => session.Situations)
+            .Count(situation => !situation.Asked && situation.WrittenBy == "judge") ?? 0;
+
+        if (asked.Count == 0 && recorded == 0)
+        {
+            return null;
+        }
+
+        var section = new StringBuilder();
+
+        foreach (var (step, concern) in asked)
+        {
+            section.AppendLine($"- **{concern.Id}** {concern.Sentence}");
+
+            if (concern.Seen is { Length: > 0 } seen)
+            {
+                section.AppendLine($"  It saw: {seen}");
+            }
+
+            var words = await DecisionWordsAsync(run, step, directory, cancellationToken);
+            section.AppendLine($"  Answer: {AnswerWord(step.Decision)}{WordsClause(words)}");
+        }
+
+        if (recorded > 0)
+        {
+            if (section.Length > 0)
+            {
+                section.AppendLine();
+            }
+
+            section.AppendLine(
+                $"The conflict judge also recorded {recorded} "
+                + $"{(recorded == 1 ? "situation" : "situations")} in this run that it did not ask about. "
+                + "They are in the reports folder on the machine that ran it.");
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>Every pause in order, each concern by id and kind, and the answer given there.</summary>
+    private async Task<string?> AskedThePersonSectionAsync(
+        Run run,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var pauses = LoopRules.PausesOf(run);
+
+        if (pauses.Count == 0)
+        {
+            return null;
+        }
+
+        var section = new StringBuilder();
+
+        foreach (var pause in pauses)
+        {
+            var step = run.Steps[pause.Position];
+            var words = await DecisionWordsAsync(run, step, directory, cancellationToken);
+
+            if (step.Origin == RunStepOrigin.LockedFiles && pause.Concerns.Count == 1)
+            {
+                section.AppendLine(
+                    $"- Locked files: {pause.Concerns[0].Sentence} {AnswerWord(pause.Answer)}{WordsClause(words)}");
+
+                continue;
+            }
+
+            section.AppendLine($"- Pause {pause.Position + 1} ({LoopWord(pause.Loop)}): {AnswerWord(pause.Answer)}{WordsClause(words)}");
+
+            foreach (var concern in pause.Concerns)
+            {
+                var seen = concern.Seen is { Length: > 0 } value ? $" It saw: {value}" : "";
+
+                section.AppendLine($"  - {concern.Id} ({ConcernWord(concern.Kind)}): {concern.Sentence}{seen}");
+            }
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    private static string ConcernWord(PauseConcernKind kind) => kind switch
+    {
+        PauseConcernKind.LoopReason => "the loop's reason",
+        PauseConcernKind.ReviewerQuestion => "a reviewer's question",
+        PauseConcernKind.JudgeQuestion => "the judge's question",
+        _ => "locked files",
+    };
+
+    private static string LoopWord(RunStepOrigin loop) => loop switch
+    {
+        RunStepOrigin.ReviewLoop => "review loop",
+        RunStepOrigin.CheckLoop => "check loop",
+        RunStepOrigin.LandLoop => "Land loop",
+        RunStepOrigin.ConflictJudge => "conflict judge",
+        RunStepOrigin.LockedFiles => "locked files",
+        _ => "workflow",
+    };
+
+    private static string AnswerWord(DecideAnswer? answer) => answer switch
+    {
+        DecideAnswer.ContinueWithFeedback => "continued with feedback",
+        DecideAnswer.ContinueWithoutResolution => "continued without resolution",
+        DecideAnswer.Allow => "allowed",
+        DecideAnswer.Drop => "dropped",
+        DecideAnswer.Pause => "paused",
+        _ => "not answered yet",
+    };
+
+    private static string WordsClause(string? words) =>
+        words is { Length: > 0 } ? $" with: {words.ReplaceLineEndings(" ").Trim()}" : "";
+
+    private async Task<string?> DecisionWordsAsync(
+        Run run,
+        RunStep step,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        if (step.Commit is not { Length: > 0 } commit)
+        {
+            return null;
+        }
+
+        try
+        {
+            return StepFiles.WithoutFindings(await commits.FileAsync(
+                directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken));
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not read the answer at {Step}", run.Id, step.Name);
+
+            return null;
+        }
     }
 
     /// <summary>

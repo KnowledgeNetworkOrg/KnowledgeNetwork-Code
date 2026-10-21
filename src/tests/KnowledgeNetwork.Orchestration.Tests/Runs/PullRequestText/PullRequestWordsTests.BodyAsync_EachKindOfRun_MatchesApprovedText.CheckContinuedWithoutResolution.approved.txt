@@ -15,6 +15,11 @@ A person chose to land this change although its last check did not pass. This is
 > FAIL
 > ReaderTests fails.
 
+## Where the run asked the person
+
+- Pause 5 (check loop): continued without resolution
+  - 5.1 (the loop's reason):
+
 ## What the agent assumed
 
 It recorded nothing that it had to guess at.

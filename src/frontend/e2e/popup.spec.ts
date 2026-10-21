@@ -9,12 +9,13 @@ import {
   failedRun,
   finishedRun,
   interruptedRun,
+  judgeAskingRun,
   mergeableRun,
   pausedRun,
   reviewedRun,
 } from './support/data'
 import { expect, test } from './support/test'
-import type { PullRequestRun } from '../src/api/runs'
+import type { JudgeSession, PullRequestRun } from '../src/api/runs'
 
 // The start sheet has no role of its own; it is the outermost box in the popup that holds a cancel button.
 const startSheet = (page: Page) =>
@@ -269,6 +270,77 @@ test('At a decision the popup’s send button reads Continue with feedback, its 
   await expect(dialog(page).getByRole('button', { name: 'pause run', exact: true })).toBeVisible()
   await expect(dialog(page).getByRole('button', { name: 'continue without resolution', exact: true })).toBeVisible()
   await expect(dialog(page).getByRole('button', { name: /cancel/ })).toHaveCount(0)
+})
+
+test('At the conflict judge\'s pause the popup lists each concern with its id and an asked session says so', async ({
+  page,
+  app,
+}) => {
+  app.runs = [judgeAskingRun()]
+  app.answer('GET', '/api/runs/run-1/judge-sessions', {
+    json: [
+      {
+        runId: 'run-1',
+        number: 1,
+        moment: 'AfterRound',
+        loop: 'ReviewLoop',
+        round: 1,
+        stepId: 3,
+        stepAttempt: 1,
+        startedAt: '2026-10-21T10:00:00Z',
+        finishedAt: '2026-10-21T10:01:00Z',
+        agent: 'claude',
+        model: 'haiku',
+        effort: null,
+        outcome: 'Done',
+        situations: [
+          {
+            criterion: 'rule-gap',
+            proposedName: null,
+            seen: 'The change ignores the card.',
+            evidence: 'card.md:1',
+            writtenBy: 'judge',
+            asked: true,
+            question: 'Is this allowed?',
+          },
+        ],
+        filesLeft: [],
+        filesPutBack: [],
+        turns: 1,
+        durationMs: 1000,
+        modelMs: 1000,
+        sizeInDollars: null,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+      } satisfies JudgeSession,
+    ],
+  })
+  await app.open()
+  await openPopup(page)
+
+  const concerns = dialog(page).getByRole('listitem').filter({ hasText: /^5\.\d/ })
+
+  await expect(concerns).toHaveCount(2)
+  await expect(concerns.nth(0)).toContainText('5.1')
+  await expect(concerns.nth(0)).toContainText('Is this allowed?')
+  await expect(concerns.nth(1)).toContainText('5.2')
+  await expect(concerns.nth(1)).toContainText('Should the reader stay unbuffered?')
+  await expect(dialog(page)).toContainText('asked the person')
+})
+
+test("A loop's own decision with no concerns joined shows as before, with no concern list", async ({
+  page,
+  app,
+}) => {
+  app.runs = [decidingRun()]
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page).getByRole('button', { name: /continue with feedback/i })).toBeVisible()
+  await expect(dialog(page)).not.toContainText('what the run is asking about')
 })
 
 test('In the popup, Continue with feedback sends the typed words with the ContinueWithFeedback answer', async ({

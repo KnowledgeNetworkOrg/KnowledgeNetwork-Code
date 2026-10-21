@@ -26,7 +26,8 @@ public sealed class RunLanding(
     TimeProvider time,
     IConflictJudge? judge,
     ILogger<RunLanding> logger,
-    ILockedFilesGuard? lockedFiles = null)
+    ILockedFilesGuard? lockedFiles = null,
+    JudgePauses? judgePauses = null)
 {
     /// <summary>
     /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
@@ -102,7 +103,13 @@ public sealed class RunLanding(
         // A Land the person continued without resolution runs without a trial.
         if (!LoopRules.TriesBeforeLand(run))
         {
-            await JudgeBeforeLandAsync(runId, run, attempt, stopping);
+            if (await JudgeBeforeLandAsync(runId, run, attempt, stopping) is { } paused)
+            {
+                await ReachAsync(runId, paused, stopping, card);
+
+                return false;
+            }
+
             await LandAsync(runId, attempt, card, stopping);
 
             return false;
@@ -147,7 +154,13 @@ public sealed class RunLanding(
 
         if (decision.Change is not { } change)
         {
-            await JudgeBeforeLandAsync(runId, run, attempt, stopping);
+            if (await JudgeBeforeLandAsync(runId, run, attempt, stopping) is { } paused)
+            {
+                await ReachAsync(runId, paused, stopping, card);
+
+                return false;
+            }
+
             await LandAsync(runId, attempt, card, stopping);
 
             return false;
@@ -177,12 +190,16 @@ public sealed class RunLanding(
         // its reason in the pull request's account of the run (#194, #268).
         await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping, card);
 
+        JudgePause? pause = null;
+
         if (judge is not null && run.Judge is not null)
         {
+            IReadOnlyList<JudgeQuestion> asked = [];
+
             try
             {
                 // The trial is where the Land loop's round, or the round before Land, ends (ADR-014 §2).
-                await judge.RunAsync(
+                asked = await judge.RunAsync(
                     runId,
                     JudgeMoment.AfterRound,
                     change.InsertAfterPosition,
@@ -193,6 +210,20 @@ public sealed class RunLanding(
             {
                 logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after its trial merge", runId);
             }
+
+            if (judgePauses is not null && runs.Find(runId) is { } ended)
+            {
+                pause = judgePauses.AfterRound(runId, ended, change.InsertAfterPosition, decision, asked);
+            }
+        }
+
+        // A question is reached only once the pull request shows why the run stopped. A decision
+        // directly before the Resolve stops the walk there rather than letting it resolve.
+        if (pause is not null)
+        {
+            await ReachAsync(runId, pause, stopping, card);
+
+            return false;
         }
 
         // A decision is reached only once the pull request shows why the run stopped, so a person
@@ -213,6 +244,14 @@ public sealed class RunLanding(
         logger.LogInformation("Run {RunId} decides at a Decide step after {Position}.", runId, change.InsertAfterPosition);
 
         return false;
+    }
+
+    /// <summary>Updates the pull request for a pause, then marks its decision reached.</summary>
+    private async Task ReachAsync(string runId, JudgePause pause, CancellationToken stopping, string card)
+    {
+        await draftPullRequests.KeepPullRequestCurrentAsync(runId, pause.Position, stopping, card);
+
+        runs.Update(runId, current => current.Waiting(pause.Position, time.GetUtcNow()));
     }
 
     /// <summary>
@@ -309,21 +348,35 @@ public sealed class RunLanding(
         return sentence;
     }
 
-    private async Task JudgeBeforeLandAsync(string runId, Run run, LiveAttempt attempt, CancellationToken stopping)
+    /// <summary>
+    /// Runs the before-Land session and writes its questions as a pause directly before Land. Null
+    /// when it asked nothing, so Land may publish.
+    /// </summary>
+    private async Task<JudgePause?> JudgeBeforeLandAsync(
+        string runId, Run run, LiveAttempt attempt, CancellationToken stopping)
     {
         if (judge is null || run.Judge is null)
         {
-            return;
+            return null;
         }
+
+        IReadOnlyList<JudgeQuestion> asked = [];
 
         try
         {
-            await judge.RunAsync(runId, JudgeMoment.BeforeLand, run.Steps.Count - 2, null, attempt.Token);
+            asked = await judge.RunAsync(runId, JudgeMoment.BeforeLand, run.Steps.Count - 2, null, attempt.Token);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Run {RunId} could not run its conflict judge before landing", runId);
         }
+
+        if (judgePauses is null || runs.Find(runId) is not { } current)
+        {
+            return null;
+        }
+
+        return judgePauses.BeforeLand(runId, current, asked);
     }
 
     /// <summary>

@@ -1358,6 +1358,27 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
+    public void AfterTrial_AConflictJudgeDecisionBetweenTwoResolves_CountsFromTheLandDecisionBeforeIt()
+    {
+        // A judge's pause outside a loop does not restart the conflict tries: the count walks past
+        // it to the Land loop's own decision at round 1, so two rounds have passed, under the limit
+        // of 3. Stopping at the judge's decision would count three and ask the person instead.
+        var run = Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, stage: RunStage.Review),
+            Resolve(1), CheckStep(LL, 1, stage: RunStage.Delivery),
+            Decision(LL, 1, RunStage.Delivery),
+            Resolve(2), CheckStep(LL, 2, stage: RunStage.Delivery),
+            ConflictJudgeDecision(RunStage.Delivery),
+            Resolve(3), CheckStep(LL, 3, stage: RunStage.Delivery)) with { BaseBranch = "main" };
+
+        var decision = LoopRules.AfterTrial(run, ["a.cs"]);
+
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
+        decision.Change!.Added[0].Round.ShouldBe(4);
+    }
+
+    [Fact]
     public void AfterTrial_RunStoredWithCheckLoopStepsInsideLand_StillCountsTheResolves()
     {
         // A run stored before the Land loop owned its Check holds the check loop's steps between
@@ -2026,6 +2047,163 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
+    public void RoundsSinceLastDecision_ConflictJudgeDecisionBetweenRounds_IsPassedOver()
+    {
+        // A judge's pause outside a loop leaves the loop's count and its own decision behind it.
+        var run = Run(
+            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
+            Fix(CL, 4),
+            ConflictJudgeDecision(),
+            CheckStep(CL, 4));
+
+        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
+    }
+
+    [Fact]
+    public void PausesOf_ReviewFlag_RaisesAReviewersQuestionConcern()
+    {
+        // A reviewer's flag is the reviewer's question, not the loop's own reason.
+        var run = Around(ReviewStep(W, null));
+
+        var decision = Ended(
+            run,
+            3,
+            verdict: ReviewVerdict.Revise,
+            flag: new Flag { Category = "scope", Question = "Is this too broad?" });
+
+        var applied = run.Applying(decision.Change!);
+        var pause = LoopRules.PausesOf(applied).ShouldHaveSingleItem();
+
+        pause.Concerns.ShouldHaveSingleItem().Kind.ShouldBe(PauseConcernKind.ReviewerQuestion);
+    }
+
+    [Fact]
+    public void AfterAnswer_DropAtALockedFilesDecisionBeforeAConflictJudgeDecisionAndLand_AddsTheCheck()
+    {
+        // The judge's decision is passed over, so the Drop still sees Land directly after it.
+        var run = Around(
+            LockedFilesDecision(RunStage.Delivery),
+            ConflictJudgeDecision(RunStage.Delivery));
+
+        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.Drop);
+
+        decision.Change!.Added.ShouldHaveSingleItem().Kind.ShouldBe(RunStepKind.Check);
+    }
+
+    [Fact]
+    public void AfterAnswer_DropAtALockedFilesDecisionBeforeALoopDecisionAndLand_AddsNoCheck()
+    {
+        // A loop's own decision is not passed over: Land is not directly after the locked files.
+        var run = Around(
+            LockedFilesDecision(RunStage.Delivery),
+            Decision(RL, 0, RunStage.Delivery));
+
+        var decision = LoopRules.AfterAnswer(run, 3, DecideAnswer.Drop);
+
+        decision.Change!.Added.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionAtAConflictJudgeDecisionBeforeAWorkflowStep_EndsNoLoop()
+    {
+        var run = Run(
+            ReviewStep(W, null),
+            ConflictJudgeDecision(),
+            CheckStep(W, null));
+
+        var decision = LoopRules.AfterAnswer(run, 1, DecideAnswer.ContinueWithoutResolution);
+
+        decision.Change!.EndedLoop.ShouldBeNull();
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionAtAConflictJudgeDecisionBeforeAReviewLoopFix_EndsTheReviewLoop()
+    {
+        var run = Run(
+            ReviewStep(RL, 1),
+            ConflictJudgeDecision(),
+            Fix(RL, 1));
+
+        var decision = LoopRules.AfterAnswer(run, 1, DecideAnswer.ContinueWithoutResolution);
+
+        decision.Change!.EndedLoop.ShouldBe(RL);
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionAtAConflictJudgeDecisionBeforeALandLoopFix_MarksItForACheck()
+    {
+        var run = Run(
+            Resolve(1),
+            CheckStep(LL, 1, stage: RunStage.Delivery),
+            ConflictJudgeDecision(RunStage.Delivery),
+            Fix(LL, 1) with { ForACheck = true });
+
+        var decision = LoopRules.AfterAnswer(run, 2, DecideAnswer.ContinueWithoutResolution);
+
+        decision.Change!.EndedLoop.ShouldBe(LL);
+        decision.Change.ForACheck.ShouldBe(true);
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionAtAConflictJudgeDecisionBeforeAResolve_LandsWithoutTheTrial()
+    {
+        var run = Run(ConflictJudgeDecision(), Resolve(1));
+
+        var decision = LoopRules.AfterAnswer(run, 0, DecideAnswer.ContinueWithoutResolution);
+
+        decision.Change!.EndedLoop.ShouldBe(LL);
+        decision.Change.ForACheck.ShouldBeNull();
+
+        var answered = run.Applying(decision.Change);
+
+        answered.Steps.ShouldNotContain(step => LoopRules.IsResolve(step));
+        LoopRules.LandContinuedWithoutResolution(answered).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionAtAConflictJudgeDecisionBeforeALandFix_DoesNotClaimLandedWithAConflict()
+    {
+        var run = Run(
+            Resolve(1),
+            CheckStep(LL, 1, stage: RunStage.Delivery),
+            ConflictJudgeDecision(RunStage.Delivery),
+            Fix(LL, 1) with { ForACheck = true });
+
+        var decision = LoopRules.AfterAnswer(run, 2, DecideAnswer.ContinueWithoutResolution);
+
+        var answered = run.Applying(decision.Change!);
+
+        LoopRules.LandContinuedWithoutResolution(answered).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void PausesOf_ConflictJudgeDecision_ListsItsConcerns()
+    {
+        var run = Run(ConflictJudgeDecision() with
+        {
+            Detail = "The conflict judge has something to ask the person.",
+            Concerns =
+            [
+                new PauseConcern { Id = "5.1", Kind = PauseConcernKind.LoopReason, Sentence = "A reason." },
+                new PauseConcern
+                {
+                    Id = "5.2",
+                    Kind = PauseConcernKind.JudgeQuestion,
+                    Sentence = "Is this allowed?",
+                    Seen = "The change ignores the card.",
+                },
+            ],
+        });
+
+        var pause = LoopRules.PausesOf(run).ShouldHaveSingleItem();
+
+        pause.Concerns.Select(concern => concern.Id).ShouldBe(["5.1", "5.2"]);
+        pause.Concerns[1].Seen.ShouldBe("The change ignores the card.");
+    }
+
+    [Fact]
     public void ChoicesAt_LockedFilesDecision_IsAllowDropAndPause()
     {
         LoopRules.ChoicesAt(LockedFilesDecision()).ShouldBe([DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause]);
@@ -2046,6 +2224,12 @@ public sealed class LoopRulesTests
         pause.Reason.ShouldBe("This step changed a locked file: CLAUDE.md.");
         pause.Answer.ShouldBe(DecideAnswer.Allow);
     }
+
+    private static RunStep ConflictJudgeDecision(RunStage stage = RunStage.Implementation) =>
+        StepBuilder.Decide(RunStepOrigin.ConflictJudge).InStage(stage).Build() with
+        {
+            Detail = "The conflict judge has something to ask the person.",
+        };
 
     private static RunStep LockedFilesDecision(RunStage stage = RunStage.Implementation) =>
         StepBuilder.Decide(RunStepOrigin.LockedFiles).InStage(stage).Build() with

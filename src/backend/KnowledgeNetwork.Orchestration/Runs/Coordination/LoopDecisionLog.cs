@@ -53,6 +53,14 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
             case RunStepOrigin.LockedFiles:
                 logger.LogInformation("Run {RunId} carries on with its change to locked files {Answer}.", runId, answer == DecideAnswer.Allow ? "allowed" : "dropped");
                 break;
+
+            case RunStepOrigin.ConflictJudge when answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution from the conflict judge's decision.", runId);
+                break;
+
+            case RunStepOrigin.ConflictJudge:
+                logger.LogInformation("Run {RunId} carries on from the conflict judge's decision with feedback.", runId);
+                break;
         }
     }
 

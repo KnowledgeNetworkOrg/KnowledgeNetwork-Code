@@ -71,6 +71,8 @@ public sealed class CoordinatorParts
 
         CommitPoints = new(commits, loggerFactory.CreateLogger<StepCommitPoints>());
 
+        JudgePauses = judgeSessions is null ? null : new(runs, judgeSessions);
+
         Workspaces = new(
             runs, workspaces, StepMoves, Stopping, runOptions, time, loggerFactory.CreateLogger<RunWorkspaces>());
 
@@ -88,7 +90,8 @@ public sealed class CoordinatorParts
             time,
             judge,
             loggerFactory.CreateLogger<RunLanding>(),
-            lockedFiles);
+            lockedFiles,
+            JudgePauses);
 
         Walking = new(
             runs,
@@ -109,7 +112,8 @@ public sealed class CoordinatorParts
             Landing,
             CommitPoints,
             judge,
-            loggerFactory.CreateLogger<RunWalking>());
+            loggerFactory.CreateLogger<RunWalking>(),
+            JudgePauses);
 
         Cancelling = new(
             runs,
@@ -148,6 +152,8 @@ public sealed class CoordinatorParts
     internal StepStopping Stopping { get; }
 
     internal StepCommitPoints CommitPoints { get; }
+
+    internal JudgePauses? JudgePauses { get; }
 
     internal RunWorkspaces Workspaces { get; }
 

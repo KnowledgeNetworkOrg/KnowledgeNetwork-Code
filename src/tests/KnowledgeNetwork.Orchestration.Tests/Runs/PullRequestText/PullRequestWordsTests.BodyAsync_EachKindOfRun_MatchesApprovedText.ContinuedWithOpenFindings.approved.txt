@@ -19,6 +19,11 @@ Must fix:
 
 1. src/Reader.cs:2 does not buffer.
 
+## Where the run asked the person
+
+- Pause 5 (review loop): continued without resolution
+  - 5.1 (the loop's reason):
+
 ## What the agent assumed
 
 It recorded nothing that it had to guess at.

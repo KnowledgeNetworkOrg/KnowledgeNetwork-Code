@@ -703,6 +703,149 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task Body_ConflictJudgeQuestion_ListsItUnderBothNewHeadings()
+    {
+        // A question the judge asked is one of the run's concerns, so the body lists it with its
+        // answer, and lists the pause it stopped at with every concern's own id.
+        var decision = new PauseConcern
+        {
+            Id = "5.1",
+            Kind = PauseConcernKind.JudgeQuestion,
+            Sentence = "Is this allowed?",
+            Seen = "The change ignores the card.",
+            Reason = "rule-gap",
+            Session = 1,
+            Place = 0,
+        };
+
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ConflictJudge,
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Detail = LoopRules.AnsweredSentence("The judge asked.", DecideAnswer.ContinueWithFeedback),
+                Concerns = [decision],
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits("Must fix: none."), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("## Raised by the conflict judge", Case.Sensitive);
+        body.ShouldContain("Is this allowed?", Case.Sensitive);
+        body.ShouldContain("The change ignores the card.", Case.Sensitive);
+        body.ShouldContain("continued with feedback", Case.Sensitive);
+        body.ShouldContain("## Where the run asked the person", Case.Sensitive);
+        body.ShouldContain("5.1 (the judge's question)", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_JudgeRecordedSituationsOnly_CountsThemInOneLine()
+    {
+        // A session that recorded without asking puts nothing in the body's list, only the count
+        // that says where the situations can be read.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var sessions = new SessionList(
+        [
+            new JudgeSessionSummary
+            {
+                Number = 1,
+                StepId = 3,
+                Moment = JudgeMoment.AfterRound,
+                Situations =
+                [
+                    new JudgeSituation
+                    {
+                        Criterion = "rule-gap",
+                        Seen = "The change ignores the card.",
+                        Evidence = "card.md:1",
+                        WrittenBy = "judge",
+                    },
+                ],
+            },
+        ]);
+
+        var body = await new PullRequestWords(
+                new BodyCommits("Must fix: none."), NullLogger<PullRequestWords>.Instance, sessions)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("## Raised by the conflict judge", Case.Sensitive);
+        body.ShouldContain("recorded 1 situation", Case.Sensitive);
+        body.ShouldNotContain("## Where the run asked the person", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_JudgeSessionThatDidNotRun_HasNoJudgeSection()
+    {
+        // The tool notes a session that did not run as a situation of its own; the judge named
+        // nothing, so the body says nothing of it.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var sessions = new SessionList(
+        [
+            new JudgeSessionSummary
+            {
+                Number = 1,
+                StepId = 3,
+                Moment = JudgeMoment.AfterRound,
+                Situations =
+                [
+                    new JudgeSituation
+                    {
+                        Criterion = JudgeCriteria.DidNotRun,
+                        Seen = "The judge's agent is not set up.",
+                        Evidence = "The tool wrote this; the judge did not run to completion.",
+                        WrittenBy = "tool",
+                    },
+                ],
+            },
+        ]);
+
+        var body = await new PullRequestWords(
+                new BodyCommits("Must fix: none."), NullLogger<PullRequestWords>.Instance, sessions)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldNotContain("## Raised by the conflict judge", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task Body_AChangeNoReviewSaw_ListsTheSucceededFixAndResolve()
     {
         // A check-loop Fix and a Land-loop Resolve both ran after the last review, so no review saw

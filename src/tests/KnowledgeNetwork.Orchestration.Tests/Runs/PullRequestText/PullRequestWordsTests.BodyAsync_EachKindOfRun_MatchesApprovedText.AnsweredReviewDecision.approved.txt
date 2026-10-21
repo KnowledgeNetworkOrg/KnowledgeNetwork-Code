@@ -15,6 +15,11 @@ The review level was **Minimal**: Fix Must fix findings only; one reviewer signs
 
 Must fix: none.
 
+## Where the run asked the person
+
+- Pause 5 (review loop): continued with feedback
+  - 5.1 (the loop's reason): A flag.
+
 ## What the agent assumed
 
 It recorded nothing that it had to guess at.

@@ -2637,6 +2637,45 @@ public sealed class SqliteRunStoreTests : IDisposable
         restarted.Steps[2].ConflictedFiles.ShouldBe(["a.cs", "b.cs"]);
     }
 
+    [Fact]
+    public void Add_PauseConcernsAndEndedLoop_ReadThemBack()
+    {
+        // Concerns and the loop an answer ended ride in the same JSON step list, so an old row
+        // reads both as null and a new one keeps every concern's own id.
+        var store = NewStore();
+        var steps = Workflow.NewSteps(
+            WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Land)).ToList();
+
+        steps[2] = steps[2] with
+        {
+            Origin = RunStepOrigin.ConflictJudge,
+            EndedLoop = RunStepOrigin.ReviewLoop,
+            Concerns =
+            [
+                new PauseConcern { Id = "3.1", Kind = PauseConcernKind.LoopReason, Sentence = "A reason." },
+                new PauseConcern
+                {
+                    Id = "3.2",
+                    Kind = PauseConcernKind.JudgeQuestion,
+                    Sentence = "Is this allowed?",
+                    Seen = "The change ignores the card.",
+                    Reason = "rule-gap",
+                    Session = 2,
+                    Place = 0,
+                },
+            ],
+        };
+
+        var run = store.Add(NewRun() with { Steps = steps });
+        var restarted = NewStore().Find(run.Id)!;
+
+        restarted.Steps[2].EndedLoop.ShouldBe(RunStepOrigin.ReviewLoop);
+        restarted.Steps[2].Concerns.ShouldNotBeNull();
+        restarted.Steps[2].Concerns![1].Kind.ShouldBe(PauseConcernKind.JudgeQuestion);
+        restarted.Steps[2].Concerns![1].Id.ShouldBe("3.2");
+        restarted.Steps[2].Concerns![1].Session.ShouldBe(2);
+    }
+
     /// <summary>A waiting step a loop added, told apart from the others by its name.</summary>
     private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.CheckLoop) =>
         StepBuilder.Edit().Named(name).InStage(RunStage.Plan).InsertedBy(origin, 1).Build();

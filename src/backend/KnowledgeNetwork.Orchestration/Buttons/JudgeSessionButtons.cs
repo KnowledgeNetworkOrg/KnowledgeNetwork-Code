@@ -15,16 +15,20 @@ public sealed class JudgeSessionButtons : IDisposable
     private bool _done;
     private int _presses;
 
-    internal JudgeSessionButtons(ButtonServer server, string token, string runId, int session, string address)
+    internal JudgeSessionButtons(
+        ButtonServer server, string token, string runId, int session, string address, JudgeMoment moment)
     {
         _server = server;
         Token = token;
         RunId = runId;
         Session = session;
         Address = address;
+        Moment = moment;
     }
 
     public string Address { get; }
+
+    public JudgeMoment Moment { get; }
 
     public IReadOnlyList<JudgeSituation> Situations
     {
@@ -114,6 +118,53 @@ public sealed class JudgeSessionButtons : IDisposable
             });
 
             message = $"Recorded: {criterion}.";
+
+            return true;
+        }
+    }
+
+    /// <summary>Records one question to the person, or says why it was refused.</summary>
+    internal bool TryAsk(
+        string? criterion,
+        string? seen,
+        string? evidence,
+        string? question,
+        out string message)
+    {
+        lock (_gate)
+        {
+            if (_done)
+            {
+                message = "Not recorded: done was already pressed.";
+
+                return false;
+            }
+
+            if (criterion is null || !JudgeCriteria.Holds(criterion))
+            {
+                message = $"Not recorded: criterion must be one of {string.Join(", ", JudgeCriteria.Ids)}.";
+
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(question))
+            {
+                message = "Not recorded: say in question what you are asking the person.";
+
+                return false;
+            }
+
+            _situations.Add(new JudgeSituation
+            {
+                Criterion = criterion,
+                Seen = seen ?? "",
+                Evidence = evidence ?? "",
+                WrittenBy = "judge",
+                Asked = true,
+                Question = question,
+            });
+
+            message = $"Recorded: asked the person about {criterion}.";
 
             return true;
         }

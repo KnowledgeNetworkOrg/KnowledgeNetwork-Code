@@ -851,13 +851,13 @@ public sealed partial class RunCoordinatorTests
     /// <summary>A judge stand-in that removes the folders a stopped tool left.</summary>
     private sealed class RemovingJudge(string folder) : IConflictJudge
     {
-        public Task RunAsync(
+        public Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
             JudgeMoment moment,
             int followedPosition,
             JudgeRound? round,
             CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
 
         public void RemoveLeftoverFolders()
         {

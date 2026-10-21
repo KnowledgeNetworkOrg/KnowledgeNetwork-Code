@@ -203,6 +203,12 @@ public sealed record LoopChange
 
     /// <summary>At an answer: first drop the decision's own loop's waiting steps directly after it.</summary>
     public bool DropsTheLoopsWaitingSteps { get; init; }
+
+    /// <summary>At an answer: the loop the answer ended, when it is not the decision's own.</summary>
+    public RunStepOrigin? EndedLoop { get; init; }
+
+    /// <summary>At an answer: mark the decision as one after a Land-loop Check, when it is.</summary>
+    public bool? ForACheck { get; init; }
 }
 
 /// <summary>What a loop decided.</summary>
@@ -253,6 +259,9 @@ public sealed record PauseFacts
 
     /// <summary>The answer once given, or null while it waits.</summary>
     public DecideAnswer? Answer { get; init; }
+
+    /// <summary>Every concern the person is asked about, each with its own id.</summary>
+    public IReadOnlyList<PauseConcern> Concerns { get; init; } = [];
 }
 
 /// <summary>
@@ -384,20 +393,24 @@ public static class LoopRules
             : [DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause];
 
     /// <summary>
-    /// The nearest step before a position that is not a locked-files decision, or -1. The loops read
-    /// the step a decision answers as the one before it, and a locked-files decision may sit between.
+    /// The nearest step before a position that is not a pause outside a loop, or -1. The loops read
+    /// the step a decision answers as the one before it, and a locked-files or judge's decision may
+    /// sit between.
     /// </summary>
     public static int Before(Run run, int position)
     {
         var at = position - 1;
 
-        while (at >= 0 && run.Steps[at].Origin == RunStepOrigin.LockedFiles)
+        while (at >= 0 && run.Steps[at].Origin is RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge)
         {
             at--;
         }
 
         return at;
     }
+
+    private static bool IsPauseOutsideALoop(RunStep step) =>
+        step.Origin is RunStepOrigin.LockedFiles or RunStepOrigin.ConflictJudge;
 
     /// <summary>Every decision in a run, in order, with what a person reads and chose at each.</summary>
     public static IReadOnlyList<PauseFacts> PausesOf(Run run)
@@ -420,14 +433,39 @@ public static class LoopRules
     private static PauseFacts FactsOf(Run run, int position, RunStep step) => new()
     {
         Position = position,
-        Loop = step.Origin,
+        Loop = step.EndedLoop ?? step.Origin,
         Round = step.Round,
         Reason = ReasonOf(step),
         Choices = ChoicesAt(step),
         Waiting = run.CurrentPosition == position
             && step.State is RunStepState.Waiting or RunStepState.Paused,
         Answer = AnswerAt(step),
+        Concerns = ConcernsOf(step),
     };
+
+    /// <summary>
+    /// The concerns a pause shows: the ones it stores, or one made from its own sentence when it was
+    /// stored before concerns existed.
+    /// </summary>
+    private static IReadOnlyList<PauseConcern> ConcernsOf(RunStep step) =>
+        step.Concerns is { Count: > 0 } stored
+            ? stored
+            : [
+                new PauseConcern
+                {
+                    Id = $"{step.Id}.1",
+                    Kind = ConcernKindOf(step),
+                    Sentence = ReasonOf(step),
+                },
+            ];
+
+    /// <summary>The kind of the one concern a decision shows when it stores none of its own.</summary>
+    public static PauseConcernKind ConcernKindOf(RunStep step) =>
+        step.Origin == RunStepOrigin.LockedFiles
+            ? PauseConcernKind.LockedFiles
+            : step.ReviewerQuestion
+                ? PauseConcernKind.ReviewerQuestion
+                : PauseConcernKind.LoopReason;
 
     private static string ReasonOf(RunStep step) => TrimEnding(step.Detail ?? "", EndingOf(AnswerAt(step)));
 
@@ -465,7 +503,7 @@ public static class LoopRules
         {
             var step = run.Steps[at];
 
-            if (step.Origin == RunStepOrigin.LockedFiles)
+            if (IsPauseOutsideALoop(step))
             {
                 continue;
             }
@@ -696,17 +734,26 @@ public static class LoopRules
             RunStepOrigin.CheckLoop => AfterCheckAnswer(run, decision, answer),
             RunStepOrigin.LandLoop => AfterLandAnswer(run, decision, answer),
             RunStepOrigin.LockedFiles => AfterLockedFilesAnswer(run, decision, answer),
+            RunStepOrigin.ConflictJudge => AfterConflictJudgeAnswer(run, decision, answer),
             _ => LoopDecision.NothingToDo,
         };
     }
 
     /// <summary>
     /// A locked-files decision answered: a Drop directly before Land adds the Check that judges the
-    /// code after the restored files, as a Resolve does.
+    /// code after the restored files, as a Resolve does. A judge's decision directly after it is
+    /// passed over, so the Check still sits before Land.
     /// </summary>
     private static LoopDecision AfterLockedFilesAnswer(Run run, int decision, DecideAnswer answer)
     {
-        IReadOnlyList<RunStep> added = answer == DecideAnswer.Drop && decision + 1 == run.Steps.Count - 1
+        var after = decision + 1;
+
+        while (after < run.Steps.Count && run.Steps[after].Origin == RunStepOrigin.ConflictJudge)
+        {
+            after++;
+        }
+
+        IReadOnlyList<RunStep> added = answer == DecideAnswer.Drop && after == run.Steps.Count - 1
             ? [CheckBeforeLand(run, decision)]
             : [];
 
@@ -715,6 +762,45 @@ public static class LoopRules
             Loop = RunStepOrigin.LockedFiles,
             Outcome = LoopOutcome.Passes,
             Change = ChangeAfter(run, decision, run.Steps[decision].Stage, added) with { Answer = answer },
+        };
+    }
+
+    /// <summary>
+    /// The judge's decision answered. Continue without resolution ends a loop only when the next step
+    /// is one that loop added; before anything else it is feedback with no words, so no step the
+    /// workflow placed is ever skipped.
+    /// </summary>
+    private static LoopDecision AfterConflictJudgeAnswer(Run run, int decision, DecideAnswer answer)
+    {
+        var step = run.Steps[decision];
+        var next = decision + 1 < run.Steps.Count ? run.Steps[decision + 1] : null;
+
+        if (answer == DecideAnswer.ContinueWithFeedback
+            || next is null
+            || next.Origin == RunStepOrigin.Workflow)
+        {
+            return new LoopDecision
+            {
+                Loop = RunStepOrigin.ConflictJudge,
+                Outcome = LoopOutcome.Passes,
+                Change = ChangeAfter(run, decision, step.Stage, []) with { Answer = answer },
+            };
+        }
+
+        var ended = next.Origin;
+        var forACheck = ended == RunStepOrigin.LandLoop && next.ForACheck == true;
+
+        return new LoopDecision
+        {
+            Loop = RunStepOrigin.ConflictJudge,
+            Outcome = LoopOutcome.Passes,
+            Change = ChangeAfter(run, decision, next.Stage, []) with
+            {
+                Answer = answer,
+                DropsTheLoopsWaitingSteps = true,
+                EndedLoop = ended,
+                ForACheck = forACheck ? true : null,
+            },
         };
     }
 
@@ -821,7 +907,8 @@ public static class LoopRules
         // Asking the person wins over going again, so a flag or a repeat is read first.
         if (result.Flag is { } flag)
         {
-            return AsksThePersonAfter(run, position, loop, $"{flag.Category}: {flag.Question}");
+            return AsksThePersonAfter(
+                run, position, loop, $"{flag.Category}: {flag.Question}", reviewerQuestion: true);
         }
 
         if (step.Kind == RunStepKind.Review && result.HadNoProgress)
@@ -960,7 +1047,7 @@ public static class LoopRules
         {
             var step = run.Steps[at];
 
-            if (step.Origin == RunStepOrigin.LockedFiles)
+            if (IsPauseOutsideALoop(step))
             {
                 continue;
             }
@@ -1112,7 +1199,8 @@ public static class LoopRules
         string reason,
         int? round = null,
         bool? forACheck = null,
-        IReadOnlyList<string>? conflictedFiles = null)
+        IReadOnlyList<string>? conflictedFiles = null,
+        bool reviewerQuestion = false)
     {
         var step = run.Steps[position];
 
@@ -1135,6 +1223,7 @@ public static class LoopRules
                         Round = round ?? step.RoundIn(loop),
                         ForACheck = forACheck,
                         ConflictedFiles = conflictedFiles,
+                        ReviewerQuestion = reviewerQuestion,
                     },
                 ]) with
             {

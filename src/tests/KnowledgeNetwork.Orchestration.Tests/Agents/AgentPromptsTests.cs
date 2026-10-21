@@ -1575,7 +1575,7 @@ public sealed class AgentPromptsTests
     [Fact]
     public void Judge_Always_NamesEveryCriterionBothButtonsAndForbidsEdits()
     {
-        var prompt = AgentPrompts.Judge(Brief);
+        var prompt = AgentPrompts.Judge(Brief, JudgeMoment.AfterRound);
 
         foreach (var row in JudgeCriteria.Rows)
         {

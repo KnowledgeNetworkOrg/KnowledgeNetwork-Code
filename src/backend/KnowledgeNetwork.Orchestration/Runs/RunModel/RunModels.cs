@@ -49,6 +49,12 @@ public enum RunStepOrigin
     /// loop's walk passes over it.
     /// </summary>
     LockedFiles,
+
+    /// <summary>
+    /// The Decide step the conflict judge's questions pause a run at (ADR-014 §5). Not a loop: every
+    /// loop's walk passes over it, and it leaves no round in a review thread.
+    /// </summary>
+    ConflictJudge,
 }
 
 /// <summary>Who performs a step. The trust boundary, made visible.</summary>
@@ -274,6 +280,65 @@ public enum DecideAnswer
     Drop,
 }
 
+/// <summary>What one concern in a pause is, so the person can read them apart (ADR-014 §5).</summary>
+public enum PauseConcernKind
+{
+    /// <summary>The loop's own reason for stopping.</summary>
+    LoopReason,
+
+    /// <summary>A reviewer's question, raised through the review loop.</summary>
+    ReviewerQuestion,
+
+    /// <summary>A question the conflict judge asked with <c>ask_person</c>.</summary>
+    JudgeQuestion,
+
+    /// <summary>A locked-files decision, displayed as one entry of its own kind.</summary>
+    LockedFiles,
+}
+
+/// <summary>One thing a pause asks the person about, with its own lasting id.</summary>
+/// <remarks>
+/// The id is the decision's <see cref="RunStep.Id"/> and the concern's number in it, as <c>12.2</c>.
+/// A concern asked again keeps its id, so #444 can name the ones still open.
+/// </remarks>
+public sealed record PauseConcern
+{
+    public required string Id { get; init; }
+
+    public required PauseConcernKind Kind { get; init; }
+
+    /// <summary>What the person reads.</summary>
+    public required string Sentence { get; init; }
+
+    /// <summary>What the judge saw, for a judge's question; null for every other kind.</summary>
+    public string? Seen { get; init; }
+
+    /// <summary>The criterion the judge gave, for a judge's question.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>The judge session that asked, for a judge's question.</summary>
+    public int? Session { get; init; }
+
+    /// <summary>The situation's place in its session, for a judge's question.</summary>
+    public int? Place { get; init; }
+}
+
+/// <summary>A question one judge session asked, as the walk gathers it into a pause.</summary>
+public sealed record JudgeQuestion
+{
+    public required int Session { get; init; }
+
+    public required int Place { get; init; }
+
+    public required string Question { get; init; }
+
+    public required string Reason { get; init; }
+
+    public required string Seen { get; init; }
+
+    public required string Evidence { get; init; }
+}
+
 /// <summary>
 /// The run board's five fixed columns. A step's stage says only where a run carrying it is drawn —
 /// never what runs next, which the engine still decides by <see cref="RunStepKind"/> alone.
@@ -479,6 +544,24 @@ public sealed record RunStep
     /// decision. Null on every other step, and on one stored before the files were recorded.
     /// </summary>
     public IReadOnlyList<string>? ConflictedFiles { get; init; }
+
+    /// <summary>
+    /// Everything this decision asks the person about, each with its own id. Null on a decision that
+    /// carries only its own reason, and on every decision stored before concerns existed.
+    /// </summary>
+    public IReadOnlyList<PauseConcern>? Concerns { get; init; }
+
+    /// <summary>
+    /// The loop a Continue without resolution at this decision ended, when the decision itself
+    /// belongs to another origin; null on every other step and every other answer.
+    /// </summary>
+    public RunStepOrigin? EndedLoop { get; init; }
+
+    /// <summary>
+    /// True on a review-loop decision a reviewer's flag raised, so its one concern reads as that
+    /// reviewer's question rather than the loop's own reason.
+    /// </summary>
+    public bool ReviewerQuestion { get; init; }
 
     /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
     public string? SessionId { get; init; }
@@ -735,8 +818,29 @@ public sealed record JudgeSituation
     /// <summary><c>judge</c> or <c>tool</c>.</summary>
     public required string WrittenBy { get; init; }
 
-    /// <summary>False in this card; #433 sets it when the judge asked the person.</summary>
+    /// <summary>True when the judge asked the person about this situation.</summary>
     public bool Asked { get; init; }
+
+    /// <summary>What the judge asked, when it asked; null on a situation it only recorded.</summary>
+    public string? Question { get; init; }
+}
+
+public static class JudgeQuestions
+{
+    /// <summary>Every situation a session asked, numbered by its place in the session.</summary>
+    public static IReadOnlyList<JudgeQuestion> AskedIn(int session, IReadOnlyList<JudgeSituation> situations) =>
+        [.. situations
+            .Select((situation, place) => (situation, place))
+            .Where(entry => entry.situation.Asked)
+            .Select(entry => new JudgeQuestion
+            {
+                Session = session,
+                Place = entry.place,
+                Question = entry.situation.Question ?? "",
+                Reason = entry.situation.Criterion,
+                Seen = entry.situation.Seen,
+                Evidence = entry.situation.Evidence,
+            })];
 }
 
 /// <summary>Which agent, model and effort judge a run, copied from the settings when the run starts.</summary>

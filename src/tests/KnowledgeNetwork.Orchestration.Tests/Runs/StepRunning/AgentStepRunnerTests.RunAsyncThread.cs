@@ -889,6 +889,85 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_FixAfterAConflictJudgeDecision_SendsTheAnswer()
+    {
+        // The words given at a judge's decision reach the agent step after it, as a loop decision's do.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Approve(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build()
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ConflictJudge });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+        var answer = "Carry on with the reader as it is.";
+        var decided = await AnsweredAsync(repository, reviewed, 4, answer);
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(decided, 5, Brief);
+
+        fixer.Prompts.ShouldHaveSingleItem().ShouldContain(answer, Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterAConflictJudgeDecision_KeepsTheReviewsThread()
+    {
+        // A judge's pause outside the review loop does not cut the thread its next Fix is handed:
+        // the round-2 Fix still reads the workflow's review and the round-1 Fix, which only the
+        // thread carries (the review it answers is handed on its own).
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Approve(),
+                StepBuilder.Edit().InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build()
+            .WithStep(6, step => step with { Origin = RunStepOrigin.ConflictJudge });
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer.\n2. No test for empty files."));
+        run = await RanAsync(repository, run, 4, ScriptedAgent.Saying(
+            "1. fixed\n2. not fixed: an empty file never reaches the reader."));
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. The reader leaks its handle."));
+        run = await AnsweredAsync(repository, run, 6, "");
+
+        var fixer = ScriptedAgent.Saying("1. fixed");
+        await RanAsync(repository, run, 7, fixer);
+
+        var fix = fixer.Prompts.ShouldHaveSingleItem();
+
+        fix.ShouldContain("<entry step=\"Review, round 0 (the workflow's own)\">", Case.Sensitive);
+        fix.ShouldContain("<entry step=\"Fix, round 1\">", Case.Sensitive);
+        fix.ShouldContain("an empty file never reaches the reader.", Case.Sensitive);
+        fix.ShouldNotContain("Decision after round", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_ReviewWithAGateBefore_SendsTheAnswer()
     {
         // A Review is built in a return of its own as well.

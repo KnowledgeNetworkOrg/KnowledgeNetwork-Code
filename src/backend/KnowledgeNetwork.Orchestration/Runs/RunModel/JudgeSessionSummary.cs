@@ -9,6 +9,10 @@ public sealed record JudgeSessionSummary
 
     public int? Round { get; init; }
 
+    public JudgeMoment Moment { get; init; }
+
+    public IReadOnlyList<JudgeSituation> Situations { get; init; } = [];
+
     public IReadOnlyList<string> FilesLeft { get; init; } = [];
 
     public IReadOnlyList<string> FilesPutBack { get; init; } = [];

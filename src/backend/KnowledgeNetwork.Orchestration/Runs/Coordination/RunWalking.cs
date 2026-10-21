@@ -32,7 +32,8 @@ public sealed class RunWalking(
     RunLanding landing,
     StepCommitPoints commitPoints,
     IConflictJudge? judge,
-    ILogger<RunWalking> logger)
+    ILogger<RunWalking> logger,
+    JudgePauses? judgePauses = null)
 {
     /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
     private int _passes;
@@ -480,14 +481,18 @@ public sealed class RunWalking(
             // The judge looks after the round's one write and before anything follows it, a decision
             // the round added included. When the round changed nothing and Land is next, the
             // BeforeLand session is the round's, so it does not run twice with only the trial between.
+            JudgePause? pause = null;
+
             if (judge is not null
                 && run.Judge is not null
                 && LoopRules.EndsARound(step)
                 && !(decision.Change is null && position + 1 == ended.Steps.Count - 1))
             {
+                IReadOnlyList<JudgeQuestion> asked = [];
+
                 try
                 {
-                    await judge.RunAsync(
+                    asked = await judge.RunAsync(
                         runId,
                         JudgeMoment.AfterRound,
                         position,
@@ -498,6 +503,27 @@ public sealed class RunWalking(
                 {
                     logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after {Step}", runId, step.Name);
                 }
+
+                if (judgePauses is not null)
+                {
+                    pause = judgePauses.AfterRound(runId, ended, position, decision, asked);
+                }
+            }
+
+            // A question is reached only once the pull request shows why the run stopped, and a
+            // question beside a round's own decision updates the pull request a second time. A
+            // locked-files decision the round put first is answered before the question is reached.
+            if (pause is not null)
+            {
+                await draftPullRequests.KeepPullRequestCurrentAsync(runId, pause.Position, stopping, card);
+
+                var waitingAt = decision.Change is { } paused
+                    ? HeldDecisionPosition(paused) ?? pause.Position
+                    : pause.Position;
+
+                runs.Update(runId, current => current.Waiting(waitingAt, time.GetUtcNow()));
+
+                return;
             }
 
             // A decision is reached only once the pull request shows why the run stopped, so a person
@@ -520,5 +546,19 @@ public sealed class RunWalking(
             run = walked;
             position++;
         }
+    }
+
+    /// <summary>Where the round's locked-files decision sits, or null when it added none.</summary>
+    private static int? HeldDecisionPosition(LoopChange change)
+    {
+        for (var index = 0; index < change.Added.Count; index++)
+        {
+            if (change.Added[index].Origin == RunStepOrigin.LockedFiles)
+            {
+                return change.InsertAfterPosition + 1 + index;
+            }
+        }
+
+        return null;
     }
 }

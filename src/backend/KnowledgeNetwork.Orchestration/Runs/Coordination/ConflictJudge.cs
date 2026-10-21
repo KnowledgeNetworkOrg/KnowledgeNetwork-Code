@@ -26,7 +26,7 @@ public interface IConflictJudge
     /// round its trial merge added. Null at every other moment, where the session takes the
     /// followed step's own loop and round.
     /// </param>
-    Task RunAsync(
+    Task<IReadOnlyList<JudgeQuestion>> RunAsync(
         string runId,
         JudgeMoment moment,
         int followedPosition,
@@ -69,7 +69,7 @@ public sealed class ConflictJudge(
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
-    public async Task RunAsync(
+    public async Task<IReadOnlyList<JudgeQuestion>> RunAsync(
         string runId,
         JudgeMoment moment,
         int followedPosition,
@@ -82,7 +82,7 @@ public sealed class ConflictJudge(
 
             if (run?.Judge is null || followedPosition < 0 || followedPosition >= run.Steps.Count)
             {
-                return;
+                return [];
             }
 
             var followed = run.Steps[followedPosition];
@@ -91,7 +91,7 @@ public sealed class ConflictJudge(
             // this moment, step and attempt is never run twice (ADR-014 §6).
             if (sessions.Has(runId, moment, followed.Id, followed.Attempt))
             {
-                return;
+                return StoredAsked(runId, moment, followed.Id, followed.Attempt);
             }
 
             // Only the caller knows a round's loop and number: by now the round's change has been
@@ -107,12 +107,27 @@ public sealed class ConflictJudge(
                 given?.Loop ?? LoopRules.OwnerOf(followed)?.Name,
                 given is not null ? given.Round : followed.Round,
                 cancellationToken);
+
+            return StoredAsked(runId, moment, followed.Id, followed.Attempt);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Run {RunId} could not run its conflict judge at {Moment}", runId, moment);
+
+            return [];
         }
     }
+
+    /// <summary>The questions a completed session already stored, or none when it did not run.</summary>
+    private IReadOnlyList<JudgeQuestion> StoredAsked(string runId, JudgeMoment moment, int stepId, int attempt) =>
+        sessions.Of(runId)
+            .LastOrDefault(session => session.Moment == moment
+                && session.StepId == stepId
+                && session.StepAttempt == attempt
+                && session.Outcome == JudgeSessionOutcome.Done)
+            is { } done
+                ? JudgeQuestions.AskedIn(done.Number, done.Situations)
+                : [];
 
     private async Task RunSessionAsync(
         Run run,
@@ -176,17 +191,29 @@ public sealed class ConflictJudge(
                 logger.LogWarning(ex, "Run {RunId} could not write the numbers for judge session {Session}", run.Id, number);
             }
 
+            if (moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand)
+            {
+                try
+                {
+                    await WriteQuestionsAsync(run, folder, number, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex, "Run {RunId} could not write the questions for judge session {Session}", run.Id, number);
+                }
+            }
+
             await CopyRecordAsync(run, folder, cancellationToken);
             await CopyWordsAsync(run, folder, cancellationToken);
             await WriteCardAsync(run, folder, cancellationToken);
             await WriteChangeAsync(run, folder, cancellationToken);
 
-            pressed = buttons.OpenJudge(run.Id, number);
+            pressed = buttons.OpenJudge(run.Id, number, moment);
 
             var request = new AgentRunRequest
             {
                 WorkingDirectory = folder,
-                Prompt = AgentPrompts.Judge(await SafeBriefAsync(run, cancellationToken)),
+                Prompt = AgentPrompts.Judge(await SafeBriefAsync(run, cancellationToken), moment),
                 Model = run.Judge.Model,
                 Effort = launchEffort,
                 Timeout = TimeSpan.FromMinutes(options.TimeLimitMinutes),
@@ -492,6 +519,88 @@ public sealed class ConflictJudge(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "The conflict judge could not copy run {RunId}'s page", run.Id);
+        }
+    }
+
+    /// <summary>The earlier questions in this run, with their answers and the person's words.</summary>
+    private async Task WriteQuestionsAsync(Run run, string folder, int session, CancellationToken cancellationToken)
+    {
+        var earlier = new List<object>();
+        var carried = new HashSet<(int Session, int Place)>();
+
+        foreach (var step in run.Steps)
+        {
+            foreach (var concern in step.Concerns ?? [])
+            {
+                if (concern is not { Kind: PauseConcernKind.JudgeQuestion, Session: { } asked, Place: { } place })
+                {
+                    continue;
+                }
+
+                carried.Add((asked, place));
+                earlier.Add(new
+                {
+                    session = asked,
+                    place,
+                    question = concern.Sentence,
+                    reason = concern.Reason,
+                    seen = concern.Seen,
+                    answer = step.Decision,
+                    words = await DecisionWordsAsync(run, step, cancellationToken),
+                });
+            }
+        }
+
+        // A tool stopped between a session and its pause lost no question: the stored session still
+        // has it, even though no concern carried it yet.
+        foreach (var stored in sessions.Of(run.Id))
+        {
+            if (stored.Number >= session || stored.Outcome != JudgeSessionOutcome.Done)
+            {
+                continue;
+            }
+
+            foreach (var question in JudgeQuestions.AskedIn(stored.Number, stored.Situations))
+            {
+                if (carried.Add((question.Session, question.Place)))
+                {
+                    earlier.Add(new
+                    {
+                        session = question.Session,
+                        place = question.Place,
+                        question = question.Question,
+                        reason = question.Reason,
+                        seen = question.Seen,
+                        answer = (DecideAnswer?)null,
+                        words = (string?)null,
+                    });
+                }
+            }
+        }
+
+        await File.WriteAllTextAsync(
+            Path.Combine(folder, "questions.json"),
+            JsonSerializer.Serialize(earlier, JsonOptions),
+            cancellationToken);
+    }
+
+    private async Task<string?> DecisionWordsAsync(Run run, RunStep step, CancellationToken cancellationToken)
+    {
+        if (step.Commit is not { Length: > 0 } commit || run.Directory is not { Length: > 0 } directory)
+        {
+            return null;
+        }
+
+        try
+        {
+            return StepFiles.WithoutFindings(await commits.FileAsync(
+                directory, commit, StepFiles.PathOf(run, step.Id, step), cancellationToken));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not read the answer at {Step}", run.Id, step.Name);
+
+            return null;
         }
     }
 
