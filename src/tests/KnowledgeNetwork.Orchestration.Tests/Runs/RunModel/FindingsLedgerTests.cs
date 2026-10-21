@@ -263,6 +263,35 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void Of_CheckLoopDecisionAfterALandCheckFromBefore559_LeavesTheChecksFailures()
+    {
+        // Before #559 the check loop answered the Check after a Resolve, though the Land loop added it.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Edit().Named("Resolve").InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Check().InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Edit().Named("Fix").InsertedBy(RunStepOrigin.CheckLoop, 1),
+                StepBuilder.Check().InsertedBy(RunStepOrigin.CheckLoop, 1),
+                StepBuilder.Decide(RunStepOrigin.CheckLoop))
+            .Build();
+        run = run.WithStep(1, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report("C1-1", failure: "ReaderTests.Buffers")),
+        });
+        run = run.WithStep(3, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report("C1-1", failure: "ReaderTests.Buffers")),
+        });
+        run = run.WithStep(4, step => step with
+        {
+            Decision = DecideAnswer.ContinueWithoutResolution,
+        });
+
+        run.Findings.Single().Status.ShouldBe(FindingStatus.Left);
+    }
+
+    [Fact]
     public void Of_StepStoredBeforeFindings_AddsNothing()
     {
         RunBuilder.Usual().Build().Findings.ShouldBeEmpty();
