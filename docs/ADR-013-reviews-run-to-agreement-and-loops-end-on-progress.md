@@ -210,7 +210,9 @@ It **keeps**:
   named in the pull request (§10).
 - **A failure the base branch already has** is a Must fix like any other: the Check calls FAIL
   whatever the change touched. A Fix may answer one that lies outside the card "not fixed", with
-  why; it stays open, so the loop pauses and the person decides. **`BLOCKED`**, the Check's third
+  why; it stays open, so the loop pauses and the person decides. *(Changed 2026-10-20, addendum
+  of that date: a "not fixed" answer leaves the failure open without pausing; the loop's bound
+  pauses it.)* **`BLOCKED`**, the Check's third
   answer, is for something outside the code that stops the build or the tests from running at all,
   and pauses at once, with no Fix (#173).
 - **The cost ceiling and the conflict judge pause any of them,** and the steps between them too
@@ -630,6 +632,12 @@ to read before merging. Today it names only the third kind. The headings:
 comment once the run has published, built by #421 after #213, #416 and #201; the conflict judge's
 paragraph is built by whichever of #421 and #432 merges second.)*
 
+*(Changed 2026-10-20: the row for §1's block is three cards — the sealed block is #431, a Check
+that only reports and presses its failures is #420, the Land loop's Fix told from a Resolve is
+#419. #251, #414, #201, #213, #413, #432 and #415 have merged: the pressed verdict, the three
+buckets, the effort chosen with the model, findings with IDs, a reader's edits committed apart,
+the conflict judge's first card, and the levels with their pick are built.)*
+
 Until a level exists, every run behaves as today.
 
 ## Settled while writing this record
@@ -1009,3 +1017,30 @@ in folders by area, and changes no behaviour (#484; `IMPLEMENTATION_ORDER.md`, "
 - **Two steps running at once** ("What it costs, honestly") is built on the refactored engine, not
   just before a redesign replaces the walk. A mark stands beside that passage.
 - **Paths this record names** (`Runs/…`) are left as written, as at the time of the decision.
+
+## Addendum, 2026-10-20 — a failure a Fix leaves open does not pause at once
+
+Decided by the owner: on 2026-10-16 in #477, and confirmed on 2026-10-20 while #420 was
+reviewed. §1 says a failure the base branch already has, answered "not fixed" by a Fix, "stays
+open, so the loop pauses and the person decides". A flaky test failed a whole run (#477): its Fix
+rightly changed nothing, and was failed for it. The owner chose to let the next Check re-run the
+failure rather than pause at once.
+
+- **A Fix after a Check may change nothing, if it says why.** "Says why" means its reply is not
+  empty. Its step succeeds, and the next Check runs. A failure it answers "not fixed" stays
+  open; one it leaves unanswered is recorded as a missed "not fixed" and stays open; neither
+  fails the step. A Fix that changes nothing and says nothing still fails.
+- **The pause comes from the loop's bound:** the fixes a failing Check gets (the addendum of
+  2026-10-13 on loop limits; default three), or, in the review block once #418 is built, the
+  level's rounds without progress. A failure that keeps coming back reaches it and pauses there,
+  and the person decides, as §1 wants, only later.
+- **It holds for every Fix after a Check:** today's check loop, the review block that replaces
+  it (§1, §6; #431), and the Land loop's Fix (#419), whose patience of one pauses at the first
+  Check that shows no progress.
+- **What stays from §1:** every failure is a Must fix, whatever the change touched; BLOCKED
+  pauses at once, with no Fix.
+- **Added to §1, not changed** (#420): a Check's PASS is refused while it has pressed a failure,
+  so a Check either passes or names what fails; a Fix after a Check is handed, answers and is
+  held to only the Check's failures. A FAIL that names no failure is one unnamed failure, as §1
+  already says; #420 stores it as a press. The Fix may still edit whatever the failures need;
+  review findings still open are left for the next Review.
