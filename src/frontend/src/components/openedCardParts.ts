@@ -19,13 +19,10 @@ import {
   type WorkflowStepApi,
 } from '../api/runs'
 import type { RunChoice } from '../hooks/useHeldStart'
+import { repeatOf, timesOf } from './stepRepeats'
 
-// How many times a step's name has come up in the run, up to and including this step.
-const timesOf = (run: Run, position: number) => {
-  const name = run.steps[position].name.toLowerCase()
-
-  return run.steps.slice(0, position + 1).filter((step) => step.name.toLowerCase() === name).length
-}
+export { ago } from './howLongAgo'
+export { repeatOf }
 
 // A loop inserts its Fix and Review into the list while the reader looks on, so a position would
 // slide under the stop they picked; the second "check" stays the second.
@@ -45,15 +42,6 @@ export const positionOf = (run: Run | undefined, key: string) => {
 // "next"; the run's own gate rule is what says it is asking.
 export const stopState = (run: Run, position: number): StepState =>
   gateOf(run) === position ? 'asks' : CardStepState(run.state, run.steps[position])
-
-// The engine's Round numbers a loop's rounds, and a loop's first Fix and Review already carry
-// Round 1, so "×N" is how many times the name has come up in the run, which Round does not say.
-/** The nth time a step's name has run in the run, for the stop's "×n": undefined the first time. */
-export const repeatOf = (run: Run, position: number) => {
-  const times = timesOf(run, position)
-
-  return times > 1 ? times : undefined
-}
 
 /** One stop per step, in order: a step that runs again, a Fix or a second Review, has its own. */
 export const stopsOf = (run: Run | undefined): PipelineStep[] =>
@@ -268,19 +256,6 @@ export const runWords = (run: Run) => {
     case 'Cancelled':
       return `cancelled at ${at}`
   }
-}
-
-/** How long ago, in the fewest words that are still true. */
-export const ago = (iso: string) => {
-  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes} min ago`
-
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} h ago`
-
-  const days = Math.floor(hours / 24)
-  return days === 1 ? 'yesterday' : `${days} days ago`
 }
 
 /** The card's runs numbered as the picker says them: the oldest is run 1, a cancelled run included. */

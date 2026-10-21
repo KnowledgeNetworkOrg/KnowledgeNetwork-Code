@@ -1,0 +1,100 @@
+import type { JudgeSession, JudgeSituation, Run } from '../api/runs'
+import { judgeSessionLine } from './judgeSessionLine'
+
+const LABEL = 'text-[10.5px] font-semibold tracking-wide text-ink-3 uppercase'
+
+const situationName = (situation: JudgeSituation) =>
+  situation.criterion === 'other' ? `other: ${situation.proposedName ?? 'unnamed'}` : situation.criterion
+
+const lineOf = (session: JudgeSession, run: Run) => {
+  const { when, moment, step, outcome, cost } = judgeSessionLine(session, run)
+
+  return [when, moment, step, outcome, ...(cost === null ? [] : [cost])].join(' · ')
+}
+
+function FileList({ label, files }: { label: string; files: string[] }) {
+  if (files.length === 0) return null
+
+  return (
+    <div>
+      <span className={LABEL}>{label}</span>
+      <ul className="mt-1 list-disc pl-5 font-mono text-[12px] leading-relaxed text-ink-2">
+        {files.map((file) => (
+          <li key={file}>{file}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function SituationList({ session }: { session: JudgeSession }) {
+  if (session.situations.length === 0 && session.filesLeft.length === 0 && session.filesPutBack.length === 0) {
+    return (
+      <p className="ml-4 pb-3 pl-4 text-[12.5px] text-ink-3">
+        {session.outcome === null ? 'Nothing recorded yet.' : 'Nothing recorded.'}
+      </p>
+    )
+  }
+
+  return (
+    <div className="ml-4 flex flex-col gap-3 border-l border-hair py-1 pb-3 pl-4">
+      {session.situations.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {session.situations.map((situation, index) => (
+            <li key={index} className="rounded-lg border border-rule bg-raised px-3.5 py-3">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className={LABEL}>{situationName(situation)}</span>
+                {situation.writtenBy === 'tool' && (
+                  <span className="text-[11px] text-ink-3">written by the tool</span>
+                )}
+              </div>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{situation.seen}</p>
+              <blockquote className="mt-2 border-l-2 border-rule pl-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-ink-2">
+                {situation.evidence}
+              </blockquote>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <FileList label="files left" files={session.filesLeft} />
+      <FileList label="files put back" files={session.filesPutBack} />
+    </div>
+  )
+}
+
+/**
+ * The run's conflict judge sessions, under its steps: the pick of agent and model, then one line per
+ * session that opens onto what it named and what it left behind. Nothing for a run with no judge and
+ * no sessions. The judge is not a step, so the board's strip of steps never shows it.
+ */
+export function JudgeSessions({ run, sessions }: { run: Run; sessions: JudgeSession[] }) {
+  if (run.judge === null && sessions.length === 0) return null
+
+  const pick =
+    run.judge === null ? null : `${run.judge.agent} · ${run.judge.model || 'its configured model'}`
+
+  return (
+    <section className="mt-6 border-t border-hair pt-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h4 className="text-sm font-medium text-ink-1">Conflict judge</h4>
+        {pick !== null && <span className="text-xs text-ink-3">{pick}</span>}
+      </div>
+
+      {sessions.length > 0 && (
+        <ul className="mt-2 flex flex-col">
+          {sessions.map((session) => (
+            <li key={`${session.runId}-${session.number}`} className="border-t border-hair first:border-t-0">
+              <details>
+                <summary className="cursor-pointer px-1 py-2 text-[13px] leading-relaxed text-ink-2 hover:bg-hover">
+                  {lineOf(session, run)}
+                </summary>
+                <SituationList session={session} />
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}

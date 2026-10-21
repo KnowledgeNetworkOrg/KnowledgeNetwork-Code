@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Save } from 'lucide-react'
 import clsx from 'clsx'
-import { LoadingLine, Notice, Select, Spinner } from '../ds/components'
+import { LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
+import { fetchAgents, type AgentEntry } from '../api/agents'
 import { messageOf } from '../api/http'
 import { settingsLevelChoices } from '../api/levels'
 import {
@@ -9,6 +10,8 @@ import {
   MOMENT_TEXT,
   fetchSettings,
   saveSettings,
+  settled,
+  type JudgeSettings,
   type Moment,
   type SettingsView,
   type ToolSettings,
@@ -41,14 +44,17 @@ const withKnownLevel = (view: SettingsView): ToolSettings => ({
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null>(null)
   const [draft, setDraft] = useState<ToolSettings | null>(null)
+  const [agents, setAgents] = useState<AgentEntry[] | null>(null)
+  const [agentsFailed, setAgentsFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [savedAt, setSavedAt] = useState<Date | null>(null)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const next = await fetchSettings(signal)
+      const read = await fetchSettings(signal)
       if (signal?.aborted) return
+      const next = { ...read, settings: settled(read.settings) }
       setView(next)
       setDraft(withKnownLevel(next))
       setError(null)
@@ -64,6 +70,20 @@ export function SettingsPage() {
     return () => controller.abort()
   }, [load])
 
+  useEffect(() => {
+    const controller = new AbortController()
+
+    fetchAgents(controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setAgents(next)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAgentsFailed(true)
+      })
+
+    return () => controller.abort()
+  }, [])
+
   const save = async () => {
     if (!draft) return
 
@@ -71,7 +91,8 @@ export function SettingsPage() {
     setError(null)
 
     try {
-      const next = await saveSettings(draft)
+      const saved = await saveSettings(draft)
+      const next = { ...saved, settings: settled(saved.settings) }
       setView(next)
       setDraft(withKnownLevel(next))
       setSavedAt(new Date())
@@ -278,6 +299,19 @@ export function SettingsPage() {
             />
           </Section>
 
+          <Section
+            title="Conflict judge"
+            blurb="An agent that reads each run at fixed moments and records what went wrong into a folder on this machine."
+          >
+            <JudgeFields
+              judge={draft.judge}
+              saved={view.settings.judge}
+              agents={agents}
+              agentsFailed={agentsFailed}
+              onChange={(judge) => setDraft({ ...draft, judge })}
+            />
+          </Section>
+
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"
@@ -373,6 +407,109 @@ function MomentRow({
   )
 }
 
+// The saved choice is always one of the options, even when the agents' list lacks it, could not be
+// read, or the person has moved off it, so the page never shows a blank and a save never writes a
+// different agent or model.
+function JudgeFields({
+  judge,
+  saved,
+  agents,
+  agentsFailed,
+  onChange,
+}: {
+  judge: JudgeSettings
+  /** The judge as last saved, which stays on offer whatever is picked. */
+  saved: JudgeSettings
+  /** Null while the agents are being read, or when they could not be. */
+  agents: AgentEntry[] | null
+  agentsFailed: boolean
+  onChange: (judge: JudgeSettings) => void
+}) {
+  const agent = judge.agent
+  const model = judge.model ?? ''
+  const savedModel = saved.model ?? ''
+  const chosen = agents?.find((entry) => entry.name === agent)
+
+  const agentOptions: SelectOption[] = [
+    { value: '', label: 'Off' },
+    ...(agents ?? []).map((entry) => ({
+      value: entry.name,
+      label: entry.available
+        ? entry.name
+        : `${entry.name} (not available: ${entry.unavailableReason ?? 'no reason given'})`,
+    })),
+  ]
+  if (saved.agent !== '' && !(agents ?? []).some((entry) => entry.name === saved.agent)) {
+    agentOptions.push({
+      value: saved.agent,
+      label: agents === null ? saved.agent : `${saved.agent} (not listed)`,
+    })
+  }
+
+  const configured: SelectOption = { value: '', label: "The agent's configured model" }
+  const unlisted = (one: string): SelectOption => ({
+    value: one,
+    label: agents === null ? one : `${one} (not listed by ${agent})`,
+  })
+  // Until the agents are read, only the picked model and the saved one; after, the agent's own, and
+  // the saved one too while the saved agent is picked. The picked model is always an option, so the
+  // selector never shows one model while it holds another.
+  const modelOptions: SelectOption[] =
+    agents === null
+      ? []
+      : [
+          configured,
+          ...(chosen?.models ?? []).map((one) => ({
+            value: one,
+            label: one === chosen?.defaultModel ? `${one} (default)` : one,
+          })),
+        ]
+  const kept = [model, ...(agent === saved.agent && savedModel !== '' ? [savedModel] : [])]
+  for (const one of kept) {
+    if (modelOptions.some((option) => option.value === one)) continue
+    modelOptions.push(one === '' ? configured : unlisted(one))
+  }
+
+  return (
+    <>
+      <SelectField
+        label="Agent"
+        hint="Off means runs started from now have no judge. A run keeps the judge it started with."
+        ariaLabel="Conflict judge agent"
+        value={agent}
+        options={agentOptions}
+        onChange={(next) => onChange({ ...judge, agent: next, model: '' })}
+      />
+
+      {agent !== '' && (
+        <SelectField
+          label="Model"
+          ariaLabel="Conflict judge model"
+          value={model}
+          options={modelOptions}
+          onChange={(next) => onChange({ ...judge, model: next })}
+        />
+      )}
+
+      {agentsFailed && (
+        <Notice tone="caution" size="sm">
+          The agents could not be read, so only the saved choice is shown.
+        </Notice>
+      )}
+
+      <Field
+        label="Stop a session after this many minutes"
+        hint="A session that runs longer is stopped and recorded as not run. The run never waits longer than this for its judge."
+        value={judge.timeLimitMinutes === 0 ? '' : String(judge.timeLimitMinutes)}
+        inputMode="numeric"
+        onChange={(text) =>
+          onChange({ ...judge, timeLimitMinutes: Number(text.replace(/\D/g, '')) || 0 })
+        }
+      />
+    </>
+  )
+}
+
 function Section({
   title,
   blurb,
@@ -388,6 +525,38 @@ function Section({
       <p className="mt-1 mb-4 text-sm leading-relaxed text-ink-2">{blurb}</p>
       <div className="flex flex-col gap-4">{children}</div>
     </section>
+  )
+}
+
+// A labelled selector laid out as `Field` is: the page's `Field` takes text only.
+function SelectField({
+  label,
+  hint,
+  ariaLabel,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  hint?: string
+  ariaLabel: string
+  value: string
+  options: SelectOption[]
+  onChange: (value: string) => void
+}) {
+  return (
+    <label className="block">
+      <span className="text-sm font-medium text-ink-1">{label}</span>
+      <Select
+        size="md"
+        ariaLabel={ariaLabel}
+        value={value}
+        onChange={onChange}
+        options={options}
+        style={{ marginTop: 6 }}
+      />
+      {hint !== undefined && <span className="mt-1 block text-xs text-ink-3">{hint}</span>}
+    </label>
   )
 }
 

@@ -117,6 +117,8 @@ export const STAGE_PURPOSE: Record<RunStage, string> = {
 }
 
 export interface RunStep {
+  /** This step's lasting identity in the run, which a judge session names as `stepId`. */
+  id: number
   name: RunStepName
   kind: RunStepKind
   performer: RunPerformer
@@ -208,6 +210,8 @@ export interface Run {
   agent: string
   /** The review level the run keeps for its life (ADR-013 §3). */
   level: string
+  /** Who judges this run, or null when it has no judge (ADR-014 §1). */
+  judge: { agent: string; model: string | null } | null
   cardNumber: number | null
   cardTitle: string
   cardUrl: string | null
@@ -418,6 +422,56 @@ export const mergeRun = (id: string, signal?: AbortSignal) =>
  */
 export const fetchRunWords = (id: string, signal?: AbortSignal) =>
   request<StepWords[]>(`/api/runs/${id}/words`, { signal })
+
+/** When a conflict judge session runs (ADR-014 §2). */
+export type JudgeMoment = 'AfterRound' | 'BeforeLand' | 'AfterSuccess' | 'AfterFailure'
+
+/** How a conflict judge session ended. Null while it is still running. */
+export type JudgeSessionOutcome = 'Done' | 'DidNotRun' | 'Dropped'
+
+/** One situation a session named, or one the tool wrote into its file. */
+export interface JudgeSituation {
+  criterion: string
+  proposedName: string | null
+  seen: string
+  evidence: string
+  writtenBy: 'judge' | 'tool'
+  asked: boolean
+}
+
+/** One conflict judge session, as the run page reads it. */
+export interface JudgeSession {
+  runId: string
+  number: number
+  moment: JudgeMoment
+  loop: RunStepOrigin | null
+  round: number | null
+  /** The `id` of the step the session followed. */
+  stepId: number
+  stepAttempt: number
+  startedAt: string
+  finishedAt: string | null
+  agent: string
+  model: string | null
+  effort: string | null
+  outcome: JudgeSessionOutcome | null
+  situations: JudgeSituation[]
+  filesLeft: string[]
+  filesPutBack: string[]
+  turns: number | null
+  durationMs: number | null
+  modelMs: number | null
+  sizeInDollars: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  reasoningTokens: number | null
+}
+
+/** The run's conflict judge sessions, oldest first. */
+export const fetchJudgeSessions = (id: string, signal?: AbortSignal) =>
+  request<JudgeSession[]>(`/api/runs/${id}/judge-sessions`, { signal })
 
 /**
  * Answers a run waiting at a person's step, and lets it carry on.

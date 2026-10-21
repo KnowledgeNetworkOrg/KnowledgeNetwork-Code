@@ -7,7 +7,7 @@
 import { test as base, expect, type Request } from '@playwright/test'
 import type { BoardConfig, ProjectBoard } from '../../src/api/board'
 import type { RunEvent } from '../../src/api/runEvents'
-import type { Run, StartRunRequest, StepWords } from '../../src/api/runs'
+import type { JudgeSession, Run, StartRunRequest, StepWords } from '../../src/api/runs'
 import { NOW, agents, idleQueue, ISSUE_TEXT, progress, quietBoard, run, settings, workflow, workflowSteps } from './data'
 
 export { expect }
@@ -118,6 +118,11 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
       () => ({ body: streamOf(app.events), contentType: 'text/event-stream' }),
     ],
     ['GET', /^\/api\/runs\/[^/]+\/words$/, () => ({ json: [] satisfies StepWords[] })],
+    [
+      'GET',
+      /^\/api\/runs\/[^/]+\/judge-sessions$/,
+      () => ({ json: [] satisfies JudgeSession[] }),
+    ],
     ['POST', /^\/api\/runs\/[^/]+\/(cancel|retry|resume|answer)$/, runOf],
     ['POST', /^\/api\/runs\/[^/]+\/merge$/, () => NO_CONTENT],
     ['DELETE', /^\/api\/runs\/[^/]+$/, () => NO_CONTENT],

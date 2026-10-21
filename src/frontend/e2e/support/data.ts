@@ -85,6 +85,7 @@ export function step(
   over: Partial<RunStep> = {},
 ): RunStep {
   return {
+    id: 0,
     name,
     kind,
     performer,
@@ -187,7 +188,9 @@ function pausesOf(steps: RunStep[], at: number | null): RunPause[] {
  * A run of the card. Where it stands is read off its steps, the way the server reads it: the first
  * step that has neither succeeded nor asked for a fix.
  */
-export function run(state: RunState, steps: RunStep[], over: Partial<Run> = {}): Run {
+export function run(state: RunState, listed: RunStep[], over: Partial<Run> = {}): Run {
+  // `step()` cannot know its place in the list, so a step left at id 0 takes its position plus 1.
+  const steps = listed.map((one, i) => (one.id ? one : { ...one, id: i + 1 }))
   const at = steps.findIndex((one) => one.state !== 'Succeeded' && one.state !== 'FixRequested')
 
   return {
@@ -195,6 +198,7 @@ export function run(state: RunState, steps: RunStep[], over: Partial<Run> = {}):
     repository: 'acme/shop',
     agent: 'claude',
     level: 'Balanced',
+    judge: null,
     cardNumber: 101,
     cardTitle: CARD_TITLE,
     cardUrl: 'https://github.com/acme/shop/issues/101',
@@ -352,6 +356,7 @@ export const settings = (): SettingsView => ({
       checkFixes: 3,
       conflictRounds: 3,
     },
+    judge: { agent: '', model: '', timeLimitMinutes: 15 },
   },
   filePath: 'C:/kn/settings.json',
   availableStatuses: ['Ready', 'In progress', 'Done'],

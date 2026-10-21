@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 
@@ -22,6 +23,7 @@ namespace KnowledgeNetwork.Api.Controllers;
 public class RunsController(
     IRunCoordinator runs,
     IRunEventHub events,
+    IJudgeSessions judgeSessions,
     IHostApplicationLifetime lifetime,
     ILogger<RunsController> logger) : ControllerBase
 {
@@ -84,6 +86,15 @@ public class RunsController(
         await runs.WordsAsync(id, cancellationToken) is { } words
             ? Ok(words)
             : NotFound(new { error = $"There is no run called '{id}'." });
+
+    /// <summary>The run's conflict judge sessions, oldest first: when each ran and what it named.</summary>
+    [HttpGet("{id}/judge-sessions")]
+    [ProducesResponseType(typeof(IReadOnlyList<JudgeSession>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IReadOnlyList<JudgeSession>> JudgeSessions(string id) =>
+        runs.Find(id) is null
+            ? NotFound(new { error = $"There is no run called '{id}'." })
+            : Ok(judgeSessions.Of(id));
 
     /// <summary>
     /// Watches one run's narration: the agent's own words from inside each of its steps, tagged

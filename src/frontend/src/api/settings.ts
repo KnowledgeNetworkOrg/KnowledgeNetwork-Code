@@ -63,11 +63,31 @@ export interface RunSettings {
   conflictRounds: number
 }
 
+export interface JudgeSettings {
+  /** The agent that reads each run at fixed moments (ADR-014); empty is off. */
+  agent: string
+  /** The model that agent runs with; empty or null is the agent's configured model. */
+  model: string | null
+  /** Minutes a session may run before it is stopped and recorded as not run; 1 or more. */
+  timeLimitMinutes: number
+}
+
 export interface ToolSettings {
   board: BoardSettings
   statusMapping: StatusMapping
   runs: RunSettings
+  judge: JudgeSettings
 }
+
+/**
+ * The settings as the page holds them: a judge agent or model the server sends as null is empty,
+ * which means the same. The saved view and the draft both go through this, so the unsaved-changes
+ * check never lights for a change nobody made, and the page always sends empty, never null.
+ */
+export const settled = (settings: ToolSettings): ToolSettings => ({
+  ...settings,
+  judge: { ...settings.judge, agent: settings.judge.agent ?? '', model: settings.judge.model ?? '' },
+})
 
 /** A mapping pointing at a column the board no longer has. */
 export interface MissingStatus {

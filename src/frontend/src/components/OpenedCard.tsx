@@ -44,10 +44,12 @@ import {
 import { canStartWith, useAgentChoice } from '../hooks/useAgentChoice'
 import { useIssueCard } from '../hooks/useIssueCard'
 import { useRunEvents } from '../hooks/useRunEvents'
+import { useJudgeSessions } from '../hooks/useJudgeSessions'
 import { useRunWords } from '../hooks/useRunWords'
 import { useWorkflow } from '../hooks/useWorkflow'
 import type { RunChoice } from '../hooks/useHeldStart'
 import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
+import { JudgeSessions } from './JudgeSessions'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
 import { StepStop } from './StepStop'
@@ -314,6 +316,7 @@ export function OpenedCard({
     version: `${finished}:${attempts}`,
     keep: true,
   })
+  const judgeSessions = useJudgeSessions(viewed, `${finished}:${attempts}`, hidden)
   const issue = useIssueCard(card.repository, card.number)
 
   const prStep = showingPr ? prRun.steps.find((one) => one.key === selected) : undefined
@@ -911,6 +914,8 @@ export function OpenedCard({
                 <CardLink onClick={() => pick(current)}>← back to the current step</CardLink>
               </div>
             )}
+
+            {viewed !== undefined && <JudgeSessions run={viewed} sessions={judgeSessions} />}
           </>
         }
         aside={
