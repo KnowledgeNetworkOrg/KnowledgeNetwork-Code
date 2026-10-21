@@ -8,6 +8,7 @@ using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
+using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -128,6 +129,77 @@ public sealed partial class RunCoordinatorTests
 
             await coordinator.DiscardAsync(started.Id);
         });
+    }
+
+    [Theory]
+    [InlineData(true, CheckVerdict.Fail, DecideAnswer.ContinueWithoutResolution, "without a passing check")]
+    [InlineData(true, CheckVerdict.Blocked, DecideAnswer.ContinueWithFeedback, "checks again after a blocked check")]
+    [InlineData(true, CheckVerdict.Fail, DecideAnswer.ContinueWithFeedback, "with a Fix and a Check")]
+    [InlineData(false, null, DecideAnswer.ContinueWithoutResolution, "landing without the base merged in")]
+    [InlineData(false, null, DecideAnswer.ContinueWithFeedback, "resolves its conflict again")]
+    public async Task AnswerAsync_AtALandDecision_LogsWhatTheAnswerDid(
+        bool forACheck, CheckVerdict? check, DecideAnswer answer, string sentence)
+    {
+        await WithFreshStore(async store =>
+        {
+            var logger = new RecordingLogger<LoopDecisionLog>();
+            var factory = new RecordingLoggerFactory();
+            factory.Use<LoopDecisionLog>(logger);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithLoggerFactory(factory)
+                .Build();
+
+            var waiting = AtALandDecision(store, forACheck, check);
+
+            var answered = await coordinator.AnswerAsync(waiting.Id, "Go on.", answer);
+
+            answered.ShouldNotBeNull();
+            answered.Succeeded.ShouldBeTrue();
+            logger.Entries.ShouldContain(entry => entry.Message.Contains(sentence, StringComparison.Ordinal));
+
+            await WaitForEnd(store, waiting.Id);
+            await coordinator.DiscardAsync(waiting.Id);
+        });
+    }
+
+    /// <summary>
+    /// A stored run walked to a Land loop's decision at position 4, reached and unanswered, so a
+    /// test can answer it through the coordinator. The Check keeps its Succeeded state because
+    /// only its verdict is read.
+    /// </summary>
+    private static Run AtALandDecision(SqliteRunStore store, bool forACheck, CheckVerdict? check)
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check().InStage(RunStage.Delivery).InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Decide(RunStepOrigin.LandLoop, 1).InStage(RunStage.Delivery),
+                StepBuilder.Land())
+            .InDirectory(@"C:\work\a3f21b9c")
+            .OnBranch("run/31-the-agent-steps-aaaaaaaa")
+            .CutFrom("main", PretendCommits.Head)
+            .Build();
+
+        var walked = run
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(2, "Edited the change.")
+            .Succeeded(3, "Checked the change.");
+
+        var stored = StoredRuns.AddWithMoves(store, walked);
+
+        store.Update(stored.Id, current => current
+            .WithStep(3, step => step with { CheckVerdict = check })
+            .WithStep(4, step => step with
+            {
+                ForACheck = forACheck ? true : null,
+                ConflictedFiles = forACheck ? null : ["a.cs"],
+            })
+            .Waiting(4, DateTimeOffset.UtcNow));
+
+        return store.Find(stored.Id)!;
     }
 
     /// <summary>A logger that throws the first time a message containing the given words is logged.</summary>

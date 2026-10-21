@@ -1235,6 +1235,35 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Move_RetryFromInterrupted_KeepsForACheckAndConflictedFiles()
+    {
+        // A retried Land Fix that lost ForACheck would read as a Resolve and open the base merge again.
+        var store = NewStore();
+        var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
+            RunStepKind.Prepare, RunStepKind.Edit, RunStepKind.Edit, RunStepKind.Land)).ToList();
+
+        steps[1] = steps[1] with { Origin = RunStepOrigin.LandLoop, ForACheck = true };
+        steps[2] = steps[2] with { Origin = RunStepOrigin.LandLoop, ConflictedFiles = ["a.cs"] };
+
+        var run = store.Add(NewRun() with { Steps = steps, NextStepId = 5 });
+
+        MovedRun(store.Move(run.Id, 0, StepEvent.Finish, "Copied."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Interrupt, "The tool was stopped before this step finished."));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Retry, startCommit: "feed003"));
+        MovedRun(store.Move(run.Id, 1, StepEvent.Finish, "Fixed."));
+
+        MovedRun(store.Move(run.Id, 2, StepEvent.Start, startCommit: "c0ffee1"));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Interrupt, "The tool was stopped before this step finished."));
+        MovedRun(store.Move(run.Id, 2, StepEvent.Retry, startCommit: "feed003"));
+
+        var retried = NewStore().Find(run.Id)!.Steps;
+
+        retried[1].ForACheck.ShouldBe(true);
+        retried[2].ConflictedFiles.ShouldBe(["a.cs"]);
+    }
+
+    [Fact]
     public void Move_RetryFromInterrupted_ClearsTheFilesCommittedApart()
     {
         // A step's fields are its current attempt's, so a retry clears the stray files the ended

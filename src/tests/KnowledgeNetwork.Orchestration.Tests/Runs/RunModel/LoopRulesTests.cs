@@ -806,6 +806,22 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
+    public void AfterStepEnded_LandCheckFailsAtAnotherRound_AddsTheFixAndCheckAtTheResolvesRound()
+    {
+        // The Land Check carries an older round than the Resolve, so the Resolve must decide the round.
+        var run = Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review),
+            Resolve(2),
+            CheckStep(LL, 1, CheckAgent, CheckModel, RunStage.Delivery));
+
+        var decision = Ended(run, 6, check: CheckVerdict.Fail);
+
+        AssertStep(decision.Change!.Added[0], "Fix", RunStepKind.Edit, RunPerformer.Agent, EditAgent, EditModel, null, LL, 2);
+        AssertStep(decision.Change.Added[1], "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, LL, 2);
+    }
+
+    [Fact]
     public void AfterStepEnded_LandCheckFailsWithNoFewerFailures_AsksThePerson()
     {
         // The same count as the Check before it is no progress, so another Fix would only spend a round.
@@ -1319,6 +1335,29 @@ public sealed class LoopRulesTests
     }
 
     [Fact]
+    public void AfterTrial_AfterACheckDecisionAndTwoResolvesAtALandLimitOfTwo_AsksThePerson()
+    {
+        // At the limit the count must see both Resolves; stopping at the Land Fix would count one
+        // and add a Resolve the limit no longer allows.
+        var run = Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, stage: RunStage.Review),
+            Resolve(1), CheckStep(LL, 1, stage: RunStage.Delivery),
+            Decision(LL, 1, RunStage.Delivery) with { ForACheck = true },
+            Resolve(2),
+            CheckStep(LL, 2, stage: RunStage.Delivery) with { CheckVerdict = CheckVerdict.Fail, Findings = Failures(1) },
+            Fix(LL, 2) with { ForACheck = true },
+            CheckStep(LL, 2, stage: RunStage.Delivery),
+            Resolve(3), CheckStep(LL, 3, stage: RunStage.Delivery)) with { BaseBranch = "main" };
+
+        run = run.WithStep(run.Steps.Count - 1, land => land with { MaxFixes = 2 });
+
+        var decision = LoopRules.AfterTrial(run, ["a.cs"]);
+
+        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+    }
+
+    [Fact]
     public void AfterTrial_RunStoredWithCheckLoopStepsInsideLand_StillCountsTheResolves()
     {
         // A run stored before the Land loop owned its Check holds the check loop's steps between
@@ -1541,6 +1580,35 @@ public sealed class LoopRulesTests
         var decision = LoopRules.AfterAnswer(run, 7, DecideAnswer.ContinueWithFeedback);
 
         AssertStep(decision.Change!.Added.ShouldHaveSingleItem(), "Check", RunStepKind.Check, RunPerformer.Agent, CheckAgent, CheckModel, null, LL, 1);
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithFeedbackAtALandCheckDecisionAfterBlockedAtAnotherRound_AddsTheCheckAtTheResolvesRound()
+    {
+        // The round decides which conflict count the Check belongs to, so it follows the Resolve.
+        var run = Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review),
+            Resolve(2),
+            CheckStep(LL, 1, CheckAgent, CheckModel, RunStage.Delivery) with
+            {
+                CheckVerdict = CheckVerdict.Blocked,
+                MaxFixes = 2,
+            },
+            Decision(LL, 1, RunStage.Delivery) with { ForACheck = true });
+
+        var decision = LoopRules.AfterAnswer(run, 7, DecideAnswer.ContinueWithFeedback);
+
+        AssertStep(
+            decision.Change!.Added.ShouldHaveSingleItem(),
+            "Check",
+            RunStepKind.Check,
+            RunPerformer.Agent,
+            CheckAgent,
+            CheckModel,
+            2,
+            LL,
+            2);
     }
 
     [Fact]

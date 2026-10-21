@@ -164,6 +164,7 @@ public sealed partial class RunCoordinatorTests
 
             var landCheckAt = finished.Steps.ToList().FindIndex(
                 step => step is { Kind: RunStepKind.Check, Origin: RunStepOrigin.LandLoop });
+            finished.Steps[landCheckAt].State.ShouldBe(RunStepState.FixRequested);
             var next = finished.Steps[landCheckAt + 1];
 
             (next.Kind, next.Origin).ShouldBe((RunStepKind.Edit, RunStepOrigin.LandLoop));
