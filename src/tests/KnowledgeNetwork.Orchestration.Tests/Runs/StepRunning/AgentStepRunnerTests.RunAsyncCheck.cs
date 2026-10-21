@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
@@ -13,11 +14,12 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.StepRunning;
 public sealed partial class AgentStepRunnerTests
 {
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysPass_Succeeds()
+    public async Task RunAsync_CheckPressesPass_Succeeds()
     {
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("PASS\ndotnet build\ndotnet test");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "PASS", "dotnet build\ndotnet test");
         var result = await Run(repository, agent, RunStepKind.Check);
 
         result.Succeeded.ShouldBeTrue();
@@ -25,62 +27,88 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysFail_FailsInAgentsWords()
+    public async Task RunAsync_CheckPressesFail_FailsInTheFailureItNamed()
     {
-        // A bare FAIL names nothing, so the sentence a person reads carries the item 2 line the
-        // check wrote rather than the verdict word, and the commands and Verify line below it are
-        // not mistaken for the failure.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying(
-            "FAIL\nTwo tests in the reader suite broke.\n" +
-            "dotnet build src/KnowledgeNetwork.sln\nLeft out: nothing\n" +
-            "Verify: not run — the build failed");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "FAIL",
+            "dotnet build src/KnowledgeNetwork.sln\nLeft out: nothing\nVerify: not run — the build failed",
+            failures: ["Two tests in the reader suite broke."]);
         var result = await Run(repository, agent, RunStepKind.Check);
 
         result.Succeeded.ShouldBeFalse();
         result.Detail.ShouldContain("Two tests in the reader suite broke.", Case.Sensitive);
         result.Detail.ShouldNotContain("dotnet build", Case.Sensitive);
-        result.Detail.ShouldNotContain("FAIL", Case.Sensitive);
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysNeither_Fails()
+    public async Task RunAsync_CheckPressesFailWithNoFailure_SaysItNamedNoFailure()
     {
-        // An agent that ignored the one instruction about its reply has not demonstrated a
-        // passing build, and reading silence as success is how a broken change reaches review.
+        // A FAIL with no report_finding pressed is one unnamed failure, and the board says so
+        // rather than reading a command out of the reply.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("I had a look around the repository and it seems fine.");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "FAIL",
+            "dotnet build src/KnowledgeNetwork.sln\nLeft out: nothing\nVerify: not run — the build failed");
         var result = await Run(repository, agent, RunStepKind.Check);
 
         result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("did not say whether the check passed", Case.Sensitive);
+        result.Detail.ShouldContain("it named no failure", Case.Sensitive);
+        result.Detail.ShouldNotContain("dotnet build", Case.Sensitive);
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysBlocked_ReturnsBlockedAndSaysWhy()
+    public async Task RunAsync_CheckPressesNothing_FailsWhateverTheReplySays()
+    {
+        // A Check with no press has not answered, whatever its reply's first line says. Reading
+        // silence as success is how a broken change reaches review.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Saying("PASS\ndotnet build\ndotnet test");
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBeNull();
+        result.Detail.ShouldContain("the check finished without pressing its answer", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPressesBlocked_ReturnsBlockedAndSaysWhy()
     {
         // The machine, not the code, stopped the check. It is not a success, and its sentence says
         // the change was not at fault so a person does not go hunting a bug that is not there.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("BLOCKED: Windows blocked the test host.");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "BLOCKED",
+            "BLOCKED: Windows blocked the test host.",
+            because: "Windows blocked the test host.");
         var result = await Run(repository, agent, RunStepKind.Check);
 
         result.Succeeded.ShouldBeFalse();
         result.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
-        result.Detail.ShouldContain("The check was blocked by something outside the change: Windows blocked the test host.", Case.Sensitive);
+        result.Detail.ShouldContain(
+            "The check was blocked by something outside the change: Windows blocked the test host.",
+            Case.Sensitive);
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysBlocked_SubjectSaysBlocked()
+    public async Task RunAsync_CheckPressesBlocked_SubjectSaysBlocked()
     {
         // The commit subject says the check was blocked rather than failed, so the branch's history
         // says a machine got in the way and not that the change was wrong.
         using var repository = await TempRepository.NewAsync();
 
-        await Run(repository, ScriptedAgent.Saying("BLOCKED: no SDK"), RunStepKind.Check);
+        await Run(
+            repository,
+            ScriptedAgent.Checking(
+                AgentStepRunnerBuilder.Buttons, "BLOCKED", "BLOCKED: no SDK", because: "no SDK"),
+            RunStepKind.Check);
 
         var subject = (await repository.MessageOfHeadAsync()).Split('\n')[0];
 
@@ -88,32 +116,161 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysBlockedThenFail_ReturnsBlocked()
+    public async Task RunAsync_CheckPressesBlockedThenFail_KeepsTheLastAnswer()
     {
-        // The first verdict line wins, so a later FAIL cannot turn a machine block into a code
-        // failure the loop would try to fix.
+        // The last press counts, as it does for a reviewer's verdict: a later FAIL replaces the
+        // machine block rather than leaving the run on the first answer.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("BLOCKED: no SDK\nFAIL\nReaderTests fails.");
+        var agent = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (CheckButton.Name, new { verdict = "BLOCKED", because = "no SDK" }),
+                (CheckButton.Name, new { verdict = "FAIL" }),
+            ],
+            "FAIL\nReaderTests fails.");
         var result = await Run(repository, agent, RunStepKind.Check);
 
-        result.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
+        result.CheckVerdict.ShouldBe(CheckVerdict.Fail);
+        result.Detail.ShouldNotContain("no SDK", Case.Sensitive);
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysBlockedAtLength_CutsTheReason()
+    public async Task RunAsync_CheckWithoutButtons_DoesNotRunTheAgent()
     {
-        // A pasted error log on the BLOCKED line is cut as a FAIL's line is, so the board's
+        // As for a Review: a Check told to press buttons whose presses nobody reads would always fail
+        // for no press, so it does not run at all (#420).
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .WithoutButtons()
+            .Build()
+            .RunAsync(AllKinds(repository), 4, Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Outcome.ShouldBe(AgentOutcome.CouldNotRun);
+        result.Detail.ShouldContain("The check's buttons could not be offered, so the check did not run.", Case.Sensitive);
+        agent.Prompts.ShouldBeEmpty();
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPressesBlockedAtLength_CutsTheReason()
+    {
+        // A pasted error log on the BLOCKED line is cut as a failure name is, so the board's
         // sentence stays a sentence. It also ends in the cut's single ellipsis, not "…." — the
         // sentence rule must not add a full stop after an ellipsis.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("BLOCKED: " + new string('x', 400));
+        var reason = new string('x', 400);
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "BLOCKED", "BLOCKED: " + reason, because: reason);
         var result = await Run(repository, agent, RunStepKind.Check);
 
         result.Detail.ShouldContain(new string('x', 200) + "…", Case.Sensitive);
         result.Detail.ShouldNotContain(new string('x', 201), Case.Sensitive);
         result.Detail.ShouldNotContain("….", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_Check_IsOfferedSubmitCheckAndReportFinding()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        IReadOnlyList<string>? tools = null;
+        var agent = new ScriptedAgent(request =>
+        {
+            tools = ToolsOf(request);
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "dotnet test", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        result.Succeeded.ShouldBeFalse();
+        tools.ShouldBe([CheckButton.Name, ReportFindingButton.Name]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPressesFailAndTwoFailures_StoresBothAndTheLedgerHoldsBoth()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
+        var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "FAIL",
+            "dotnet test",
+            failures: ["ReaderTests.Buffers", "WriterTests.Flushes"]);
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, position, Brief);
+
+        result.Succeeded.ShouldBeFalse();
+        result.Findings.ShouldNotBeNull();
+        result.Findings!.Reports.Count.ShouldBe(2);
+
+        var checkedRun = After(run, (position, result));
+
+        checkedRun.Findings.Count.ShouldBe(2);
+        checkedRun.Findings.ShouldAllBe(finding => finding.Bucket == FindingBucket.MustFix);
+        checkedRun.Findings.ShouldAllBe(finding => finding.Status == FindingStatus.Open);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPressesFailWithNoFailure_StoresOneUnnamedFailureNumberedInItsWordsFile()
+    {
+        // The unnamed failure is a stored press like any other, so the Fix after it is handed an ID
+        // to answer and no later finding is ever given that number (#420).
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
+        var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+
+        var agent = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "FAIL", "Failures: none\ndotnet test");
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
+            .Build()
+            .RunAsync(run, position, Brief);
+
+        var stored = result.Findings.ShouldNotBeNull().Reports.ShouldHaveSingleItem();
+
+        stored.Failure.ShouldBe("unnamed failure");
+        stored.Bucket.ShouldBe(FindingBucket.MustFix);
+
+        var checkedRun = After(run, (position, result));
+        var finding = checkedRun.Findings.ShouldHaveSingleItem();
+
+        finding.Failure.ShouldBe("unnamed failure");
+        finding.Status.ShouldBe(FindingStatus.Open);
+        FindingsLedger.NextNumber(checkedRun).ShouldBeGreaterThan(FindingsLedger.NumberIn(finding.Id)!.Value);
+
+        // The words file names it under the same ID the store gives it.
+        var file = await repository.Commits.FileAsync(
+            repository.Path,
+            result.Commit!,
+            StepFiles.PathOf(run, run.Steps[position].Id, run.Steps[position] with { RanWith = result.RanWith }));
+
+        file.ShouldContain($"\"id\":\"{finding.Id}\"", Case.Sensitive);
+        file.ShouldContain("\"failure\":\"unnamed failure\"", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_CheckPressesFailuresButNoAnswer_StoresNone()
+    {
+        // As a Review's findings are when it gives no verdict: the presses do not count.
+        using var repository = await TempRepository.NewAsync();
+
+        var agent = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [(ReportFindingButton.Name, new { bucket = "MUST_FIX", what = "ReaderTests.Buffers", failure = "ReaderTests.Buffers" })],
+            "FAIL\nReaderTests.Buffers");
+        var result = await Run(repository, agent, RunStepKind.Check);
+
+        result.Succeeded.ShouldBeFalse();
+        result.CheckVerdict.ShouldBeNull();
+        result.Findings.ShouldBeNull();
+        result.Detail.ShouldContain("the check finished without pressing its answer", Case.Sensitive);
     }
 
     [NeedsGitFact]
@@ -140,7 +297,8 @@ public sealed partial class AgentStepRunnerTests
 
         planned.Succeeded.ShouldBeTrue();
 
-        var checker = ScriptedAgent.Saying("PASS\nVerify: ran — passed\ndotnet build");
+        var checker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "PASS", "Verify: ran — passed\ndotnet build");
         var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned)), 3, Brief);
@@ -172,7 +330,8 @@ public sealed partial class AgentStepRunnerTests
             .OnBranch(RunBranch)
             .Build();
 
-        var agent = ScriptedAgent.Saying("PASS\nVerify: not run — no plan\ndotnet build");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "PASS", "Verify: not run — no plan\ndotnet build");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .Build()
             .RunAsync(run, 2, Brief);
@@ -210,7 +369,8 @@ public sealed partial class AgentStepRunnerTests
         run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
 
         var firstCheck = await new AgentStepRunnerBuilder(
-                new TestAgentRegistry(ScriptedAgent.Saying("FAIL\nReaderTests fails.")),
+                new TestAgentRegistry(ScriptedAgent.Checking(
+                    AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."])),
                 repository.Commits)
             .Build()
             .RunAsync(run, 3, Brief);
@@ -220,7 +380,10 @@ public sealed partial class AgentStepRunnerTests
         run = After(run, (3, firstCheck));
         run = await RanAsync(repository, run, 4, ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Fixed."));
 
-        var secondChecker = ScriptedAgent.Saying("PASS\ndotnet build\nLeft out: nothing\nVerify: ran — passed");
+        var secondChecker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "PASS",
+            "dotnet build\nLeft out: nothing\nVerify: ran — passed");
         var secondCheck = await new AgentStepRunnerBuilder(new TestAgentRegistry(secondChecker), repository.Commits)
             .Build()
             .RunAsync(run, 5, Brief);
@@ -250,8 +413,10 @@ public sealed partial class AgentStepRunnerTests
             .OnBranch(RunBranch)
             .Build();
 
-        var agent = ScriptedAgent.Saying(
-            "PASS\ndotnet build\nLeft out: nothing\nVerify: not run — needs a browser");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "PASS",
+            "dotnet build\nLeft out: nothing\nVerify: not run — needs a browser");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .Build()
             .RunAsync(run, 2, Brief);
@@ -290,7 +455,8 @@ public sealed partial class AgentStepRunnerTests
                 .OnBranch(RunBranch)
                 .Build();
 
-            var agent = ScriptedAgent.Saying($"PASS\n3. dotnet build\nLeft out: nothing\n{verifyLine}");
+            var agent = ScriptedAgent.Checking(
+                AgentStepRunnerBuilder.Buttons, "PASS", $"3. dotnet build\nLeft out: nothing\n{verifyLine}");
             var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
                 .Build()
                 .RunAsync(run, 2, Brief);
@@ -315,8 +481,10 @@ public sealed partial class AgentStepRunnerTests
             .OnBranch(RunBranch)
             .Build();
 
-        var agent = ScriptedAgent.Saying(
-            "PASS\nVerify: npm run build\nLeft out: nothing\n4. Verify: ran — passed");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "PASS",
+            "Verify: npm run build\nLeft out: nothing\n4. Verify: ran — passed");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .Build()
             .RunAsync(run, 2, Brief);
@@ -333,10 +501,10 @@ public sealed partial class AgentStepRunnerTests
         // than reading as a bare "passed".
         foreach (var reply in new[]
         {
-            "PASS\ndotnet build",
-            "PASS\ndotnet build\nLeft out: nothing\n4. Verify:",
-            "PASS\ndotnet build\nThe plan had a Verify: line I skipped",
-            "PASS\nTook 4.5 seconds",
+            "dotnet build",
+            "dotnet build\nLeft out: nothing\n4. Verify:",
+            "dotnet build\nThe plan had a Verify: line I skipped",
+            "Took 4.5 seconds",
         })
         {
             using var repository = await TempRepository.NewAsync();
@@ -349,7 +517,7 @@ public sealed partial class AgentStepRunnerTests
                 .OnBranch(RunBranch)
                 .Build();
 
-            var agent = ScriptedAgent.Saying(reply);
+            var agent = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", reply);
             var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
                 .Build()
                 .RunAsync(run, 2, Brief);
@@ -363,10 +531,10 @@ public sealed partial class AgentStepRunnerTests
     public async Task RunAsync_CheckCommitCannotBeWritten_Fails()
     {
         // A Check's words are what a Fix after it answers, so a Check whose commit could not be
-        // written fails the same way a Review does, whatever the check said.
+        // written fails the same way a Review does, whatever the check pressed.
         using var repository = await TempRepository.NewAsync();
 
-        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        var checker = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         var checkedResult = await new AgentStepRunnerBuilder(
                 new TestAgentRegistry(checker),
                 new CommitsThatCannotWrite(repository.Commits))
@@ -379,13 +547,14 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckSaysFailAndCommitCannotBeWritten_ReturnsNoCheckVerdict()
+    public async Task RunAsync_CheckPressesFailAndCommitCannotBeWritten_ReturnsNoCheckVerdict()
     {
-        // The Check loop goes round on a FAIL verdict, but a Check that lost its words has no
+        // The Check loop goes round on a FAIL answer, but a Check that lost its words has no
         // verdict to give it, so the run does not continue into a Fix.
         using var repository = await TempRepository.NewAsync();
 
-        var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+        var checker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);
         var checkedResult = await new AgentStepRunnerBuilder(
                 new TestAgentRegistry(checker),
                 new CommitsThatCannotWrite(repository.Commits))
@@ -399,14 +568,15 @@ public sealed partial class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_CheckWordsFileCannotBeWritten_FailsAndReturnsNoCheckVerdict()
     {
-        // A Check that lost its words has no verdict, so a check that said FAIL does not send the
-        // loop round; the step fails and the run stops.
+        // A Check that lost its words has no verdict, so a check that pressed FAIL does not send
+        // the loop round; the step fails and the run stops.
         using var repository = await TempRepository.NewAsync();
 
         Directory.CreateDirectory(Path.Combine(
             repository.Path, ".kncode", "runs", "a3f21b9c", "005-check-claude.md"));
 
-        var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+        var checker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);
         var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(), 4, Brief);
@@ -459,8 +629,15 @@ public sealed partial class AgentStepRunnerTests
         // verdict travels back as a value rather than only as a word in the step's sentence.
         using var repository = await TempRepository.NewAsync();
 
-        var passed = await Run(repository, ScriptedAgent.Saying("PASS\ndotnet test"), RunStepKind.Check);
-        var failed = await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
+        var passed = await Run(
+            repository,
+            ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test"),
+            RunStepKind.Check);
+        var failed = await Run(
+            repository,
+            ScriptedAgent.Checking(
+                AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]),
+            RunStepKind.Check);
 
         passed.CheckVerdict.ShouldBe(CheckVerdict.Pass);
         failed.CheckVerdict.ShouldBe(CheckVerdict.Fail);
@@ -469,7 +646,7 @@ public sealed partial class AgentStepRunnerTests
     [NeedsGitFact]
     public async Task RunAsync_CheckGivesNoVerdict_ReturnsNone()
     {
-        // A check with no verdict fails the run at once rather than going round: running it again
+        // A check with no press fails the run at once rather than going round: running it again
         // would not change anything.
         using var repository = await TempRepository.NewAsync();
 
@@ -480,13 +657,18 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckAgentFailsAfterSayingFail_ReturnsNoVerdict()
+    public async Task RunAsync_CheckAgentFailsAfterPressingFail_ReturnsNoVerdict()
     {
-        // Only an agent that finished has a verdict. One that crashed or timed out after printing
+        // Only an agent that finished has a verdict. One that crashed or timed out after pressing
         // FAIL fails the run outright; going round the loop would fix a failure nobody confirmed.
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.", AgentOutcome.Failed);
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons,
+            "FAIL",
+            "FAIL\nReaderTests fails.",
+            failures: ["ReaderTests fails."],
+            outcome: AgentOutcome.Failed);
         var result = await Run(repository, agent, RunStepKind.Check);
 
         result.Succeeded.ShouldBeFalse();
@@ -499,113 +681,11 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_CheckFailsInWords_SaysWhatItSaid()
-    {
-        // A check may name the failure on the verdict line itself and then go on to the commands
-        // and Verify items. That verdict line is the reason, and the sentence carries exactly one
-        // period before the commit rather than the first command.
-        using var repository = await TempRepository.NewAsync();
-
-        var checker = ScriptedAgent.Saying(
-            "FAIL: the build broke.\ndotnet build src/KnowledgeNetwork.sln\n" +
-            "Left out: nothing\nVerify: not run — the build failed");
-        var result = await Run(repository, checker, RunStepKind.Check);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("the build broke. Recorded as", Case.Sensitive);
-        result.Detail.ShouldNotContain("dotnet build", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_CheckSaysFailAndSkipsItemTwo_FallsBackToTheVerdictLine()
-    {
-        // A bare FAIL whose next line is item 3 has no line naming the failure, so the reply's first
-        // line is the reason and a command is never shown as what failed.
-        using var repository = await TempRepository.NewAsync();
-
-        var checker = ScriptedAgent.Saying(
-            "FAIL\n3. dotnet build src/KnowledgeNetwork.sln\nLeft out: nothing\n" +
-            "Verify: not run — the build failed");
-        var result = await Run(repository, checker, RunStepKind.Check);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("The check step failed: FAIL.", Case.Sensitive);
-        result.Detail.ShouldNotContain("dotnet build", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_CheckSaysFailedAndNamesItOnTheNextLine_SaysThatLine()
-    {
-        // The verdict is any line starting with FAIL, so the word may carry a tail of its own.
-        // That tail is not the failure; the line naming it below is, and the board must not read
-        // "ED" or a bare period as what went wrong.
-        using var repository = await TempRepository.NewAsync();
-
-        var checker = ScriptedAgent.Saying(
-            "FAILED\nTwo tests in the reader suite broke.\n" +
-            "Left out: nothing\nVerify: not run — the build failed");
-        var result = await Run(repository, checker, RunStepKind.Check);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("Two tests in the reader suite broke.", Case.Sensitive);
-        result.Detail.ShouldNotContain("FAIL", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_CheckSaysFailPeriodAndNamesItOnTheNextLine_SaysThatLine()
-    {
-        // A verdict word ending on a period leaves a stray dot after FAIL. It names nothing, so the
-        // line below is the reason and the sentence carries a word rather than a lone period.
-        using var repository = await TempRepository.NewAsync();
-
-        var checker = ScriptedAgent.Saying(
-            "FAIL.\nTwo tests in the reader suite broke.\n" +
-            "Left out: nothing\nVerify: not run — the build failed");
-        var result = await Run(repository, checker, RunStepKind.Check);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("Two tests in the reader suite broke.", Case.Sensitive);
-        result.Detail.ShouldNotContain("FAIL.", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_CheckSaysFailThenACodeFence_FallsBackToTheVerdictLine()
-    {
-        // A bare FAIL that skips item 2 and wraps its commands in a fence leaves a next line with
-        // no words in it. That names nothing, so the board reads the verdict rather than a lone
-        // period.
-        using var repository = await TempRepository.NewAsync();
-
-        var checker = ScriptedAgent.Saying(
-            "FAIL\n```\ndotnet build src/KnowledgeNetwork.sln\n```\n" +
-            "Left out: nothing\nVerify: not run — the build failed");
-        var result = await Run(repository, checker, RunStepKind.Check);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("The check step failed: FAIL.", Case.Sensitive);
-        result.Detail.ShouldNotContain("failed: .", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
-    public async Task RunAsync_CheckSaysFailThenADressedVerifyLine_FallsBackToTheVerdictLine()
-    {
-        // The Verify line is read the same dressed or plain, so a bare FAIL followed straight by
-        // "**Verify**:" has no line naming the failure, and the Verify line is not shown as one.
-        using var repository = await TempRepository.NewAsync();
-
-        var checker = ScriptedAgent.Saying("FAIL\n**Verify**: not run — the build failed");
-        var result = await Run(repository, checker, RunStepKind.Check);
-
-        result.Succeeded.ShouldBeFalse();
-        result.Detail.ShouldContain("The check step failed: FAIL.", Case.Sensitive);
-        result.Detail.ShouldNotContain("Verify**", Case.Sensitive);
-    }
-
-    [NeedsGitFact]
     public async Task RunAsync_CheckWritesFiles_CommitsThemApartUnderTheCheck()
     {
-        // A Check was told to read, not edit. Its own commit holds only its words file and the
-        // record, and anything else it wrote is committed apart under the check's name (ADR-013 §5).
+        // A Check was told to read and report, not edit. Its own commit holds only its words file
+        // and the record, and anything else it wrote is committed apart under the check's name
+        // (ADR-013 §5).
         using var repository = await TempRepository.NewAsync();
         var run = RunBuilder.WithSteps(
                 StepBuilder.Prepare(),
@@ -616,7 +696,22 @@ public sealed partial class AgentStepRunnerTests
             .OnBranch(RunBranch)
             .Build();
 
-        var agent = ScriptedAgent.Editing("artifacts/report.txt", "generated", "PASS\ndotnet test");
+        var agent = new ScriptedAgent(async request =>
+        {
+            var full = Path.Combine(request.WorkingDirectory, "artifacts/report.txt");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, "generated");
+
+            ScriptedAgent.Press(
+                AgentStepRunnerBuilder.Buttons, request, CheckButton.Name, new { verdict = "PASS" });
+
+            return
+            [
+                new AgentRunFinished(AgentOutcome.Succeeded, "dotnet test", TimeSpan.FromSeconds(4), 6, 0.2m, "session"),
+            ];
+        });
+
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .Build()
             .RunAsync(run, 2, Brief);
@@ -652,7 +747,21 @@ public sealed partial class AgentStepRunnerTests
         await repository.Git.RunAsync(repository.Directory, ["add", "--all"]);
         await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "The list"]);
 
-        var agent = ScriptedAgent.Editing(LockedFiles.ListPath, "[locked]\n", "PASS\ndotnet test");
+        var agent = new ScriptedAgent(async request =>
+        {
+            var full = Path.Combine(request.WorkingDirectory, LockedFiles.ListPath);
+
+            await File.WriteAllTextAsync(full, "[locked]\n");
+
+            ScriptedAgent.Press(
+                AgentStepRunnerBuilder.Buttons, request, CheckButton.Name, new { verdict = "PASS" });
+
+            return
+            [
+                new AgentRunFinished(AgentOutcome.Succeeded, "dotnet test", TimeSpan.FromSeconds(4), 6, 0.2m, "session"),
+            ];
+        });
+
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .WithLockedFilesGuard(new LockedFilesGuard(repository.Git))
             .Build();

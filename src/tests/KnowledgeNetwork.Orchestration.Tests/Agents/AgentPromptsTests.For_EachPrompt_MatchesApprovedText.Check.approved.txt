@@ -38,23 +38,29 @@ here — it needs a browser, a person or a service — say so rather than skippi
 Rules for this step:
 - Do not run git, the GitHub CLI or docker.
 - Do not start KnowledgeNetwork-Code, the tool running this step, nor any program that keeps running after its command ends, such as a web server or a file watcher, even where the card or the plan asks for one. Where a check needs one, say it was not run and why, and do not work around it.
+- Do not edit any file. Report what fails; a later step fixes it.
 - Where the repository has a lockfile, install dependencies from it without changing it
   (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
-- You may fix a mistake in the change if any of these fails because of it. Do not start new
-  work, and do not change a file listed in .kncode/locked-files: if one is wrong, say so in your reply.
 - If something outside the change stops the build or the tests (the machine refuses to run a
   file you built, a tool or SDK the repository needs is missing, the network cannot be
   reached), do not try to get around it. Change no setting of the machine, skip no test, and
-  edit no code to dodge it. Reply BLOCKED.
+  edit no code to dodge it. Press `submit_check` with BLOCKED, and say in `because` what
+  stopped them.
+
+Before you end, press `report_finding` once for each failure, then press
+`submit_check` once with your answer: PASS only if everything that ran succeeded; FAIL
+if anything that ran failed because of the code, whether or not this change touched that
+code; BLOCKED only if something outside the code stopped the build or the tests, saying in
+`because` what stopped them. Name a failure by the failing test's full name, or for a build
+error by its file and error code. A FAIL with no failure pressed counts as one unnamed
+failure. PASS is refused once you have pressed a failure. If a press is refused, read why and
+press again.
 
 Reply with:
-1. PASS, FAIL or BLOCKED on the first line. PASS only if everything that ran succeeded.
-   FAIL if anything that ran failed because of the code, whether or not this change touched
-   that code. BLOCKED only if something outside the code stopped the build or the tests;
-   start the line with "BLOCKED:" and say on that same line what stopped them.
-2. If FAIL, one line naming what failed.
-3. The commands you ran, one per line, then a line beginning "Left out:" naming each suite
+1. A line "Failures:", then each failure you pressed, one per line, for the people reading
+   your reply; only what you press is recorded. Write "Failures: none" if you pressed none.
+2. The commands you ran, one per line, then a line beginning "Left out:" naming each suite
    you did not run and why. Write "Left out: nothing" if you ran them all.
-4. A line beginning "Verify:" saying what happened with the plan's check: "ran — passed",
+3. A line beginning "Verify:" saying what happened with the plan's check: "ran — passed",
    "ran — failed: <what>", or "not run — <why>". Write "not run — no plan" when no plan was
    recorded for this run. A Verify that could not be run does not on its own make this FAIL.

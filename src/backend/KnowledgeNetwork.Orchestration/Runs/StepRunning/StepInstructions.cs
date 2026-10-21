@@ -88,7 +88,11 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                 AgentPrompts.For(
                     step.Kind,
                     brief,
-                    new AgentPrompts.PromptInput(handedOver, AfterAgentStep: afterAgentStep, Answer: answer)),
+                    new AgentPrompts.PromptInput(
+                        handedOver,
+                        AfterAgentStep: afterAgentStep,
+                        Answer: answer,
+                        Findings: FindingsLedger.ForStep(run, position))),
                 previous.Length == 0);
         }
 

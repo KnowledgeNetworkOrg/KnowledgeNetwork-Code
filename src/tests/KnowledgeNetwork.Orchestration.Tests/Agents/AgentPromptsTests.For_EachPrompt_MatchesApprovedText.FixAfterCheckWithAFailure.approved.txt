@@ -1,0 +1,45 @@
+You are working inside a checked-out copy of the repository someone/some-repo.
+The whole repository is in the current directory.
+
+Your task is #31, below.
+
+<card title="The agent steps">
+Make plan, edit, check and review real.
+</card>
+
+<comment from="someone" on="2026-09-07">
+Start the brief thin.
+</comment>
+
+These are the findings still open on this change, from the tool's findings ledger. Each has an id that stays the same across rounds.
+
+<open-findings>
+<finding id="C5-1" bucket="MUST_FIX" raised-by="a check" status="open" yours-to-answer="true">
+what: ReaderTests.Buffers fails
+failing test: ReaderTests.Buffers
+</finding>
+</open-findings>
+
+Answer each failure above with the `answer_finding` button before you end: FIXED and what you changed, or NOT_FIXED and why, citing the file and line. A failure you leave alone is answered NOT_FIXED with why.
+
+This is what the check of this working copy said:
+
+<check>
+the check
+</check>
+
+Do this now: a check failed, and above is what it said. Fix what the build, the tests or the plan's Verify check found, and nothing else, answering each failure above.
+
+Rules for this step:
+- Edit files, and answer the findings above with the `answer_finding` button. That is all you do.
+- The one exception: after your last edit, run only the failing test the check named, once; if it named none, run the narrowest test or build that covers your fix. Never the whole repository, even where the card lists it; the check runs again afterwards.
+- A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
+- Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
+- Do not start KnowledgeNetwork-Code, the tool running this step, nor any program that keeps running after its command ends, such as a web server or a file watcher, even where the card or the plan asks for one. Where a check needs one, say it was not run and why, and do not work around it.
+- Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
+- Leave alone a failure this change did not cause and that cannot be fixed inside this card, such as a flaky test or a test of code this change does not touch, and say why; fix the rest. If every failure is of that kind, change nothing; the check runs again.
+- Do not change a file listed under [locked] in .kncode/locked-files, if the repository has one, even where the card or the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, under Assumptions:, what you would have changed there and why; the person makes that change.
+
+Reply with:
+1. A short summary of what you changed to make the check pass, in plain sentences. If you changed nothing, say why instead.
+2. A line beginning "Assumptions:" naming anything you had to decide for yourself.

@@ -359,6 +359,61 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void ForStep_FixAfterACheck_IsHandedOnlyTheChecksFailures()
+    {
+        var run = ReviewCheckAndFix(
+            Reported(Report("R0-1")),
+            Reported(Report("C1-2", failure: "ReaderTests.Buffers")),
+            new StepFindings());
+
+        var handed = FindingsLedger.ForStep(run, 2);
+
+        handed.Open.Select(finding => finding.Id).ShouldBe(["C1-2"]);
+        handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["C1-2"]);
+        handed.MustAnswer.Select(finding => finding.Id).ShouldBe(["C1-2"]);
+        handed.Known.Select(finding => finding.Id).ShouldBe(["C1-2"]);
+    }
+
+    [Fact]
+    public void Of_FixAfterACheckAnsweringOnlyItsFailures_DoesNotMissTheOpenReviewFinding()
+    {
+        var run = ReviewCheckAndFix(
+            Reported(Report("R0-1")),
+            Reported(Report("C1-2", failure: "ReaderTests.Buffers")),
+            Answered(AnswerAt("C1-2", FindingAnswerKind.Fixed, "the buffer is flushed")));
+
+        var review = run.Findings.Single(finding => finding.Id == "R0-1");
+
+        review.Status.ShouldBe(FindingStatus.Open);
+        review.History.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Of_FixAfterACheckLeavingAFailureUnanswered_ReadsAsMissed()
+    {
+        var run = ReviewCheckAndFix(
+            Reported(Report("R0-1")),
+            Reported(Report("C1-2", failure: "ReaderTests.Buffers")),
+            new StepFindings());
+
+        var failure = run.Findings.Single(finding => finding.Id == "C1-2");
+
+        failure.Status.ShouldBe(FindingStatus.Open);
+        failure.History[^1].Answer!.Answer.ShouldBe(FindingAnswerKind.NotFixed);
+        failure.History[^1].Missed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Of_NextCheckPassesAfterTheUnnamedFailure_ClosesIt()
+    {
+        // The unnamed failure is stored as a press like any other, so the ledger needs nothing of
+        // its own for it: the next Check not reporting it closes it (#420).
+        var run = TwoChecks(Reported(Report("C0-1", failure: "unnamed failure")), new StepFindings());
+
+        run.Findings.ShouldHaveSingleItem().Status.ShouldBe(FindingStatus.Fixed);
+    }
+
+    [Fact]
     public void ForStep_ResolveAfterAReview_IsNotAFix()
     {
         var run = RunBuilder.WithSteps(
@@ -399,6 +454,19 @@ public sealed class FindingsLedgerTests
         return run.WithStep(0, step => step with { Findings = review })
             .WithStep(1, step => step with { Findings = fix })
             .WithStep(2, step => step with { Findings = later });
+    }
+
+    private static Run ReviewCheckAndFix(StepFindings review, StepFindings check, StepFindings fix)
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Check(),
+                StepBuilder.Edit())
+            .Build();
+
+        return run.WithStep(0, step => step with { Findings = review })
+            .WithStep(1, step => step with { CheckVerdict = CheckVerdict.Fail, Findings = check })
+            .WithStep(2, step => step with { Findings = fix });
     }
 
     private static Run TwoChecks(StepFindings first, StepFindings second)

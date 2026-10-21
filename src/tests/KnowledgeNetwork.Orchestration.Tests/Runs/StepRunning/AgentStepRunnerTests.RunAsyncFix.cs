@@ -20,7 +20,11 @@ public sealed partial class AgentStepRunnerTests
         // not failed, so the run reaches a Decide rather than ending.
         using var repository = await TempRepository.NewAsync();
 
-        var result = await Run(repository, ScriptedAgent.Saying("BLOCKED: no SDK"), RunStepKind.Check);
+        var result = await Run(
+            repository,
+            ScriptedAgent.Checking(
+                AgentStepRunnerBuilder.Buttons, "BLOCKED", "BLOCKED: no SDK", because: "no SDK"),
+            RunStepKind.Check);
 
         result.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
 
@@ -97,7 +101,10 @@ public sealed partial class AgentStepRunnerTests
             .RunAsync(checkedRun, 5, Brief);
 
         fixedResult.Succeeded.ShouldBeTrue();
-        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.\ndotnet test"));
+        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.FixAfterCheck(
+            Brief,
+            "FAIL\nReaderTests fails.\ndotnet test",
+            findings: FindingsLedger.ForStep(checkedRun, 5)));
     }
 
     [NeedsGitFact]
@@ -120,8 +127,17 @@ public sealed partial class AgentStepRunnerTests
             .Build();
 
         var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
+        var failure = FindingsLedger.ForStep(checkedRun, 5).MustAnswer.ShouldHaveSingleItem().Id;
 
-        var fixer = ScriptedAgent.Saying("ReaderTests is flaky and outside this card, so I changed nothing.");
+        var fixer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [(AnswerFindingButton.Name, new
+            {
+                id = failure,
+                answer = "NOT_FIXED",
+                because = "ReaderTests is flaky and outside this card.",
+            })],
+            "ReaderTests is flaky and outside this card, so I changed nothing.");
         var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
             .Build()
             .RunAsync(checkedRun, 5, Brief);
@@ -129,6 +145,99 @@ public sealed partial class AgentStepRunnerTests
         fixedResult.Succeeded.ShouldBeTrue();
         fixedResult.Detail.ShouldContain("Changed nothing in", Case.Sensitive);
         fixedResult.Detail.ShouldContain("ReaderTests is flaky and outside this card", Case.Sensitive);
+        fixedResult.Findings!.Answers.ShouldHaveSingleItem().Answer.ShouldBe(FindingAnswerKind.NotFixed);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterCheckChangesNothingAndAnswersNotFixed_TheNextCheckRuns()
+    {
+        // The owner's rule (#477): a failure the card may not fix is left alone and answered
+        // NOT_FIXED with why. The step succeeds and the Check after it runs.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
+        var failure = FindingsLedger.ForStep(checkedRun, 5).MustAnswer.ShouldHaveSingleItem().Id;
+
+        var fixer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [(AnswerFindingButton.Name, new
+            {
+                id = failure,
+                answer = "NOT_FIXED",
+                because = "ReaderTests is flaky and outside this card.",
+            })],
+            "I changed nothing; the test is flaky.");
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
+
+        fixedResult.Succeeded.ShouldBeTrue(fixedResult.Detail);
+
+        var nextChecker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test\nVerify: ran — passed");
+        var nextCheck = await new AgentStepRunnerBuilder(new TestAgentRegistry(nextChecker), repository.Commits)
+            .Build()
+            .RunAsync(After(checkedRun, (5, fixedResult)), 6, Brief);
+
+        nextCheck.Succeeded.ShouldBeTrue(nextCheck.Detail);
+        nextCheck.CheckVerdict.ShouldBe(CheckVerdict.Pass);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterCheck_IsHandedOnlyTheChecksFailuresAndCannotAnswerAReviewFinding()
+    {
+        // The owner's rule (#420): a Fix after a Check signs off only the Check's failures. A review
+        // finding still open is not in its block, its answer to it is refused, and it stays open for
+        // the next Review with nothing recorded against it.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var checkedRun = (await BeforeTheCheckFixAsync(repository, run, "Failures:\nReaderTests fails."))
+            .WithStep(3, step => step with { Findings = new StepFindings { Reports = [Report("R1-1")] } });
+        var failure = FindingsLedger.ForStep(checkedRun, 5).MustAnswer.ShouldHaveSingleItem().Id;
+
+        var fixer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [
+                (AnswerFindingButton.Name, new { id = "R1-1", answer = "FIXED", because = "buffered it" }),
+                (AnswerFindingButton.Name, new { id = failure, answer = "FIXED", because = "fixed the reader" }),
+            ],
+            "Fixed the reader.");
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
+
+        fixedResult.Succeeded.ShouldBeTrue(fixedResult.Detail);
+        fixer.Prompts.Single().ShouldContain(failure, Case.Sensitive);
+        fixer.Prompts.Single().ShouldNotContain("R1-1", Case.Sensitive);
+        fixedResult.Findings.ShouldNotBeNull().Answers.ShouldHaveSingleItem().Id.ShouldBe(failure);
+
+        var review = After(checkedRun, (5, fixedResult)).Findings.Single(finding => finding.Id == "R1-1");
+
+        review.Status.ShouldBe(FindingStatus.Open);
+        review.History.ShouldBeEmpty();
     }
 
     [NeedsGitFact]
@@ -227,7 +336,11 @@ public sealed partial class AgentStepRunnerTests
         // own commit says the same rather than failed.
         using var repository = await TempRepository.NewAsync();
 
-        var result = await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
+        var result = await Run(
+            repository,
+            ScriptedAgent.Checking(
+                AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]),
+            RunStepKind.Check);
 
         result.CheckVerdict.ShouldBe(CheckVerdict.Fail);
 
@@ -255,7 +368,8 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, Round = LoopRules.Check.Limit!.Value });
 
-        var agent = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+        var agent = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);
 
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)
             .Build()
@@ -489,6 +603,43 @@ public sealed partial class AgentStepRunnerTests
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
             .Build()
             .RunAsync(before, 4, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        tools.ShouldBe([AnswerFindingButton.Name]);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterACheck_OffersAnswerFinding()
+    {
+        // A Fix after a Check answers the failures it was handed, so it gets the answer button even
+        // though the Check is not in the review loop.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.");
+
+        IReadOnlyList<string>? tools = null;
+        var fixer = new ScriptedAgent(request =>
+        {
+            tools = ToolsOf(request);
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "Fixed it.", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
 
         result.Succeeded.ShouldBeTrue(result.Detail);
         tools.ShouldBe([AnswerFindingButton.Name]);

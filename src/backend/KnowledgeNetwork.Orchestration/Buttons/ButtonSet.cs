@@ -11,10 +11,10 @@ public enum ButtonSet
     /// <summary>The verdict and both finding buttons: a Review the review loop owns.</summary>
     Review,
 
-    /// <summary>Answering findings: a Fix answering such a Review.</summary>
+    /// <summary>Answering findings: a Fix answering such a Review, or a Check's failures (#420).</summary>
     Fix,
 
-    /// <summary>Reporting failures: a Check, once #420 opens it.</summary>
+    /// <summary>Reporting failures and giving the check's answer: a Check.</summary>
     Check,
 }
 
@@ -25,7 +25,7 @@ internal static class ButtonSets
         ButtonSet.Verdict => [VerdictButton.Name],
         ButtonSet.Review => [VerdictButton.Name, ReportFindingButton.Name, AnswerFindingButton.Name],
         ButtonSet.Fix => [AnswerFindingButton.Name],
-        ButtonSet.Check => [ReportFindingButton.Name],
+        ButtonSet.Check => [CheckButton.Name, ReportFindingButton.Name],
         _ => [],
     };
 }

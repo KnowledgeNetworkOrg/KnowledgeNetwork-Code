@@ -41,8 +41,8 @@ public sealed record AgentStepResult
     public StepFindings? Findings { get; init; }
 
     /// <summary>
-    /// What a Check step's agent said: PASS, FAIL or BLOCKED. Null for every other kind, for a
-    /// check that said none of the three, and for an agent that did not finish.
+    /// What a Check step's agent pressed with <c>submit_check</c>: PASS, FAIL or BLOCKED (#420). Null
+    /// for every other kind, for a check that pressed none, and for an agent that did not finish.
     /// </summary>
     /// <remarks>
     /// Handed back because the Check loop decides by it (ADR-008): a FAIL goes round, a Fix and

@@ -160,7 +160,7 @@ public static class AgentPrompts
         {
             RunStepKind.Review => Fix(
                 brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level),
-            RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer),
+            RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer, input.Findings),
             _ => Edit(brief, input.Previous, input.Answer),
         },
         RunStepKind.Check => Check(brief, input.Plan, input.Previous, input.Answer),
@@ -349,27 +349,29 @@ public static class AgentPrompts
     /// plan's Verify check found.
     /// </summary>
     /// <remarks>
-    /// Handed the Check's reply alone, which carries the failing line and the commands it ran. It
-    /// is not handed the plan: this fix is not reviewed (ADR-008 §3), so it is kept to what failed
-    /// and given nothing that invites more. The person's answer is handed on for the same reason
-    /// only as context: it says what the change is for, never what else this step may change.
-    /// A failure this change did not cause and the card may not touch is left alone, and said so:
-    /// the step may then change nothing, and the Check after it runs again (#477).
+    /// Handed the Check's reply, which carries the commands it ran, and the ledger's open failures
+    /// with their IDs. It is not handed the plan: this fix is not reviewed (ADR-008 §3), so it is
+    /// kept to what failed and given nothing that invites more. The person's answer is handed on for
+    /// the same reason only as context: it says what the change is for, never what else this step
+    /// may change. A failure this change did not cause and the card may not touch is left alone,
+    /// answered NOT_FIXED with why: the step may then change nothing, and the Check after it runs
+    /// again (#477).
     /// </remarks>
-    public static string FixAfterCheck(TaskBrief brief, string check, string answer = "") =>
+    public static string FixAfterCheck(
+        TaskBrief brief, string check, string answer = "", FindingsHanded? findings = null) =>
         $"""
         {Header(brief)}
 
-        {PersonAnswer(answer, AnswerAsContext)}This is what the check of this working copy said:
+        {PersonAnswer(answer, AnswerAsContext)}{OpenFindings(findings, CheckFindingsRule)}This is what the check of this working copy said:
 
         <check>
         {Trim(check, MaxBodyLength)}
         </check>
 
-        Do this now: a check failed, and above is what it said. Fix what the build, the tests or the plan's Verify check found, and nothing else.
+        Do this now: a check failed, and above is what it said. Fix what the build, the tests or the plan's Verify check found, and nothing else{(findings is { Open.Count: > 0 } ? ", answering each failure above" : "")}.
 
         Rules for this step:
-        - Edit files. That is the only thing you do.
+        - {FixEditRule(findings)}
         - {NarrowTestAfterCheckInstruction}
         - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
@@ -448,24 +450,30 @@ public static class AgentPrompts
         Rules for this step:
         - Do not run git, the GitHub CLI or docker.
         - {NoLastingProgramsInstruction}
+        - Do not edit any file. Report what fails; a later step fixes it.
         - Where the repository has a lockfile, install dependencies from it without changing it
           (for example npm ci, not npm install). If a lockfile changed anyway, name it in your reply.
-        - You may fix a mistake in the change if any of these fails because of it. Do not start new
-          work, and do not change a file listed in {LockedFiles.ListPath}: if one is wrong, say so in your reply.
         - If something outside the change stops the build or the tests (the machine refuses to run a
           file you built, a tool or SDK the repository needs is missing, the network cannot be
           reached), do not try to get around it. Change no setting of the machine, skip no test, and
-          edit no code to dodge it. Reply BLOCKED.
+          edit no code to dodge it. Press `{CheckButton.Name}` with BLOCKED, and say in `because` what
+          stopped them.
+
+        Before you end, press `{ReportFindingButton.Name}` once for each failure, then press
+        `{CheckButton.Name}` once with your answer: PASS only if everything that ran succeeded; FAIL
+        if anything that ran failed because of the code, whether or not this change touched that
+        code; BLOCKED only if something outside the code stopped the build or the tests, saying in
+        `because` what stopped them. Name a failure by the failing test's full name, or for a build
+        error by its file and error code. A FAIL with no failure pressed counts as one unnamed
+        failure. PASS is refused once you have pressed a failure. If a press is refused, read why and
+        press again.
 
         Reply with:
-        1. PASS, FAIL or BLOCKED on the first line. PASS only if everything that ran succeeded.
-           FAIL if anything that ran failed because of the code, whether or not this change touched
-           that code. BLOCKED only if something outside the code stopped the build or the tests;
-           start the line with "BLOCKED:" and say on that same line what stopped them.
-        2. If FAIL, one line naming what failed.
-        3. The commands you ran, one per line, then a line beginning "Left out:" naming each suite
+        1. A line "Failures:", then each failure you pressed, one per line, for the people reading
+           your reply; only what you press is recorded. Write "Failures: none" if you pressed none.
+        2. The commands you ran, one per line, then a line beginning "Left out:" naming each suite
            you did not run and why. Write "Left out: nothing" if you ran them all.
-        4. A line beginning "Verify:" saying what happened with the plan's check: "ran — passed",
+        3. A line beginning "Verify:" saying what happened with the plan's check: "ran — passed",
            "ran — failed: <what>", or "not run — <why>". Write "not run — no plan" when no plan was
            recorded for this run. A Verify that could not be run does not on its own make this FAIL.
         """;
@@ -617,6 +625,10 @@ public static class AgentPrompts
     /// <summary>For a Fix: what it answers, and that leaving one alone is an answer too.</summary>
     private const string FixFindingsRule =
         "Answer each finding above that you are asked to fix, and each the person's answer names, with the `answer_finding` button before you end: FIXED and what you changed; NOT_FIXED and why, citing the file and line; or DUPLICATE and the id of the finding it repeats. A finding you leave alone in a bucket you were asked to fix is answered NOT_FIXED with why.";
+
+    /// <summary>For a Fix after a Check: every failure it leaves alone is answered, not silent.</summary>
+    private const string CheckFindingsRule =
+        "Answer each failure above with the `answer_finding` button before you end: FIXED and what you changed, or NOT_FIXED and why, citing the file and line. A failure you leave alone is answered NOT_FIXED with why.";
 
     /// <summary>
     /// For a Fix: the review below is the work, the thread only its history, and a finding that

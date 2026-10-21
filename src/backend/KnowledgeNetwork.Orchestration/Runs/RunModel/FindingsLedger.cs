@@ -67,15 +67,19 @@ public static class FindingsLedger
 
         if (isFix)
         {
+            // A Fix after a Check answers only failures a Check raised. A Review's findings belong to
+            // the review loop, and showing them here would let a step no review sees claim one fixed.
+            var byCheck = AnsweredBy(run, position)?.Kind == RunStepKind.Check;
+            var visible = byCheck ? open.Where(IsCheckFailure).ToList() : open;
             var fixes = ReviewLevels.Of(run).Fixes;
-            var toAnswer = open.Where(finding => finding.Status == FindingStatus.Open).ToList();
+            var toAnswer = visible.Where(finding => finding.Status == FindingStatus.Open).ToList();
 
             return new FindingsHanded(
-                open,
+                visible,
                 toAnswer,
                 toAnswer.Where(finding => fixes.Contains(finding.Bucket)).ToList(),
                 [],
-                known);
+                byCheck ? known.Where(IsCheckFailure).ToList() : known);
         }
 
         return new FindingsHanded(open, [], [], [], known);
@@ -104,6 +108,9 @@ public static class FindingsLedger
 
         return dash >= 0 && int.TryParse(id[(dash + 1)..], out var number) ? number : null;
     }
+
+    /// <summary>Whether a finding is a Check's failure: it carries a failure name.</summary>
+    private static bool IsCheckFailure(LedgerFinding finding) => !string.IsNullOrWhiteSpace(finding.Failure);
 
     private static bool IsFix(Run run, int position)
     {
@@ -188,10 +195,14 @@ public static class FindingsLedger
                 }
                 else if (IsFix(run, position))
                 {
+                    // A Fix after a Check is held only to the Check's failures; a Review's findings
+                    // stay open for the next Review, and it is not recorded as having missed them.
+                    var byCheck = AnsweredBy(run, position)?.Kind == RunStepKind.Check;
                     var fixes = ReviewLevels.Of(run).Fixes;
                     var mustAnswer = state.Values
                         .Where(finding => finding.Status == FindingStatus.Open
-                            && fixes.Contains(finding.Bucket))
+                            && fixes.Contains(finding.Bucket)
+                            && (!byCheck || !string.IsNullOrWhiteSpace(finding.Failure)))
                         .Select(finding => finding.Id)
                         .ToHashSet(StringComparer.Ordinal);
 

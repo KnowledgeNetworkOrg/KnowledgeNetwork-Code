@@ -101,7 +101,7 @@ public sealed partial class AgentStepRunnerTests
     {
         using var repository = await TempRepository.NewAsync();
 
-        var agent = ScriptedAgent.Saying("PASS\ndotnet test");
+        var agent = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
         var run = RunBuilder.WithSteps(
@@ -153,7 +153,11 @@ public sealed partial class AgentStepRunnerTests
         // to write, not a failure's.
         using var repository = await TempRepository.NewAsync();
 
-        await Run(repository, ScriptedAgent.Saying("FAIL\nReaderTests fails."), RunStepKind.Check);
+        await Run(
+            repository,
+            ScriptedAgent.Checking(
+                AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]),
+            RunStepKind.Check);
 
         var page = await repository.Git.RunAsync(
             repository.Path, ["show", "HEAD:.kncode/runs/a3f21b9c.md"]);

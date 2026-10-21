@@ -19,6 +19,8 @@ public sealed class StepButtons : IDisposable
     private readonly List<FindingAnswer> _answers = [];
 
     private ReviewVerdict? _verdict;
+    private CheckVerdict? _checkVerdict;
+    private string? _checkLine;
     private int _presses;
 
     internal StepButtons(
@@ -56,6 +58,30 @@ public sealed class StepButtons : IDisposable
             lock (_gate)
             {
                 return _verdict;
+            }
+        }
+    }
+
+    /// <summary>The last valid check answer, or null when none arrived.</summary>
+    public CheckVerdict? CheckVerdict
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _checkVerdict;
+            }
+        }
+    }
+
+    /// <summary>The line a BLOCKED check gave, or null for every other answer.</summary>
+    public string? CheckLine
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _checkLine;
             }
         }
     }
@@ -115,6 +141,43 @@ public sealed class StepButtons : IDisposable
         lock (_gate)
         {
             _verdict = verdict;
+        }
+    }
+
+    /// <summary>
+    /// Records a Check's answer, or returns why not: PASS and a pressed failure never stand together
+    /// (#420). Decided under the same lock as <see cref="TryRecordFailure"/>, so two presses handled
+    /// at once cannot both pass.
+    /// </summary>
+    internal string? TryRecordCheck(CheckVerdict verdict, string? line)
+    {
+        lock (_gate)
+        {
+            if (verdict == Runs.RunModel.CheckVerdict.Pass && _reports.Count > 0)
+            {
+                return $"Not recorded: you pressed a failure, so the check did not pass. Press {CheckButton.Name} with FAIL.";
+            }
+
+            _checkVerdict = verdict;
+            _checkLine = line;
+
+            return null;
+        }
+    }
+
+    /// <summary>Records a Check's failure, or returns why not: it is refused while the last answer is PASS.</summary>
+    internal string? TryRecordFailure(FindingReport report)
+    {
+        lock (_gate)
+        {
+            if (_checkVerdict == Runs.RunModel.CheckVerdict.Pass)
+            {
+                return $"Not recorded: your last answer is PASS. Press {CheckButton.Name} with FAIL, then press this failure again.";
+            }
+
+            Record(report);
+
+            return null;
         }
     }
 

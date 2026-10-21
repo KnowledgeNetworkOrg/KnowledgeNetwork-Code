@@ -436,7 +436,6 @@ public sealed partial class AgentStepRunnerTests
         {
             (RunStepKind.Plan, ScriptedAgent.Saying("1. Read the card.\nAssumptions: none")),
             (RunStepKind.Edit, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done.")),
-            (RunStepKind.Check, ScriptedAgent.Saying("PASS\ndotnet test")),
         };
 
         foreach (var (kind, agent) in steps)
@@ -506,7 +505,7 @@ public sealed partial class AgentStepRunnerTests
             .Recording(3, result.Commit, result.SessionId, result.RanWith, filesCommittedApart: result.FilesCommittedApart);
 
         var checkedResult = await new AgentStepRunnerBuilder(
-                new TestAgentRegistry(ScriptedAgent.Saying("PASS\ndotnet test")),
+                new TestAgentRegistry(ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test")),
                 repository.Commits)
             .Build()
             .RunAsync(afterReview, 4, Brief);

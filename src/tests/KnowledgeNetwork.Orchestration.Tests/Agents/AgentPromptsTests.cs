@@ -185,6 +185,7 @@ public sealed class AgentPromptsTests
     [InlineData("Edit")]
     [InlineData("Fix")]
     [InlineData("FixAfterCheck")]
+    [InlineData("FixAfterCheckWithAFailure")]
     [InlineData("Resolve")]
     [InlineData("Check")]
     [InlineData("Review")]
@@ -863,19 +864,49 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Check_Always_AsksForAVerdictAndWhereToLook()
+    public void Check_Always_AsksForAPressAndWhereToLook()
     {
         // This is the project's answer to an open question in ADR-001: what "check" runs in a
         // repository that does not say. The repository is asked, rather than a build command
         // being configured somewhere that would then be wrong for every other repository.
         var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
 
-        prompt.ShouldContain("PASS, FAIL or BLOCKED on the first line", Case.Sensitive);
+        prompt.ShouldContain("press `report_finding` once for each failure", Case.Sensitive);
+        prompt.Replace("\r\n", "\n").ShouldContain("then press\n`submit_check` once with your answer", Case.Sensitive);
+        prompt.ShouldContain("PASS is refused once you have pressed a failure", Case.Sensitive);
+        prompt.ShouldNotContain("on the first line", Case.Sensitive);
+
+        // The pull request and the Fix's <check> block show the words without the presses, so the
+        // failures are listed there too, for the people reading them (#420).
+        prompt.ShouldContain("A line \"Failures:\", then each failure you pressed", Case.Sensitive);
+        prompt.ShouldContain("only what you press is recorded", Case.Sensitive);
 
         // Everything that ran, so a plan's Verify that ran and failed is a FAIL too (#219).
-        prompt.ShouldContain("PASS only if everything that ran succeeded.", Case.Sensitive);
+        prompt.ShouldContain("PASS only if everything that ran succeeded", Case.Sensitive);
         prompt.ShouldContain("README or CONTRIBUTING", Case.Sensitive);
         prompt.ShouldContain("Added a reader.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Check_Always_ForbidsEdits()
+    {
+        // A Check only reports: a later step fixes what it found, so its edits can never go into
+        // the pull request unseen by a review (ADR-013 §1).
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        prompt.ShouldContain("Do not edit any file. Report what fails; a later step fixes it.", Case.Sensitive);
+        prompt.ShouldNotContain("You may fix a mistake in the change", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Check_Always_SaysHowToNameAFailure()
+    {
+        var prompt = AgentPrompts.Check(Brief, "A plan.", "Added a reader.");
+
+        prompt.ShouldContain("Name a failure by the failing test's full name", Case.Sensitive);
+        prompt.Replace("\r\n", "\n").ShouldContain(
+            "for a build\nerror by its file and error code", Case.Sensitive);
+        prompt.ShouldContain("A FAIL with no failure pressed counts as one unnamed", Case.Sensitive);
     }
 
     [Fact]
@@ -888,11 +919,11 @@ public sealed class AgentPromptsTests
 
         prompt.ShouldContain("do not try to get around it", Case.Sensitive);
         prompt.ShouldContain("Change no setting of the machine, skip no test, and", Case.Sensitive);
-        prompt.ShouldContain("Reply BLOCKED.", Case.Sensitive);
+        prompt.ShouldContain("Press `submit_check` with BLOCKED", Case.Sensitive);
 
-        // The reason goes on the BLOCKED line itself, the one line the tool reads it from.
-        prompt.ShouldContain(
-            "start the line with \"BLOCKED:\" and say on that same line what stopped them",
+        // The reason goes in the button's because, the one place the tool reads it from.
+        prompt.Replace("\r\n", "\n").ShouldContain(
+            "say in `because` what\n  stopped them",
             Case.Sensitive);
     }
 
@@ -1363,6 +1394,35 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void FixAfterCheck_WithOpenFailures_CarriesTheirIdsAndTheAnswerRule()
+    {
+        var failure = Finding() with
+        {
+            RaisedByKind = RunStepKind.Check,
+            What = "ReaderTests.Buffers fails",
+            File = null,
+            Line = null,
+            Breaks = null,
+            Failure = "ReaderTests.Buffers",
+        };
+
+        var prompt = AgentPrompts.FixAfterCheck(
+            Brief, "FAIL\nReaderTests.Buffers fails.", findings: Handed(failure));
+
+        prompt.ShouldContain("<open-findings>", Case.Sensitive);
+        prompt.ShouldContain("<finding id=\"R1-2\"", Case.Sensitive);
+        prompt.ShouldContain("failing test: ReaderTests.Buffers", Case.Sensitive);
+        prompt.ShouldContain("`answer_finding` button", Case.Sensitive);
+        prompt.ShouldContain("A failure you leave alone is answered NOT_FIXED with why.", Case.Sensitive);
+        prompt.ShouldContain("such as a flaky test", Case.Sensitive);
+
+        var check = prompt.IndexOf("<check>", StringComparison.Ordinal);
+        var findingsBlock = prompt.IndexOf("<open-findings>", StringComparison.Ordinal);
+
+        (findingsBlock >= 0 && findingsBlock < check).ShouldBeTrue("the findings sit beside the check's words");
+    }
+
+    [Fact]
     public void Fix_Always_NumbersItsReplyById()
     {
         var prompt = AgentPrompts.Fix(Brief, "the plan", "the review", level: ReviewLevels.Minimal);
@@ -1457,6 +1517,23 @@ public sealed class AgentPromptsTests
             RunStepKind.Edit,
             Brief,
             new AgentPrompts.PromptInput("the check", "the plan", AfterAgentStep: RunStepKind.Check)),
+        "FixAfterCheckWithAFailure" => AgentPrompts.For(
+            RunStepKind.Edit,
+            Brief,
+            new AgentPrompts.PromptInput(
+                "the check",
+                "the plan",
+                AfterAgentStep: RunStepKind.Check,
+                Findings: Handed(Finding() with
+                {
+                    Id = "C5-1",
+                    RaisedByKind = RunStepKind.Check,
+                    What = "ReaderTests.Buffers fails",
+                    File = null,
+                    Line = null,
+                    Breaks = null,
+                    Failure = "ReaderTests.Buffers",
+                }))),
         "Resolve" => AgentPrompts.For(
             RunStepKind.Edit,
             Brief,

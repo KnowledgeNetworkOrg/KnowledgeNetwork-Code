@@ -151,6 +151,8 @@ public sealed class AgentStepRunner(
         StepButtons? opened = null;
         string? buttonsAddress = null;
         ReviewVerdict? pressed = null;
+        CheckVerdict? checkPressed = null;
+        string? checkLine = null;
         StepFindings? findingsPressed = null;
 
         try
@@ -186,20 +188,25 @@ public sealed class AgentStepRunner(
                 };
             }
 
-            // A Review has the verdict button, a loop's Review the finding buttons too, and a Fix
-            // answering a loop's Review the answer button (#213); each only once its address is known:
-            // a step whose buttons could not be offered would be told to press ones whose presses
-            // nobody reads, so it does not run at all.
+            // A Review has the verdict button, a loop's Review the finding buttons too, a Fix
+            // answering a loop's Review the answer button (#213), a Check its answer and failure
+            // buttons (#420), and a Fix answering a Check the answer button too. Each only once its
+            // address is known: a step whose buttons could not be offered would be told to press
+            // ones whose presses nobody reads, so it does not run at all.
             var reviewOwned = step.Kind == RunStepKind.Review
                 && LoopRules.OwnerOf(step)?.Name == RunStepOrigin.ReviewLoop;
             var fixOwned = usesFix
                 && !isResolve
                 && answeredStep is { Step: { Kind: RunStepKind.Review } reviewStep }
                 && LoopRules.OwnerOf(reviewStep)?.Name == RunStepOrigin.ReviewLoop;
+            var fixesCheck = step.Kind == RunStepKind.Edit
+                && !isResolve
+                && afterAgentStep == RunStepKind.Check;
 
             var buttonSet = reviewOwned ? ButtonSet.Review
                 : step.Kind == RunStepKind.Review ? ButtonSet.Verdict
-                : fixOwned ? ButtonSet.Fix
+                : step.Kind == RunStepKind.Check ? ButtonSet.Check
+                : fixOwned || fixesCheck ? ButtonSet.Fix
                 : (ButtonSet?)null;
 
             if (buttonSet is { } set)
@@ -209,14 +216,17 @@ public sealed class AgentStepRunner(
                     return new AgentStepResult
                     {
                         Succeeded = false,
-                        Detail = set == ButtonSet.Fix
-                            ? "The fix's finding buttons could not be offered, so the fix did not run."
-                            : "The review's verdict button could not be offered, so the review did not run.",
+                        Detail = set switch
+                        {
+                            ButtonSet.Fix => "The fix's finding buttons could not be offered, so the fix did not run.",
+                            ButtonSet.Check => "The check's buttons could not be offered, so the check did not run.",
+                            _ => "The review's verdict button could not be offered, so the review did not run.",
+                        },
                         Outcome = AgentOutcome.CouldNotRun,
                     };
                 }
 
-                var handed = set is ButtonSet.Review or ButtonSet.Fix
+                var handed = set is ButtonSet.Review or ButtonSet.Fix or ButtonSet.Check
                     ? FindingsLedger.ForStep(run, position)
                     : null;
 
@@ -234,9 +244,11 @@ public sealed class AgentStepRunner(
                 if (opened is not null)
                 {
                     logger.LogInformation(
-                        "Run {RunId} step {StepId}: {Presses} presses, verdict {Verdict}",
-                        run.Id, step.Id, opened.Presses, opened.Verdict);
+                        "Run {RunId} step {StepId}: {Presses} presses, verdict {Verdict}, check {Check}",
+                        run.Id, step.Id, opened.Presses, opened.Verdict, opened.CheckVerdict);
                     pressed = opened.Verdict;
+                    checkPressed = opened.CheckVerdict;
+                    checkLine = opened.CheckLine;
                     findingsPressed = opened.Set == ButtonSet.Verdict
                         ? null
                         : new StepFindings
@@ -245,6 +257,13 @@ public sealed class AgentStepRunner(
                             Answers = opened.Answers,
                         };
                     opened.Dispose();
+
+                    // A FAIL that named no failure is one unnamed failure, added here as a press of
+                    // its own before anything reads the presses, so it is numbered and stored too.
+                    if (step.Kind == RunStepKind.Check && findingsPressed is not null)
+                    {
+                        findingsPressed = ReplyJudge.WithUnnamedFailure(findingsPressed, checkPressed);
+                    }
                 }
             }
         }
@@ -342,7 +361,15 @@ public sealed class AgentStepRunner(
             // the record is.
             var wordsFile = StepFiles.PathOf(run, step.Id, step with { RanWith = ranWith });
 
-            var judged = ReplyJudge.Judge(step.Kind, watched, touchedFiles, mayChangeNothing, pressed);
+            var judged = ReplyJudge.Judge(
+                step.Kind,
+                watched,
+                touchedFiles,
+                mayChangeNothing,
+                pressed,
+                checkPressed,
+                checkLine,
+                findingsPressed?.Reports);
 
             // A Resolve that finished with a marker left fails, as an ordinary Edit that changed
             // nothing fails, and its merge is undone so no half-resolved merge is ever committed. Every
@@ -372,11 +399,12 @@ public sealed class AgentStepRunner(
             // the commit that seals the file, so a step whose presses do not count never commits IDs
             // its Retry would give again. They are numbered from the same run the ending is recorded
             // against, so the file and the store name each finding the same. Written after the
-            // judgement, which reads only the agent's reply and the question above, never this file.
+            // judgement, which reads the agent's reply, its presses and the question above, never this
+            // file.
             var findingsCount = findingsPressed is not null
                 && watched.Outcome == AgentOutcome.Succeeded
                 && (step.Kind == RunStepKind.Check
-                    ? ReplyJudge.CheckVerdictOf(watched.Message) is CheckVerdict.Pass or CheckVerdict.Fail
+                    ? checkPressed is CheckVerdict.Pass or CheckVerdict.Fail
                     : judged.Succeeded);
 
             var wroteWords = await WriteWordsAsync(
@@ -393,11 +421,11 @@ public sealed class AgentStepRunner(
 
             var verdict = wordsLost ? judged with { Succeeded = false } : judged;
 
-            // Only an agent that finished has a verdict: one that crashed or timed out after printing
+            // Only an agent that finished has a verdict: one that crashed or timed out after pressing
             // FAIL fails the run outright rather than going round the Check loop. A Check whose words
             // were lost has none either, so the loop does not send it round.
             var checkVerdict = !wordsLost && step.Kind == RunStepKind.Check && watched.Outcome == AgentOutcome.Succeeded
-                ? ReplyJudge.CheckVerdictOf(watched.Message)
+                ? checkPressed
                 : null;
 
             // The run handed over carries this step already marked with its outcome, built here from

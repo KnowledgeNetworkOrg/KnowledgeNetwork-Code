@@ -371,8 +371,8 @@ public sealed record RunStep
     public int? Round { get; init; }
 
     /// <summary>
-    /// What a Check step's agent said: PASS, FAIL or BLOCKED. Null for every other step and for a
-    /// Check that said none. Stored so <see cref="RunCoordinator"/> can tell a decision after a
+    /// What a Check step's agent pressed: PASS, FAIL or BLOCKED (#420; a Check recorded before then
+    /// said it in its reply). Null for every other step and for a Check that gave none. Stored so <see cref="RunCoordinator"/> can tell a decision after a
     /// blocked Check from one after a failed Check once the tool restarts, without reading the
     /// Check's words back.
     /// </summary>

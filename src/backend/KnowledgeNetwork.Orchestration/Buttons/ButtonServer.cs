@@ -252,6 +252,15 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                     ["inputSchema"] = JsonNode.Parse(VerdictButton.Schema),
                 });
             }
+            else if (name == CheckButton.Name)
+            {
+                tools.Add(new JsonObject
+                {
+                    ["name"] = CheckButton.Name,
+                    ["description"] = CheckButton.Description,
+                    ["inputSchema"] = JsonNode.Parse(CheckButton.Schema),
+                });
+            }
             else if (name == ReportFindingButton.Name)
             {
                 tools.Add(new JsonObject
@@ -312,6 +321,31 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                 text = $"Recorded: {verdict.ToString().ToUpperInvariant()}. You may press again to change it; the last press counts.";
             }
         }
+        else if (name == CheckButton.Name)
+        {
+            var said = ButtonArguments.Text(arguments, "verdict");
+            var because = ButtonArguments.Text(arguments, "because")?.Trim();
+
+            if (CheckButton.Read(said) is not { } verdict)
+            {
+                text = "Not recorded: verdict must be one of PASS, FAIL, BLOCKED.";
+                refused = true;
+            }
+            else if (verdict == CheckVerdict.Blocked && string.IsNullOrWhiteSpace(because))
+            {
+                text = "Not recorded: say in because what stopped the build or the tests.";
+                refused = true;
+            }
+            else if (buttons.TryRecordCheck(verdict, verdict == CheckVerdict.Blocked ? because : null) is { } refusal)
+            {
+                text = refusal;
+                refused = true;
+            }
+            else
+            {
+                text = $"Recorded: {verdict.ToString().ToUpperInvariant()}. You may press again to change it; the last press counts.";
+            }
+        }
         else if (name == ReportFindingButton.Name)
         {
             var check = buttons.Set == ButtonSet.Check;
@@ -322,16 +356,24 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
                 text = refusal ?? "Not recorded.";
                 refused = true;
             }
-            else
+            else if (check)
             {
-                buttons.Record(report);
-
-                if (check)
+                if (buttons.TryRecordFailure(report) is { } afterPass)
+                {
+                    text = afterPass;
+                    refused = true;
+                }
+                else
                 {
                     text = $"Recorded: {report.Failure}.";
                     logged = "Recorded a failure.";
                 }
-                else if (report.Id is { } id)
+            }
+            else
+            {
+                buttons.Record(report);
+
+                if (report.Id is { } id)
                 {
                     text = $"Recorded: {id} raised again as {ReportFindingButton.Word(report.Bucket)}.";
                 }

@@ -36,6 +36,14 @@ public sealed class ButtonServerTests
         Message("tools/call", id, JsonSerializer.Serialize(
             new { name, arguments = new { } }));
 
+    private static string PressCheck(string verdict, string? because = null, int id = 1) =>
+        Message("tools/call", id, JsonSerializer.Serialize(
+            new { name = CheckButton.Name, arguments = new { verdict, because } }));
+
+    private static string PressFailure(string failure, int id = 1) =>
+        Message("tools/call", id, JsonSerializer.Serialize(
+            new { name = ReportFindingButton.Name, arguments = new { bucket = "MUST_FIX", what = failure, failure } }));
+
     [Fact]
     public void EngineAddressFrom_LocalhostAddress_KeepsIt() =>
         ButtonServer.EngineAddressFrom(["http://localhost:5000"]).ShouldBe("http://localhost:5000");
@@ -407,6 +415,158 @@ public sealed class ButtonServerTests
         var buttons = server.Open("run", 1, ButtonSet.Verdict);
 
         ToolNames(server.Answer(TokenOf(buttons), Message("tools/list"))).ShouldBe([VerdictButton.Name]);
+    }
+
+    [Fact]
+    public void Answer_ToolsListForACheck_OffersSubmitCheckAndReportFinding()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        ToolNames(server.Answer(TokenOf(buttons), Message("tools/list")))
+            .ShouldBe([CheckButton.Name, ReportFindingButton.Name]);
+    }
+
+    [Theory]
+    [InlineData("PASS")]
+    [InlineData("FAIL")]
+    [InlineData("pass")]
+    [InlineData("fail")]
+    public void Answer_CheckPress_RecordsItsVerdict(string verdict)
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressCheck(verdict));
+
+        Result(reply)["isError"].ShouldBeNull();
+        buttons.CheckVerdict.ShouldBe(CheckButton.Read(verdict));
+        buttons.Presses.ShouldBe(1);
+    }
+
+    [Fact]
+    public void Answer_CheckPressesBlocked_RecordsItsLine()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressCheck("BLOCKED", "Windows blocked the test host."));
+
+        Text(reply).ShouldBe("Recorded: BLOCKED. You may press again to change it; the last press counts.");
+        buttons.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
+        buttons.CheckLine.ShouldBe("Windows blocked the test host.");
+    }
+
+    [Fact]
+    public void Answer_CheckPressesBlockedWithoutALine_RefusesAndRecordsNothing()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressCheck("BLOCKED"));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("say in because what stopped");
+        buttons.CheckVerdict.ShouldBeNull();
+        buttons.CheckLine.ShouldBeNull();
+        buttons.Presses.ShouldBe(1);
+    }
+
+    [Fact]
+    public void Answer_BlockedWithoutALineThenPressedAgain_KeepsTheLast()
+    {
+        // A refused press changes nothing, so the step goes on and its next press counts.
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressCheck("BLOCKED"));
+
+        var reply = server.Answer(token, PressCheck("BLOCKED", "No SDK.", id: 2));
+
+        Result(reply)["isError"].ShouldBeNull();
+        buttons.CheckVerdict.ShouldBe(CheckVerdict.Blocked);
+        buttons.CheckLine.ShouldBe("No SDK.");
+        buttons.Presses.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Answer_CheckPressesTwice_KeepsTheLast()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressCheck("FAIL"));
+        server.Answer(token, PressCheck("PASS", id: 2));
+
+        buttons.CheckVerdict.ShouldBe(CheckVerdict.Pass);
+        buttons.CheckLine.ShouldBeNull();
+        buttons.Presses.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Answer_CheckPressesPassAfterAFailure_RefusesAndKeepsFail()
+    {
+        // PASS and a pressed failure never stand together (#420).
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressFailure("ReaderTests.Buffers"));
+        server.Answer(token, PressCheck("FAIL", id: 2));
+        var reply = server.Answer(token, PressCheck("PASS", id: 3));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("Press submit_check with FAIL");
+        buttons.CheckVerdict.ShouldBe(CheckVerdict.Fail);
+        buttons.Reports.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public void Answer_CheckPressesAFailureAfterPass_RefusesAndRecordsNoFailure()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressCheck("PASS"));
+        var reply = server.Answer(token, PressFailure("ReaderTests.Buffers", id: 2));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("Press submit_check with FAIL");
+        buttons.CheckVerdict.ShouldBe(CheckVerdict.Pass);
+        buttons.Reports.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_CheckPressesFailThenAFailureAfterPass_RecordsBoth()
+    {
+        // The way out of a PASS pressed too early: FAIL first, then the failure.
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+        var token = TokenOf(buttons);
+
+        server.Answer(token, PressCheck("PASS"));
+        server.Answer(token, PressCheck("FAIL", id: 2));
+        var reply = server.Answer(token, PressFailure("ReaderTests.Buffers", id: 3));
+
+        Result(reply)["isError"]?.GetValue<bool>().ShouldNotBe(true);
+        buttons.CheckVerdict.ShouldBe(CheckVerdict.Fail);
+        buttons.Reports.ShouldHaveSingleItem().Failure.ShouldBe("ReaderTests.Buffers");
+    }
+
+    [Fact]
+    public void Answer_CheckPressesAnUnknownVerdict_Refuses()
+    {
+        var server = Server();
+        var buttons = server.Open("run", 1, ButtonSet.Check);
+
+        var reply = server.Answer(TokenOf(buttons), PressCheck("REVISE"));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("PASS, FAIL, BLOCKED");
+        buttons.CheckVerdict.ShouldBeNull();
     }
 
     [Fact]

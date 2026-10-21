@@ -145,7 +145,11 @@ public sealed partial class AgentStepRunnerTests
     /// round the Check loop as fix requested, but the step after it is handed the same words either way:
     /// the lookup reads commits, not states.
     /// </remarks>
-    private static async Task<Run> BeforeTheCheckFixAsync(TempRepository repository, Run run, string checkReply)
+    private static async Task<Run> BeforeTheCheckFixAsync(
+        TempRepository repository,
+        Run run,
+        string checkReply,
+        string failure = "ReaderTests fails.")
     {
         var planner = ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none");
         var planned = await new AgentStepRunnerBuilder(new TestAgentRegistry(planner), repository.Commits)
@@ -162,7 +166,8 @@ public sealed partial class AgentStepRunnerTests
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited)), 3, Brief);
 
-        var checker = ScriptedAgent.Saying(checkReply);
+        var checker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "FAIL", checkReply, failures: [failure]);
         var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(After(run, (1, planned), (2, edited), (3, reviewed)), 4, Brief);

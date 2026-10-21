@@ -40,7 +40,8 @@ public sealed partial class AgentStepRunnerTests
         run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
         run = await RanAsync(repository, run, 3, ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none."));
 
-        var checker = ScriptedAgent.Saying("FAIL\nReaderTests fails.");
+        var checker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "FAIL", "FAIL\nReaderTests fails.", failures: ["ReaderTests fails."]);
         var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(run, 4, Brief);
@@ -56,7 +57,8 @@ public sealed partial class AgentStepRunnerTests
             .RunAsync(decided, 6, Brief);
 
         fixedResult.Succeeded.ShouldBeTrue();
-        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.", answer));
+        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.FixAfterCheck(
+            Brief, "FAIL\nReaderTests fails.", answer, FindingsLedger.ForStep(decided, 6)));
     }
 
     [NeedsGitFact]
@@ -759,7 +761,7 @@ public sealed partial class AgentStepRunnerTests
 
         reedited.Succeeded.ShouldBeTrue();
 
-        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        var checker = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(After(second, (5, reedited)), 6, Brief);
@@ -800,7 +802,7 @@ public sealed partial class AgentStepRunnerTests
         run = await RanAsync(repository, run, 3, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
         run = await AnsweredAsync(repository, run, 5, "", choice: DecideAnswer.ContinueWithoutResolution);
 
-        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        var checker = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(run, 6, Brief);
@@ -838,7 +840,7 @@ public sealed partial class AgentStepRunnerTests
         run = await RanAsync(repository, run, 3, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Done."));
         run = await AnsweredAsync(repository, run, 5, "", choice: DecideAnswer.ContinueWithFeedback);
 
-        var checker = ScriptedAgent.Saying("PASS\ndotnet test");
+        var checker = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "dotnet test");
         await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(run, 6, Brief);
@@ -969,18 +971,21 @@ public sealed partial class AgentStepRunnerTests
             .RunAsync(After(approved, (3, edited)), 4, Brief);
 
         var checkReply = "FAIL\nReaderTests fails.";
-        var checker = ScriptedAgent.Saying(checkReply);
+        var checker = ScriptedAgent.Checking(
+            AgentStepRunnerBuilder.Buttons, "FAIL", checkReply, failures: ["ReaderTests fails."]);
         var checkedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(checker), repository.Commits)
             .Build()
             .RunAsync(After(approved, (3, edited), (4, reviewed)), 5, Brief);
 
+        var beforeFix = After(approved, (3, edited), (4, reviewed), (5, checkedResult));
         var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Fixed the test.");
         await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits).Build().RunAsync(
-            After(approved, (3, edited), (4, reviewed), (5, checkedResult)), 6, Brief);
+            beforeFix, 6, Brief);
 
         var prompt = fixer.Prompts.ShouldHaveSingleItem();
 
-        prompt.ShouldBe(AgentPrompts.FixAfterCheck(Brief, checkReply, answer));
+        prompt.ShouldBe(AgentPrompts.FixAfterCheck(
+            Brief, checkReply, answer, FindingsLedger.ForStep(beforeFix, 6)));
         prompt.ShouldContain("It does not widen what this step may change", Case.Sensitive);
     }
 

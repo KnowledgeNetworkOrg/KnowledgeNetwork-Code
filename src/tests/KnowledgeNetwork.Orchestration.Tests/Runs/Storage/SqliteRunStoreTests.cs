@@ -207,6 +207,45 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Find_CheckStepWithVerdictAndPresses_ReadsThemBackTheSame()
+    {
+        // A Check's answer and the failures it pressed ride together in the step's own JSON, so a
+        // restart reads the same check the Fix after it was handed.
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[4] = steps[4] with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = new StepFindings
+            {
+                Reports =
+                [
+                    new FindingReport
+                    {
+                        Id = "C0-1",
+                        Bucket = FindingBucket.MustFix,
+                        What = "ReaderTests.Buffers fails",
+                        Failure = "ReaderTests.Buffers",
+                    },
+                ],
+            },
+        };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Steps[4].CheckVerdict.ShouldBe(CheckVerdict.Fail);
+        found.Steps[4].Findings.ShouldNotBeNull();
+        found.Steps[4].Findings!.Reports.ShouldHaveSingleItem().Failure.ShouldBe("ReaderTests.Buffers");
+        found.Steps[4].Findings!.Reports[0].Id.ShouldBe("C0-1");
+    }
+
+    [Fact]
     public void Find_StepStoredWithoutFindings_ReadsAsNone()
     {
         // A row written before findings were recorded has no such field, and it reads as none rather

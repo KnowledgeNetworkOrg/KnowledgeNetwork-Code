@@ -155,6 +155,35 @@ internal sealed class ScriptedAgent(Func<AgentRunRequest, Task<IReadOnlyList<Age
         });
 
     /// <summary>
+    /// A check that reports each of <paramref name="failures"/> and then presses its answer, the
+    /// way a real check does before it finishes.
+    /// </summary>
+    public static ScriptedAgent Checking(
+        ButtonServer buttons,
+        string verdict,
+        string reply = "",
+        string? because = null,
+        IReadOnlyList<string>? failures = null,
+        AgentOutcome outcome = AgentOutcome.Succeeded)
+    {
+        var presses = new List<(string Name, object Arguments)>();
+
+        foreach (var failure in failures ?? [])
+        {
+            presses.Add((ReportFindingButton.Name, new
+            {
+                bucket = "MUST_FIX",
+                what = failure,
+                failure,
+            }));
+        }
+
+        presses.Add((CheckButton.Name, new { verdict, because }));
+
+        return Pressing(buttons, presses, reply, outcome);
+    }
+
+    /// <summary>
     /// An agent that presses each of <paramref name="presses"/> through <paramref name="buttons"/>
     /// before it finishes, and then says <paramref name="reply"/>.
     /// </summary>

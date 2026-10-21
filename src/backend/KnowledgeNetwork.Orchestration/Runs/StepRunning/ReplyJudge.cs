@@ -13,12 +13,19 @@ public static class ReplyJudge
     /// <remarks>
     /// Each step has a different test. A plan is a plan if the agent wrote one. A change is a
     /// change only if the working copy actually differs — unless it is a fix answering a review or
-    /// a check, which may correctly find nothing to fix. A check is a pass only if the agent said
-    /// so in the one word it was asked for. A review is a review if the reviewer pressed one of its
-    /// three verdicts — and whichever it pressed, the review succeeded.
+    /// a check, which may correctly find nothing to fix. A check is a pass only if the agent pressed
+    /// that answer. A review is a review if the reviewer pressed one of its three verdicts — and
+    /// whichever it pressed, the review succeeded.
     /// </remarks>
     internal static StepJudgement Judge(
-        RunStepKind kind, WatchedAgent watched, bool touchedFiles, bool mayChangeNothing, ReviewVerdict? pressed)
+        RunStepKind kind,
+        WatchedAgent watched,
+        bool touchedFiles,
+        bool mayChangeNothing,
+        ReviewVerdict? pressed,
+        CheckVerdict? checkVerdict = null,
+        string? blockedLine = null,
+        IReadOnlyList<FindingReport>? failures = null)
     {
         if (watched.Outcome != AgentOutcome.Succeeded)
         {
@@ -47,12 +54,12 @@ public static class ReplyJudge
 
             RunStepKind.Edit => new StepJudgement(false, true, "the agent finished but changed no files"),
 
-            RunStepKind.Check => CheckVerdictOf(watched.Message) switch
+            RunStepKind.Check => checkVerdict switch
             {
                 CheckVerdict.Pass => new StepJudgement(true, false, null),
-                CheckVerdict.Fail => new StepJudgement(false, false, FailBecause(watched.Message)),
-                CheckVerdict.Blocked => new StepJudgement(false, false, BlockedBecause(watched.Message)),
-                _ => new StepJudgement(false, false, "the agent did not say whether the check passed"),
+                CheckVerdict.Fail => new StepJudgement(false, false, FailBecause(failures)),
+                CheckVerdict.Blocked => new StepJudgement(false, false, BlockedBecause(blockedLine)),
+                _ => new StepJudgement(false, false, "the check finished without pressing its answer"),
             },
 
             RunStepKind.Review when pressed is not null => new StepJudgement(true, false, null),
@@ -67,126 +74,50 @@ public static class ReplyJudge
     }
 
     /// <summary>
-    /// Whether the check reported a pass, a failure, a block, or none of the three.
+    /// The reason a check's BLOCKED press gave, or <c>it gave no reason</c> when the line names
+    /// none. The button refuses a BLOCKED press with no line, so this is only a fallback.
     /// </summary>
-    /// <remarks>
-    /// Null is a real answer and is treated as a failure on purpose. An agent that ignored the one
-    /// instruction it was given about its reply has not demonstrated a passing build, and quietly
-    /// reading that as success is how a broken change reaches a pull request.
-    /// </remarks>
-    internal static CheckVerdict? CheckVerdictOf(string message)
+    /// <remarks>Cut at 200 characters, as the failure names are.</remarks>
+    private static string BlockedBecause(string? line)
     {
-        foreach (var line in message.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
-        {
-            if (line.StartsWith("PASS", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Pass;
-            if (line.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Fail;
-            if (line.StartsWith("BLOCKED", StringComparison.OrdinalIgnoreCase)) return CheckVerdict.Blocked;
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// The reason a check's BLOCKED line gives, read after the word, or <c>it gave no reason</c>
-    /// when the line names none.
-    /// </summary>
-    /// <remarks>Cut at 200 characters, as <see cref="FailBecause"/> cuts a FAIL's reason.</remarks>
-    private static string BlockedBecause(string message)
-    {
-        var line = message
-            .Split('\n')
-            .Select(l => l.Trim())
-            .FirstOrDefault(l => l.StartsWith("BLOCKED", StringComparison.OrdinalIgnoreCase));
-
-        var why = line is null ? "" : line["BLOCKED".Length..].TrimStart(':', ' ').Trim();
+        var why = line?.Trim() ?? "";
 
         return why.Length == 0 ? "it gave no reason" : why.Shortened();
     }
 
+    /// <summary>The failure name a FAIL with no failure pressed is stored under (#420).</summary>
+    public const string UnnamedFailure = "unnamed failure";
+
     /// <summary>
-    /// What a check's FAIL names as the failure: the words after <c>FAIL</c> on the verdict line,
-    /// or the line after it, or the reply's first line when the FAIL line is all it wrote.
+    /// What a check's FAIL names as the failure: the first failure it pressed, or
+    /// <c>it named no failure</c> for the unnamed one.
     /// </summary>
-    /// <remarks>
-    /// The prompt puts the failing thing on the line after the verdict, but a reply may name it on
-    /// the verdict line itself instead. When it does not, the next line may be item 3 or 4 rather
-    /// than the missing item 2, so a line that is those items is not read as the reason. Nor is a
-    /// line with no words in it, such as a code fence or a rule, which would leave the board
-    /// reading a lone period.
-    /// </remarks>
-    private static string FailBecause(string message)
+    private static string FailBecause(IReadOnlyList<FindingReport>? failures)
     {
-        var lines = message
-            .Split('\n')
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 0)
-            .ToList();
+        var failure = failures?.FirstOrDefault()?.Failure?.Trim();
 
-        var verdict = lines.FindIndex(l => l.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase));
-        if (verdict < 0) return FirstLine(message);
+        return failure is { Length: > 0 } and not UnnamedFailure ? failure.Shortened() : "it named no failure";
+    }
 
-        if (NamesTheFailure(lines[verdict], out var onVerdictLine))
-        {
-            return onVerdictLine.Shortened();
-        }
-
-        if (verdict + 1 < lines.Count && !NamesALaterItem(lines[verdict + 1]))
-        {
-            var why = Unmarked(lines[verdict + 1]);
-            if (why.Any(char.IsLetterOrDigit))
+    /// <summary>
+    /// A Check's presses with the unnamed failure added when it pressed FAIL and named none, so it
+    /// is numbered, stored and written to the words file like any other press (#420).
+    /// </summary>
+    internal static StepFindings WithUnnamedFailure(StepFindings pressed, CheckVerdict? verdict) =>
+        verdict == CheckVerdict.Fail && pressed.Reports.Count == 0
+            ? pressed with
             {
-                return why.Shortened();
+                Reports =
+                [
+                    new FindingReport
+                    {
+                        Bucket = FindingBucket.MustFix,
+                        What = "the check failed without naming a failure; read the check's words",
+                        Failure = UnnamedFailure,
+                    },
+                ],
             }
-        }
-
-        return FirstLine(message);
-    }
-
-    /// <summary>
-    /// Whether a FAIL line names the failure itself, and the words it names.
-    /// </summary>
-    /// <remarks>
-    /// A line is a FAIL when it starts with <c>FAIL</c>, so it may be <c>FAILED</c> or <c>FAIL.</c>
-    /// whose tail is the rest of the verdict word rather than a failure. Only the end of the word
-    /// or a separator after it, followed by real words, makes the rest the failure.
-    /// </remarks>
-    private static bool NamesTheFailure(string line, out string why)
-    {
-        var rest = line["FAIL".Length..];
-        why = "";
-
-        if (rest.Length > 0 && rest[0] is not (':' or ' ' or '-' or '—' or '–'))
-        {
-            return false;
-        }
-
-        why = rest.TrimStart(':', ' ', '-', '—', '–').Trim();
-        return why.Any(char.IsLetterOrDigit);
-    }
-
-    /// <summary>
-    /// Whether a reply line is one of the Check reply's later items — a numbered command line, the
-    /// <c>Left out:</c> line or the <c>Verify:</c> line — rather than a missing item 2.
-    /// </summary>
-    /// <remarks>
-    /// The numbered line and the Verify line are read the way <see cref="StepSentence.VerifyOf"/> reads them, so
-    /// a dressed <c>**Verify**:</c> or a <c>(3)</c> counts here too, and a reason that opens with a
-    /// version such as "10.0.100" is not taken for item 10.
-    /// </remarks>
-    private static bool NamesALaterItem(string raw)
-    {
-        var line = raw.Trim();
-
-        if (NumberedItem.IsMatch(line)
-            && int.TryParse(string.Concat(line.TrimStart('(').TakeWhile(char.IsAsciiDigit)), out var item)
-            && item >= 3)
-        {
-            return true;
-        }
-
-        return VerifyLine.IsMatch(line)
-            || Unmarked(line).StartsWith("Left out:", StringComparison.OrdinalIgnoreCase);
-    }
+            : pressed;
 
     /// <summary>
     /// The flag a reply raised, read off a line of its own: <c>FLAG: scope: one question</c> becomes
