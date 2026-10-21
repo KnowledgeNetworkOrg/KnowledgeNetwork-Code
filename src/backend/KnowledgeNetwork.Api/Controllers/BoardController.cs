@@ -32,13 +32,17 @@ public class BoardController(
     [ProducesResponseType(typeof(ProjectBoard), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<ActionResult<ProjectBoard>> Get(CancellationToken cancellationToken)
+    public async Task<ActionResult<ProjectBoard>> Get(
+        [FromQuery] string? project,
+        CancellationToken cancellationToken)
     {
         var board = options.Value;
 
         try
         {
-            return Ok(await boardClient.GetBoardAsync(board.Owner, board.ProjectNumber, cancellationToken));
+            return Ok(string.IsNullOrWhiteSpace(project)
+                ? await boardClient.GetBoardAsync(board.Owner, board.ProjectNumber, cancellationToken)
+                : await boardClient.GetBoardAsync(project, cancellationToken));
         }
         catch (ProjectBoardNotFoundException ex)
         {
@@ -62,13 +66,17 @@ public class BoardController(
     [ProducesResponseType(typeof(IReadOnlyList<ArchivedItem>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<ActionResult<IReadOnlyList<ArchivedItem>>> GetArchived(CancellationToken cancellationToken)
+    public async Task<ActionResult<IReadOnlyList<ArchivedItem>>> GetArchived(
+        [FromQuery] string? project,
+        CancellationToken cancellationToken)
     {
         var board = options.Value;
 
         try
         {
-            return Ok(await boardClient.GetArchivedItemsAsync(board.Owner, board.ProjectNumber, cancellationToken));
+            return Ok(string.IsNullOrWhiteSpace(project)
+                ? await boardClient.GetArchivedItemsAsync(board.Owner, board.ProjectNumber, cancellationToken)
+                : await boardClient.GetArchivedItemsAsync(project, cancellationToken));
         }
         catch (ProjectBoardNotFoundException ex)
         {
@@ -93,7 +101,9 @@ public class BoardController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<IActionResult> Archive([FromBody] BoardItemRequest request)
+    public async Task<IActionResult> Archive(
+        [FromBody] BoardItemRequest request,
+        [FromQuery] string? project)
     {
         var itemId = request.ItemId;
 
@@ -104,7 +114,7 @@ public class BoardController(
 
         try
         {
-            if (!await boardWriter.ArchiveAsync(itemId))
+            if (!await boardWriter.ArchiveAsync(itemId, projectId: project))
             {
                 return NotFound(new { error = "Nothing was archived: the configured project has no Status field." });
             }
@@ -140,7 +150,10 @@ public class BoardController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<IActionResult> Move(string itemId, [FromBody] MoveCardRequest request)
+    public async Task<IActionResult> Move(
+        string itemId,
+        [FromBody] MoveCardRequest request,
+        [FromQuery] string? project)
     {
         if (request.Status is not null && string.IsNullOrWhiteSpace(request.Status))
         {
@@ -149,7 +162,7 @@ public class BoardController(
 
         try
         {
-            if (!await boardWriter.MoveAsync(itemId, request.Status, request.After))
+            if (!await boardWriter.MoveAsync(itemId, request.Status, request.After, projectId: project))
             {
                 return NotFound(new
                 {
@@ -187,7 +200,9 @@ public class BoardController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<IActionResult> CloseIssue([FromBody] BoardItemRequest request)
+    public async Task<IActionResult> CloseIssue(
+        [FromBody] BoardItemRequest request,
+        [FromQuery] string? project)
     {
         var itemId = request.ItemId;
 
@@ -198,7 +213,7 @@ public class BoardController(
 
         try
         {
-            if (!await boardWriter.CloseIssueAsync(itemId))
+            if (!await boardWriter.CloseIssueAsync(itemId, projectId: project))
             {
                 return NotFound(new
                 {
@@ -231,7 +246,9 @@ public class BoardController(
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
-    public async Task<IActionResult> ReopenIssue([FromBody] BoardItemRequest request)
+    public async Task<IActionResult> ReopenIssue(
+        [FromBody] BoardItemRequest request,
+        [FromQuery] string? project)
     {
         var itemId = request.ItemId;
 
@@ -242,7 +259,7 @@ public class BoardController(
 
         try
         {
-            if (!await boardWriter.ReopenIssueAsync(itemId))
+            if (!await boardWriter.ReopenIssueAsync(itemId, projectId: project))
             {
                 return NotFound(new
                 {
@@ -321,6 +338,24 @@ public class BoardController(
         catch (GitHubCliException ex)
         {
             logger.LogWarning(ex, "Could not read the run block for {Owner}/{Name}#{Number}", owner, name, number);
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>Every project the app can show: the configured owner's and the viewer's.</summary>
+    [HttpGet("projects")]
+    [ProducesResponseType(typeof(IReadOnlyList<ProjectSummary>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status502BadGateway)]
+    public async Task<ActionResult<IReadOnlyList<ProjectSummary>>> GetProjects(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Ok(await boardClient.GetProjectsAsync(options.Value.Owner, cancellationToken));
+        }
+        catch (GitHubCliException ex)
+        {
+            logger.LogError(ex, "Could not read the project boards from GitHub.");
+
             return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
         }
     }

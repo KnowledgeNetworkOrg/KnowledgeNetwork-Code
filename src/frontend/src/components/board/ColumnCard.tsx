@@ -15,6 +15,7 @@ import { cardRun, cardRuns, doneOf, hasIssue, isClosed, type CardActions } from 
 /** A card on the board: its face, or grown in the same place, or the Run panel in place of that. */
 export function ColumnCard({
   card,
+  project,
   column,
   index,
   runs,
@@ -30,6 +31,8 @@ export function ColumnCard({
   actions,
 }: {
   card: BoardCard
+  /** The shown project, whose item ids the card carries. */
+  project?: string | null
   column: number
   index: number
   runs: Run[]
@@ -131,6 +134,7 @@ export function ColumnCard({
             <div className="flex justify-end gap-2">
               <ArchiveButton
                 card={card}
+                project={project}
                 offline={offline}
                 saving={isSaving}
                 onArchiving={actions.archiving}

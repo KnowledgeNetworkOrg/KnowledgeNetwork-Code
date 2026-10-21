@@ -8,7 +8,8 @@ import { useHeldStart } from './hooks/useHeldStart'
 import { useMergedCards } from './hooks/useMergedCards'
 import { NoticeSpot, useNoticeSpot } from './hooks/useNotice'
 import { useRuns } from './hooks/useRuns'
-import type { NeedsYouItem } from './ds/components'
+import { useProjects } from './hooks/useProjects'
+import { ProjectStore, type BoardProject, type NeedsYouItem } from './ds/components'
 
 /**
  * The project board, with Settings beside it.
@@ -34,6 +35,27 @@ function Shell() {
   // without a second copy of the same list.
   const runs = useRuns(5_000)
 
+  // The shown project is the header's, so it lives here: the menu and the board must never disagree.
+  const catalogue = useProjects()
+  const projects: BoardProject[] = catalogue.map((p) => ({
+    key: p.id,
+    name: p.title,
+    group: p.owner ?? undefined,
+    layout: p.layout ?? undefined,
+    detail: p.repository ?? undefined,
+    open: p.open,
+  }))
+  // Only a person's pick is remembered; null reads the board Settings configures, so changing that
+  // setting still changes the board. `shown` is whichever board the last read actually drew.
+  const [project, setProject] = useState<string | null>(() => ProjectStore.read())
+  const [shown, setShown] = useState<string | null>(null)
+  const chooseProject = (key: string | null) => {
+    setProject(key)
+    ProjectStore.write(key)
+    // The menu is the way back to the board: the brand and the board's tab used to be.
+    if (key !== null && onSettings) navigate(BOARD_PATH)
+  }
+
   // Held here, not in the board: the undo notice's five seconds outlive a visit to Settings.
   const starts = useHeldStart(runs.runs, runs.refresh)
   const merges = useMergedCards()
@@ -54,8 +76,15 @@ function Shell() {
 
   return (
     <NoticeSpot value={spot}>
-      <div className="flex h-screen flex-col bg-canopy">
-        <Navigation runs={runs.runs} onPick={pickFromBell} />
+      <div data-app-shell="" className="flex h-screen flex-col bg-canopy">
+        <Navigation
+          runs={runs.runs}
+          onPick={pickFromBell}
+          projects={projects}
+          project={project ?? shown ?? undefined}
+          onProject={chooseProject}
+          onSettings={onSettings}
+        />
 
         {onSettings ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
@@ -63,6 +92,9 @@ function Shell() {
           </div>
         ) : (
           <BoardPage
+            project={project}
+            onProject={chooseProject}
+            onShown={setShown}
             runs={runs.runs}
             waiting={starts.waiting}
             holding={starts.held?.card.itemId ?? null}

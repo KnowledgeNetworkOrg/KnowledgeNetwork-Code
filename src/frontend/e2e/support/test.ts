@@ -76,6 +76,22 @@ function usualReplies(app: App): Array<[method: string, path: RegExp, reply: (ca
     ['GET', /^\/api\/board$/, () => ({ json: app.board })],
     [
       'GET',
+      /^\/api\/board\/projects$/,
+      () => ({
+        json: [
+          {
+            id: app.board.projectId,
+            title: app.board.title,
+            owner: 'acme',
+            layout: 'board',
+            repository: 'acme/shop',
+            open: 1,
+          },
+        ],
+      }),
+    ],
+    [
+      'GET',
       /^\/api\/board\/config$/,
       () => ({ json: { owner: 'acme', projectNumber: 1 } satisfies BoardConfig }),
     ],

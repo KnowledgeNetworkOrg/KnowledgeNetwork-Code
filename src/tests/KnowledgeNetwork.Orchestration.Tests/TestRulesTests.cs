@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using KnowledgeNetwork.Api.Controllers;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -26,7 +27,12 @@ public sealed partial class TestRulesTests
     /// <summary>The namespace of the tool, which the test project's namespaces mirror.</summary>
     private const string ToolNamespace = "KnowledgeNetwork.Orchestration";
 
+    private const string ApiNamespace = "KnowledgeNetwork.Api";
+
     private const string TestsNamespace = ToolNamespace + ".Tests";
+
+    /// <summary>The tool's assemblies, whose classes a test class may be named after.</summary>
+    private static readonly Assembly[] ToolAssemblies = [typeof(Run).Assembly, typeof(BoardController).Assembly];
 
     /// <summary>
     /// The folders of <c>Support/</c> a helper type may sit in, named for its job. Listed once, here,
@@ -338,8 +344,8 @@ public sealed partial class TestRulesTests
 
         var name = testClass.Name[..^"Tests".Length];
 
-        return typeof(Run).Assembly
-            .GetTypes()
+        return ToolAssemblies
+            .SelectMany(assembly => assembly.GetTypes())
             .Where(type => type.Name.Split('`')[0] == name)
             .ToList();
     }
@@ -353,9 +359,14 @@ public sealed partial class TestRulesTests
 
     /// <summary>The namespace the tests of a class in the tool are in: the same, below the test project's.</summary>
     private static string? NamespaceOfTestsFor(Type classUnderTest) =>
-        classUnderTest.Namespace is { } name && name.StartsWith(ToolNamespace, StringComparison.Ordinal)
-            ? TestsNamespace + name[ToolNamespace.Length..]
-            : null;
+        classUnderTest.Namespace switch
+        {
+            { } name when name.StartsWith(ToolNamespace, StringComparison.Ordinal) =>
+                TestsNamespace + name[ToolNamespace.Length..],
+            { } name when name.StartsWith(ApiNamespace, StringComparison.Ordinal) =>
+                TestsNamespace + ".Api" + name[ApiNamespace.Length..],
+            _ => null,
+        };
 
     /// <summary>
     /// Why a file's namespace is not its folder, or null when it is. A file at the top of the project

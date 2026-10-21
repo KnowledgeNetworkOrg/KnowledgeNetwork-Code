@@ -11,6 +11,7 @@ export const SAVING_TITLE = 'Its move is still saving.'
  */
 export function ArchiveButton({
   card,
+  project,
   offline = false,
   saving = false,
   onArchiving,
@@ -18,6 +19,8 @@ export function ArchiveButton({
   onFailed,
 }: {
   card: BoardCard
+  /** The shown project, whose item ids the card carries. */
+  project?: string | null
   /** GitHub can't be reached, so the write is refused at the source. */
   offline?: boolean
   /** The card's move is still on its way: an archive now would race it. */
@@ -33,7 +36,7 @@ export function ArchiveButton({
     onArchiving()
 
     try {
-      await archiveCard(card.itemId)
+      await archiveCard(card.itemId, project)
       await onArchived(card.itemId)
     } catch (caught) {
       onFailed(caught)

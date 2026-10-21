@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\backend\KnowledgeNetwork.Api\KnowledgeNetwork.Api.csproj" />
     <ProjectReference Include="..\..\backend\KnowledgeNetwork.Orchestration\KnowledgeNetwork.Orchestration.csproj" />
   </ItemGroup>
 

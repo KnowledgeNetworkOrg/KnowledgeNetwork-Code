@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink } from 'lucide-react'
 import {
   BOARD_METRICS,
   BoardFrame,
@@ -122,6 +121,9 @@ const FOCUS_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', '
  */
 export function BoardPage({
   active = true,
+  project,
+  onProject,
+  onShown,
   runs,
   waiting,
   holding,
@@ -134,6 +136,12 @@ export function BoardPage({
   onOpenItem,
 }: {
   active?: boolean
+  /** The project the header shows; null reads the configured one. */
+  project: string | null
+  /** Null forgets the picked project, when GitHub no longer has it. */
+  onProject: (id: string | null) => void
+  /** Told the project id of each board drawn, so the header names the board even when none was picked. */
+  onShown?: (id: string) => void
   runs: Run[]
   waiting: string[]
   /** The card whose start the undo notice holds: nothing is sent yet, and undo is the way out. */
@@ -167,9 +175,18 @@ export function BoardPage({
   const sortsSeed = useRef<string | null>(null)
   // The Done column's folded groups, kept in memory only: a reload starts fully open.
   const [doneOpen, setDoneOpen] = useState<Record<string, boolean>>({})
-  // The project's archived items, read only when the Done column's search opens, never with the board.
+  // The project's archived items, read on the filter's first words, never with the board.
   const [archivedItems, setArchivedItems] = useState<ArchivedItem[] | null>(null)
   const [archivedState, setArchivedState] = useState<'loading' | 'failed' | undefined>(undefined)
+  // Counted so a read still in flight for the old project cannot land under the new one's Done.
+  const archiveReads = useRef(0)
+  // An archive belongs to one project: switching board forgets the last one's matches. A layout
+  // effect, so it runs before the remounted Done column's own effect asks the new board's archive.
+  useLayoutEffect(() => {
+    archiveReads.current += 1
+    setArchivedItems(null)
+    setArchivedState(undefined)
+  }, [project])
   const [placedByHand, setPlacedByHand] = useState<{ id: string; column?: string } | null>(null)
   // By project item id, not issue number: numbers repeat across repositories and drafts have none.
   const [grown, setGrown] = useState<string | null>(null)
@@ -210,12 +227,16 @@ export function BoardPage({
   const onBoardRead = useCallback((next: ProjectBoard) => {
     setPending((moves) => settled(moves, next))
     setOpened((current) => (current !== null && cardOf(next, current) === undefined ? null : current))
-  }, [])
+    // Not remembered as a pick: with none, the configured board is read, so Settings still steers it.
+    if (next.projectId) onShown?.(next.projectId)
+  }, [onShown])
 
   const { read, error, isRefreshing, offline, lastReached, load } = useBoardRead({
     active,
+    project,
     onRead: onBoardRead,
     onOffline,
+    onMissingProject: () => onProject(null),
   })
 
   // A mark lives only until its run has ended (or gone): the cancel's own answer does not carry a
@@ -503,13 +524,12 @@ export function BoardPage({
 
   const isFirstLoad = board === null && error === null
 
-  // The Done column's search reads GitHub's archive when it opens, and never before. Only the newest
-  // read answers: an older one landing late would otherwise overwrite it.
-  const archiveReads = useRef(0)
+  // The board filter reaches GitHub's archive, read on its first words and never before. Only the
+  // newest read answers: an older one landing late would otherwise overwrite it.
   const readArchive = () => {
     const mine = ++archiveReads.current
     setArchivedState('loading')
-    void fetchArchivedItems()
+    void fetchArchivedItems(project)
       .then((items) => {
         if (mine !== archiveReads.current) return
         setArchivedItems(items)
@@ -733,6 +753,7 @@ export function BoardPage({
           intent.card.itemId,
           intent.toStatus === intent.fromStatus ? null : intent.toStatus,
           intent.after,
+          project,
         )
       } catch (caught) {
         forget(intent.card.itemId)
@@ -749,8 +770,8 @@ export function BoardPage({
 
   const finish = async (intent: MoveIntent) => {
     try {
-      if (intent.closes) await closeIssue(intent.card.itemId)
-      if (intent.reopens) await reopenIssue(intent.card.itemId)
+      if (intent.closes) await closeIssue(intent.card.itemId, project)
+      if (intent.reopens) await reopenIssue(intent.card.itemId, project)
     } catch (caught) {
       // Into our own Done the close was the only write, so nothing changed on GitHub and the card
       // is drawn where GitHub has it, not kept as a move.
@@ -1214,8 +1235,8 @@ export function BoardPage({
   const noticeShown =
     readFailed || actionError !== null || actionNotice !== null || isFirstLoad || (board !== null && offline) || noMatch
 
-  // The Done column's search reaches the closed items still in the project's archive. The read adds
-  // them only when the search opens; until then there are none.
+  // The board filter reaches the closed items still in the project's archive. The read adds them
+  // only once the filter has words; until then there are none.
   const archivedCards = (archivedItems ?? [])
     .filter((item) => item.state === 'CLOSED' || item.state === 'MERGED')
     .map((item) => ({
@@ -1238,6 +1259,7 @@ export function BoardPage({
       <ColumnCard
         key={card.itemId}
         card={card}
+        project={project}
         column={column}
         index={spot?.index ?? 0}
         runs={runs}
@@ -1272,6 +1294,7 @@ export function BoardPage({
               matches: FilterIsOn(filter) ? column.cards.filter(hit).length : undefined,
               children: (
                 <DoneColumn
+                  key={project ?? 'configured'}
                   cards={column.cards}
                   renderCard={(card) => renderDoneCard(card, index)}
                   open={doneOpen}
@@ -1281,10 +1304,12 @@ export function BoardPage({
                       <CardDropLine ok={heldVerdict.ok} />
                     ) : null
                   }
+                  filterQuery={filter.query}
                   archived={archivedCards}
                   archivedCount={boardArchivedCount}
+                  archivedUrl={board?.archivedUrl ?? undefined}
                   archivedState={archivedState}
-                  onSearchOpen={readArchive}
+                  onArchiveNeeded={readArchive}
                 />
               ),
             }
@@ -1316,6 +1341,7 @@ export function BoardPage({
                     <ColumnCard
                       key={card.itemId}
                       card={card}
+                      project={project}
                       column={index}
                       index={at}
                       runs={runs}
@@ -1348,9 +1374,7 @@ export function BoardPage({
         className="flex min-h-0 flex-1 flex-col outline-none"
       >
         <BoardFrame
-          title={board?.title ?? 'Board'}
-          meta={board ? summarise(board, repositories) : 'Reading your GitHub project…'}
-          tools={<RefreshButton busy={isRefreshing} onClick={() => void load()} />}
+          tools={<RefreshButton busy={isRefreshing} onClick={() => void load()} updated={board ? formatTime(board.fetchedAt) : undefined} />}
           filters={
             <FilterRow
               value={filter}
@@ -1422,6 +1446,7 @@ export function BoardPage({
           // A pick from the bell can open another card over this one; its error and busy state are this card's.
           key={openedCard.itemId}
           card={openedCard}
+          project={project}
           runs={cardRuns(openedCard, runs)}
           isClosed={isClosed(openedCard)}
           prUrl={doneOf(openedCard).prUrl}
@@ -1602,9 +1627,6 @@ const withOwnDone = (board: ProjectBoard): ProjectBoard => ({
   ],
 })
 
-const countCards = (board: ProjectBoard) =>
-  board.columns.reduce((total, column) => total + column.cards.length, 0)
-
 /**
  * The distinct repositories the board's cards come from. Draft cards belong to none, so they are
  * left out rather than counted as an absence.
@@ -1617,35 +1639,6 @@ const repositoriesOf = (board: ProjectBoard) => [
       .filter((name): name is string => name !== null),
   ),
 ]
-
-/** The line under the board's title: how much, from where, as of when. */
-const summarise = (board: ProjectBoard, repositories: string[]) => {
-  const cards = countCards(board)
-  const parts: React.ReactNode[] = [`${cards} card${cards === 1 ? '' : 's'}`]
-
-  // Hidden cards leave no trace on the board, so the count says they exist and the link is where
-  // they are restored.
-  if (board.archivedCount > 0 && board.archivedUrl !== null) {
-    parts.push(
-      <a
-        key="archived"
-        href={board.archivedUrl}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
-      >
-        {board.archivedCount} archived
-        <ExternalLink size={14} />
-      </a>,
-    )
-  }
-
-  if (repositories.length === 1) parts.push(repositories[0])
-
-  parts.push(`updated ${formatTime(board.fetchedAt)}`)
-
-  return parts.flatMap((part, index) => (index === 0 ? [part] : [' · ', part]))
-}
 
 const formatTime = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })

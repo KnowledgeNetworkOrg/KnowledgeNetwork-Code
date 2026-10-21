@@ -46,13 +46,21 @@ public interface IBoardStatusWriter
     /// <summary>
     /// Moves one card to the named column.
     /// </summary>
+    /// <param name="projectId">
+    /// The project the card is on, or null for the configured one. A shown board may be another
+    /// project than the configured one, and its item ids belong to it.
+    /// </param>
     /// <returns>
     /// False when the board has no column of that name — a settings mistake rather than a failure,
     /// and never a reason to stop whatever was being done at the time.
     /// </returns>
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
-    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
-    Task<bool> MoveAsync(string itemId, string statusName, CancellationToken cancellationToken = default);
+    /// <exception cref="ProjectBoardNotFoundException">The project could not be read.</exception>
+    Task<bool> MoveAsync(
+        string itemId,
+        string statusName,
+        CancellationToken cancellationToken = default,
+        string? projectId = null);
 
     /// <summary>
     /// Puts one card at a place in a column, because a person dropped it there.
@@ -63,9 +71,10 @@ public interface IBoardStatusWriter
     /// </param>
     /// <param name="afterItemId">
     /// The card it lands after, or null for the top of the column. Unlike
-    /// <see cref="MoveAsync(string, string, CancellationToken)"/>, this always writes the order: a
+    /// <see cref="MoveAsync(string, string, CancellationToken, string?)"/>, this always writes the order: a
     /// run moving its own card has no opinion about it.
     /// </param>
+    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
     /// <remarks>
     /// The place is written before the column, so a failed column write leaves the card in its own
     /// column rather than moved and reported as not moved; its place there may have changed.
@@ -79,39 +88,52 @@ public interface IBoardStatusWriter
     /// GitHub has no such card, or no card <paramref name="afterItemId"/>, and nothing was changed.
     /// </exception>
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
-    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
+    /// <exception cref="ProjectBoardNotFoundException">The project could not be read.</exception>
     Task<bool> MoveAsync(
         string itemId,
         string? statusName,
         string? afterItemId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? projectId = null);
 
     /// <summary>Archives one card; it can be restored from the project's archived items on GitHub.</summary>
+    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
     /// <returns>False when no card was named, or the project has no Status field.</returns>
     /// <exception cref="BoardCardNotFoundException">GitHub has no such card.</exception>
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
-    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
-    Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default);
+    /// <exception cref="ProjectBoardNotFoundException">The project could not be read.</exception>
+    Task<bool> ArchiveAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null);
 
     /// <summary>Closes the issue behind a card as completed.</summary>
+    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
     /// <returns>
     /// False when no card was named, the project has no Status field, or the card is not an issue
     /// on it.
     /// </returns>
     /// <exception cref="BoardCardNotFoundException">GitHub has no such card.</exception>
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
-    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
-    Task<bool> CloseIssueAsync(string itemId, CancellationToken cancellationToken = default);
+    /// <exception cref="ProjectBoardNotFoundException">The project could not be read.</exception>
+    Task<bool> CloseIssueAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null);
 
     /// <summary>Reopens the issue behind a card.</summary>
+    /// <param name="projectId">The project the card is on, or null for the configured one.</param>
     /// <returns>
     /// False when no card was named, the project has no Status field, or the card is not an issue
     /// on it.
     /// </returns>
     /// <exception cref="BoardCardNotFoundException">GitHub has no such card.</exception>
     /// <exception cref="GitHubCliException">GitHub refused the change, or could not be reached.</exception>
-    /// <exception cref="ProjectBoardNotFoundException">The configured project could not be read.</exception>
-    Task<bool> ReopenIssueAsync(string itemId, CancellationToken cancellationToken = default);
+    /// <exception cref="ProjectBoardNotFoundException">The project could not be read.</exception>
+    Task<bool> ReopenIssueAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null);
 }
 
 public sealed class BoardStatusWriter(
@@ -184,8 +206,7 @@ public sealed class BoardStatusWriter(
 
     /// <summary>What it takes to move or archive a card, once, for one project.</summary>
     private sealed record StatusField(
-        string Owner,
-        int ProjectNumber,
+        string Lookup,
         string ProjectId,
         string FieldId,
         IReadOnlyList<BoardStatusOption> Options,
@@ -209,14 +230,15 @@ public sealed class BoardStatusWriter(
     public async Task<bool> MoveAsync(
         string itemId,
         string statusName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? projectId = null)
     {
         if (string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(statusName))
         {
             return false;
         }
 
-        var (field, option) = await FindAsync(statusName, cancellationToken);
+        var (field, option) = await FindAsync(statusName, projectId, cancellationToken);
 
         if (field is null || option is null)
         {
@@ -232,7 +254,8 @@ public sealed class BoardStatusWriter(
         string itemId,
         string? statusName,
         string? afterItemId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? projectId = null)
     {
         if (string.IsNullOrWhiteSpace(itemId) || statusName is not null && string.IsNullOrWhiteSpace(statusName))
         {
@@ -244,7 +267,7 @@ public sealed class BoardStatusWriter(
         // against an older read, a column renamed and another given its old name would send the
         // card into the renamed one, and GitHub would take it without a word. A person drops one
         // card at a time, so the read is cheap. A reorder names no column and needs only the project.
-        var field = await ResolveAsync(reread: statusName is not null, cancellationToken);
+        var field = await ResolveAsync(reread: statusName is not null, projectId, cancellationToken);
 
         if (field is null)
         {
@@ -287,20 +310,29 @@ public sealed class BoardStatusWriter(
         return true;
     }
 
-    public Task<bool> CloseIssueAsync(string itemId, CancellationToken cancellationToken = default) =>
-        IssueCommandAsync("close", itemId, ["--reason", "completed"], cancellationToken);
+    public Task<bool> CloseIssueAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null) =>
+        IssueCommandAsync("close", itemId, ["--reason", "completed"], projectId, cancellationToken);
 
-    public Task<bool> ReopenIssueAsync(string itemId, CancellationToken cancellationToken = default) =>
-        IssueCommandAsync("reopen", itemId, [], cancellationToken);
+    public Task<bool> ReopenIssueAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null) =>
+        IssueCommandAsync("reopen", itemId, [], projectId, cancellationToken);
 
-    public async Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default)
+    public async Task<bool> ArchiveAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null)
     {
         if (string.IsNullOrWhiteSpace(itemId))
         {
             return false;
         }
 
-        var field = await ResolveAsync(reread: false, cancellationToken);
+        var field = await ResolveAsync(reread: false, projectId, cancellationToken);
 
         if (field is null)
         {
@@ -392,10 +424,11 @@ public sealed class BoardStatusWriter(
         string verb,
         string itemId,
         IReadOnlyList<string> extra,
+        string? projectId,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(itemId)
-            || await ResolveAsync(reread: false, cancellationToken) is not { } field
+            || await ResolveAsync(reread: false, projectId, cancellationToken) is not { } field
             || await FindIssueAsync(field, itemId, cancellationToken) is not { } issue)
         {
             return false;
@@ -475,16 +508,17 @@ public sealed class BoardStatusWriter(
     /// <summary>The Status field and the option of that name; either is null when the board offers none.</summary>
     private async Task<(StatusField? Field, BoardStatusOption? Option)> FindAsync(
         string statusName,
+        string? projectId,
         CancellationToken cancellationToken)
     {
-        var field = await ResolveAsync(reread: false, cancellationToken);
+        var field = await ResolveAsync(reread: false, projectId, cancellationToken);
         var option = Find(field, statusName);
 
         if (option is null)
         {
             // Possibly a column added since this was last read. Worth one more look before giving
             // up, because the alternative is a setting that is correct and silently does nothing.
-            field = await ResolveAsync(reread: true, cancellationToken);
+            field = await ResolveAsync(reread: true, projectId, cancellationToken);
             option = Find(field, statusName);
         }
 
@@ -507,15 +541,19 @@ public sealed class BoardStatusWriter(
     /// treats the wrong guess as an error — is already solved there, and a second copy of it would
     /// be a second thing to get wrong.
     /// </remarks>
-    private async Task<StatusField?> ResolveAsync(bool reread, CancellationToken cancellationToken)
+    private async Task<StatusField?> ResolveAsync(
+        bool reread,
+        string? projectId,
+        CancellationToken cancellationToken)
     {
         var owner = options.CurrentValue.Owner;
         var number = options.CurrentValue.ProjectNumber;
+        var byId = !string.IsNullOrWhiteSpace(projectId);
+        var lookup = byId
+            ? $"id:{projectId}"
+            : $"{owner}#{number}".ToLowerInvariant();
 
-        if (!reread
-            && _known is { } cached
-            && cached.ProjectNumber == number
-            && string.Equals(cached.Owner, owner, StringComparison.OrdinalIgnoreCase))
+        if (!reread && _known is { } cached && cached.Lookup == lookup)
         {
             return cached;
         }
@@ -524,19 +562,21 @@ public sealed class BoardStatusWriter(
 
         try
         {
-            var read = await board.GetBoardAsync(owner, number, cancellationToken);
+            var read = byId
+                ? await board.GetBoardAsync(projectId!, cancellationToken)
+                : await board.GetBoardAsync(owner, number, cancellationToken);
 
             if (read.StatusFieldId is not { Length: > 0 } fieldId || read.StatusChoices.Count == 0)
             {
                 logger.LogWarning(
-                    "Project {ProjectNumber} owned by {Owner} has no Status field, so no card can be moved or archived.",
-                    number, owner);
+                    "Project {Project} has no Status field, so no card can be moved or archived.",
+                    byId ? projectId : $"{number} owned by {owner}");
 
                 return null;
             }
 
             return _known = new StatusField(
-                owner, number, read.ProjectId, fieldId, read.StatusChoices, read.UnsetColumnName);
+                lookup, read.ProjectId, fieldId, read.StatusChoices, read.UnsetColumnName);
         }
         finally
         {

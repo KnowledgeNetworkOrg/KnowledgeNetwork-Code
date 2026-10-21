@@ -68,13 +68,35 @@ export interface BoardConfig {
   projectNumber: number
 }
 
+/** One project board the app can show, in the header menu's shape. */
+export interface ProjectSummary {
+  /** The project's node id. */
+  id: string
+  title: string
+  /** The login that owns it, the menu's group. */
+  owner: string | null
+  /** Its first view's layout, lower-cased: board, table or roadmap. */
+  layout: string | null
+  /** The first repository linked to it, when GitHub names one. */
+  repository: string | null
+  /** How many of its items are open. */
+  open: number
+}
+
 export { ApiError as BoardError } from './http'
 
-export const fetchBoard = (signal?: AbortSignal) =>
-  request<ProjectBoard>('/api/board', { signal })
+const withProject = (path: string, project?: string | null) =>
+  project ? `${path}?project=${encodeURIComponent(project)}` : path
+
+export const fetchBoard = (project?: string | null, signal?: AbortSignal) =>
+  request<ProjectBoard>(withProject('/api/board', project), { signal })
+
+/** Every project the app can show: the configured owner's and the viewer's. */
+export const fetchProjects = (signal?: AbortSignal) =>
+  request<ProjectSummary[]>('/api/board/projects', { signal })
 
 /**
- * One archived item on the project, read when the Done column's search opens. Only issues and pull
+ * One archived item on the project, read on the board filter's first words. Only issues and pull
  * requests are served, so a number and a link are always present.
  */
 export interface ArchivedItem {
@@ -87,11 +109,11 @@ export interface ArchivedItem {
 }
 
 /**
- * The project's archived items, asked for only when the Done column's search opens: the board
- * carries their count but never their details.
+ * The project's archived items, asked for only once the board filter has words: the board carries
+ * their count but never their details.
  */
-export const fetchArchivedItems = (signal?: AbortSignal) =>
-  request<ArchivedItem[]>('/api/board/archived', { signal })
+export const fetchArchivedItems = (project?: string | null, signal?: AbortSignal) =>
+  request<ArchivedItem[]>(withProject('/api/board/archived', project), { signal })
 
 export const fetchBoardConfig = (signal?: AbortSignal) =>
   request<BoardConfig>('/api/board/config', { signal })
@@ -136,8 +158,8 @@ export const fetchIssueCard = async (repository: string, number: number, signal?
  * The server answers with no content: the card is gone from the board, so there is nothing to
  * draw. A refusal comes back as an ordinary {@link ApiError} carrying the server's sentence.
  */
-export const archiveCard = (itemId: string, signal?: AbortSignal) =>
-  postJson<void>('/api/board/archive', { itemId }, signal)
+export const archiveCard = (itemId: string, project?: string | null, signal?: AbortSignal) =>
+  postJson<void>(withProject('/api/board/archive', project), { itemId }, signal)
 
 /**
  * Moves a card to a column, and to a place in it, because a person dropped it there.
@@ -146,8 +168,18 @@ export const archiveCard = (itemId: string, signal?: AbortSignal) =>
  * lands behind, or null for the top. The server answers with no content: the board is read again to
  * draw it. A refusal comes back as an ordinary {@link ApiError} carrying the server's sentence.
  */
-export const moveCard = (itemId: string, status: string | null, after: string | null, signal?: AbortSignal) =>
-  postJson<void>(`/api/board/items/${encodeURIComponent(itemId)}/move`, { status, after }, signal)
+export const moveCard = (
+  itemId: string,
+  status: string | null,
+  after: string | null,
+  project?: string | null,
+  signal?: AbortSignal,
+) =>
+  postJson<void>(
+    withProject(`/api/board/items/${encodeURIComponent(itemId)}/move`, project),
+    { status, after },
+    signal,
+  )
 
 /**
  * Closes a card's issue as completed, when it is dropped into Done. The server finds the issue from
@@ -155,9 +187,9 @@ export const moveCard = (itemId: string, status: string | null, after: string | 
  * The card goes in a JSON body, here and in reopen and archive, for the reason the server's
  * `BoardItemRequest` gives.
  */
-export const closeIssue = (itemId: string, signal?: AbortSignal) =>
-  postJson<void>('/api/board/close', { itemId }, signal)
+export const closeIssue = (itemId: string, project?: string | null, signal?: AbortSignal) =>
+  postJson<void>(withProject('/api/board/close', project), { itemId }, signal)
 
 /** Reopens a card's issue, when it is taken back out of Done or reopened from its popup. */
-export const reopenIssue = (itemId: string, signal?: AbortSignal) =>
-  postJson<void>('/api/board/reopen', { itemId }, signal)
+export const reopenIssue = (itemId: string, project?: string | null, signal?: AbortSignal) =>
+  postJson<void>(withProject('/api/board/reopen', project), { itemId }, signal)

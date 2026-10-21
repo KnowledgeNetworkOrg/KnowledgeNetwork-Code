@@ -174,6 +174,7 @@ function PrStepDetail({
  */
 export function OpenedCard({
   card,
+  project,
   runs: storedRuns,
   isClosed,
   prUrl,
@@ -192,6 +193,8 @@ export function OpenedCard({
   onArchived,
 }: {
   card: BoardCard
+  /** The shown project, whose item ids the card carries. */
+  project?: string | null
   /** The card's own runs, every one of them. */
   runs: Run[]
   isClosed: boolean
@@ -463,8 +466,8 @@ export function OpenedCard({
   const reopen = () =>
     act('Could not reopen the issue', async () => {
       try {
-        if (reopenTo !== null) await moveCard(card.itemId, reopenTo, null)
-        await reopenIssue(card.itemId)
+        if (reopenTo !== null) await moveCard(card.itemId, reopenTo, null, project)
+        await reopenIssue(card.itemId, project)
       } finally {
         onChanged(true)
       }
@@ -539,6 +542,7 @@ export function OpenedCard({
           )}
           <ArchiveButton
             card={card}
+            project={project}
             offline={offline}
             saving={saving}
             onArchiving={() => setFailed(null)}

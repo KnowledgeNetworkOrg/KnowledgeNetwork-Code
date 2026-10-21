@@ -24,6 +24,11 @@ public interface IGitHubBoardClient
         int projectNumber,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The project with this node id, wherever it lives.</summary>
+    Task<ProjectBoard> GetBoardAsync(
+        string projectId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// The project's archived items, read when the Done column's search opens so it can reach what
     /// the board no longer shows. Read only then, never with the board.
@@ -31,6 +36,16 @@ public interface IGitHubBoardClient
     Task<IReadOnlyList<ArchivedItem>> GetArchivedItemsAsync(
         string owner,
         int projectNumber,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>The archived items of the project with this node id.</summary>
+    Task<IReadOnlyList<ArchivedItem>> GetArchivedItemsAsync(
+        string projectId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Every project the app can show: the viewer's and the configured owner's.</summary>
+    Task<IReadOnlyList<ProjectSummary>> GetProjectsAsync(
+        string owner,
         CancellationToken cancellationToken = default);
 }
 
@@ -130,6 +145,58 @@ public sealed class GitHubBoardClient(
                   }
                 }
               }
+            }
+          }
+        }
+        """;
+
+    /// <summary>
+    /// The viewer's and the configured owner's projects. GitHub keeps the two under different roots
+    /// and treats a wrong guess as an error, so they are asked for separately and merged by id.
+    /// </summary>
+    private const string ViewerProjectsQuery = """
+        query($after: String) {
+          viewer {
+            projectsV2(first: 100, after: $after) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                id
+                title
+                owner { ... on User { login } ... on Organization { login } }
+                views(first: 1) { nodes { layout } }
+                repositories(first: 1) { nodes { nameWithOwner } }
+                openItems: items(first: 1, query: "is:open") { totalCount }
+              }
+            }
+          }
+        }
+        """;
+
+    private const string OwnerProjectsQuery = """
+        query($login: String!, $after: String) {
+          __OWNER_ROOT__(login: $login) {
+            projectsV2(first: 100, after: $after) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                id
+                title
+                owner { ... on User { login } ... on Organization { login } }
+                views(first: 1) { nodes { layout } }
+                repositories(first: 1) { nodes { nameWithOwner } }
+                openItems: items(first: 1, query: "is:open") { totalCount }
+              }
+            }
+          }
+        }
+        """;
+
+    /// <summary>The project's owner and number, so a project named by node id reads through the same path as the configured one.</summary>
+    private const string ProjectLocationQuery = """
+        query($id: ID!) {
+          node(id: $id) {
+            ... on ProjectV2 {
+              number
+              owner { ... on User { login } ... on Organization { login } }
             }
           }
         }
@@ -244,6 +311,286 @@ public sealed class GitHubBoardClient(
             StatusChoices = statusChoices,
             FetchedAt = _time.GetUtcNow(),
         };
+    }
+
+    public async Task<ProjectBoard> GetBoardAsync(
+        string projectId,
+        CancellationToken cancellationToken = default)
+    {
+        var (owner, number) = await ResolveProjectAsync(projectId, cancellationToken);
+
+        return await GetBoardAsync(owner, number, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ProjectSummary>> GetProjectsAsync(
+        string owner,
+        CancellationToken cancellationToken = default)
+    {
+        var projects = new List<ProjectSummary>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(IEnumerable<ProjectSummary> found)
+        {
+            foreach (var project in found)
+            {
+                if (seen.Add(project.Id))
+                {
+                    projects.Add(project);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(owner))
+        {
+            Add(await ReadOwnerProjectsAsync(owner, cancellationToken));
+        }
+
+        Add(await ReadProjectsAsync(ViewerProjectsQuery, login: null, root: "viewer", cancellationToken));
+
+        return projects;
+    }
+
+    public async Task<IReadOnlyList<ArchivedItem>> GetArchivedItemsAsync(
+        string projectId,
+        CancellationToken cancellationToken = default)
+    {
+        var (owner, number) = await ResolveProjectAsync(projectId, cancellationToken);
+
+        return await GetArchivedItemsAsync(owner, number, cancellationToken);
+    }
+
+    /// <summary>The owner and number behind a project's node id, through GitHub's own <c>node</c> query.</summary>
+    private async Task<(string Owner, int Number)> ResolveProjectAsync(
+        string projectId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            throw new ProjectBoardNotFoundException("No project was named.");
+        }
+
+        JsonDocument document;
+
+        try
+        {
+            document = await QueryDocumentAsync(
+                ProjectLocationQuery,
+                [GraphQlVariable.Text("id", projectId)],
+                cancellationToken);
+        }
+        catch (GitHubCliException ex) when (ex.NotFound)
+        {
+            // GitHub answers an id it has no node for with an error and a failed exit, not a null:
+            // a deleted board, or one this account can no longer see.
+            throw new ProjectBoardNotFoundException($"GitHub has no project {projectId}.", ex);
+        }
+
+        using var _ = document;
+
+        if (!document.RootElement.TryGetProperty("data", out var data)
+            || !data.TryGetProperty("node", out var node)
+            || node.ValueKind != JsonValueKind.Object
+            || !node.TryGetProperty("number", out var number)
+            || number.ValueKind != JsonValueKind.Number
+            || !TryReadOwner(node, out var owner))
+        {
+            throw new ProjectBoardNotFoundException($"GitHub has no project {projectId}.");
+        }
+
+        return (owner!, number.GetInt32());
+    }
+
+    private async Task<List<ProjectSummary>> ReadOwnerProjectsAsync(
+        string owner,
+        CancellationToken cancellationToken)
+    {
+        if (ownerRoots.TryGetValue(owner, out var known))
+        {
+            try
+            {
+                return await ReadProjectsAsync(OwnerProjectsQuery, owner, known, cancellationToken);
+            }
+            catch (GitHubCliException ex) when (IsUnknownOwner(ex))
+            {
+                ownerRoots.TryRemove(KeyValuePair.Create(owner, known));
+            }
+        }
+
+        try
+        {
+            var asUser = await ReadProjectsAsync(OwnerProjectsQuery, owner, "user", cancellationToken);
+            ownerRoots[owner] = "user";
+
+            return asUser;
+        }
+        catch (GitHubCliException ex) when (IsUnknownOwner(ex))
+        {
+            // The login is an organisation, not a user: ask under the other root.
+        }
+
+        var asOrganization = await ReadProjectsAsync(
+            OwnerProjectsQuery, owner, "organization", cancellationToken);
+        ownerRoots[owner] = "organization";
+
+        return asOrganization;
+    }
+
+    private async Task<List<ProjectSummary>> ReadProjectsAsync(
+        string template,
+        string? login,
+        string root,
+        CancellationToken cancellationToken)
+    {
+        var projects = new List<ProjectSummary>();
+        string? after = null;
+
+        while (true)
+        {
+            var variables = new List<GraphQlVariable>();
+
+            if (login is not null)
+            {
+                variables.Add(GraphQlVariable.Text("login", login));
+            }
+
+            if (!string.IsNullOrEmpty(after))
+            {
+                variables.Add(GraphQlVariable.Text("after", after));
+            }
+
+            var query = login is null ? template : template.Replace("__OWNER_ROOT__", root);
+
+            using var document = await QueryDocumentAsync(query, variables, cancellationToken);
+
+            var data = document.RootElement.GetProperty("data");
+            var holder = login is null ? data.GetProperty("viewer") : data.GetProperty(root);
+
+            if (holder.ValueKind != JsonValueKind.Object)
+            {
+                break;
+            }
+
+            var connection = holder.GetProperty("projectsV2");
+
+            foreach (var node in connection.GetProperty("nodes").EnumerateArray())
+            {
+                if (ReadProject(node) is { } project)
+                {
+                    projects.Add(project);
+                }
+            }
+
+            var pageInfo = connection.GetProperty("pageInfo");
+
+            if (!pageInfo.GetProperty("hasNextPage").GetBoolean())
+            {
+                break;
+            }
+
+            after = pageInfo.GetProperty("endCursor").GetString();
+        }
+
+        return projects;
+    }
+
+    private async Task<JsonDocument> QueryDocumentAsync(
+        string query,
+        IReadOnlyList<GraphQlVariable> variables,
+        CancellationToken cancellationToken)
+    {
+        var json = await gh.GraphQlAsync(query, variables, cancellationToken);
+
+        try
+        {
+            return JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new GitHubCliException("GitHub returned a response that was not valid JSON.", ex);
+        }
+    }
+
+    private static ProjectSummary? ReadProject(JsonElement node)
+    {
+        var id = node.TryGetProperty("id", out var projectId) ? projectId.GetString() : null;
+        var title = node.TryGetProperty("title", out var projectTitle) ? projectTitle.GetString() : null;
+
+        if (id is null || title is null)
+        {
+            return null;
+        }
+
+        TryReadOwner(node, out var owner);
+
+        string? layout = null;
+
+        if (node.TryGetProperty("views", out var views)
+            && views.ValueKind == JsonValueKind.Object
+            && views.TryGetProperty("nodes", out var viewNodes)
+            && viewNodes.ValueKind == JsonValueKind.Array)
+        {
+            var first = viewNodes.EnumerateArray().FirstOrDefault();
+
+            if (first.ValueKind == JsonValueKind.Object
+                && first.TryGetProperty("layout", out var value)
+                && value.GetString() is { Length: > 0 } name)
+            {
+                layout = (name.EndsWith("_LAYOUT", StringComparison.Ordinal) ? name[..^7] : name)
+                    .ToLowerInvariant();
+            }
+        }
+
+        string? repository = null;
+
+        if (node.TryGetProperty("repositories", out var repositories)
+            && repositories.ValueKind == JsonValueKind.Object
+            && repositories.TryGetProperty("nodes", out var repositoryNodes)
+            && repositoryNodes.ValueKind == JsonValueKind.Array)
+        {
+            var first = repositoryNodes.EnumerateArray().FirstOrDefault();
+
+            if (first.ValueKind == JsonValueKind.Object
+                && first.TryGetProperty("nameWithOwner", out var name))
+            {
+                repository = name.GetString();
+            }
+        }
+
+        var open = 0;
+
+        if (node.TryGetProperty("openItems", out var openItems)
+            && openItems.ValueKind == JsonValueKind.Object
+            && openItems.TryGetProperty("totalCount", out var totalCount)
+            && totalCount.ValueKind == JsonValueKind.Number)
+        {
+            open = totalCount.GetInt32();
+        }
+
+        return new ProjectSummary
+        {
+            Id = id,
+            Title = title,
+            Owner = owner,
+            Layout = layout,
+            Repository = repository,
+            Open = open,
+        };
+    }
+
+    private static bool TryReadOwner(JsonElement node, out string? owner)
+    {
+        owner = null;
+
+        if (!node.TryGetProperty("owner", out var ownerNode)
+            || ownerNode.ValueKind != JsonValueKind.Object
+            || !ownerNode.TryGetProperty("login", out var login))
+        {
+            return false;
+        }
+
+        owner = login.GetString();
+
+        return owner is not null;
     }
 
     public async Task<IReadOnlyList<ArchivedItem>> GetArchivedItemsAsync(

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchBoard, type ProjectBoard } from '../api/board'
-import { messageOf } from '../api/http'
+import { ApiError, messageOf } from '../api/http'
 
 /** Refresh interval. Polling is the phase-one sync; webhooks later change the trigger, not the page. */
 const REFRESH_MS = 30_000
@@ -13,14 +13,23 @@ const REFRESH_MS = 30_000
  */
 export function useBoardRead({
   active = true,
+  project = null,
   onRead,
   onOffline,
+  onMissingProject,
 }: {
   active?: boolean
+  /** The project shown in the header; null reads the configured one. */
+  project?: string | null
   onRead?: (board: ProjectBoard) => void
   onOffline?: (offline: boolean) => void
+  /** GitHub no longer has the shown project: forget it and fall back to the configured board. */
+  onMissingProject?: () => void
 } = {}) {
-  const [read, setRead] = useState<ProjectBoard | null>(null)
+  // Kept with the project it was read for: a board read before a switch is never drawn after it, so
+  // the header and the board cannot disagree, and no write goes out with the old board's card ids.
+  const [kept, setKept] = useState<{ board: ProjectBoard; project: string | null } | null>(null)
+  const read = kept !== null && kept.project === project ? kept.board : null
   const [error, setError] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [offline, setOffline] = useState(false)
@@ -37,9 +46,19 @@ export function useBoardRead({
     readSeam.current = onRead
   })
 
+  const missingSeam = useRef(onMissingProject)
+  useEffect(() => {
+    missingSeam.current = onMissingProject
+  })
+
   useEffect(() => {
     hadBoard.current = read !== null
   }, [read])
+
+  // The last board's failure is not the new one's: a switch shows "reading" until its own answer.
+  useEffect(() => {
+    setError(null)
+  }, [project])
 
   // The Runs page and the shell's notices go by the board's word. Gone, to Settings, it has none.
   useEffect(() => {
@@ -53,17 +72,21 @@ export function useBoardRead({
     setIsRefreshing(true)
 
     try {
-      const next = await fetchBoard(signal)
+      const next = await fetchBoard(project, signal)
       if (isStale()) return
       // A good read ends an offline stretch at once; the last one is what "Last reached" says.
       misses.current = 0
       setOffline(false)
       setLastReached(next.fetchedAt)
-      setRead(next)
+      setKept({ board: next, project })
       readSeam.current?.(next)
       setError(null)
     } catch (caught) {
       if (isStale()) return
+      // A stored board GitHub no longer has would fail every read; fall back to the configured one.
+      if (project !== null && caught instanceof ApiError && caught.status === 404) {
+        missingSeam.current?.()
+      }
       // Keep the last good board on screen: a failed refresh should not blank the page.
       setError(messageOf(caught))
       misses.current += 1
@@ -71,7 +94,7 @@ export function useBoardRead({
     } finally {
       if (!isStale()) setIsRefreshing(false)
     }
-  }, [])
+  }, [project])
 
   useEffect(() => {
     const controller = new AbortController()

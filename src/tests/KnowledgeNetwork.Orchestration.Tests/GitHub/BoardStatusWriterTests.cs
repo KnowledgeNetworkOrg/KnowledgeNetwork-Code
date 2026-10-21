@@ -555,6 +555,45 @@ public sealed class BoardStatusWriterTests
     }
 
     [Fact]
+    public async Task MoveAsync_ProjectId_ReadsThatProjectAndWritesThere()
+    {
+        // A shown board may be another project than the configured one; its item ids are only on it.
+        var gh = new RecordingGh();
+        var boards = Substitute.For<IGitHubBoardClient>();
+        boards.GetBoardAsync("PVT_other", Arg.Any<CancellationToken>())
+            .Returns(Board([new BoardStatusOption("df73e18b", "In review")]) with { ProjectId = "PVT_other" });
+        var writer = new BoardStatusWriter(
+            gh,
+            boards,
+            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
+            NullLogger<BoardStatusWriter>.Instance);
+
+        (await writer.MoveAsync(Item, "In review", projectId: "PVT_other")).ShouldBeTrue();
+
+        gh.Calls.ShouldHaveSingleItem().ShouldContain("project=PVT_other");
+        await boards.Received(1).GetBoardAsync("PVT_other", Arg.Any<CancellationToken>());
+        await boards.DidNotReceive().GetBoardAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CloseIssueAsync_ProjectId_ClosesOnThatProject()
+    {
+        var gh = new AnsweringGh(_ => ItemAnswer("PVT_other", AnIssue));
+        var boards = Substitute.For<IGitHubBoardClient>();
+        boards.GetBoardAsync("PVT_other", Arg.Any<CancellationToken>())
+            .Returns(Board([new BoardStatusOption("df73e18b", "In review")]) with { ProjectId = "PVT_other" });
+        var writer = new BoardStatusWriter(
+            gh,
+            boards,
+            new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 2 }),
+            NullLogger<BoardStatusWriter>.Instance);
+
+        (await writer.CloseIssueAsync(Item, projectId: "PVT_other")).ShouldBeTrue();
+
+        gh.Calls[^1].ShouldBe(["issue", "close", "218", "--repo", "someone/repo", "--reason", "completed"]);
+    }
+
+    [Fact]
     public async Task MoveAsync_UnknownColumn_SendsNoPosition()
     {
         // A card placed but not moved would sit at a spot in its old column nobody chose.

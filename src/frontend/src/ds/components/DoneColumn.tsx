@@ -1,10 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's rules and namespace object beside the components, as its module does. */
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode, RefObject } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Caret } from './TreeRow'
-import { TextInput } from './TextInput'
-import { FindMark } from './FindMark'
-import { PillButton } from './PillButton'
 import { LoadingLine } from './Spinner'
 import { wrapTip } from './IconButton'
 import { ColumnCount } from './BoardFrame'
@@ -13,15 +10,11 @@ import { EmptyColumn } from './BoardStates'
 
 /** THE DONE COLUMN (owner 2026-10-12, from `ideas/kn-code-redesign.html` section 5). It stays short:
  *  its cards are the board's compact done cards, grouped by WHEN THE ISSUE WAS CLOSED, newest group
- *  first. "Not closed yet" (an open card someone put in Done) and "This week" are open (This week at the top
- *  draws no head, so its cards line up with the other columns'); every other
- *  group is folded to its name and count, and opens on a click. At the foot, "Search all N done
- *  cards" turns the column into a search over its cards and GitHub's archive.
- *
- *  It never decides WHICH column is Done: that is `ColumnRoles`. When no column has the done role,
- *  the host adds our own (`OWN_DONE_COLUMN`): it holds the board's closed issues, and its title is
- *  `OwnDoneName`, "Done" with a ? whose tooltip says GitHub has no such column (owner 2026-10-12:
- *  a mark in the title, not a note in the column). */
+ *  first. "Not closed yet" (an open card someone put in Done) and "This week" are open (This week at
+ *  the top draws no head, so its cards line up with the other columns'); every other group is
+ *  folded to its name and count, and opens on a click. It has NO SEARCH OF ITS OWN (owner
+ *  2026-10-20, option C): while the board's filter has words (`filterQuery`), the column ends in an
+ *  "Archived" group of GitHub's archived matches; the foot is one link, "N archived on GitHub ↗". */
 
 /** a week starts on Monday, local time. CHOSEN */
 export const DONE_WEEK_START = 1
@@ -41,7 +34,7 @@ export interface DoneCard {
   state?: string | null
   /** GitHub's ISO time (or ms) the issue or pull request closed */
   closedAt?: string | number | null
-  /** owner/name, as the host's cards carry it; the search's `archived` items are matched by it */
+  /** owner/name, as the host's cards carry it; the archive's items are matched by it */
   repository?: string | null
   labels?: (string | { name?: string; color?: string | null })[]
 }
@@ -60,8 +53,7 @@ export interface DoneGroup<T = DoneCard> {
 const ms = (v: unknown): number => (v == null || v === '' ? NaN : typeof v === 'number' ? v : Date.parse(String(v)))
 const closedCard = (c?: { state?: string | null } | null) => !!c && (c.state === 'CLOSED' || c.state === 'MERGED')
 
-/** the help mark: a drawn ? in a ring, 14px, quiet ink (`--text-3`, `--text-1` on hover). DRAWN, not
- *  typed: a typed ? in a round button sat loose beside the title (owner 2026-10-12) */
+/** the help mark: a drawn ? in a ring, 14px, quiet ink, because a typed ? sat loose beside the title. */
 function HelpMark({ size = 14 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 14 14" fill="none" aria-hidden="true" style={{ display: 'block' }}>
@@ -73,8 +65,7 @@ function HelpMark({ size = 14 }: { size?: number }) {
 }
 
 /** OUR OWN DONE COLUMN'S TITLE: pass it as that column's `name`. "Done", then the help mark, whose
- *  tooltip and accessible name are `OWN_DONE_WORDS` (owner 2026-10-12: a mark in the title, not a
- *  note in the column) */
+ *  tooltip and accessible name are `OWN_DONE_WORDS` */
 export function OwnDoneName() {
   const [hot, setHot] = useState(false)
   return (
@@ -94,15 +85,9 @@ export function NeedsOwnDone(roles: string[] | null | undefined) {
 }
 
 /** THE GROUPS, newest first. `cards` in any order, each `{ state, closedAt }` (GitHub's: the issue's
- *  or pull request's own `closedAt`, ISO or ms). Returns `[{ key, label, open, cards }]`, empty groups
- *  left out, cards newest-closed first:
- *    'notClosed' "Not closed yet"  an OPEN card in the Done column, in the order given. Open.
- *    'week'      "This week"       closed since Monday 00:00. Open.
- *    'lastWeek'  "Last week"       the seven days before.
- *    'm-YYYY-MM' "September"       a month, the year added when it is not this year's.
- *    'earlier'   "Earlier"         before those months, or closed with no date.
- *  `open` is the group's DEFAULT; when neither open group exists, the first group opens instead,
- *  so the column never shows only folds. */
+ *  or pull request's own `closedAt`, ISO or ms). Returns `[{ key, label, open, cards }]`, empty
+ *  groups left out, cards newest-closed first. `open` is the group's DEFAULT; when neither open
+ *  group exists, the first group opens instead, so the column never shows only folds. */
 export function DoneGroups<T extends DoneCard>(cards: T[], now?: number): DoneGroup<T>[] {
   const at = now == null ? Date.now() : now
   const d = new Date(at); d.setHours(0, 0, 0, 0)
@@ -167,8 +152,8 @@ function GroupHead({ label, count, open, onToggle }: { label: string; count: num
   )
 }
 
-/** AN ARCHIVED DONE CARD, in search results only (owner 2026-10-12): the done card's face, marked
- *  "archived", and a link to the issue on GitHub (it is not on the board, so it cannot grow) */
+/** AN ARCHIVED DONE CARD, in the filter's archive group: the done card's face, marked "archived",
+ *  and a link to the issue on GitHub (it is not on the board, so it cannot grow) */
 export function ArchivedDoneCard({ number, title, url }: { number: number; title: string; url: string }) {
   return (
     <a href={url} target="_blank" rel="noreferrer" title={'Open #' + number + ' on GitHub (archived)'} style={{ display: 'flex', flexDirection: 'column', gap: 4, boxSizing: 'border-box', padding: '9px 12px 10px', borderRadius: 12, border: '1px solid var(--border-hair)', background: 'var(--surface-raised)', textDecoration: 'none', color: 'var(--text-2)', fontFamily: 'var(--font-ui)' }}>
@@ -198,13 +183,20 @@ export interface DoneColumnProps<T extends DoneCard = DoneCard> {
   onOpenChange?: (open: Record<string, boolean>) => void
   /** `CardDropLine` while a card is dragged over the column */
   dropLine?: ReactNode
-  /** the project's archived done items, read when the search opens. An item also on the board
+  /** the board filter's words: while it has any, archived matches list at the end */
+  filterQuery?: string
+  /** the project's archived done items, read on `onArchiveNeeded`. An item also on the board
    *  (same `repository` and `number`) is shown once, as the board's card */
   archived?: { number: number; title: string; url: string; repository?: string; labels?: DoneCard['labels'] }[]
-  /** how many archived items the project has (the board header's count) */
+  /** how many archived items the project has */
   archivedCount?: number
+  /** the project's archive on GitHub: with `archivedCount`, the foot is one link */
+  archivedUrl?: string
   archivedState?: 'loading' | 'failed'
-  /** the search opened: read the archive now */
+  /** the board's filter has words for the first time: read the archive now. Fires once */
+  onArchiveNeeded?: () => void
+  /** @deprecated the column's own search is gone; pass `onArchiveNeeded`. Still called in its place
+   *  when that is absent, with its MEANING CHANGED to the board filter's first words */
   onSearchOpen?: () => void
 }
 
@@ -214,7 +206,7 @@ export interface DoneColumnProps<T extends DoneCard = DoneCard> {
  * `IssueCard done`, with its own key, click and drag). Folding is the component's own unless
  * `open` and `onOpenChange` are passed.
  */
-export function DoneColumn<T extends DoneCard>({ cards, renderCard, now, open: openProp, onOpenChange, dropLine, archived, archivedCount = 0, archivedState, onSearchOpen }: DoneColumnProps<T>) {
+export function DoneColumn<T extends DoneCard>({ cards, renderCard, now, open: openProp, onOpenChange, dropLine, filterQuery, archived, archivedCount = 0, archivedUrl, archivedState, onArchiveNeeded, onSearchOpen }: DoneColumnProps<T>) {
   const list = cards || EMPTY
   /* the day changes the groups; a render inside the same minute reuses them */
   const minute = Math.floor((now == null ? Date.now() : now) / 60000)
@@ -224,42 +216,34 @@ export function DoneColumn<T extends DoneCard>({ cards, renderCard, now, open: o
   const open = openProp || openSelf
   const isOpen = (g: DoneGroup<T>) => (open[g.key] != null ? open[g.key] : g.open)
   const toggle = (g: DoneGroup<T>) => { const next = { ...open, [g.key]: !isOpen(g) }; if (!openProp) setOpenSelf(next); if (onOpenChange) onOpenChange(next) }
-  const [query, setQuery] = useState<string | null>(null)
-  const footRef = useRef<HTMLButtonElement | null>(null)
-  const refocus = useRef(false)
-  useEffect(() => { if (query == null && refocus.current && footRef.current) { refocus.current = false; footRef.current.focus() } }, [query])
   const draw = (c: T) => (renderCard ? renderCard(c) : null)
-  const total = list.length + (archivedCount || 0)
-  const openSearch = () => { setQuery(''); if (onSearchOpen) onSearchOpen() }
+  /* THE BOARD'S FILTER REACHES THE ARCHIVE (owner 2026-10-20, option C): no search of its own. While
+     the board's filter has words, archived matches list under "Archived" at the column's end. The
+     archive is asked for once, the first time the filter has words, and again after a failed read. */
+  const words = String(filterQuery || '').trim()
+  const asked = useRef(false)
+  useEffect(() => {
+    if (!words || (asked.current && archivedState !== 'failed')) return
+    asked.current = true
+    const need = onArchiveNeeded || onSearchOpen
+    if (need) need()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once per first words, not on every state change
+  }, [words])
+  const onBoard = useMemo(() => new Set(list.map((c) => (c.repository || '') + '#' + c.number)), [list])
+  const old = words ? (archived || []).filter((c) => !onBoard.has((c.repository || '') + '#' + c.number) && DoneSearchHit(c, words)) : EMPTY
+  /* a project with nothing archived draws no "Archived" group: "no archived card matches" under
+     every filter would be noise */
+  const hasArchive = archivedCount > 0 || (archived && archived.length > 0) || archivedState === 'loading' || archivedState === 'failed'
+  const archive = words && hasArchive ? <ArchivedMatches old={old} state={archivedState} words={words} /> : null
+  const foot = archivedCount && archivedUrl ? <Foot archivedCount={archivedCount} archivedUrl={archivedUrl} /> : null
 
-  if (query != null) {
-    const hits = groups.flatMap((g) => g.cards).filter((c) => DoneSearchHit(c, query))
-    /* an archived item that is also on the board (archived after the board was read) shows once, as the board's */
-    const onBoard = new Set(list.map((c) => (c.repository || '') + '#' + c.number))
-    const old = (archived || []).filter((c) => !onBoard.has((c.repository || '') + '#' + c.number) && DoneSearchHit(c, query))
-    const close = () => { refocus.current = true; setQuery(null) }
-    return (
-      <div data-done-search="" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <TextInput value={query} onChange={setQuery} autoFocus placeholder="Search done cards" ariaLabel="Search done cards, archived ones included" leading={<FindMark size={12} />} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() } }} style={{ flex: 1, minWidth: 0 }} />
-          <PillButton size="sm" onClick={close} title="Back to the weeks">back</PillButton>
-        </div>
-        {hits.map((c) => <Fragment key={c.itemId || c.number}>{draw(c)}</Fragment>)}
-        {archivedState === 'loading' ? <LoadingLine size="sm">Reading the archive…</LoadingLine> : null}
-        {archivedState === 'failed' ? <p style={quiet}>The archive could not be read; these are the board’s done cards only.</p> : null}
-        {old.map((c) => <ArchivedDoneCard key={'a' + (c.repository || '') + c.number} number={c.number} title={c.title} url={c.url} />)}
-        {!hits.length && !old.length && archivedState !== 'loading' ? <p style={{ ...quiet, textAlign: 'center', padding: '10px 0' }}>{String(query).trim() ? 'No done card matches “' + String(query).trim() + '”.' : 'Type a title, a label or a number.'}</p> : null}
-      </div>
-    )
-  }
-
-  if (!groups.length) return <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><EmptyColumn role="done">{dropLine}</EmptyColumn>{archivedCount ? <Foot total={total} onClick={openSearch} footRef={footRef} /> : null}</div>
+  if (!groups.length) return <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><EmptyColumn role="done">{dropLine}</EmptyColumn>{archive}{foot}</div>
 
   /* a drop lands in "This week": closing a card dates it today. Without that group, at the top */
   const dropAt = groups.some((g) => g.key === 'week') ? 'week' : groups[0].key
-  /* THIS WEEK AT THE TOP DRAWS NO HEAD (owner 2026-10-12): its first card then starts level with
-     the other columns' first cards, and the folds below it say what it is. While it is folded by
-     hand (only possible before it reached the top), or "Not closed yet" sits above it, it keeps its head */
+  /* THIS WEEK AT THE TOP DRAWS NO HEAD: its first card then starts level with the other columns'
+     first cards, and the folds below it say what it is. While it is folded by hand, or "Not closed
+     yet" sits above it, it keeps its head */
   return (
     <div data-done-column="" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {groups.map((g, i) => {
@@ -273,13 +257,48 @@ export function DoneColumn<T extends DoneCard>({ cards, renderCard, now, open: o
           </div>
         )
       })}
-      <Foot total={total} onClick={openSearch} footRef={footRef} />
+      {archive}
+      {foot}
     </div>
   )
 }
 
-function Foot({ total, onClick, footRef }: { total: number; onClick: () => void; footRef: RefObject<HTMLButtonElement | null> }) {
-  return <button ref={footRef} type="button" onClick={onClick} data-kn-hover="" style={{ alignSelf: 'stretch', padding: '8px 4px', border: 0, borderTop: '1px solid var(--border-hair)', borderRadius: 0, background: 'transparent', font: 'inherit', fontSize: 12.5, color: 'var(--text-2)', cursor: 'pointer' }}>Search all {total} done cards →</button>
+/* the archived matches, while the board's filter has words: a quiet "Archived" head with the count,
+   then each match as `ArchivedDoneCard`; reading, failed, or none, said in one quiet line */
+function ArchivedMatches({ old, state, words }: { old: { number: number; title: string; url: string }[]; state?: 'loading' | 'failed'; words: string }) {
+  return (
+    <div data-done-archived="" role="group" aria-label="Archived" style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4, borderTop: '1px solid var(--border-hair)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 4px 0', fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>
+        <span>Archived</span>
+        {state !== 'loading' && old.length ? <span style={{ marginLeft: 'auto' }}><ColumnCount count={old.length} /></span> : null}
+      </div>
+      {state === 'loading' ? <LoadingLine size="sm">Reading the archive…</LoadingLine> : null}
+      {state === 'failed' ? <p style={{ ...quiet, padding: '0 4px' }}>The archive could not be read. Change the filter to try again.</p> : null}
+      {state !== 'loading' && state !== 'failed' && !old.length ? <p style={{ ...quiet, padding: '0 4px' }}>{'No archived card matches “' + words + '”.'}</p> : null}
+      {old.map((c) => <ArchivedDoneCard key={'a' + (c.url || c.number)} number={c.number} title={c.title} url={c.url} />)}
+    </div>
+  )
+}
+
+function Foot({ archivedCount, archivedUrl }: { archivedCount: number; archivedUrl: string }) {
+  return (
+    <div data-done-foot="" style={{ alignSelf: 'stretch', display: 'flex', justifyContent: 'center', borderTop: '1px solid var(--border-hair)' }}>
+      <ArchiveLink n={archivedCount} href={archivedUrl} />
+    </div>
+  )
+}
+/* THE ARCHIVE, ON GITHUB: where people look for old cards, at the Done column's foot. It names the
+   count, which the board shows nowhere else. Moss, underlined on hover, GitHub's `link-external-16` */
+const LINK_EXTERNAL = 'M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z'
+function ArchiveLink({ n, href }: { n: number; href: string }) {
+  const [lit, setLit] = useState(false)
+  return (
+    <a href={href} target="_blank" rel="noreferrer" title={'Open the ' + n + ' archived cards on GitHub'} aria-label={n + ' archived, opens on GitHub'}
+      onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+      style={{ flex: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '8px 4px', fontSize: 12.5, color: 'var(--accent-primary-ink)', textDecoration: lit ? 'underline' : 'none', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}>
+      {n} archived on GitHub<svg aria-hidden="true" width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style={{ display: 'block' }}><path d={LINK_EXTERNAL} /></svg>
+    </a>
+  )
 }
 
 /** does the group at index `i` draw without its head? Only "This week", open, at the top. It has

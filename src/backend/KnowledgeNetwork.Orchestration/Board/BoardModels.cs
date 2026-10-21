@@ -110,6 +110,29 @@ public sealed record BoardColumn
 }
 
 /// <summary>
+/// One project board the app can show, as the header's project menu needs it.
+/// </summary>
+public sealed record ProjectSummary
+{
+    /// <summary>The project's node id; the key the app remembers the shown board by.</summary>
+    public required string Id { get; init; }
+
+    public required string Title { get; init; }
+
+    /// <summary>The login that owns it, which is the menu's heading.</summary>
+    public string? Owner { get; init; }
+
+    /// <summary>The first view's layout, lower-cased: board, table or roadmap.</summary>
+    public string? Layout { get; init; }
+
+    /// <summary>The first repository linked to the project, when GitHub names one.</summary>
+    public string? Repository { get; init; }
+
+    /// <summary>How many of the project's items are open.</summary>
+    public int Open { get; init; }
+}
+
+/// <summary>
 /// A snapshot of a GitHub project board at a moment in time. Columns appear in the order the
 /// project defines them, and empty columns are kept — an empty "Ready" column is information,
 /// not something to hide.

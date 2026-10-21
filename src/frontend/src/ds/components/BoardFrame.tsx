@@ -1,8 +1,12 @@
 /* eslint-disable react-refresh/only-export-components -- the port exports the design system's metrics, selectors and helpers beside the components, as its module does. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import { Spinner } from './Spinner'
 import { DIGIT_DROP, SortMark } from './NeedsYou'
+import { Check } from './VersionedGroup'
+import { CloseMark } from './CloseMark'
+import { useClipped } from './IconButton'
+import { PaneDivider } from './PaneDivider'
 
 /** The board's numbers. `column` 270 is derived: a 250px card, the width `TITLE_LINE_MAX` was judged at, plus the well's 10px padding each side. Every well keeps the drawn bar's 12px strip on its right whether it scrolls or not, so cards are one width across the board in every engine: 270 less 16 each side, 238. `gap` 12, `pad` 18, `radius` 16, `well` 10, `titleTop` 16 and `titleBottom` 12 are chosen. `bottom` 0 is chosen: a long column's cards are cut at the window's edge, which says it scrolls; the frame's sideways bar floats over their foot. `head` 40 is chosen: the column title's height, floating over the well's top. */
 export const BOARD_METRICS = { column: 270, gap: 12, pad: 18, radius: 16, well: 10, titleTop: 16, titleBottom: 12, bottom: 0, head: 40 }
@@ -12,6 +16,237 @@ export const BOARD_STUCK_SHADOW = '0 8px 10px -8px rgba(53, 49, 42, 0.22)'
 
 /** The column title's frosted glass: the column's own colour at 74%, blurred, so a card scrolling up is seen passing UNDER the title instead of being sliced on a line. Over the empty column it is the column's colour exactly. */
 export const COLUMN_GLASS = { fill: 'color-mix(in srgb, var(--surface-sunken) 74%, transparent)', blur: 'blur(10px) saturate(1.1)' }
+
+/** One project board the menu offers: `key` the project's node id, `name` its GitHub title, `detail` a quieter second line (the repository it reads), `open` how many of its items are open, `group` the owner it is listed under, `layout` its first view's layout lower-cased (`board`, `table`, `roadmap`), and `mark` to replace the icon. */
+export interface BoardProject { key: string; name: string; detail?: string; open?: number; group?: string; layout?: string; mark?: ReactNode }
+
+/** The side menu's numbers: 320 wide to start and on reset, 260 to 560 while dragged (never past 86% of the shell), rows 52, tiles 32, its head 52, the brand box 34, and the scrim half a dialog's. */
+export const PROJECT_MENU = { width: 320, minWidth: 260, maxWidth: 560, row: 52, tile: 32, head: 52, trigger: 34, scrim: 0.5, side: 'left' as const, enter: '--dur-enter', enterEase: '--ease-settle', leave: '--dur-move', leaveEase: '--ease-soft' }
+export const PROJECT_STORE_KEY = 'kn-code.project'
+export const PROJECT_WIDTH_KEY = 'kn-code.project-menu-width'
+export const ProjectStore = {
+  read(): string | null { try { return localStorage.getItem(PROJECT_STORE_KEY) } catch { return null } },
+  write(key: string | null) { try { if (key == null) localStorage.removeItem(PROJECT_STORE_KEY); else localStorage.setItem(PROJECT_STORE_KEY, String(key)) } catch { /* forgets */ } },
+  readWidth(): number | null { try { const n = parseFloat(localStorage.getItem(PROJECT_WIDTH_KEY) ?? ''); return Number.isFinite(n) ? n : null } catch { return null } },
+  writeWidth(px: number | null) { try { if (px == null) localStorage.removeItem(PROJECT_WIDTH_KEY); else localStorage.setItem(PROJECT_WIDTH_KEY, String(Math.round(px))) } catch { /* forgets */ } },
+}
+
+/** GitHub marks a project by its layout, and so do we: Octicons project-16, table-16 and project-roadmap-16 (MIT), filled in `currentColor`. Unknown layouts draw the board. */
+const OCTICON: Record<string, string[]> = {
+  board: ['M1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25V1.75C0 .784.784 0 1.75 0ZM1.5 1.75v12.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25ZM11.75 3a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-1.5 0v-7.5a.75.75 0 0 1 .75-.75Zm-8.25.75a.75.75 0 0 1 1.5 0v5.5a.75.75 0 0 1-1.5 0ZM8 3a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 3Z'],
+  table: ['M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25ZM6.5 6.5v8h7.75a.25.25 0 0 0 .25-.25V6.5Zm8-1.5V1.75a.25.25 0 0 0-.25-.25H6.5V5Zm-13 1.5v7.75c0 .138.112.25.25.25H5v-8ZM5 5V1.5H1.75a.25.25 0 0 0-.25.25V5Z'],
+  roadmap: ['M4.75 7a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-4.5ZM5 4.75A.75.75 0 0 1 5.75 4h5.5a.75.75 0 0 1 0 1.5h-5.5A.75.75 0 0 1 5 4.75ZM6.75 10a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-4.5Z', 'M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v12.5A1.75 1.75 0 0 1 14.25 16H1.75A1.75 1.75 0 0 1 0 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V1.75a.25.25 0 0 0-.25-.25Z'],
+}
+export function ProjectIcon({ layout = 'board', size = 16 }: { layout?: string; size?: number }) {
+  const d = OCTICON[layout] || OCTICON.board
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 16 16" fill="currentColor" data-octicon={layout} style={{ display: 'block', flexShrink: 0 }}>{d.map((x, i) => <path key={i} d={x} />)}</svg>
+}
+
+export interface ProjectMenuResize {
+  onDrag?: (d: number) => void
+  onDragEnd?: (d: number) => void
+  onReset?: () => void
+  now?: number
+  min?: number
+  max?: number
+}
+
+export interface ProjectMenuPanelProps {
+  projects?: BoardProject[]
+  project?: string
+  onPick?: (key: string) => void
+  onClose?: () => void
+  slide?: number
+  label?: string
+  transition?: string
+  panelRef?: RefObject<HTMLDivElement | null>
+  onKeyDown?: (e: ReactKeyboardEvent<HTMLDivElement>) => void
+  width?: number
+  resize?: ProjectMenuResize
+}
+
+/** The side menu's panel alone, the thing `ProjectMenu` slides: `slide` runs 0 (off the left edge) to 1 (fully in), and it fills its box's height. For specimens only; the app mounts `ProjectMenu`. */
+export function ProjectMenuPanel({ projects = [], project, onPick, onClose, slide = 1, label = 'Projects', transition, panelRef, onKeyDown, width, resize }: ProjectMenuPanelProps) {
+  const M = PROJECT_MENU
+  const groups: { name: string; items: BoardProject[] }[] = []
+  for (const p of projects) { const g = p.group || ''; const at = groups.find((x) => x.name === g); if (at) at.items.push(p); else groups.push({ name: g, items: [p] }) }
+  return (
+    <div ref={panelRef} role="menu" aria-label={label} data-project-menu="" tabIndex={-1} onKeyDown={onKeyDown}
+      style={{ outline: 'none', position: 'absolute', left: 0, top: 0, bottom: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box', width: width || M.width, maxWidth: '86%', background: 'var(--surface-raised)', borderRight: '1px solid var(--border-strong)', boxShadow: 'var(--lift-3)', fontFamily: 'var(--font-ui)', transform: 'translateX(' + ((slide - 1) * 100) + '%)', transition: transition || 'none', willChange: 'transform' }}>
+      <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 8, height: M.head, boxSizing: 'border-box', padding: '0 10px 0 20px', borderBottom: '1px solid var(--border-rule)' }}>
+        <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{label}</span>
+        <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums' }}>{projects.length}</span>
+        {onClose ? <PanelClose onClose={onClose} /> : <span style={{ marginLeft: 'auto' }}></span>}
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {!projects.length ? <p style={{ margin: 0, padding: '14px 10px', fontSize: 13, color: 'var(--text-3)' }}>No projects to show yet.</p> : null}
+        {groups.map((g) => (
+          <Fragment key={g.name || '-'}>
+            {g.name ? <div role="presentation" style={{ padding: '12px 10px 6px', fontSize: 12, fontWeight: 600, color: 'var(--text-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{g.name}</div> : null}
+            {g.items.map((p) => <ProjectRow key={p.key} p={p} on={p.key === project} onPick={() => onPick && onPick(p.key)} />)}
+          </Fragment>
+        ))}
+      </div>
+      {resize ? <PaneDivider label="resize the project menu" {...resize} style={{ position: 'absolute', top: 0, bottom: 0, right: -PANE_HALF, zIndex: 1 }} /> : null}
+    </div>
+  )
+}
+const PANE_HALF = 7
+function PanelClose({ onClose }: { onClose: () => void }) {
+  const [lit, setLit] = useState(false)
+  return (
+    <button type="button" aria-label="Close" title="Close" tabIndex={-1} onClick={onClose}
+      onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)}
+      style={{ marginLeft: 'auto', width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 0, borderRadius: 8, background: lit ? 'var(--surface-hover)' : 'transparent', color: lit ? 'var(--text-1)' : 'var(--text-3)', cursor: 'pointer', transition: 'var(--transition-wash)' }}>
+      <CloseMark size={11} />
+    </button>
+  )
+}
+function ProjectRow({ p, on, onPick }: { p: BoardProject; on: boolean; onPick: () => void }) {
+  const [lit, setLit] = useState(false)
+  const [ring, setRing] = useState(false)
+  // A tooltip only when the name or its line is cut: measured on pointer entry.
+  const nameCut = useClipped<HTMLSpanElement>(p.name), detailCut = useClipped<HTMLSpanElement>(p.detail)
+  return (
+    <button type="button" role="menuitemradio" aria-checked={on} title={nameCut.title || detailCut.title} onClick={onPick}
+      onPointerEnter={() => { nameCut.onPointerEnter(); detailCut.onPointerEnter() }}
+      onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)}
+      onFocus={(e) => { setLit(true); setRing(!!(e.currentTarget.matches && e.currentTarget.matches(':focus-visible'))) }} onBlur={() => { setLit(false); setRing(false) }}
+      style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', minHeight: PROJECT_MENU.row, boxSizing: 'border-box', textAlign: 'left', border: 0, borderRadius: 10, padding: '6px 12px 6px 8px', background: on ? 'var(--surface-press)' : lit ? 'var(--surface-hover)' : 'transparent', font: 'inherit', cursor: 'pointer', outline: 'none', boxShadow: ring ? 'inset 0 0 0 2px var(--accent-primary)' : lit && !on ? 'inset 0 0 0 1px var(--border-rule)' : 'none', transition: 'var(--transition-wash-tracking)' }}>
+      <span aria-hidden="true" style={{ flex: 'none', width: PROJECT_MENU.tile, height: PROJECT_MENU.tile, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: on ? 'var(--accent-primary-wash)' : 'var(--surface-sunken)', color: on ? 'var(--accent-primary-ink)' : 'var(--text-2)', boxShadow: on ? 'none' : 'inset 0 0 0 1px var(--border-rule)', fontSize: 14, fontWeight: 700 }}>{p.mark || <ProjectIcon layout={p.layout} />}</span>
+      <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <span ref={nameCut.ref} style={{ fontSize: 14, fontWeight: on ? 600 : 500, color: 'var(--text-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
+        {p.detail || p.open != null ? (
+          <span style={{ display: 'flex', minWidth: 0, fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>
+            {p.detail ? <span ref={detailCut.ref} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.detail}</span> : null}
+            {p.open != null ? <span style={{ flex: 'none', fontVariantNumeric: 'tabular-nums' }}>{p.detail ? <span aria-hidden="true" style={{ padding: '0 5px' }}>·</span> : null}{p.open + ' open'}</span> : null}
+          </span>
+        ) : null}
+      </span>
+      <span aria-hidden="true" style={{ flex: 'none', width: 14, display: 'flex', justifyContent: 'center', color: 'var(--accent-primary)' }}>{on ? <Check /> : null}</span>
+    </button>
+  )
+}
+
+/** The brand button and its sliding side menu for the app header's top left. Its words are the shown project's name, so the board draws no title of its own; it takes the header's free width and is cut with an ellipsis, with a tooltip only when cut. The slide, the dimming, the width drag, grouping and keyboard are all built in. */
+export function ProjectMenu({ projects = [], project, onProject, name = 'Knowledge Network Code', mark, label = 'Projects' }: { projects?: BoardProject[]; project?: string; onProject?: (key: string) => void; name?: string; mark?: ReactNode; label?: string }) {
+  const M = PROJECT_MENU
+  const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
+  const [out, setOut] = useState(false)
+  const [box, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  const [lit, setLit] = useState(false)
+  const byKey = useRef(false)
+  const shown = projects.some((p) => p.key === project) ? project : projects[0] && projects[0].key
+  const current = projects.find((p) => p.key === shown)
+  // The side menu's room: below the header, across the app shell. The clip is absolute inside the brand's own box, so it moves with the page in the same frame.
+  const measure = useCallback(() => {
+    const r = root.current
+    if (!r) return
+    const head = (r.closest('[data-app-header]') || r.parentElement) as HTMLElement | null
+    const shell = r.closest('[data-app-shell]') as HTMLElement | null
+    const me = r.getBoundingClientRect(), hb = head ? head.getBoundingClientRect().bottom : me.bottom
+    const s = shell ? shell.getBoundingClientRect() : { left: 0, width: document.documentElement.clientWidth, bottom: window.innerHeight }
+    setBox({ left: s.left - me.left, top: hb - me.top, width: s.width, height: Math.max(0, s.bottom - hb) })
+  }, [])
+  useEffect(() => {
+    if (!mounted) return
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [mounted, measure])
+  useLayoutEffect(() => {
+    if (open) {
+      measure()
+      setMounted(true)
+      // Two frames: the first paints it hidden, the second starts the slide from there.
+      let f2 = 0
+      const f1 = requestAnimationFrame(() => { f2 = requestAnimationFrame(() => setOut(true)) })
+      return () => { cancelAnimationFrame(f1); cancelAnimationFrame(f2) }
+    }
+    setOut(false)
+  }, [open, measure])
+  // Unmount once the slide back has ended; a timer too, as a transition can be skipped.
+  useEffect(() => {
+    if (open || !mounted) return
+    const p = panel.current
+    // Only the panel's own slide ends it: a row's hover wash ending inside it bubbles a transitionend too.
+    const done = (e?: TransitionEvent) => { if (!e || (e.target === p && e.propertyName === 'transform')) setMounted(false) }
+    const ms = p ? parseFloat(getComputedStyle(p).transitionDuration) * 1000 || 0 : 0
+    const t = setTimeout(() => done(), ms + 60)
+    if (p) p.addEventListener('transitionend', done)
+    return () => { clearTimeout(t); if (p) p.removeEventListener('transitionend', done) }
+  }, [open, mounted])
+  const close = (refocus: boolean) => { setOpen(false); if (refocus && trigger.current) trigger.current.focus() }
+  useEffect(() => {
+    if (!open) return
+    const down = (e: MouseEvent) => { if (root.current && !root.current.contains(e.target as Node)) setOpen(false) }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(true) }
+      else if (e.key === 'Tab' && panel.current && panel.current.contains(document.activeElement)) setOpen(false)
+    }
+    document.addEventListener('mousedown', down)
+    document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key) }
+  }, [open])
+  // Focus goes in once the panel exists, without scrolling anything.
+  useEffect(() => {
+    if (!open || !mounted || !panel.current) return
+    const first = byKey.current ? (panel.current.querySelector<HTMLElement>('[aria-checked="true"]') || panel.current.querySelector<HTMLElement>('[role="menuitemradio"]')) : null
+    ;(first || panel.current).focus({ preventScroll: true })
+  }, [open, mounted])
+  const moveIn = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || !panel.current) return
+    const rows = Array.from(panel.current.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+    const i = rows.indexOf(document.activeElement as HTMLElement)
+    let n = -1
+    if (e.key === 'ArrowDown') n = (i + 1) % rows.length
+    else if (e.key === 'ArrowUp') n = i < 0 ? rows.length - 1 : (i - 1 + rows.length) % rows.length
+    else if (e.key === 'Home') n = 0
+    else if (e.key === 'End') n = rows.length - 1
+    if (n < 0 || !rows[n]) return
+    e.preventDefault(); rows[n].focus()
+  }
+  // `chosen` is what the person dragged to (stored); the drawn width is it clamped to this shell, so a narrow moment never rewrites their choice.
+  const [chosen, setChosen] = useState(() => ProjectStore.readWidth() ?? M.width)
+  const [drag, setDrag] = useState<number | null>(null)
+  const span = (v: number) => Math.min(M.maxWidth, Math.max(M.minWidth, v))
+  const cap = box ? Math.max(M.minWidth, Math.floor(box.width * 0.86)) : M.maxWidth
+  const drawn = Math.min(cap, span(drag != null ? drag : chosen))
+  const resize: ProjectMenuResize = {
+    onDrag: (d) => setDrag(span(Math.min(cap, span(chosen)) + d)),
+    onDragEnd: (d) => { if (d !== 0) { const v = span(Math.min(cap, span(chosen)) + d); setChosen(v); ProjectStore.writeWidth(v) } setDrag(null) },
+    onReset: () => { setChosen(M.width); setDrag(null); ProjectStore.writeWidth(null) },
+    now: drawn, min: M.minWidth, max: Math.min(cap, M.maxWidth),
+  }
+  const pick = (key: string) => { close(true); if (key !== shown && onProject) onProject(key) }
+  const slideIn = 'transform var(' + M.enter + ') var(' + M.enterEase + ')'
+  const slideOut = 'transform var(' + M.leave + ') var(' + M.leaveEase + ')'
+  const fadeIn = 'opacity var(' + M.enter + ') var(' + M.enterEase + ')'
+  const fadeOut = 'opacity var(' + M.leave + ') var(' + M.leaveEase + ')'
+  const tip = current ? 'Showing ' + current.name + '. Switch project' : 'Switch project'
+  const words = current ? current.name : name
+  const brandCut = useClipped<HTMLSpanElement>(words)
+  return (
+    <div ref={root} data-project-menu-root="" style={{ position: 'relative', flex: '0 1 auto', minWidth: 0, display: 'flex', alignItems: 'center' }}>
+      <button ref={trigger} type="button" title={brandCut.title} onPointerEnter={brandCut.onPointerEnter} aria-label={tip} aria-haspopup="menu" aria-expanded={open}
+        onPointerDown={() => { byKey.current = false }} onClick={(e) => { if (e.detail === 0) byKey.current = true; setOpen((o) => !o) }}
+        onKeyDown={(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); byKey.current = true; setOpen(true) } }}
+        onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
+        style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, boxSizing: 'border-box', height: M.trigger, margin: '0 -8px', padding: '0 8px', border: 0, borderRadius: 10, background: open ? 'var(--surface-press)' : lit ? 'var(--surface-hover)' : 'transparent', color: 'var(--text-1)', fontFamily: 'var(--font-ui)', fontSize: 14, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap', transition: 'var(--transition-wash)' }}>
+        {current ? <span aria-hidden="true" style={{ display: 'flex', color: 'var(--accent-primary)' }}><ProjectIcon layout={current.layout} /></span> : (mark || <span aria-hidden="true" style={{ width: 16, height: 16, borderRadius: 4, border: '2px solid var(--accent-primary)', boxSizing: 'border-box' }}></span>)}
+        <span ref={brandCut.ref} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{words}</span>
+      </button>
+      {mounted && box ? (
+        <div data-project-menu-clip="" style={{ position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height, zIndex: 7, overflow: 'hidden', pointerEvents: out ? 'auto' : 'none' }}>
+          <div aria-hidden="true" data-project-menu-scrim="" onMouseDown={() => close(false)}
+            style={{ position: 'absolute', inset: 0, background: 'var(--scrim)', opacity: out ? M.scrim : 0, transition: out ? fadeIn : fadeOut }}></div>
+          <ProjectMenuPanel panelRef={panel} projects={projects} project={shown} onPick={pick} onClose={() => close(true)} width={drawn} resize={resize} slide={out ? 1 : 0} label={label} transition={out ? slideIn : slideOut} onKeyDown={moveIn} />
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 /** The board's sideways bar, drawn by the frame over the columns' foot: the system bar's look, arrows and clock, so a bar can overlap the cards where a browser's own cannot. `hit` 12 is each end arrow's square and the gutter a classic bar had; `rest` 4 and `near` 7 are its two widths; `inset` 2 is its air from the edges; `min` 32 is the shortest thumb a pointer can catch; `flash` 900 is the ms a scroll keeps it up; `step` 40 is the px an arrow press scrolls; `hold` 350 and `repeat` 40 are the ms before and between repeats while an arrow is held. Hidden at rest, shown while the pointer is over the row, and widened with its arrows near the bottom or while dragged. A press beside the thumb does nothing; only a drag or an arrow moves the board. */
 export const SIDEWAYS_BAR = { hit: 12, rest: 4, near: 7, inset: 2, min: 32, flash: 900, step: 40, hold: 350, repeat: 40 }
@@ -145,16 +380,23 @@ export function RefreshMark({ size = 14 }: { size?: number }) {
   )
 }
 
-/** The board's refresh: a raised, bordered button with the mark and "Refresh", in the title row's right end, away from the filters so it never reads as one. While a read is on its way the mark becomes the system's spinner and the button is disabled; the label does not change, so nothing moves. */
-export function RefreshButton({ busy = false, onClick, title = 'Read the board from GitHub again' }: { busy?: boolean; onClick?: () => void; title?: string }) {
+/** The board's refresh: a raised, bordered button with the mark and "Refresh", in the title row's right end, away from the filters so it never reads as one. While a read is on its way the mark becomes the system's spinner and the button is disabled; the label does not change, so nothing moves. `updated` is the read time as the host words it, drawn quiet just before the button where the meta line used to carry it. */
+export function RefreshButton({ busy = false, onClick, title = 'Read the board from GitHub again', updated }: { busy?: boolean; onClick?: () => void; title?: string; updated?: string }) {
   const [lit, setLit] = useState(false)
-  return (
+  const button = (
     <button type="button" onClick={onClick} disabled={busy} title={title} aria-busy={busy || undefined}
       onMouseEnter={() => setLit(true)} onMouseLeave={() => setLit(false)} onFocus={() => setLit(true)} onBlur={() => setLit(false)}
       style={{ display: 'inline-flex', alignItems: 'center', gap: 7, boxSizing: 'border-box', minHeight: 32, padding: '6px 12px', borderRadius: 'var(--radius-md)', border: '1px solid ' + (lit && !busy ? 'var(--border-strong)' : 'var(--border-rule)'), background: lit && !busy ? 'var(--surface-hover-raised)' : 'var(--surface-raised)', color: 'var(--text-1)', fontFamily: 'var(--font-ui)', fontSize: 13, fontWeight: 500, cursor: busy ? 'default' : 'pointer', whiteSpace: 'nowrap' }}>
       <span style={{ width: 14, height: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)' }}>{busy ? <Spinner size={13} /> : <RefreshMark />}</span>
       Refresh
     </button>
+  )
+  if (!updated) return button
+  return (
+    <span data-refresh-updated="" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+      <span style={{ fontSize: 12.5, color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', userSelect: 'text', WebkitUserSelect: 'text' }}>{busy ? 'reading…' : 'updated ' + updated}</span>
+      {button}
+    </span>
   )
 }
 
@@ -605,13 +847,13 @@ export interface BoardFrameColumn {
   onSort?: (sort: string) => void
 }
 export interface BoardFrameProps {
-  /** the board's name, from GitHub */
-  title: ReactNode
-  /** the line beside it: "69 cards · KnowledgeNetwork-Code · updated 18:59" as the host words it */
+  /** the board's name, from GitHub. Omit it where the header's `ProjectMenu` already says it. */
+  title?: ReactNode
+  /** the line beside the title. Omit it where the header carries `ProjectMenu`: the read time goes in `RefreshButton`'s `updated`, the archive link in `DoneColumn`'s `archivedUrl`. */
   meta?: ReactNode
-  /** the title row's right end: `RefreshButton`, nothing else */
+  /** the title row's right end, or with no title and no meta the filter row's far right end */
   tools?: ReactNode
-  /** a line of its own under the title row, left-aligned: `FilterRow` */
+  /** a line of its own under the title row, or with no title and no meta sharing its row with `tools` */
   filters?: ReactNode
   /** between the title row and the columns, not scrolling */
   notice?: ReactNode
@@ -741,14 +983,23 @@ export function BoardFrame({ title, meta, tools, filters, notice, columns = [], 
   }
   return (
     <div ref={frameEl} onMouseDown={(e) => { onPress(e); onPan(e) }} onClick={onBg} data-board-frame="" style={{ position: 'relative', userSelect: 'none', WebkitUserSelect: 'none', height: '100%', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', fontFamily: 'var(--font-ui)', color: 'var(--text-1)', ...(style as CSSProperties) }}>
-      <div data-board-title="" style={{ flex: 'none', position: 'relative', zIndex: 4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 10, padding: m.titleTop + 'px ' + m.pad + 'px ' + m.titleBottom + 'px' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 14, rowGap: 2, minWidth: 0, marginRight: 'auto' }}>
-          <h2 style={{ margin: 0, fontSize: 18, lineHeight: 1.3, fontWeight: 600, overflowWrap: 'anywhere', userSelect: 'text', WebkitUserSelect: 'text' }}>{title}</h2>
-          {meta ? <span style={{ fontSize: 13, color: 'var(--text-2)', userSelect: 'text', WebkitUserSelect: 'text' }}>{meta}</span> : null}
+      {title || meta ? (
+        <div data-board-title="" style={{ flex: 'none', position: 'relative', zIndex: 4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 10, padding: m.titleTop + 'px ' + m.pad + 'px ' + m.titleBottom + 'px' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 14, rowGap: 2, minWidth: 0, marginRight: 'auto' }}>
+            {title ? <h2 style={{ margin: 0, fontSize: 18, lineHeight: 1.3, fontWeight: 600, overflowWrap: 'anywhere', userSelect: 'text', WebkitUserSelect: 'text' }}>{title}</h2> : null}
+            {meta ? <span style={{ fontSize: 13, color: 'var(--text-2)', userSelect: 'text', WebkitUserSelect: 'text' }}>{meta}</span> : null}
+          </div>
+          {tools ? <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>{tools}</div> : null}
         </div>
-        {tools ? <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>{tools}</div> : null}
-      </div>
-      {filters ? <div data-board-filters="" style={{ flex: 'none', position: 'relative', zIndex: 4, padding: '0 ' + m.pad + 'px ' + m.titleBottom + 'px' }}>{filters}</div> : null}
+      ) : null}
+      {!(title || meta) && (filters || tools) ? (
+        // One row: with no title or meta, the filters on the left and the tools at the far right, giving the columns their height back.
+        <div data-board-filters="" style={{ flex: 'none', position: 'relative', zIndex: 4, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 24, rowGap: 10, padding: m.titleTop + 'px ' + m.pad + 'px ' + m.titleBottom + 'px' }}>
+          {filters ? <div style={{ flex: '1 1 auto', minWidth: 0 }}>{filters}</div> : null}
+          {tools ? <div style={{ flex: 'none', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>{tools}</div> : null}
+        </div>
+      ) : null}
+      {filters && (title || meta) ? <div data-board-filters="" style={{ flex: 'none', position: 'relative', zIndex: 4, padding: '0 ' + m.pad + 'px ' + m.titleBottom + 'px' }}>{filters}</div> : null}
       {notice ? <div style={{ flex: 'none', userSelect: 'text', WebkitUserSelect: 'text', padding: '0 ' + m.pad + 'px ' + m.titleBottom + 'px' }}>{notice}</div> : null}
       <div ref={rowRef} data-board-scroll="" data-sb-none="" style={{ flex: 1, minHeight: 0, overflowX: 'auto', overflowY: 'hidden', display: 'flex', alignItems: 'flex-start', gap: m.gap, padding: '0 ' + m.pad + 'px ' + m.bottom + 'px' }}>
         {columns.map((c) => <Column key={c.key == null ? (typeof c.name === 'string' ? c.name : undefined) : c.key} c={c} />)}

@@ -15,7 +15,8 @@ internal sealed class PretendBoardWriter(string? refuse = null) : IBoardStatusWr
     public Task<bool> MoveAsync(
         string itemId,
         string statusName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? projectId = null)
     {
         Moves.Add((itemId, statusName));
 
@@ -31,19 +32,29 @@ internal sealed class PretendBoardWriter(string? refuse = null) : IBoardStatusWr
         string itemId,
         string? statusName,
         string? afterItemId,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        string? projectId = null) =>
         Task.FromResult(true);
 
-    public Task<bool> ArchiveAsync(string itemId, CancellationToken cancellationToken = default)
+    public Task<bool> ArchiveAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null)
     {
         Archived.Add(itemId);
 
         return Task.FromResult(true);
     }
 
-    public Task<bool> CloseIssueAsync(string itemId, CancellationToken cancellationToken = default) =>
+    public Task<bool> CloseIssueAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null) =>
         Task.FromResult(true);
 
-    public Task<bool> ReopenIssueAsync(string itemId, CancellationToken cancellationToken = default) =>
+    public Task<bool> ReopenIssueAsync(
+        string itemId,
+        CancellationToken cancellationToken = default,
+        string? projectId = null) =>
         Task.FromResult(true);
 }

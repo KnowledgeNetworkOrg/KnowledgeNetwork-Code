@@ -4,7 +4,7 @@ namespace KnowledgeNetwork.Orchestration.Board;
 
 /// <summary>
 /// Where a person dropped a card: the column by name, and the card it lands after, each null as
-/// <see cref="IBoardStatusWriter.MoveAsync(string, string?, string?, CancellationToken)"/> reads it.
+/// <see cref="IBoardStatusWriter.MoveAsync(string, string?, string?, CancellationToken, string?)"/> reads it.
 /// </summary>
 public sealed record MoveCardRequest
 {

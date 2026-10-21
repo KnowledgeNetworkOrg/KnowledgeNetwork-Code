@@ -17,6 +17,9 @@ export { Caret, CARET_INK } from './TreeRow'
 export type { CaretProps } from './TreeRow'
 export { PaneScroller, SCROLLER_INSET } from './Pane'
 export type { PaneScrollerProps } from './Pane'
+export { PaneDivider, PANE_DIVIDER_METRICS, paneFit, clampDesk, deskBounds, DeskMath } from './PaneDivider'
+export type { PaneFit, PaneDividerProps } from './PaneDivider'
+export { CloseMark } from './CloseMark'
 export { DropLine, DropRefusal, VERDICT_METRICS } from './DropVerdict'
 export type { DropLineProps, DropRefusalProps } from './DropVerdict'
 export { MaximizeMark, MinimizeMark, Check, checkStyle } from './VersionedGroup'
@@ -60,8 +63,9 @@ export {
   COLUMN_SORTS, ParseColumnSort, NextColumnSort, SortColumnCards, ColumnSortStore, COLUMN_SORT_STORE_KEY,
   ColumnSortButton, COLUMN_SORT_METRICS, SortClearMark,
   CardIntoView, CARD_INTO_VIEW_MARGIN, KEEPS_ESCAPE, BOARD_INERT_SELECTOR, DRAG_SCROLL_SLOP, CARD_MOVE,
+  ProjectMenu, ProjectMenuPanel, ProjectIcon, PROJECT_MENU, ProjectStore, PROJECT_STORE_KEY, PROJECT_WIDTH_KEY,
 } from './BoardFrame'
-export type { BoardFrameColumn, BoardFrameProps, ColumnSortDef } from './BoardFrame'
+export type { BoardFrameColumn, BoardFrameProps, ColumnSortDef, BoardProject, ProjectMenuResize, ProjectMenuPanelProps } from './BoardFrame'
 export { WarningDialog, WARNING_DIALOG_METRICS } from './WarningDialog'
 export type { WarningAction, WarningDialogProps } from './WarningDialog'
 export { RunWarning, RunWarningWords, RUN_WARNING_ACTS } from './RunWarning'
