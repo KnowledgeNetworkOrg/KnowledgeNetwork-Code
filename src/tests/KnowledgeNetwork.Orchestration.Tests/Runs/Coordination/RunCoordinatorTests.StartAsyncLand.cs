@@ -89,7 +89,7 @@ public sealed partial class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
-            var baseMerge = new PretendBaseMerge(["README.md"]);
+            var baseMerge = new PretendBaseMerge(["README.md"], ["one.txt"], ["two.txt"], ["three.txt"]);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
@@ -109,7 +109,7 @@ public sealed partial class RunCoordinatorTests
             decide.Performer.ShouldBe(RunPerformer.Person);
             decide.Origin.ShouldBe(RunStepOrigin.LandLoop);
             decide.Round.ShouldBe(3);
-            decide.Detail.ShouldNotBeNull().ShouldContain("README.md", Case.Sensitive);
+            decide.Detail.ShouldNotBeNull().ShouldContain("three.txt", Case.Sensitive);
             decide.Detail.ShouldContain("three rounds", Case.Sensitive);
             landing.WasAsked.ShouldBeFalse();
 
@@ -118,10 +118,10 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_CheckAfterAResolveFails_GoesRoundTheCheckLoop()
+    public async Task StartAsync_CheckAfterAResolveFails_GoesRoundTheLandLoop()
     {
-        // The Check inserted after a Resolve is an ordinary Check: a FAIL is the check loop's, a Fix
-        // and another Check, not a fourth Resolve.
+        // The Check inserted after a Resolve is the Land loop's: a FAIL adds its own Fix, marked so
+        // it never opens the base merge, and another Check, not a fourth Resolve.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
@@ -166,9 +166,46 @@ public sealed partial class RunCoordinatorTests
                 step => step is { Kind: RunStepKind.Check, Origin: RunStepOrigin.LandLoop });
             var next = finished.Steps[landCheckAt + 1];
 
-            (next.Kind, next.Origin).ShouldBe((RunStepKind.Edit, RunStepOrigin.CheckLoop));
+            (next.Kind, next.Origin).ShouldBe((RunStepKind.Edit, RunStepOrigin.LandLoop));
+            next.ForACheck.ShouldBe(true);
+            (finished.Steps[landCheckAt + 2].Kind, finished.Steps[landCheckAt + 2].Origin)
+                .ShouldBe((RunStepKind.Check, RunStepOrigin.LandLoop));
 
             await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_TheSameFileConflictsAgainAfterAResolve_WaitsAtADecideNamingIt()
+    {
+        // The base moved under the file the Resolve just fixed, so another Resolve would try the same
+        // fix again: the person decides instead, and the decision names the file.
+        await WithFreshStore(async store =>
+        {
+            var landing = new PretendLanding();
+            var baseMerge = new PretendBaseMerge(["README.md"], ["README.md"]);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLanding(landing)
+                .WithBaseMerge(baseMerge)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            waiting.Steps.Count(step => step.Name == "Resolve").ShouldBe(1);
+
+            var decide = waiting.Steps.Single(step => step.Name == "Decide");
+
+            decide.Origin.ShouldBe(RunStepOrigin.LandLoop);
+            decide.ForACheck.ShouldBeNull();
+            decide.Detail.ShouldNotBeNull().ShouldContain("changed again", Case.Sensitive);
+            decide.Detail.ShouldContain("README.md", Case.Sensitive);
+            decide.ConflictedFiles.ShouldBe(["README.md"]);
+            landing.WasAsked.ShouldBeFalse();
+
+            await Cleared(coordinator, started.Id);
         });
     }
 

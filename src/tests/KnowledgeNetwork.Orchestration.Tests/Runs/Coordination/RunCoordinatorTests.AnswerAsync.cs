@@ -1780,7 +1780,9 @@ public sealed partial class RunCoordinatorTests
         // after the Decide, and the count starts again, so the person gets a full new bound.
         await WithFreshStore(async store =>
         {
-            var baseMerge = new PretendBaseMerge(["README.md"]);
+            // Each trial names new files, so neither Decide is the repeat rule's.
+            var baseMerge = new PretendBaseMerge(
+                ["README.md"], ["one.txt"], ["two.txt"], ["three.txt"], ["four.txt"], ["five.txt"], ["six.txt"]);
             var person = new PretendPersonSteps();
 
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -1803,6 +1805,7 @@ public sealed partial class RunCoordinatorTests
 
             (resolve.Name, resolve.Kind, resolve.Origin, resolve.Round).ShouldBe(("Resolve", RunStepKind.Edit, RunStepOrigin.LandLoop, 4));
             person.Answered.ShouldHaveSingleItem().Words.ShouldBe("Go again.");
+            continued.Steps.Last(step => step.Name == "Decide").Detail.ShouldContain("three rounds of resolving it");
 
             await Cleared(coordinator, started.Id);
         });

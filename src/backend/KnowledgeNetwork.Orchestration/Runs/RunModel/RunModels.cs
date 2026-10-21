@@ -37,7 +37,10 @@ public enum RunStepOrigin
     /// <summary>Inserted by the check loop: a Fix, a Check, or the Decide step.</summary>
     CheckLoop,
 
-    /// <summary>Inserted by the Land loop: a Resolve, the Check after it, or the Decide step.</summary>
+    /// <summary>
+    /// Inserted by the Land loop: a Resolve, the Check after it, a Fix answering that Check, or the
+    /// Decide step.
+    /// </summary>
     LandLoop,
 
     /// <summary>
@@ -460,6 +463,22 @@ public sealed record RunStep
     /// decision stored before the files were kept.
     /// </summary>
     public IReadOnlyList<string>? HeldFiles { get; init; }
+
+    /// <summary>
+    /// True on a Land-loop Fix that answers a failing Check, and on a Land-loop decision taken
+    /// after its Check; null on every other step.
+    /// </summary>
+    /// <remarks>
+    /// A conflict decision can follow a passing Land-loop Check, so the step before a decision does
+    /// not tell the two kinds apart.
+    /// </remarks>
+    public bool? ForACheck { get; init; }
+
+    /// <summary>
+    /// The files the trial merge named, on the Resolve the Land loop added and on a conflict
+    /// decision. Null on every other step, and on one stored before the files were recorded.
+    /// </summary>
+    public IReadOnlyList<string>? ConflictedFiles { get; init; }
 
     /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
     public string? SessionId { get; init; }

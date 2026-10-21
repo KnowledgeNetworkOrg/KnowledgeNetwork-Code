@@ -241,6 +241,28 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void Of_ContinueWithoutResolutionAtALandCheckDecision_LeavesTheChecksFailures()
+    {
+        // The Land loop owns the Check after a Resolve, so its decision leaves that Check's failures.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check().InsertedBy(RunStepOrigin.LandLoop, 1),
+                StepBuilder.Decide(RunStepOrigin.LandLoop))
+            .Build();
+        run = run.WithStep(0, step => step with
+        {
+            CheckVerdict = CheckVerdict.Fail,
+            Findings = Reported(Report("C1-1", failure: "ReaderTests.Buffers")),
+        });
+        run = run.WithStep(1, step => step with
+        {
+            ForACheck = true,
+            Decision = DecideAnswer.ContinueWithoutResolution,
+        });
+
+        run.Findings.Single().Status.ShouldBe(FindingStatus.Left);
+    }
+
+    [Fact]
     public void Of_StepStoredBeforeFindings_AddsNothing()
     {
         RunBuilder.Usual().Build().Findings.ShouldBeEmpty();
@@ -426,6 +448,28 @@ public sealed class FindingsLedgerTests
 
         handed.ToAnswer.ShouldBeEmpty();
         handed.MustAnswer.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ForStep_LandFixAfterACheck_IsHandedTheChecksFailures()
+    {
+        // A Land-loop Fix answers a Check, so it must not be read as a Resolve and miss the failures.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check(),
+                StepBuilder.Edit().Named("Fix").InsertedBy(RunStepOrigin.LandLoop, 1))
+            .Build();
+        run = run
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C1-1", failure: "ReaderTests.Buffers")),
+            })
+            .WithStep(1, step => step with { ForACheck = true });
+
+        var handed = FindingsLedger.ForStep(run, 1);
+
+        handed.Open.Select(finding => finding.Id).ShouldBe(["C1-1"]);
+        handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["C1-1"]);
     }
 
     private static Run ReviewAndFix(

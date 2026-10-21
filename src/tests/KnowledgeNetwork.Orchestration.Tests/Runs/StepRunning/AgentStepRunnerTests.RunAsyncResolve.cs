@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -156,6 +157,92 @@ public sealed partial class AgentStepRunnerTests
         result.Detail.ShouldContain("merged without a conflict this time", Case.Sensitive);
         agent.Prompts.ShouldBeEmpty();
         result.Commit.ShouldNotBeNull();
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_LandFixAfterACheck_RunsAsAFixWithoutOpeningTheBaseMerge()
+    {
+        // A Land-loop Fix answers a Check, not a merge: with no base merge available it still runs,
+        // and it is handed the Check's failures with the Fix-after-Check prompt.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var checkedRun = (await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails."))
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                ForACheck = true,
+            });
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.FixAfterCheck(
+            Brief,
+            "FAIL\nReaderTests fails.",
+            findings: FindingsLedger.ForStep(checkedRun, 5)));
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_LandFixAfterACheckChangesNothingAndAnswersNotFixed_Succeeds()
+    {
+        // The Land loop's Fix answers a Check like any other Fix after a Check: it may leave a
+        // failure it cannot fix open, with why, and the step still succeeds.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Check(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var checkedRun = (await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails."))
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                ForACheck = true,
+            })
+            .WithStep(6, step => step with { Origin = RunStepOrigin.LandLoop, Stage = RunStage.Delivery });
+
+        var failure = FindingsLedger.ForStep(checkedRun, 5).MustAnswer.ShouldHaveSingleItem().Id;
+
+        var fixer = ScriptedAgent.Pressing(
+            AgentStepRunnerBuilder.Buttons,
+            [(AnswerFindingButton.Name, new
+            {
+                id = failure,
+                answer = "NOT_FIXED",
+                because = "ReaderTests is flaky and outside this card.",
+            })],
+            "I changed nothing; the test is flaky.");
+        var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        result.Detail.ShouldContain("Changed nothing in", Case.Sensitive);
+        result.Findings!.Answers.ShouldHaveSingleItem().Answer.ShouldBe(FindingAnswerKind.NotFixed);
     }
 
     private static async Task<TempOriginRepository> ConflictingAsync(string ours, string theirs)

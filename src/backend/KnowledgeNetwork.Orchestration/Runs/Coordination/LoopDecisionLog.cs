@@ -6,7 +6,7 @@ namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 /// <summary>Logs what a loop decided, after an answer and after a step.</summary>
 public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
 {
-    internal void LogAfterAnswer(string runId, DecideAnswer answer, LoopDecision decision)
+    internal void LogAfterAnswer(string runId, DecideAnswer answer, LoopDecision decision, bool forACheck = false)
     {
         switch (decision.Loop)
         {
@@ -27,6 +27,18 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
                 break;
 
             case RunStepOrigin.CheckLoop:
+                logger.LogInformation("Run {RunId} carries on from the check decision with a Fix and a Check.", runId);
+                break;
+
+            case RunStepOrigin.LandLoop when forACheck && answer == DecideAnswer.ContinueWithoutResolution:
+                logger.LogInformation("Run {RunId} continued without resolution, without a passing check.", runId);
+                break;
+
+            case RunStepOrigin.LandLoop when forACheck && decision.Change?.Added is [{ Kind: RunStepKind.Check }]:
+                logger.LogInformation("Run {RunId} checks again after a blocked check, with no fix.", runId);
+                break;
+
+            case RunStepOrigin.LandLoop when forACheck:
                 logger.LogInformation("Run {RunId} carries on from the check decision with a Fix and a Check.", runId);
                 break;
 
@@ -51,7 +63,9 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
             logger.LogInformation(
                 "Run {RunId} decides at a Decide step after {Position}.", runId, decision.Change!.InsertAfterPosition);
         }
-        else if (decision.Outcome == LoopOutcome.Again && decision.Loop == RunStepOrigin.CheckLoop)
+        else if (decision.Outcome == LoopOutcome.Again
+            && (decision.Loop is RunStepOrigin.CheckLoop or RunStepOrigin.LandLoop)
+            && step.Kind == RunStepKind.Check)
         {
             logger.LogInformation("Run {RunId} fixes what {Step} found and checks again.", runId, step.Name);
         }

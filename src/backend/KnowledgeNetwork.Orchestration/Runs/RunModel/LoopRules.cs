@@ -216,7 +216,10 @@ public sealed record LoopDecision
 
     public required LoopOutcome Outcome { get; init; }
 
-    /// <summary>The ended step is moved as "fix requested" rather than "finished" (the check loop).</summary>
+    /// <summary>
+    /// The ended step is moved as "fix requested" rather than "finished" (the check loop, or the Land
+    /// loop for its own Check).
+    /// </summary>
     public bool EndsAsFixRequested { get; init; }
 
     /// <summary>A sentence added after the ended step's own, with one space between.</summary>
@@ -318,21 +321,26 @@ public static class LoopRules
         Limit = DefaultLimit,
         Owns =
         [
-            new StepMatch { Kind = RunStepKind.Check },
+            new StepMatch { Kind = RunStepKind.Check, Origins = [RunStepOrigin.Workflow, RunStepOrigin.CheckLoop] },
             new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.CheckLoop] },
         ],
     };
 
     /// <summary>
     /// Its limit is the Land step's own MaxFixes, as <see cref="Check"/>'s is its Check's. Its steps
-    /// always sit together directly before Land, with the check loop's steps between them.
+    /// always sit together directly before Land; a run stored before the Land loop owned its Check
+    /// still holds the check loop's steps between them.
     /// </summary>
     public static readonly LoopForm Land = new()
     {
         Name = RunStepOrigin.LandLoop,
         Limit = DefaultLimit,
         LoopsRunningInsideIt = [RunStepOrigin.CheckLoop],
-        Owns = [new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.LandLoop] }],
+        Owns =
+        [
+            new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.LandLoop] },
+            new StepMatch { Kind = RunStepKind.Check, Origins = [RunStepOrigin.LandLoop] },
+        ],
     };
 
     // After the three forms it lists: declared above them, it would be filled with nulls.
@@ -343,9 +351,9 @@ public static class LoopRules
     /// the round's one write (ADR-014 §2).
     /// </summary>
     /// <remarks>
-    /// Every Check is the check loop's, including the one after a Resolve. A Review is a round's end
-    /// only when a review loop is running: one the loop added, or one whose own limit starts it. A
-    /// Review with no limit outside the loop, a Fix, a Plan and an Edit end no round.
+    /// A Check is a round's end, whether the check loop or the Land loop owns it. A Review is a
+    /// round's end only when a review loop is running: one the loop added, or one whose own limit
+    /// starts it. A Review with no limit outside the loop, a Fix, a Plan and an Edit end no round.
     /// </remarks>
     public static bool EndsARound(RunStep step) =>
         step.Kind == RunStepKind.Check
@@ -430,9 +438,9 @@ public static class LoopRules
 
     /// <summary>The loop that decides what follows this step's ending, or null when none does.</summary>
     /// <remarks>
-    /// Ownership is by step and not by the name a step carries: every Check belongs to the check loop,
-    /// the Land loop's included, and a Review the person wrote belongs to the review loop though it
-    /// carries no loop name.
+    /// Ownership is by step and not by the name a step carries: a Check belongs to the check loop
+    /// unless the Land loop added it, and a Review the person wrote belongs to the review loop though
+    /// it carries no loop name.
     /// </remarks>
     public static LoopForm? OwnerOf(RunStep step) =>
         Forms.FirstOrDefault(form => form.Owns.Any(match => match.Matches(step)));
@@ -443,9 +451,9 @@ public static class LoopRules
     /// </summary>
     /// <remarks>
     /// Walks back from the position over the loop's own steps and over those of a loop running inside
-    /// it, and stops at the loop's own decision or at any other step. When the Check after a Resolve
-    /// fails, the check loop's Fix, Check and decision sit between two Resolves, so a walk over the
-    /// Land loop's origin alone would stop there.
+    /// it, and stops at the loop's own decision or at any other step. A run stored before the Land loop
+    /// owned its Check still has the check loop's Fix, Check and decision between two Resolves, so a
+    /// walk over the Land loop's origin alone would stop there.
     /// </remarks>
     public static int RoundsSinceLastDecision(Run run, int position, RunStepOrigin loop)
     {
@@ -485,7 +493,8 @@ public static class LoopRules
     /// <summary>
     /// The steps of round <paramref name="round"/> + <paramref name="k"/> of a loop: with k = 1 the
     /// next round, a Fix then the step that judges it, or for the Land loop one Resolve; with k = 0
-    /// the same round, only the Check again, which only the check loop does.
+    /// the same round, the check loop's Check alone, or the Land loop's Fix and Check. The Land loop's
+    /// Check alone, after a BLOCKED answered with feedback, is built by CheckBeforeLand instead.
     /// </summary>
     /// <remarks>
     /// <paramref name="judgedPosition"/> is where copies are read from: the step being judged, the
@@ -526,6 +535,13 @@ public static class LoopRules
             case RunStepOrigin.LandLoop when k == 1:
                 return [FixOf(run, judgedPosition, "Resolve", loop, next)];
 
+            case RunStepOrigin.LandLoop when k == 0:
+                return
+                [
+                    FixOf(run, judgedPosition, "Fix", loop, next) with { ForACheck = true },
+                    JudgeOf(run, judgedPosition, RunStepKind.Check, loop, next),
+                ];
+
             default:
                 throw new ArgumentOutOfRangeException(
                     nameof(k), k, $"The {loop} does not add steps with k = {k}.");
@@ -546,10 +562,14 @@ public static class LoopRules
     /// </para>
     public static LoopDecision AfterStepEnded(Run run, int position, AgentStepResult result)
     {
-        var decided = OwnerOf(run.Steps[position])?.Name switch
+        var step = run.Steps[position];
+
+        var decided = OwnerOf(step)?.Name switch
         {
             RunStepOrigin.CheckLoop => AfterCheck(run, position, result),
             RunStepOrigin.ReviewLoop => AfterReviewStep(run, position, result),
+            RunStepOrigin.LandLoop when step.Kind == RunStepKind.Check => AfterLandCheck(run, position, result),
+            RunStepOrigin.LandLoop when step.ForACheck == true => LoopDecision.NothingToDo,
             RunStepOrigin.LandLoop => AfterResolve(run, position, result),
             _ => LoopDecision.NothingToDo,
         };
@@ -603,7 +623,25 @@ public static class LoopRules
 
         var land = run.Steps.Count - 1;
         var limit = run.Steps[land].MaxFixes ?? Land.Limit!.Value;
-        var highest = run.Steps.Where(IsResolve).Select(step => step.Round ?? 0).DefaultIfEmpty(0).Max();
+        var highest = LatestResolveRound(run);
+
+        // A Resolve stored before its trial's files were recorded has none, so it never repeats.
+        if (run.Steps.LastOrDefault(IsResolve)?.ConflictedFiles is { Count: > 0 } earlier)
+        {
+            var repeated = earlier.Where(conflicted.Contains).Distinct().ToList();
+
+            if (repeated.Count > 0)
+            {
+                return AsksThePersonAfter(
+                    run,
+                    land - 1,
+                    Land.Name,
+                    $"The base branch {run.BaseBranch} changed again and touched the same files the last "
+                        + $"resolve fixed: {FileListText.FilesNamed(repeated)}.",
+                    highest,
+                    conflictedFiles: conflicted);
+            }
+        }
 
         if (RoundsSinceLastDecision(run, land - 1, Land.Name) < limit)
         {
@@ -612,7 +650,12 @@ public static class LoopRules
                 Loop = Land.Name,
                 Outcome = LoopOutcome.Again,
                 Change = ChangeAfter(
-                    run, land - 1, RunStage.Delivery, AddSomeSteps(run, Land.Name, land, highest, 1)),
+                    run,
+                    land - 1,
+                    RunStage.Delivery,
+                    AddSomeSteps(run, Land.Name, land, highest, 1)
+                        .Select(step => step with { ConflictedFiles = conflicted })
+                        .ToList()),
             };
         }
 
@@ -624,7 +667,8 @@ public static class LoopRules
             Land.Name,
             $"The branch still conflicts with {run.BaseBranch} after "
                 + $"{RoundsOf(limit, sentenceCase: false)} of resolving it: {FileListText.FilesNamed(conflicted)}.",
-            highest);
+            highest,
+            conflictedFiles: conflicted);
     }
 
     /// <summary>What the loop that inserted a decision decides once a person's answer is sealed and moved.</summary>
@@ -686,21 +730,23 @@ public static class LoopRules
             Agent = check?.Agent,
             Model = check?.Model,
             Effort = check?.Effort,
+            MaxFixes = check?.MaxFixes,
             Origin = RunStepOrigin.LandLoop,
-            Round = run.Steps[position].RoundIn(RunStepOrigin.LandLoop),
+            Round = LatestResolveRound(run),
         };
     }
 
     /// <summary>
-    /// Whether the person at the last Land-loop decision chose Continue without resolution, and no
-    /// Resolve has run since.
+    /// Whether the person at the last Land-loop conflict decision chose Continue without resolution,
+    /// and no Resolve has run since.
     /// </summary>
     /// <remarks>
     /// Continue with feedback at the decision inserts a Resolve, and from then on the run tries the
     /// base merge again rather than landing unchecked.
     /// </remarks>
     public static bool LandContinuedWithoutResolution(Run run) =>
-        PausesOf(run).LastOrDefault(pause => pause.Loop == RunStepOrigin.LandLoop)
+        PausesOf(run).LastOrDefault(pause =>
+                pause.Loop == RunStepOrigin.LandLoop && run.Steps[pause.Position].ForACheck != true)
             is { Answer: DecideAnswer.ContinueWithoutResolution } landed
         && !run.Steps.Skip(landed.Position + 1).Any(IsResolve);
 
@@ -821,8 +867,8 @@ public static class LoopRules
             return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
         }
 
-        // Added only once the Resolve has succeeded, and an ordinary Check, so the check loop takes its
-        // FAIL or BLOCKED the same way it takes every other Check's.
+        // Added only once the Resolve has succeeded: the Land loop then takes its FAIL or BLOCKED
+        // with its own Check rule.
         var check = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Check);
 
         return new LoopDecision
@@ -842,12 +888,112 @@ public static class LoopRules
                         Agent = check?.Agent,
                         Model = check?.Model,
                         Effort = check?.Effort,
+                        MaxFixes = check?.MaxFixes,
                         Origin = loop,
-                        Round = run.Steps[position].RoundIn(loop),
+                        Round = LatestResolveRound(run),
                     },
                 ]),
         };
     }
+
+    private static LoopDecision AfterLandCheck(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Land.Name;
+        var limit = step.MaxFixes ?? Check.Limit!.Value;
+        var round = LatestResolveRound(run);
+
+        if (!EndsAsFixRequested(step, result.CheckVerdict))
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        if (result.CheckVerdict == CheckVerdict.Blocked)
+        {
+            return LandCheckDecidesAfter(
+                run,
+                position,
+                round,
+                "The check was blocked by something outside the change, so no fix was tried.");
+        }
+
+        var (low, fixes) = StretchBefore(run, position);
+        var count = result.Findings?.Reports.Count;
+
+        if (low is { } lowest && count is { } reported && reported >= lowest)
+        {
+            return LandCheckDecidesAfter(
+                run,
+                position,
+                round,
+                $"The check after the fix still reports {reported} failures, no fewer than {lowest} before it.");
+        }
+
+        if (fixes >= limit)
+        {
+            return LandCheckDecidesAfter(
+                run, position, round, $"{RoundsOf(limit)} of fixes did not make the check pass.");
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            EndsAsFixRequested = true,
+            SentenceAdded = $"A fix and another {step.Name.ToLowerInvariant()} follow.",
+            Change = ChangeAfter(
+                run, position, step.Stage, AddSomeSteps(run, loop, position, round, 0)),
+        };
+    }
+
+    /// <summary>
+    /// The lowest number of failures an earlier Land-loop Check of the current stretch reported, and
+    /// how many Land-loop Fixes the stretch has had. A Check with no findings sets no low and is not
+    /// counted, and a locked-files decision is passed over.
+    /// </summary>
+    private static (int? Low, int Fixes) StretchBefore(Run run, int position)
+    {
+        int? low = null;
+        var fixes = 0;
+
+        for (var at = position - 1; at >= 0; at--)
+        {
+            var step = run.Steps[at];
+
+            if (step.Origin == RunStepOrigin.LockedFiles)
+            {
+                continue;
+            }
+
+            if (IsResolve(step)
+                || step is { Origin: RunStepOrigin.LandLoop, Kind: RunStepKind.Approve }
+                || (step is { Origin: RunStepOrigin.LandLoop, Kind: RunStepKind.Check }
+                    && (step.State == RunStepState.Succeeded
+                        || step.CheckVerdict is not (CheckVerdict.Fail or CheckVerdict.Blocked))))
+            {
+                break;
+            }
+
+            if (step is { Origin: RunStepOrigin.LandLoop, Kind: RunStepKind.Edit, ForACheck: true })
+            {
+                fixes++;
+            }
+
+            if (step is { Origin: RunStepOrigin.LandLoop, Kind: RunStepKind.Check, Findings: { } findings })
+            {
+                low = low is null ? findings.Reports.Count : Math.Min(low.Value, findings.Reports.Count);
+            }
+        }
+
+        return (low, fixes);
+    }
+
+    private static LoopDecision LandCheckDecidesAfter(Run run, int position, int round, string reason) =>
+        AsksThePersonAfter(run, position, Land.Name, reason, round, forACheck: true) with
+        {
+            EndsAsFixRequested = true,
+            SentenceAdded = "A person decides how to go on.",
+        };
 
     private static LoopDecision AfterReviewAnswer(Run run, int decision, DecideAnswer answer)
     {
@@ -901,16 +1047,42 @@ public static class LoopRules
             run, decision, loop, answer, check.Stage, AddSomeSteps(run, loop, decision, run.Steps[decision].Round ?? 0, k));
     }
 
-    private static LoopDecision AfterLandAnswer(Run run, int decision, DecideAnswer answer) =>
-        answer == DecideAnswer.ContinueWithoutResolution
-            ? Answered(run, decision, Land.Name, answer, run.Steps[decision].Stage, [])
-            : Answered(
-                run,
-                decision,
-                Land.Name,
-                answer,
-                RunStage.Delivery,
-                AddSomeSteps(run, Land.Name, decision, run.Steps[decision].Round ?? 0, 1));
+    private static LoopDecision AfterLandAnswer(Run run, int decision, DecideAnswer answer)
+    {
+        var step = run.Steps[decision];
+
+        if (answer == DecideAnswer.ContinueWithoutResolution)
+        {
+            return Answered(run, decision, Land.Name, answer, step.Stage, []);
+        }
+
+        var round = LatestResolveRound(run);
+
+        if (step.ForACheck == true)
+        {
+            var before = Before(run, decision);
+
+            if (before < 0 || run.Steps[before].Kind != RunStepKind.Check)
+            {
+                return NotTaken(Land.Name, "Run {RunId} carried on from a check decision with no check before it to answer.");
+            }
+
+            var check = run.Steps[before];
+
+            // A blocked Check runs no Fix, because the agent cannot fix the machine.
+            IReadOnlyList<RunStep> added = check.CheckVerdict == CheckVerdict.Blocked
+                ? [CheckBeforeLand(run, decision)]
+                : AddSomeSteps(run, Land.Name, decision, round, 0);
+
+            return Answered(run, decision, Land.Name, answer, check.Stage, added);
+        }
+
+        var resolve = AddSomeSteps(run, Land.Name, decision, round, 1)
+            .Select(added => added with { ConflictedFiles = step.ConflictedFiles })
+            .ToList();
+
+        return Answered(run, decision, Land.Name, answer, RunStage.Delivery, resolve);
+    }
 
     private static LoopDecision Answered(
         Run run,
@@ -938,7 +1110,9 @@ public static class LoopRules
         int position,
         RunStepOrigin loop,
         string reason,
-        int? round = null)
+        int? round = null,
+        bool? forACheck = null,
+        IReadOnlyList<string>? conflictedFiles = null)
     {
         var step = run.Steps[position];
 
@@ -959,6 +1133,8 @@ public static class LoopRules
                         Detail = reason,
                         Origin = loop,
                         Round = round ?? step.RoundIn(loop),
+                        ForACheck = forACheck,
+                        ConflictedFiles = conflictedFiles,
                     },
                 ]) with
             {
@@ -1028,7 +1204,11 @@ public static class LoopRules
     }
 
     public static bool IsResolve(RunStep step) =>
-        step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop;
+        step.Kind == RunStepKind.Edit && step.Origin == RunStepOrigin.LandLoop && step.ForACheck != true;
+
+    /// <summary>The round of the run's latest Resolve, or 0 when it has none.</summary>
+    private static int LatestResolveRound(Run run) =>
+        run.Steps.Where(IsResolve).Select(step => step.Round ?? 0).DefaultIfEmpty(0).Max();
 
     /// <summary>A number of rounds as a sentence begins it, as "Five rounds".</summary>
     private static string RoundsOf(int count, bool sentenceCase = true)

@@ -1277,6 +1277,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 RanWith = step.RanWith,
                 Decision = step.Decision,
                 HeldFiles = step.HeldFiles,
+                ForACheck = step.ForACheck,
+                ConflictedFiles = step.ConflictedFiles,
                 QueueReleasedAt = step.QueueReleasedAt,
                 FilesCommittedApart = step.FilesCommittedApart is { Length: > 0 } apart
                     ? apart
@@ -1406,6 +1408,18 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// kept, by the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public string[]? HeldFiles { get; init; }
+
+        /// <summary>
+        /// Whether a Land-loop Fix or decision answers a Check, or null — in every row written before
+        /// it was recorded, and on every other step, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public bool? ForACheck { get; init; }
+
+        /// <summary>
+        /// The files the trial merge named on a Land-loop Resolve or conflict decision, or null — in
+        /// every row written before they were recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public string[]? ConflictedFiles { get; init; }
 
         /// <summary>
         /// When a person released the queue this step's allowance interruption held, or null in every

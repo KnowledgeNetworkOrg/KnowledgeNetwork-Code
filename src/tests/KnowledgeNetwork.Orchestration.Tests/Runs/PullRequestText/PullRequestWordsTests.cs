@@ -537,6 +537,70 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public void ContinueWithoutResolutionCheckSection_LandCheckDecisionAnswered_QuotesTheCheckWithoutTheConflict()
+    {
+        // A Land check decision continued without resolution is still about the check, not the base
+        // merge, so the conflict section stays out of the pull request.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(3, step => step with { Origin = RunStepOrigin.LandLoop, Stage = RunStage.Delivery })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                ForACheck = true,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            }) with
+        {
+            BaseBranch = "main",
+        };
+
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("> ReaderTests fails.", Case.Sensitive);
+        PullRequestWords.ContinueWithoutResolutionConflictSection(run).ShouldBeNull();
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionCheckSection_LandCheckLaterPassed_SaysALaterCheckPassed()
+    {
+        // A later Land-loop Check that passed gets the same opening as a workflow Check's.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Approve,
+                RunStepKind.Check,
+                RunStepKind.Land)
+            .WithStep(3, step => step with { Origin = RunStepOrigin.LandLoop, Stage = RunStage.Delivery })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                ForACheck = true,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+                Stage = RunStage.Delivery,
+            })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.LandLoop,
+                Stage = RunStage.Delivery,
+                State = RunStepState.Succeeded,
+                CheckVerdict = CheckVerdict.Pass,
+            });
+
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("a later check in this run passed", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task Body_WithAScopeNotice_ShowsTheScopeHeading()
     {
         // The reviewer's or fixer's own words about a change outside the card are carried to the

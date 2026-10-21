@@ -127,9 +127,9 @@ public sealed class AgentStepRunner(
         // 2026-09-30), so whatever it marks with (again) has nothing before it in that thread.
         var reviewBefore = step.Origin == RunStepOrigin.ReviewLoop;
 
-        // A Resolve is an Edit the Land loop inserted: the base branch is merged in here, and the
-        // agent is handed the files it conflicted in. A base that now merges cleanly needs no
-        // agent at all, and its merge is still committed.
+        // A Resolve is an Edit the Land loop inserted for a conflict, not for a Check: the base
+        // branch is merged in here, and the agent is handed the files it conflicted in. A base that
+        // now merges cleanly needs no agent at all, and its merge is still committed.
         var isResolve = LoopRules.IsResolve(step);
         IReadOnlyList<string>? conflicted = null;
 
@@ -431,8 +431,8 @@ public sealed class AgentStepRunner(
             // The run handed over carries this step already marked with its outcome, built here from
             // the verdict rather than read back from the store, so the page shows the step being
             // committed as succeeded, fix requested, failed, or interrupted when the allowance ran out,
-            // rather than still running. Which ending is fix requested is the check loop's to say, the
-            // same as when the coordinator moves the step.
+            // rather than still running. Which ending is fix requested is the loop's to say (the check
+            // loop's, or the Land loop's for its own Check), the same as when the coordinator moves the step.
             var outcome = verdict.Succeeded ? RunStepState.Succeeded
                 : LoopRules.EndsAsFixRequested(step, checkVerdict) ? RunStepState.FixRequested
                 : watched.Outcome == AgentOutcome.OutOfAllowance ? RunStepState.Interrupted

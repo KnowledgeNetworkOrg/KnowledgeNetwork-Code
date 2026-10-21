@@ -2583,6 +2583,31 @@ public sealed class SqliteRunStoreTests : IDisposable
         retried.AskedWhenCancelled.ShouldBeNull();
     }
 
+    [Fact]
+    public void Add_LandLoopStepsWithTheNewFields_ReadsThemBack()
+    {
+        // A step list is one JSON column, so the new fields need no database upgrade; an older row
+        // simply has neither and reads both as null.
+        var store = NewStore();
+        var steps = Workflow.NewSteps(
+            WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Land)).ToList();
+
+        steps[2] = steps[2] with
+        {
+            Origin = RunStepOrigin.LandLoop,
+            ForACheck = true,
+            ConflictedFiles = ["a.cs", "b.cs"],
+        };
+
+        var run = store.Add(NewRun() with { Steps = steps });
+        var restarted = NewStore().Find(run.Id)!;
+
+        restarted.Steps[0].ForACheck.ShouldBeNull();
+        restarted.Steps[0].ConflictedFiles.ShouldBeNull();
+        restarted.Steps[2].ForACheck.ShouldBe(true);
+        restarted.Steps[2].ConflictedFiles.ShouldBe(["a.cs", "b.cs"]);
+    }
+
     /// <summary>A waiting step a loop added, told apart from the others by its name.</summary>
     private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.CheckLoop) =>
         StepBuilder.Edit().Named(name).InStage(RunStage.Plan).InsertedBy(origin, 1).Build();

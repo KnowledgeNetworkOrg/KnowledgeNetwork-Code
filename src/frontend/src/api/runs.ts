@@ -34,9 +34,10 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
  * Where a step came from.
  *
  * Added by ADR-009 §6. `Workflow` is a step copied from the workflow when the run started — the
- * default; the others are steps a loop inserted. `LandLoop` is a Resolve, the Check after it, or
- * the Decide pause of the Land loop. `LockedFiles` is the decision the tool inserts after a step
- * that changed locked files, answered Allow or Drop (ADR-010, addendum of 2026-10-13). Never null.
+ * default; the others are steps a loop inserted. `LandLoop` is a Resolve, the Check after it, a Fix
+ * answering that Check, or the Decide pause of the Land loop. `LockedFiles` is the decision the tool
+ * inserts after a step that changed locked files, answered Allow or Drop (ADR-010, addendum of
+ * 2026-10-13). Never null.
  */
 export type RunStepOrigin = 'Workflow' | 'ReviewLoop' | 'CheckLoop' | 'LandLoop' | 'LockedFiles'
 

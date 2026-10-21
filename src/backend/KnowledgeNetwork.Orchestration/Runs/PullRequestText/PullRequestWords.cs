@@ -989,7 +989,9 @@ public sealed class PullRequestWords(
     /// </summary>
     private static int? LastContinueWithoutResolutionCheckDecision(Run run) =>
         LoopRules.PausesOf(run)
-            .LastOrDefault(pause => pause.Loop == RunStepOrigin.CheckLoop
+            .LastOrDefault(pause =>
+                (pause.Loop == RunStepOrigin.CheckLoop
+                    || (pause.Loop == RunStepOrigin.LandLoop && run.Steps[pause.Position].ForACheck == true))
                 && pause.Answer == DecideAnswer.ContinueWithoutResolution)
             ?.Position;
 
