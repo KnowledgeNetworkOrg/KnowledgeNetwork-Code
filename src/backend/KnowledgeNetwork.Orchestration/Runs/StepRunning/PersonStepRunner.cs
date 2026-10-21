@@ -25,8 +25,8 @@ public interface IPersonStepRunner
     /// up the file the answer is written to (<c>ADR-007-step-words-live-in-files.md</c> §2).
     /// </param>
     /// <param name="answer">
-    /// The choice at a decision, or null at an ordinary gate. Drop puts back the locked files the
-    /// step before held, in the same commit as the answer.
+    /// The choice at a decision, or null at an ordinary gate. Drop restores the locked files to the
+    /// version the person last allowed, in the same commit as the answer.
     /// </param>
     Task<PersonStepResult> AnswerAsync(
         Run run,
@@ -96,24 +96,25 @@ public sealed class PersonStepRunner(
 
         if (answer == DecideAnswer.Drop)
         {
-            // The locked-files decision sits directly after the step it holds, and that step's commit
-            // names what it held.
-            if (lockedFiles is null || position == 0 || run.Steps[position - 1].Commit is not { } held)
+            if (lockedFiles is null)
             {
                 return Refused("There is no held change before this decision to drop.");
             }
 
             try
             {
-                dropped = await lockedFiles.HeldByAsync(directory, held, cancellationToken);
+                dropped = run.Steps[position].HeldFiles
+                    ?? (position > 0 && run.Steps[position - 1].Commit is { } held
+                        ? await lockedFiles.HeldByAsync(directory, held, cancellationToken)
+                        : []);
 
-                // A commit that names nothing held would be dropped in words only.
+                // A decision that names nothing held would be dropped in words only.
                 if (dropped.Count == 0)
                 {
-                    return Refused("The step before this decision names no held files, so nothing was dropped.");
+                    return Refused("This decision names no held files, so nothing was dropped.");
                 }
 
-                await lockedFiles.PutBackAsync(directory, $"{held}^1", dropped, cancellationToken);
+                await lockedFiles.RestoreAllowedAsync(directory, run, dropped, cancellationToken);
             }
             catch (GitCommandException ex)
             {
@@ -207,7 +208,7 @@ public sealed class PersonStepRunner(
         {
             Succeeded = true,
             Detail = dropped.Count > 0
-                ? "The person dropped the change to the locked files; they are back as they were, and the run carries on."
+                ? "The person dropped the change to the locked files; they are back to the version last allowed, and the run carries on."
                 : "The person answered; the run carries on.",
             Commit = commit,
         };

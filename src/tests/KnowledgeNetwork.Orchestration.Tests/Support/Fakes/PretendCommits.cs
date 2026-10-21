@@ -7,6 +7,9 @@ internal sealed class PretendCommits : IStepCommits
 {
     public const string Head = "9f3b0cbdeadbeef0000000000000000000000000";
 
+    /// <summary>The branches a push was asked for, in order.</summary>
+    public List<string> Pushed { get; } = [];
+
     public Task<string> HeadAsync(string directory, CancellationToken cancellationToken = default) =>
         Task.FromResult(Head);
 
@@ -36,6 +39,10 @@ internal sealed class PretendCommits : IStepCommits
     public Task PushOrThrowAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
-    public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default) =>
-        Task.FromResult(true);
+    public Task<bool> PushAsync(string directory, string branch, CancellationToken cancellationToken = default)
+    {
+        Pushed.Add(branch);
+
+        return Task.FromResult(true);
+    }
 }

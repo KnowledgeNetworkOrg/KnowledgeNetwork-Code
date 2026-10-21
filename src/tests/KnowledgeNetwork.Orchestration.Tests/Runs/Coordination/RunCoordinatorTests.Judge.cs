@@ -106,9 +106,31 @@ public sealed partial class RunCoordinatorTests
     {
         public Task<IReadOnlyList<string>> HeldAsync(
             string directory,
+            Run run,
             string card,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<AllowedVersion> AllowedVersionAsync(
+            string directory,
+            Run run,
+            string path,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AllowedVersion(null, false));
+
+        public Task<IReadOnlyList<string>> UnallowedAsync(
+            string directory,
+            Run run,
+            string card,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task RestoreAllowedAsync(
+            string directory,
+            Run run,
+            IReadOnlyList<string> paths,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
 
         public Task<IReadOnlyList<string>> HeldByAsync(
             string directory,
@@ -148,6 +170,42 @@ public sealed partial class RunCoordinatorTests
             DataFolder.Resolve(folder.Path),
             TimeProvider.System,
             NullLogger<ConflictJudge>.Instance);
+    }
+
+    [Fact]
+    public async Task StartAsync_LockedFileHeldBeforeLand_RunsNoBeforeLandSessionUntilAllowed()
+    {
+        await WithFreshStore(async store =>
+        {
+            var locked = new UnallowedFiles(["CLAUDE.md"]);
+            var judge = new RecordingJudge();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLockedFiles(locked)
+                .WithJudge(judge)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            waiting.Steps.Any(step => step.Origin == RunStepOrigin.LockedFiles).ShouldBeTrue();
+
+            // Land's check has something to ask, so the judge's moment before Land has not come.
+            judge.Calls.ShouldNotContain(call => call.Moment == JudgeMoment.BeforeLand);
+
+            locked.Files.Clear();
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            judge.Calls.Count(call => call.Moment == JudgeMoment.BeforeLand).ShouldBe(1);
+
+            await Cleared(coordinator, started.Id);
+        });
     }
 
     [Fact]

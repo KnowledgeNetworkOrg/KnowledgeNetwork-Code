@@ -1024,6 +1024,218 @@ public sealed class PullRequestWordsTests
         section.ShouldContain("locked file CLAUDE.md, which was put back", Case.Sensitive);
     }
 
+    [NeedsGitFact]
+    public async Task Body_AHeldLockedFile_IsNamedWhileUnansweredAndTheSectionGoesAfterAnAllow()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The list"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, changed\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "A step's change"]);
+
+        var answer = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        var run = BareRun(RunStepKind.Prepare, RunStepKind.Approve, RunStepKind.Land) with
+        {
+            Directory = repository.Path,
+            BaseCommit = basis,
+            Branch = "run/35-land-0badcafe",
+        };
+
+        var words = new PullRequestWords(
+            repository.Commits,
+            NullLogger<PullRequestWords>.Instance,
+            null,
+            new LockedFilesGuard(repository.Git));
+
+        var held = await words.BodyAsync(run, DiffSize.Nothing);
+
+        held.ShouldContain("## Locked files waiting for the person", Case.Sensitive);
+        held.ShouldContain("`CLAUDE.md`", Case.Sensitive);
+
+        var allowed = run
+            .Succeeded(1, "Allowed the change.")
+            .WithStep(1, step => step with
+            {
+                Origin = RunStepOrigin.LockedFiles,
+                Decision = DecideAnswer.Allow,
+                Commit = answer,
+                HeldFiles = ["CLAUDE.md"],
+            });
+
+        var afterAllow = await words.BodyAsync(allowed, DiffSize.Nothing);
+
+        afterAllow.ShouldNotContain("## Locked files waiting for the person", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task Body_ADropAndAJudgeSessionInTheSameSection_AppearInThatOrder()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The list"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(2, step => step with { State = RunStepState.Succeeded, Detail = "Made the change." })
+            .WithStep(3, step => step with
+            {
+                Origin = RunStepOrigin.LockedFiles,
+                Decision = DecideAnswer.Drop,
+                HeldFiles = ["CLAUDE.md"],
+            }) with
+        {
+            Directory = repository.Path,
+            BaseCommit = basis,
+            Branch = "run/35-land-0badcafe",
+        };
+
+        var sessions = new SessionList(
+        [
+            new JudgeSessionSummary
+            {
+                Number = 1,
+                StepId = run.Steps[2].Id,
+                FilesLeft = ["src/A.cs"],
+            },
+        ]);
+
+        var body = await new PullRequestWords(
+                repository.Commits,
+                NullLogger<PullRequestWords>.Instance,
+                sessions,
+                new LockedFilesGuard(repository.Git))
+            .BodyAsync(run, DiffSize.Nothing);
+
+        var section = Section(body, "Changed after the last review");
+        var dropped = section.IndexOf("The person dropped the change", StringComparison.Ordinal);
+        var judged = section.IndexOf("The conflict judge's session 1", StringComparison.Ordinal);
+
+        dropped.ShouldBeGreaterThanOrEqualTo(0);
+        judged.ShouldBeGreaterThanOrEqualTo(0);
+        dropped.ShouldBeLessThan(judged);
+
+        // Each is a bullet of its own: a plain line straight after a bullet reads, on GitHub, as the
+        // end of that bullet.
+        var lines = section.Split('\n');
+
+        lines.Single(line => line.Contains("The person dropped the change", StringComparison.Ordinal))
+            .ShouldStartWith("- ");
+        lines.Single(line => line.Contains("The conflict judge's session 1", StringComparison.Ordinal))
+            .ShouldStartWith("- ");
+    }
+
+    [NeedsGitFact]
+    public async Task Body_ADropNoReviewSaw_NamesTheFilesAndTheStepsWhileTheAgentVersionWasInForce()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The list"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, the agent's\n");
+        var held = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #35",
+            StageEverything = true,
+            Trailers = [new("Held", "CLAUDE.md"), new("Outcome", "succeeded")],
+        });
+
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(2, step => step with { State = RunStepState.Succeeded, Commit = held, Detail = "Made the change." })
+            .WithStep(3, step => step with { Origin = RunStepOrigin.CheckLoop, State = RunStepState.Succeeded })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.LockedFiles,
+                Decision = DecideAnswer.Drop,
+                HeldFiles = ["CLAUDE.md"],
+                Detail = "The locked file was dropped.",
+            }) with
+        {
+            Directory = repository.Path,
+            BaseCommit = basis,
+            Branch = "run/35-land-0badcafe",
+        };
+
+        var body = await new PullRequestWords(
+                repository.Commits,
+                NullLogger<PullRequestWords>.Instance,
+                null,
+                new LockedFilesGuard(repository.Git))
+            .BodyAsync(run, DiffSize.Nothing);
+
+        var section = Section(body, "Changed after the last review");
+
+        section.ShouldContain("- The person dropped the change to the locked file `CLAUDE.md`.", Case.Sensitive);
+        section.ShouldContain("`CLAUDE.md` was in force, in the agent's version, while these steps ran: check.", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task Body_ADropAReviewCameAfter_IsNotNamed()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The list"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Approve,
+                RunStepKind.Review,
+                RunStepKind.Land)
+            .WithStep(2, step => step with { State = RunStepState.Succeeded, Detail = "Made the change." })
+            .WithStep(3, step => step with
+            {
+                Origin = RunStepOrigin.LockedFiles,
+                Decision = DecideAnswer.Drop,
+                HeldFiles = ["CLAUDE.md"],
+            })
+            .WithStep(4, step => step with { State = RunStepState.Succeeded, Detail = "Reviewed the change: PASS." }) with
+        {
+            Directory = repository.Path,
+            BaseCommit = basis,
+            Branch = "run/35-land-0badcafe",
+        };
+
+        var body = await new PullRequestWords(repository.Commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldNotContain("The person dropped the change", Case.Sensitive);
+    }
+
     [Fact]
     public async Task Body_AJudgeSessionThatLeftNothing_GetsNoLine()
     {

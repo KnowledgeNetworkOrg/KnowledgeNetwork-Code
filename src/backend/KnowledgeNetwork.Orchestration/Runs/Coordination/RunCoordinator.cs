@@ -222,7 +222,8 @@ public sealed class RunCoordinator(
     ILoggerFactory loggerFactory,
     IOptionsMonitor<JudgeOptions>? judgeOptions = null,
     IConflictJudge? judge = null,
-    IJudgeSessions? judgeSessions = null) : IRunCoordinator, IDisposable
+    IJudgeSessions? judgeSessions = null,
+    ILockedFilesGuard? lockedFiles = null) : IRunCoordinator, IDisposable
 {
     /// <summary>
     /// Steps outlive the web request that asked for them, so they must not be cancelled when it
@@ -250,7 +251,8 @@ public sealed class RunCoordinator(
         time,
         loggerFactory,
         judge,
-        judgeSessions);
+        judgeSessions,
+        lockedFiles);
 
     public async Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {

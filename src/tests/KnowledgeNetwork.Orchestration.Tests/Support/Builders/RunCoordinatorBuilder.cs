@@ -72,6 +72,15 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
 
     private IJudgeSessions? judgeSessions;
 
+    private ILockedFilesGuard? lockedFiles;
+
+    public RunCoordinatorBuilder WithLockedFiles(ILockedFilesGuard lockedFiles)
+    {
+        this.lockedFiles = lockedFiles;
+
+        return this;
+    }
+
     public RunCoordinatorBuilder WithJudge(IConflictJudge judge)
     {
         this.judge = judge;
@@ -254,7 +263,8 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             new PullRequestWords(
                 stepCommits,
                 NullLogger<PullRequestWords>.Instance,
-                judgeSessions is null ? null : new JudgeSessionList(judgeSessions)),
+                judgeSessions is null ? null : new JudgeSessionList(judgeSessions),
+                lockedFiles),
             reporter ?? new PretendReporter(),
             board ?? new PretendBoardWriter(),
             events ?? new PretendEventHub(),
@@ -266,6 +276,7 @@ internal sealed class RunCoordinatorBuilder(IRunStore store)
             loggerFactory ?? NullLoggerFactory.Instance,
             judgeOptions ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
             judge,
-            judgeSessions);
+            judgeSessions,
+            lockedFiles);
     }
 }

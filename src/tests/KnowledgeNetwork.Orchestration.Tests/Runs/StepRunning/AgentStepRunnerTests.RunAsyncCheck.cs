@@ -784,6 +784,6 @@ public sealed partial class AgentStepRunnerTests
             repository.Directory, ["show", "--name-only", "--format=", "HEAD"]);
 
         apart.StandardOutput.ShouldContain(LockedFiles.ListPath, Case.Sensitive);
-        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeFalse("a held change reached the remote before the person answered");
+        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue("the held change apart never reached the remote");
     }
 }

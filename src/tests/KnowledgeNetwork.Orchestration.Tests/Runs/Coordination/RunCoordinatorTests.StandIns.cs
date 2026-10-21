@@ -753,7 +753,8 @@ public sealed partial class RunCoordinatorTests
     /// <summary>Landing that goes wrong the way an unexpected error does.</summary>
     private sealed class ThrowingLanding(string message) : ILandingStep
     {
-        public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default) =>
+        public Task<LandingResult> RunAsync(
+            Run run, CancellationToken cancellationToken = default, string? card = null) =>
             throw new InvalidOperationException(message);
     }
 
@@ -762,7 +763,8 @@ public sealed partial class RunCoordinatorTests
     {
         public Run? Handed { get; private set; }
 
-        public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+        public Task<LandingResult> RunAsync(
+            Run run, CancellationToken cancellationToken = default, string? card = null)
         {
             Handed = run;
 
@@ -803,7 +805,8 @@ public sealed partial class RunCoordinatorTests
     /// <summary>Landing that is under way when the tool stops, and comes back cancelled.</summary>
     private sealed class StoppingLanding(Action stop) : ILandingStep
     {
-        public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+        public Task<LandingResult> RunAsync(
+            Run run, CancellationToken cancellationToken = default, string? card = null)
         {
             stop();
 

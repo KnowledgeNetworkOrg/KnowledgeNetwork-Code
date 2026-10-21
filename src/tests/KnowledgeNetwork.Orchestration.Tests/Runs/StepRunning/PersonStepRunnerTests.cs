@@ -234,6 +234,8 @@ public sealed class PersonStepRunnerTests
         await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
         await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Rules"]);
 
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
         await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
         await repository.WriteAsync("docs/ADR-014.md", "a new decision\n");
         await repository.WriteAsync("src/reader.cs", "code\n");
@@ -247,7 +249,7 @@ public sealed class PersonStepRunnerTests
         });
 
         var runner = NewGuarded(repository);
-        var run = LockedFilesDecisionRun(repository.Path, held);
+        var run = LockedFilesDecisionRun(repository.Path, held, basis);
 
         var result = await runner.AnswerAsync(run, 3, "", CancellationToken.None, DecideAnswer.Drop);
 
@@ -260,6 +262,97 @@ public sealed class PersonStepRunnerTests
         committed.StandardOutput.ShouldContain("CLAUDE.md", Case.Sensitive);
         committed.StandardOutput.ShouldContain("docs/ADR-014.md", Case.Sensitive);
         committed.StandardOutput.ShouldNotContain("src/reader.cs", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_DropBeforeLand_RestoresTheFilesTheDecisionStores()
+    {
+        // Land's decision has no held step before it, so its own stored list is what Drop reads.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.WriteAsync("docs/ADR-014.md", "a decision\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The base"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+        await repository.WriteAsync("docs/ADR-014.md", "the run's decision\n");
+
+        var run = LockedFilesDecisionRun(repository.Path, "unused", basis)
+            .WithStep(2, step => step with { Commit = null })
+            .WithStep(3, step => step with { HeldFiles = ["CLAUDE.md", "docs/ADR-014.md"] });
+
+        var result = await NewGuarded(repository).AnswerAsync(
+            run, 3, "", CancellationToken.None, DecideAnswer.Drop);
+
+        result.Succeeded.ShouldBeTrue();
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules\n");
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "docs", "ADR-014.md")))
+            .ShouldBe("a decision\n");
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_DropAfterAnAllowAndALaterChange_RestoresTheAllowedContent()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The base"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, allowed\n");
+        var allowed = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #42",
+            StageEverything = true,
+        });
+
+        await repository.WriteAsync("CLAUDE.md", "rules, changed after the allow\n");
+        var later = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "A later change",
+            StageEverything = true,
+        });
+
+        var run = WaitingRun(repository.Path) with
+        {
+            BaseCommit = basis,
+            Steps =
+            [
+                StepBuilder.Prepare().Build(),
+                StepBuilder.Plan().Build(),
+                StepBuilder.Edit().Build() with { State = RunStepState.Succeeded, Commit = allowed },
+                StepBuilder.Approve().Build() with
+                {
+                    Origin = RunStepOrigin.LockedFiles,
+                    Decision = DecideAnswer.Allow,
+                    Commit = allowed,
+                    HeldFiles = ["CLAUDE.md"],
+                },
+                StepBuilder.Edit().Build() with { State = RunStepState.Succeeded, Commit = later },
+                StepBuilder.Approve().Build() with
+                {
+                    Origin = RunStepOrigin.LockedFiles,
+                    Decision = DecideAnswer.Drop,
+                    HeldFiles = ["CLAUDE.md"],
+                },
+                StepBuilder.Land().Build(),
+            ],
+            NextStepId = 8,
+        };
+
+        var result = await NewGuarded(repository).AnswerAsync(
+            run, 5, "", CancellationToken.None, DecideAnswer.Drop);
+
+        result.Succeeded.ShouldBeTrue();
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")))
+            .ShouldBe("rules, allowed\n");
     }
 
     [NeedsGitFact]
@@ -331,6 +424,8 @@ public sealed class PersonStepRunnerTests
         await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
         await repository.Git.RunAsync(repository.Path, ["commit", "--message", "Rules"]);
 
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
         // The review's own commit: its record and words only, so CLAUDE.md is as the run had it.
         var own = await repository.Commits.WriteAsync(new StepCommitRequest
         {
@@ -351,7 +446,7 @@ public sealed class PersonStepRunnerTests
         });
 
         var result = await NewGuarded(repository).AnswerAsync(
-            ReviewDecisionRun(repository.Path, apart), 3, "", CancellationToken.None, DecideAnswer.Drop);
+            ReviewDecisionRun(repository.Path, apart, basis), 3, "", CancellationToken.None, DecideAnswer.Drop);
 
         result.Succeeded.ShouldBeTrue();
         (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md"))).ShouldBe("rules\n");
@@ -376,7 +471,7 @@ public sealed class PersonStepRunnerTests
     /// because no builder sets a state or a commit; the Approve step is renamed and given its origin
     /// in place, as the decision.
     /// </remarks>
-    private static Run LockedFilesDecisionRun(string directory, string heldCommit)
+    private static Run LockedFilesDecisionRun(string directory, string heldCommit, string? baseCommit = null)
     {
         var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
             RunStepKind.Prepare,
@@ -388,7 +483,7 @@ public sealed class PersonStepRunnerTests
         steps[2] = steps[2] with { State = RunStepState.Succeeded, Commit = heldCommit };
         steps[3] = steps[3] with { Origin = RunStepOrigin.LockedFiles, Name = "Decide" };
 
-        return WaitingRun(directory) with { Steps = steps, NextStepId = 6 };
+        return WaitingRun(directory) with { Steps = steps, NextStepId = 6, BaseCommit = baseCommit };
     }
 
     /// <summary>Prepare, Plan, a Review whose commit apart held a locked file, its decision at 3, then Land.</summary>
@@ -397,7 +492,7 @@ public sealed class PersonStepRunnerTests
     /// because no builder sets a state or a commit; the Approve step is renamed and given its origin
     /// in place, as the decision.
     /// </remarks>
-    private static Run ReviewDecisionRun(string directory, string heldCommit)
+    private static Run ReviewDecisionRun(string directory, string heldCommit, string? baseCommit = null)
     {
         var steps = Workflow.NewSteps(WorkflowStepsBuilder.OfKinds(
             RunStepKind.Prepare,
@@ -409,7 +504,7 @@ public sealed class PersonStepRunnerTests
         steps[2] = steps[2] with { State = RunStepState.Succeeded, Commit = heldCommit };
         steps[3] = steps[3] with { Origin = RunStepOrigin.LockedFiles, Name = "Decide" };
 
-        return WaitingRun(directory) with { Steps = steps, NextStepId = 6 };
+        return WaitingRun(directory) with { Steps = steps, NextStepId = 6, BaseCommit = baseCommit };
     }
 
     private static PersonStepRunner New(TempRepository repository) =>

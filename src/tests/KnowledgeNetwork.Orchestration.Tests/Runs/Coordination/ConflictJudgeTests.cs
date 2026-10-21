@@ -663,9 +663,31 @@ public sealed class ConflictJudgeTests
 
         public Task<IReadOnlyList<string>> HeldAsync(
             string directory,
+            KnowledgeNetwork.Orchestration.Runs.RunModel.Run run,
             string card,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(locked);
+
+        public Task<AllowedVersion> AllowedVersionAsync(
+            string directory,
+            KnowledgeNetwork.Orchestration.Runs.RunModel.Run run,
+            string path,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AllowedVersion(null, false));
+
+        public Task<IReadOnlyList<string>> UnallowedAsync(
+            string directory,
+            KnowledgeNetwork.Orchestration.Runs.RunModel.Run run,
+            string card,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task RestoreAllowedAsync(
+            string directory,
+            KnowledgeNetwork.Orchestration.Runs.RunModel.Run run,
+            IReadOnlyList<string> paths,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
 
         public Task<IReadOnlyList<string>> HeldByAsync(
             string directory,

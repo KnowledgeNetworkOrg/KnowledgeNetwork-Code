@@ -1127,6 +1127,154 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
+    [Fact]
+    public async Task RetryAsync_StepThatHoldsAFileAndFails_PushesItAndClosesTheDraft()
+    {
+        await WithFreshStore(async store =>
+        {
+            var commits = new PretendCommits();
+            var pullRequests = new PretendPullRequests();
+            var landing = new PretendLanding();
+            var steps = new PushingSteps(commits, step => step == "Review"
+                ? new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The review step failed.",
+                    Commit = "heldcommit",
+                    Held = ["CLAUDE.md"],
+                }
+                : PretendSteps.Fine(step));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(commits)
+                .WithPullRequests(pullRequests)
+                .WithLanding(landing)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var ended = await WaitForEnd(store, started.Id);
+
+            ended.State.ShouldBe(RunState.Failed);
+            commits.Pushed.ShouldNotBeEmpty();
+            pullRequests.Closed.ShouldNotBeNull();
+            landing.WasAsked.ShouldBeFalse();
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [NeedsGitFact]
+    public async Task RetryAsync_ALaterFailedStep_LeavesAnEarlierHeldFileAndLandStillHoldsIt()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The list"]);
+
+        var basis = await RevAsync(repository, "HEAD");
+
+        await repository.WriteAsync("CLAUDE.md", "rules, earlier\n");
+        var earlier = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "An earlier change",
+            StageEverything = true,
+        });
+
+        await repository.WriteAsync("src/Later.cs", "the failed step's own file\n");
+        var failed = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "The failed check's own change",
+            StageEverything = true,
+        });
+
+        var run = TempRun(repository) with { BaseCommit = basis };
+
+        run = run
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(2, "Made the change.")
+            .Succeeded(3, "Reviewed the change: PASS.")
+            .Failed(4, "The check step failed.")
+            .WithStep(2, step => step with { Commit = earlier })
+            .WithStep(4, step => step with
+            {
+                Commit = failed,
+                StartedAt = DateTimeOffset.UtcNow,
+                StartCommit = earlier,
+            });
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            var landing = new PretendLanding();
+            var steps = new PretendSteps(step => step == "Check"
+                ? PretendSteps.Fine(step) with { CheckVerdict = CheckVerdict.Pass }
+                : PretendSteps.Fine(step));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithLanding(landing)
+                .WithCommits(repository.Commits)
+                .WithLockedFiles(new LockedFilesGuard(repository.Git))
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            var waiting = await WaitForDecide(store, run.Id);
+
+            waiting.Steps.Any(step => step.Origin == RunStepOrigin.LockedFiles).ShouldBeTrue();
+            landing.WasAsked.ShouldBeFalse();
+
+            // The earlier step's change stays; only the failed step's own file is put back.
+            (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")))
+                .ShouldBe("rules, earlier\n");
+            File.Exists(Path.Combine(repository.Path, "src", "Later.cs")).ShouldBeFalse();
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_RunCancelledWithAHeldFile_ClosesItsDraftAndPublishesNothing()
+    {
+        await WithFreshStore(async store =>
+        {
+            var commits = new PretendCommits();
+            var pullRequests = new PretendPullRequests();
+            var landing = new PretendLanding();
+            var steps = new PushingSteps(commits, step => step == "Edit"
+                ? PretendSteps.Fine(step) with { Held = ["CLAUDE.md"] }
+                : PretendSteps.Fine(step));
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithCommits(commits)
+                .WithPullRequests(pullRequests)
+                .WithLanding(landing)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            (await coordinator.CancelAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            var cancelled = store.Find(started.Id)!;
+
+            cancelled.State.ShouldBe(RunState.Cancelled);
+            pullRequests.Closed.ShouldNotBeNull();
+            landing.WasAsked.ShouldBeFalse();
+            pullRequests.Calls.ShouldNotContain("ready");
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
     /// <summary>A run whose Edit failed, with a real working copy at the repository it was given.</summary>
     private static Run FailedEdit(TempRepository repository, string start, string failed)
     {

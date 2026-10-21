@@ -574,8 +574,9 @@ public static class LoopRules
             Kind = RunStepKind.Approve,
             Performer = RunPerformer.Person,
             Detail = $"This step changed {(held.Count == 1 ? "a locked file" : "locked files")}: {FileListText.FilesNamed(held)}. "
-                + "Allow keeps the change; Drop puts the files back as they were before the step.",
+                + "Allow keeps the change; Drop puts back the version you last allowed, on the base as the run last merged it.",
             Origin = RunStepOrigin.LockedFiles,
+            HeldFiles = held,
         };
 
         var change = decided.Change ?? ChangeAfter(run, position, step.Stage, []);
@@ -650,13 +651,43 @@ public static class LoopRules
             RunStepOrigin.ReviewLoop => AfterReviewAnswer(run, decision, answer),
             RunStepOrigin.CheckLoop => AfterCheckAnswer(run, decision, answer),
             RunStepOrigin.LandLoop => AfterLandAnswer(run, decision, answer),
-            RunStepOrigin.LockedFiles => new LoopDecision
-            {
-                Loop = RunStepOrigin.LockedFiles,
-                Outcome = LoopOutcome.Passes,
-                Change = ChangeAfter(run, decision, run.Steps[decision].Stage, []) with { Answer = answer },
-            },
+            RunStepOrigin.LockedFiles => AfterLockedFilesAnswer(run, decision, answer),
             _ => LoopDecision.NothingToDo,
+        };
+    }
+
+    /// <summary>
+    /// A locked-files decision answered: a Drop directly before Land adds the Check that judges the
+    /// code after the restored files, as a Resolve does.
+    /// </summary>
+    private static LoopDecision AfterLockedFilesAnswer(Run run, int decision, DecideAnswer answer)
+    {
+        IReadOnlyList<RunStep> added = answer == DecideAnswer.Drop && decision + 1 == run.Steps.Count - 1
+            ? [CheckBeforeLand(run, decision)]
+            : [];
+
+        return new LoopDecision
+        {
+            Loop = RunStepOrigin.LockedFiles,
+            Outcome = LoopOutcome.Passes,
+            Change = ChangeAfter(run, decision, run.Steps[decision].Stage, added) with { Answer = answer },
+        };
+    }
+
+    private static RunStep CheckBeforeLand(Run run, int position)
+    {
+        var check = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Check);
+
+        return new RunStep
+        {
+            Name = check?.Name ?? "Check",
+            Kind = RunStepKind.Check,
+            Performer = RunPerformer.Agent,
+            Agent = check?.Agent,
+            Model = check?.Model,
+            Effort = check?.Effort,
+            Origin = RunStepOrigin.LandLoop,
+            Round = run.Steps[position].RoundIn(RunStepOrigin.LandLoop),
         };
     }
 

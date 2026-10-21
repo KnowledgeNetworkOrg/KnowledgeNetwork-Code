@@ -188,6 +188,8 @@ public sealed class RunWalking(
             return;
         }
 
+        var card = brief.CardText;
+
         // Every step between the first, prepare, and the last, land, is decided by its kind. The
         // loops insert steps after the one that just ran (ADR-008), so the end of the list
         // is read from the run as it stands after each step, never from the list it started with.
@@ -205,7 +207,7 @@ public sealed class RunWalking(
             // the run lands.
             if (position == run.Steps.Count - 1)
             {
-                if (!await landing.LandOrResolveAsync(runId, run, attempt, stopping))
+                if (!await landing.LandOrResolveAsync(runId, run, attempt, card, stopping))
                 {
                     return;
                 }
@@ -463,7 +465,7 @@ public sealed class RunWalking(
             using (var upkeepTimed = new CancellationTokenSource(TimeSpan.FromMinutes(upkeepLimit), time))
             using (var upkeep = CancellationTokenSource.CreateLinkedTokenSource(stopping, upkeepTimed.Token))
             {
-                await draftPullRequests.KeepPullRequestCurrentAsync(runId, position, upkeep.Token);
+                await draftPullRequests.KeepPullRequestCurrentAsync(runId, position, upkeep.Token, card);
 
                 // The upkeep treats a cancelled token as a quiet stop, so only here can its limit be seen.
                 if (upkeepTimed.IsCancellationRequested && !stopping.IsCancellationRequested)

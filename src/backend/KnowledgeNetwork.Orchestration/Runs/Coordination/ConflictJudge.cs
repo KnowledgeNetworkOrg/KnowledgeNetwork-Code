@@ -475,7 +475,7 @@ public sealed class ConflictJudge(
 
         // An empty card holds every locked file, a file the card names included, because the judge
         // is not a step and may edit nothing (ADR-014 §3, decision 2).
-        var locked = await lockedFiles.HeldAsync(directory, "", cancellationToken);
+        var locked = await lockedFiles.HeldAsync(directory, run, "", cancellationToken);
         var putBack = changed.Intersect(locked, StringComparer.Ordinal).ToList();
 
         if (putBack.Count > 0)

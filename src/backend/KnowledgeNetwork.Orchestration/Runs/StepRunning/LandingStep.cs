@@ -49,7 +49,8 @@ public sealed record LandingResult
 /// </remarks>
 public interface ILandingStep
 {
-    Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default);
+    Task<LandingResult> RunAsync(
+        Run run, CancellationToken cancellationToken = default, string? card = null);
 }
 
 public sealed class LandingStep(
@@ -60,9 +61,11 @@ public sealed class LandingStep(
     PullRequestWords pullRequestWords,
     IOptionsMonitor<RunOptions> runOptions,
     TimeProvider time,
-    ILogger<LandingStep> logger) : ILandingStep
+    ILogger<LandingStep> logger,
+    ILockedFilesGuard? lockedFiles = null) : ILandingStep
 {
-    public async Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+    public async Task<LandingResult> RunAsync(
+        Run run, CancellationToken cancellationToken = default, string? card = null)
     {
         if (run.Directory is not { Length: > 0 } directory
             || run.Branch is not { Length: > 0 } branch
@@ -81,6 +84,32 @@ public sealed class LandingStep(
             return Failed(
                 $"Nothing was published, because the {Name(unfinished.Name)} step {WhatHappened(unfinished.State)}. "
                 + "The branch is on GitHub without a pull request.");
+        }
+
+        if (lockedFiles is not null)
+        {
+            IReadOnlyList<string> unallowed;
+
+            try
+            {
+                unallowed = await lockedFiles.UnallowedAsync(
+                    directory, run, card ?? run.CardTitle, cancellationToken);
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not check its locked files before landing", run.Id);
+
+                return Failed(
+                    $"Whether the locked files differ from the version the person allowed could not be "
+                    + $"checked, so nothing was published. {ex.Explanation}");
+            }
+
+            if (unallowed.Count > 0)
+            {
+                return Failed(
+                    $"Nothing was published, because the locked files {FileListText.FilesNamed(unallowed)} "
+                    + "differ from the version the person allowed. Retry Land to be asked about them.");
+            }
         }
 
         var limit = runOptions.CurrentValue.LandLimit;
@@ -137,9 +166,11 @@ public sealed class LandingStep(
             // with no review or approve step in its list opened none, and asks for one now.
             return run.PullRequestNumber is { } draft
                 ? await MarkReadyAsync(
-                    run, directory, branch, size, draft, run.PullRequestUrl, publishing.Token, cancellationToken)
+                    run, directory, branch, size, draft, run.PullRequestUrl, publishing.Token,
+                    cancellationToken, card)
                 : await OpenAsync(
-                    run, directory, branch, baseBranch, size, attempted, publishing.Token, cancellationToken);
+                    run, directory, branch, baseBranch, size, attempted, publishing.Token,
+                    cancellationToken, card);
         }
         catch (OperationCanceledException) when (timed.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
@@ -221,14 +252,15 @@ public sealed class LandingStep(
         int number,
         string? url,
         CancellationToken publishingToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? card)
     {
         try
         {
             await pullRequests.UpdateBodyAsync(
                 run.Repository,
                 number,
-                await pullRequestWords.BodyAsync(run, size, publishingToken),
+                await pullRequestWords.BodyAsync(run, size, publishingToken, card),
                 publishingToken);
         }
         catch (GitHubCliException ex)
@@ -281,7 +313,8 @@ public sealed class LandingStep(
         DiffSize size,
         AttemptedPullRequest attempted,
         CancellationToken publishingToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? card)
     {
         // Find or open: a stop between creating the pull request and writing its number down must
         // not leave the retry opening a second one (#194).
@@ -308,7 +341,8 @@ public sealed class LandingStep(
             attempted.Url = adopted.Url;
 
             return await MarkReadyAsync(
-                run, directory, branch, size, adopted.Number, adopted.Url, publishingToken, cancellationToken);
+                run, directory, branch, size, adopted.Number, adopted.Url, publishingToken,
+                cancellationToken, card);
         }
 
         PullRequest opened;
@@ -322,7 +356,7 @@ public sealed class LandingStep(
                     Head = branch,
                     Base = baseBranch,
                     Title = PullRequestWords.Title(run),
-                    Body = await pullRequestWords.BodyAsync(run, size, publishingToken),
+                    Body = await pullRequestWords.BodyAsync(run, size, publishingToken, card),
                 },
                 publishingToken);
         }

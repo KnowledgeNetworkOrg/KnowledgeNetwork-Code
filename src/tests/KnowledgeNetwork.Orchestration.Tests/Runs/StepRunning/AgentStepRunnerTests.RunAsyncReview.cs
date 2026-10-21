@@ -561,7 +561,7 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
-    public async Task RunAsync_ReviewChangesALockedFile_HoldsItInTheCommitApartAndDoesNotPush()
+    public async Task RunAsync_ReviewChangesALockedFile_HoldsItInTheCommitApartAndPushes()
     {
         // A review's stray change to a locked file is held for the person exactly as an edit's is,
         // but it rides in the commit apart: that commit is the step's recorded commit, so a Drop at
@@ -602,7 +602,7 @@ public sealed partial class AgentStepRunnerTests
             repository.Directory, ["log", "-1", "--format=%(trailers:key=Held,valueonly)"]);
 
         trailers.StandardOutput.Trim().ShouldBe("CLAUDE.md");
-        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeFalse("a held change reached the remote before the person answered");
+        (await repository.OriginHasBranchAsync(repository.Branch)).ShouldBeTrue("the held change apart never reached the remote");
     }
 
     [NeedsGitFact]

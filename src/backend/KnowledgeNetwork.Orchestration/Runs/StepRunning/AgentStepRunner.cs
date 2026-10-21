@@ -480,9 +480,9 @@ public sealed class AgentStepRunner(
             // The push happens whether the step succeeded or failed, so the branch on GitHub is never
             // more than one step behind the working copy. A step whose commit could not be written has
             // nothing to push, and a push that fails does not fail the step — it is only logged, inside
-            // the push method itself, and the next push carries what this one could not. A commit that
-            // holds locked files waits for the person: the push of their answer carries it.
-            if (commit is not null && held.Count == 0 && run.Branch is { Length: > 0 } branch)
+            // the push method itself, and the next push carries what this one could not. A held commit
+            // is pushed like any other: Land is the gate that keeps it out of the person's code.
+            if (commit is not null && run.Branch is { Length: > 0 } branch)
             {
                 await commits.PushAsync(directory, branch, afterToken);
             }
@@ -689,7 +689,7 @@ public sealed class AgentStepRunner(
 
         try
         {
-            return await lockedFiles.HeldAsync(directory, $"{brief.Title}\n{brief.Body}", cancellationToken);
+            return await lockedFiles.HeldAsync(directory, run, $"{brief.Title}\n{brief.Body}", cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -767,8 +767,8 @@ public sealed class AgentStepRunner(
     /// The stray files are the step's doing whether or not it claimed them, so they are named in a
     /// commit of their own rather than left for the next step to absorb. That commit carries the
     /// step's trailers and any locked files among them, so Drop at the decision after the step reads
-    /// them back and puts them where they were before it. A commit that cannot be written is logged
-    /// and the step's own commit is kept, exactly as a lost step commit is today.
+    /// them back and restores the version the person last allowed. A commit that cannot be written
+    /// is logged and the step's own commit is kept, exactly as a lost step commit is today.
     /// </remarks>
     private async Task<(string Commit, IReadOnlyList<string> Held, IReadOnlyList<string> Files)> CommitApartAsync(
         Run run,

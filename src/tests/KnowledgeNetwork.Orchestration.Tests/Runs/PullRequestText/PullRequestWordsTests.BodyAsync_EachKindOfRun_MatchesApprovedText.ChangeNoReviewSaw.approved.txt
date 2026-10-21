@@ -17,7 +17,7 @@ The review step gave a verdict, but its words could not be read back from its co
 
 ## Changed after the last review
 
-No review saw these changes. They were made after the last review: to make the build and tests pass, to resolve a conflict with the base branch, or by a step that was told only to read.
+No review saw these changes. They were made after the last review: to make the build and tests pass, to resolve a conflict with the base branch, by a step that was told only to read, or in a locked file the person dropped.
 
 - **fix** (claude) — Fixed what the check found.
 - **resolve** (claude) — Resolved the conflict.

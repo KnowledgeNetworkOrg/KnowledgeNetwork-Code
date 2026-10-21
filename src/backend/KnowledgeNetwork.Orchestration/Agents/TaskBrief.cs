@@ -22,6 +22,12 @@ public sealed record TaskBrief
 
     public string? Url { get; init; }
 
+    /// <summary>
+    /// The card's title and text as one piece, the form the locked-file rules read it in: the
+    /// walk, Land and the draft pull request all take it from here so they cannot disagree.
+    /// </summary>
+    public string CardText => $"{Title}\n{Body}";
+
     /// <summary>The issue's text. Empty for a card with no issue behind it.</summary>
     public string Body { get; init; } = "";
 

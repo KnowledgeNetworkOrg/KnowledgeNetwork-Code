@@ -8,7 +8,8 @@ internal sealed class PretendLanding(LandingResult? answer = null) : ILandingSte
 {
     public bool WasAsked { get; private set; }
 
-    public Task<LandingResult> RunAsync(Run run, CancellationToken cancellationToken = default)
+    public Task<LandingResult> RunAsync(
+        Run run, CancellationToken cancellationToken = default, string? card = null)
     {
         WasAsked = true;
 

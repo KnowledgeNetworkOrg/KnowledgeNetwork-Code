@@ -20,7 +20,8 @@ namespace KnowledgeNetwork.Orchestration.Runs.PullRequestText;
 public sealed class PullRequestWords(
     IStepCommits commits,
     ILogger<PullRequestWords> logger,
-    IJudgeSessionList? judgeSessions = null)
+    IJudgeSessionList? judgeSessions = null,
+    ILockedFilesGuard? lockedFiles = null)
 {
     /// <summary>
     /// How much of the last review's reply, and of a Check continued without resolution, the pull
@@ -95,7 +96,11 @@ public sealed class PullRequestWords(
     /// </summary>
     private const string ChangedAfterTheLastReviewLead =
         "No review saw these changes. They were made after the last review: to make the build and tests "
-        + "pass, to resolve a conflict with the base branch, or by a step that was told only to read.";
+        + "pass, to resolve a conflict with the base branch, by a step that was told only to read, or in "
+        + "a locked file the person dropped.";
+
+    /// <summary>The heading the draft names each locked file still waiting for the person under.</summary>
+    private const string LockedFilesWaitingHeading = "Locked files waiting for the person";
 
     /// <summary>The card's own title, because that is the sentence a person already recognises.</summary>
     public static string Title(Run run) =>
@@ -112,7 +117,11 @@ public sealed class PullRequestWords(
     /// body is written after the work is already on GitHub, so a body missing its assumptions list
     /// or its review section is far better than failing a run that is already public.
     /// </remarks>
-    public async Task<string> BodyAsync(Run run, DiffSize size, CancellationToken cancellationToken = default)
+    public async Task<string> BodyAsync(
+        Run run,
+        DiffSize size,
+        CancellationToken cancellationToken = default,
+        string? card = null)
     {
         IReadOnlyList<string> assumptions;
         IReadOnlyList<string> scopeNotices;
@@ -120,6 +129,7 @@ public sealed class PullRequestWords(
         string? withoutResolutionFindings;
         string? withoutResolutionCheck;
         string? changedAfterTheLastReview;
+        string? lockedFilesWaiting;
         var reply = "";
         ReviewVerdict? reviewVerdict = null;
 
@@ -138,6 +148,7 @@ public sealed class PullRequestWords(
             withoutResolutionCheck = ContinueWithoutResolutionCheckSection(
                 run, await LastContinueWithoutResolutionCheckReplyAsync(run, run.Directory!, cancellationToken));
             changedAfterTheLastReview = await ChangedAfterTheLastReviewSectionAsync(run, run.Directory!, cancellationToken);
+            lockedFilesWaiting = await LockedFilesWaitingSectionAsync(run, card, cancellationToken);
         }
         catch (GitCommandException ex)
         {
@@ -149,6 +160,7 @@ public sealed class PullRequestWords(
             withoutResolutionFindings = null;
             withoutResolutionCheck = null;
             changedAfterTheLastReview = null;
+            lockedFilesWaiting = null;
             reply = "";
             reviewVerdict = null;
         }
@@ -163,6 +175,7 @@ public sealed class PullRequestWords(
             withoutResolutionFindings,
             withoutResolutionCheck,
             changedAfterTheLastReview,
+            lockedFilesWaiting,
             ContinueWithoutResolutionConflictSection(run),
             RunBlock.Write(run, reply, assumptions, reviewVerdict));
     }
@@ -181,6 +194,7 @@ public sealed class PullRequestWords(
         string? withoutResolutionFindings,
         string? withoutResolutionCheck,
         string? changedAfterTheLastReview,
+        string? lockedFilesWaiting,
         string? withoutResolutionConflict,
         string runBlock)
     {
@@ -282,6 +296,14 @@ public sealed class PullRequestWords(
             body.AppendLine($"## {ChangedAfterTheLastReviewHeading}");
             body.AppendLine();
             body.AppendLine(changedAfterTheLastReview);
+        }
+
+        if (lockedFilesWaiting is not null)
+        {
+            body.AppendLine();
+            body.AppendLine($"## {LockedFilesWaitingHeading}");
+            body.AppendLine();
+            body.AppendLine(lockedFilesWaiting);
         }
 
         body.AppendLine();
@@ -672,6 +694,16 @@ public sealed class PullRequestWords(
             named.Add(line);
         }
 
+        // A Drop the person gave at a locked-files decision is a change no review saw, listed by the
+        // same rule: no Review succeeded after it.
+        for (var position = 0; position < run.Steps.Count; position++)
+        {
+            if (await DroppedLineAsync(run, position, directory, cancellationToken) is { } dropped)
+            {
+                named.Add(dropped);
+            }
+        }
+
         // A judge session that left files is a change no review saw, listed by the same rule as a
         // step's: no Review succeeded after the step it followed. A locked file it touched was put
         // back, which the line names so a reader knows nothing of it stayed.
@@ -695,7 +727,9 @@ public sealed class PullRequestWords(
             var after = followed.Round is { } round
                 ? $"after {followed.Name} (round {round})"
                 : $"after {followed.Name}";
-            var line = $"The conflict judge's session {session.Number}, {after}, ";
+            // A bullet like the step lines above it: a plain line straight after a bullet would run
+            // into it on GitHub and read as part of that step's line.
+            var line = $"- The conflict judge's session {session.Number}, {after}, ";
 
             if (session.FilesLeft.Count > 0)
             {
@@ -730,6 +764,159 @@ public sealed class PullRequestWords(
         }
 
         return section.ToString().TrimEnd();
+    }
+
+    /// <summary>The locked files still unanswered, or null when there are none.</summary>
+    private async Task<string?> LockedFilesWaitingSectionAsync(
+        Run run,
+        string? card,
+        CancellationToken cancellationToken)
+    {
+        if (lockedFiles is null || run.Directory is not { Length: > 0 } directory)
+        {
+            return null;
+        }
+
+        IReadOnlyList<string> waiting;
+
+        try
+        {
+            waiting = await lockedFiles.UnallowedAsync(
+                directory, run, card ?? run.CardTitle, cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not list its locked files for the pull request", run.Id);
+
+            return null;
+        }
+
+        if (waiting.Count == 0)
+        {
+            return null;
+        }
+
+        var section = new StringBuilder();
+
+        foreach (var file in waiting)
+        {
+            section.AppendLine(
+                $"- `{file}` — the change is on this branch and will not be published until you allow or drop it.");
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>The line for a locked-files decision answered Drop, or null when it is not one or a review saw it.</summary>
+    private async Task<string?> DroppedLineAsync(
+        Run run,
+        int position,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var step = run.Steps[position];
+
+        if (step.Origin != RunStepOrigin.LockedFiles || step.Decision != DecideAnswer.Drop)
+        {
+            return null;
+        }
+
+        if (run.Steps
+            .Skip(position + 1)
+            .Any(later => later is { Kind: RunStepKind.Review, State: RunStepState.Succeeded }))
+        {
+            return null;
+        }
+
+        IReadOnlyList<string> dropped;
+
+        try
+        {
+            dropped = step.HeldFiles
+                ?? (position > 0 && run.Steps[position - 1].Commit is { } commit && lockedFiles is not null
+                    ? await lockedFiles.HeldByAsync(directory, commit, cancellationToken)
+                    : []);
+        }
+        catch (GitCommandException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not read what a drop named", run.Id);
+
+            return null;
+        }
+
+        if (dropped.Count == 0)
+        {
+            return null;
+        }
+
+        // A bullet, like the step lines it sits among: see the conflict judge's line.
+        var names = FileListText.FilesNamed([.. dropped.Select(file => $"`{file}`")]);
+        var line = $"- The person dropped the change to the locked {(dropped.Count == 1 ? "file" : "files")} {names}.";
+
+        foreach (var file in dropped)
+        {
+            var ran = await AgentStepsWhileInForceAsync(run, position, directory, file, cancellationToken);
+
+            if (ran.Count > 0)
+            {
+                line += $" `{file}` was in force, in the agent's version, while these steps ran: {string.Join(", ", ran)}.";
+            }
+        }
+
+        return line;
+    }
+
+    /// <summary>The agent steps that ran between the commit last changing a file and the Drop.</summary>
+    private async Task<IReadOnlyList<string>> AgentStepsWhileInForceAsync(
+        Run run,
+        int decision,
+        string directory,
+        string file,
+        CancellationToken cancellationToken)
+    {
+        if (lockedFiles is null)
+        {
+            return [];
+        }
+
+        var changedAt = -1;
+
+        for (var position = 0; position < decision; position++)
+        {
+            if (run.Steps[position].Commit is not { Length: > 0 } commit)
+            {
+                continue;
+            }
+
+            try
+            {
+                if ((await lockedFiles.HeldByAsync(directory, commit, cancellationToken))
+                    .Contains(file, StringComparer.Ordinal))
+                {
+                    changedAt = position;
+                }
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not read a step's held files", run.Id);
+
+                return [];
+            }
+        }
+
+        // A change no step's commit names, such as a person's own, was never an agent's version,
+        // so no step ran while it was in force.
+        if (changedAt < 0)
+        {
+            return [];
+        }
+
+        return run.Steps
+            .Skip(changedAt + 1)
+            .Take(decision - changedAt - 1)
+            .Where(step => step.Performer == RunPerformer.Agent)
+            .Select(step => step.Name.ToLowerInvariant())
+            .ToList();
     }
 
     /// <summary>

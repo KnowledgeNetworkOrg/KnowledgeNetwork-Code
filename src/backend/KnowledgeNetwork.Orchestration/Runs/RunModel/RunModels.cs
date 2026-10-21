@@ -168,7 +168,10 @@ public enum StepEvent
     /// <summary>A person kept a step's change to locked files.</summary>
     Allow,
 
-    /// <summary>A person dropped a step's change to locked files: the files are put back.</summary>
+    /// <summary>
+    /// A person dropped a step's change to locked files: the files go back to the version last
+    /// allowed.
+    /// </summary>
     Drop,
 
     /// <summary>A person chose Pause run at a decision.</summary>
@@ -261,7 +264,10 @@ public enum DecideAnswer
     /// <summary>At a locked-files decision: keep the step's change to the locked files.</summary>
     Allow,
 
-    /// <summary>At a locked-files decision: put the locked files back as they were before the step.</summary>
+    /// <summary>
+    /// At a locked-files decision: put the locked files back to the version the person last allowed,
+    /// on the base as the run last merged it.
+    /// </summary>
     Drop,
 }
 
@@ -448,6 +454,12 @@ public sealed record RunStep
     /// rests the run before anything is recorded.
     /// </summary>
     public DecideAnswer? Decision { get; init; }
+
+    /// <summary>
+    /// The locked files a locked-files decision asks about. Null on every other step, and on a
+    /// decision stored before the files were kept.
+    /// </summary>
+    public IReadOnlyList<string>? HeldFiles { get; init; }
 
     /// <summary>The agent's own id for this conversation, when an agent performed this step.</summary>
     public string? SessionId { get; init; }

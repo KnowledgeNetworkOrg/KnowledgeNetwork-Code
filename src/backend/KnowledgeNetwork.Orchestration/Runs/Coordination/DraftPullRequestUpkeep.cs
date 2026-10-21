@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
@@ -10,6 +11,7 @@ namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 /// <summary>Keeps each run's draft pull request in step with its steps.</summary>
 public sealed class DraftPullRequestUpkeep(
     IRunStore runs,
+    ITaskBriefBuilder briefs,
     IStepCommits commits,
     IPullRequestClient pullRequests,
     PullRequestWords pullRequestWords,
@@ -26,7 +28,8 @@ public sealed class DraftPullRequestUpkeep(
     /// that refused is tried again after the next step, and landing opens the pull request itself
     /// if the draft never made it.
     /// </remarks>
-    internal async Task KeepPullRequestCurrentAsync(string runId, int position, CancellationToken token)
+    internal async Task KeepPullRequestCurrentAsync(
+        string runId, int position, CancellationToken token, string? card = null)
     {
         if (runs.Find(runId) is not { } run)
         {
@@ -35,7 +38,7 @@ public sealed class DraftPullRequestUpkeep(
 
         if (run.PullRequestNumber is { } number)
         {
-            await RefreshDescriptionAsync(run, number, token);
+            await RefreshDescriptionAsync(run, number, token, card);
 
             return;
         }
@@ -46,7 +49,7 @@ public sealed class DraftPullRequestUpkeep(
             return;
         }
 
-        await OpenDraftAsync(run, token);
+        await OpenDraftAsync(run, token, card);
     }
 
     /// <summary>
@@ -58,7 +61,7 @@ public sealed class DraftPullRequestUpkeep(
     /// A draft that could not be opened is logged rather than failed: the run's own step
     /// succeeded, and the next step tries again.
     /// </remarks>
-    private async Task OpenDraftAsync(Run run, CancellationToken token)
+    private async Task OpenDraftAsync(Run run, CancellationToken token, string? card)
     {
         if (run is not
             {
@@ -73,6 +76,8 @@ public sealed class DraftPullRequestUpkeep(
 
         try
         {
+            card ??= await CardTextAsync(run, token);
+
             // Find or open: a stop between creating the pull request and writing its number down
             // must not leave the retry opening a second one (#194).
             if (await pullRequests.FindOpenAsync(run.Repository, branch, token) is { } adopted)
@@ -84,7 +89,7 @@ public sealed class DraftPullRequestUpkeep(
 
                 // It keeps whatever body it was opened with until this; this is the run's account
                 // of itself as it stands.
-                await RefreshDescriptionAsync(runs.Find(run.Id) ?? run, adopted.Number, token);
+                await RefreshDescriptionAsync(runs.Find(run.Id) ?? run, adopted.Number, token, card);
 
                 return;
             }
@@ -98,7 +103,7 @@ public sealed class DraftPullRequestUpkeep(
                     Head = branch,
                     Base = baseBranch,
                     Title = PullRequestWords.Title(run),
-                    Body = await pullRequestWords.BodyAsync(run, size, token),
+                    Body = await pullRequestWords.BodyAsync(run, size, token, card),
                     Draft = true,
                 },
                 token);
@@ -120,6 +125,34 @@ public sealed class DraftPullRequestUpkeep(
         }
     }
 
+    /// <summary>
+    /// The card's full text for a rebuild the walk did not start, or null when it cannot be read.
+    /// </summary>
+    /// <remarks>
+    /// The locked-file rules read the card's words: a file the card names is not waiting for the
+    /// person. A rebuild handed only the title would list such a file as waiting, while Land,
+    /// which has the whole card, holds nothing — the draft and the gate would disagree. So a
+    /// rebuild that arrives without the text (after an answer, a retry or a stop) reads the card
+    /// itself. An unreadable card is logged and leaves the title to stand in, as before.
+    /// </remarks>
+    private async Task<string?> CardTextAsync(Run run, CancellationToken token)
+    {
+        try
+        {
+            return (await briefs.BuildAsync(run, token)).CardText;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not read its card for the pull request description", run.Id);
+
+            return null;
+        }
+    }
+
     /// <summary>Saves the pull request a run now holds.</summary>
     private void Holding(string runId, PullRequest pullRequest) =>
         runs.Update(runId, current => current with
@@ -138,7 +171,8 @@ public sealed class DraftPullRequestUpkeep(
     /// the plan and the reviews as they stand. A read or a write that failed is logged and the
     /// step's own work is untouched — the next step rebuilds it again.
     /// </remarks>
-    internal async Task RefreshDescriptionAsync(Run run, int number, CancellationToken token)
+    internal async Task RefreshDescriptionAsync(
+        Run run, int number, CancellationToken token, string? card = null)
     {
         if (run is not { Directory: { Length: > 0 } directory, BaseCommit: { Length: > 0 } baseCommit })
         {
@@ -147,8 +181,10 @@ public sealed class DraftPullRequestUpkeep(
 
         try
         {
+            card ??= await CardTextAsync(run, token);
+
             var size = await commits.MeasureAsync(directory, baseCommit, "HEAD", token);
-            var body = await pullRequestWords.BodyAsync(run, size, token);
+            var body = await pullRequestWords.BodyAsync(run, size, token, card);
 
             await pullRequests.UpdateBodyAsync(run.Repository, number, body, token);
         }

@@ -42,10 +42,11 @@ public sealed class CoordinatorParts
         TimeProvider time,
         ILoggerFactory loggerFactory,
         IConflictJudge? judge = null,
-        IJudgeSessions? judgeSessions = null)
+        IJudgeSessions? judgeSessions = null,
+        ILockedFilesGuard? lockedFiles = null)
     {
         DraftPullRequests = new(
-            runs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
+            runs, briefs, commits, pullRequests, pullRequestWords, loggerFactory.CreateLogger<DraftPullRequestUpkeep>());
 
         StepMoves = new(runs, events, loggerFactory.CreateLogger<StepMoveRecording>());
 
@@ -86,7 +87,8 @@ public sealed class CoordinatorParts
             CommitPoints,
             time,
             judge,
-            loggerFactory.CreateLogger<RunLanding>());
+            loggerFactory.CreateLogger<RunLanding>(),
+            lockedFiles);
 
         Walking = new(
             runs,

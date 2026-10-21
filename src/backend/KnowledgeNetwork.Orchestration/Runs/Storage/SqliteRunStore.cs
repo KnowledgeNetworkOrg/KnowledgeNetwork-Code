@@ -1276,6 +1276,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Findings = step.Findings,
                 RanWith = step.RanWith,
                 Decision = step.Decision,
+                HeldFiles = step.HeldFiles,
                 QueueReleasedAt = step.QueueReleasedAt,
                 FilesCommittedApart = step.FilesCommittedApart is { Length: > 0 } apart
                     ? apart
@@ -1399,6 +1400,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// recorded, by the same no-upgrade reasoning as <see cref="Agent"/>.
         /// </summary>
         public DecideAnswer? Decision { get; init; }
+
+        /// <summary>
+        /// The locked files a decision asks about, or null — in every row written before they were
+        /// kept, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public string[]? HeldFiles { get; init; }
 
         /// <summary>
         /// When a person released the queue this step's allowance interruption held, or null in every

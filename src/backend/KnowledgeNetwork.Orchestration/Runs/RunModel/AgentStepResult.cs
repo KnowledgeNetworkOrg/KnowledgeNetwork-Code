@@ -69,8 +69,8 @@ public sealed record AgentStepResult
     public bool HadNoProgress { get; init; }
 
     /// <summary>
-    /// The locked files this step's commit changed, which a person must allow or drop before the run
-    /// goes on (ADR-010, addendum of 2026-10-13). Empty when it changed none.
+    /// The locked files this step's commit changed, which a person must allow or drop before the
+    /// change is published (ADR-010, addendum of 2026-10-13). Empty when it changed none.
     /// </summary>
     public IReadOnlyList<string> Held { get; init; } = [];
 

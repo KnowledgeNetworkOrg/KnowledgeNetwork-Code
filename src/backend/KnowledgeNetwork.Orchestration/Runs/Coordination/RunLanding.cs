@@ -1,4 +1,5 @@
 using KnowledgeNetwork.Orchestration.Git;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
@@ -24,7 +25,8 @@ public sealed class RunLanding(
     StepCommitPoints commitPoints,
     TimeProvider time,
     IConflictJudge? judge,
-    ILogger<RunLanding> logger)
+    ILogger<RunLanding> logger,
+    ILockedFilesGuard? lockedFiles = null)
 {
     /// <summary>
     /// The trial merge before Land: lands when the branch is clean, inserts a Resolve when it
@@ -38,7 +40,7 @@ public sealed class RunLanding(
     /// </remarks>
     /// <returns>Whether the walk carries on, which it does only to run an inserted Resolve.</returns>
     internal async Task<bool> LandOrResolveAsync(
-        string runId, Run run, LiveAttempt attempt, CancellationToken stopping)
+        string runId, Run run, LiveAttempt attempt, string card, CancellationToken stopping)
     {
         var land = run.Steps.Count - 1;
 
@@ -56,11 +58,52 @@ public sealed class RunLanding(
             return false;
         }
 
+        if (lockedFiles is not null)
+        {
+            IReadOnlyList<string> unallowed;
+
+            try
+            {
+                unallowed = await lockedFiles.UnallowedAsync(
+                    run.Directory!, run, card, attempt.Token);
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not check its locked files before landing", runId);
+
+                await stepStopping.StopAsync(
+                    runId,
+                    land,
+                    "Whether the locked files differ from the version the person allowed could not be "
+                        + $"checked, so nothing was published. {ex.Explanation}",
+                    stopping);
+
+                return false;
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                await stepStopping.InterruptBeforeAsync(runId, land, stopping);
+
+                return false;
+            }
+            catch (Exception) when (live.PersonCancelled(attempt.Token, stopping))
+            {
+                return false;
+            }
+
+            if (unallowed.Count > 0)
+            {
+                await AskAboutLockedFilesAsync(runId, run, land, unallowed, card, stopping);
+
+                return false;
+            }
+        }
+
         // A Land the person continued without resolution runs without a trial.
         if (!LoopRules.TriesBeforeLand(run))
         {
             await JudgeBeforeLandAsync(runId, run, attempt, stopping);
-            await LandAsync(runId, attempt, stopping);
+            await LandAsync(runId, attempt, card, stopping);
 
             return false;
         }
@@ -105,7 +148,7 @@ public sealed class RunLanding(
         if (decision.Change is not { } change)
         {
             await JudgeBeforeLandAsync(runId, run, attempt, stopping);
-            await LandAsync(runId, attempt, stopping);
+            await LandAsync(runId, attempt, card, stopping);
 
             return false;
         }
@@ -132,7 +175,7 @@ public sealed class RunLanding(
 
         // The outside world catches up after the write, so a person waiting at the decision reads
         // its reason in the pull request's account of the run (#194, #268).
-        await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping);
+        await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping, card);
 
         if (judge is not null && run.Judge is not null)
         {
@@ -172,6 +215,100 @@ public sealed class RunLanding(
         return false;
     }
 
+    /// <summary>
+    /// Puts one locked-files decision directly before Land, carrying every file the check held, and
+    /// leaves the run waiting there.
+    /// </summary>
+    private async Task AskAboutLockedFilesAsync(
+        string runId,
+        Run run,
+        int land,
+        IReadOnlyList<string> files,
+        string card,
+        CancellationToken stopping)
+    {
+        var decision = new RunStep
+        {
+            Name = LoopRules.DecisionName,
+            Kind = RunStepKind.Approve,
+            Performer = RunPerformer.Person,
+            Stage = RunStage.Delivery,
+            Origin = RunStepOrigin.LockedFiles,
+            HeldFiles = files,
+            Detail = await LockedFilesSentenceAsync(run, files, stopping),
+        };
+
+        var change = new LoopChange
+        {
+            InsertAfterPosition = land - 1,
+            StepCountWhenDecided = run.Steps.Count,
+            KindAtInsertPosition = run.Steps[land - 1].Kind,
+            Stage = RunStage.Delivery,
+            Added = [decision],
+            AddsADecision = true,
+        };
+
+        try
+        {
+            runs.Update(runId, current => current.Applying(change));
+        }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogError(ex, "Run {RunId} could not write what its locked files decided", runId);
+
+            await stepStopping.StopAsync(
+                runId,
+                land,
+                "The run's list changed while its locked files were checked, so what follows could "
+                    + "not be written. Nothing was published.",
+                stopping);
+
+            return;
+        }
+
+        await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping, card);
+
+        runs.Update(runId, current => current.Waiting(change.InsertAfterPosition + 1, time.GetUtcNow()));
+    }
+
+    private async Task<string> LockedFilesSentenceAsync(
+        Run run,
+        IReadOnlyList<string> files,
+        CancellationToken cancellationToken)
+    {
+        var sentence =
+            $"This change leaves locked files that differ from the version the person allowed: "
+            + $"{FileListText.FilesNamed(files)}. Allow keeps the change; Drop puts back the version "
+            + "you last allowed, on the base as the run last merged it.";
+
+        var lapsed = new List<string>();
+
+        foreach (var file in files)
+        {
+            try
+            {
+                var allowed = await lockedFiles!.AllowedVersionAsync(
+                    run.Directory!, run, file, cancellationToken);
+
+                if (allowed.EarlierAllowNoLongerApplies)
+                {
+                    lapsed.Add(file);
+                }
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not read the allowed version of {Path}", run.Id, file);
+            }
+        }
+
+        foreach (var file in lapsed)
+        {
+            sentence += $" The change you allowed to `{file}` does not apply to the newer base, so the earlier Allow no longer counts.";
+        }
+
+        return sentence;
+    }
+
     private async Task JudgeBeforeLandAsync(string runId, Run run, LiveAttempt attempt, CancellationToken stopping)
     {
         if (judge is null || run.Judge is null)
@@ -197,7 +334,8 @@ public sealed class RunLanding(
     /// before this. Landing checks that for itself as well — it is the one step that makes work
     /// public, so it does not take its caller's word for whether it should.
     /// </remarks>
-    private async Task LandAsync(string runId, LiveAttempt attempt, CancellationToken stopping)
+    private async Task LandAsync(
+        string runId, LiveAttempt attempt, string card, CancellationToken stopping)
     {
         if (runs.Find(runId) is not { } walked)
         {
@@ -245,7 +383,7 @@ public sealed class RunLanding(
 
         try
         {
-            result = await landing.RunAsync(finished, attempt.Token);
+            result = await landing.RunAsync(finished, attempt.Token, card);
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -302,7 +440,7 @@ public sealed class RunLanding(
             // Landing built the description while its own step was still running, so the run block
             // it left names the landing step as running. Rebuilt here from the finished run, so a
             // computer with no record draws the landing step done with its sentence.
-            await draftPullRequests.RefreshDescriptionAsync(landed, number, stopping);
+            await draftPullRequests.RefreshDescriptionAsync(landed, number, stopping, card);
 
             await reporter.ReportAsync(landed, RunMoment.PullRequestOpened, attempt.Token);
         }

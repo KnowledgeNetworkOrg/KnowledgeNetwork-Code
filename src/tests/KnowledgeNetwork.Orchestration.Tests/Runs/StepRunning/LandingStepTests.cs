@@ -100,7 +100,7 @@ public sealed class LandingStepTests
 
         var github = new PretendPullRequests();
 
-        await Land(repository, github, _ => run
+        await Land(repository, github, r => run
             .Recording(1, plan, null)
             .Recording(2, edit, null));
 
@@ -869,6 +869,67 @@ public sealed class LandingStepTests
         github.Asked!.Body.ShouldContain("1 file, 1 lines added and 0 removed", Case.Sensitive);
     }
 
+    [NeedsGitFact]
+    public async Task RunAsync_LockedFileDiffersFromAllowed_PublishesNothingAndNamesIt()
+    {
+        var (repository, run) = await LockedFileRunAsync();
+        using var _ = repository;
+
+        var github = new PretendPullRequests();
+        var result = await Land(
+            repository,
+            github,
+            r => run,
+            lockedFiles: new LockedFilesGuard(repository.Git));
+
+        result.Succeeded.ShouldBeFalse();
+        result.Detail.ShouldBe(
+            "Nothing was published, because the locked files CLAUDE.md differ from the version the "
+            + "person allowed. Retry Land to be asked about them.");
+        github.Calls.ShouldBeEmpty();
+        (await repository.OriginHasBranchAsync(Branch)).ShouldBeFalse("a held change was published");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_LockedFileDiffersFromAllowed_DoesNotMarkItsDraftReady()
+    {
+        var (repository, run) = await LockedFileRunAsync();
+        using var _ = repository;
+
+        var github = new PretendPullRequests();
+        var result = await Land(
+            repository,
+            github,
+            r => Drafted(run),
+            lockedFiles: new LockedFilesGuard(repository.Git));
+
+        result.Succeeded.ShouldBeFalse();
+        github.Ready.ShouldBeNull();
+        github.Calls.ShouldBeEmpty();
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_LockedFileDiffersFromAllowed_DoesNotFinishAnAdoptedPullRequest()
+    {
+        var (repository, run) = await LockedFileRunAsync();
+        using var _ = repository;
+
+        var github = new PretendPullRequests
+        {
+            Found = new PullRequest(50, "https://github.com/someone/some-repo/pull/50"),
+        };
+
+        var result = await Land(
+            repository,
+            github,
+            r => run,
+            lockedFiles: new LockedFilesGuard(repository.Git));
+
+        result.Succeeded.ShouldBeFalse();
+        github.Ready.ShouldBeNull();
+        github.Calls.ShouldBeEmpty();
+    }
+
     private static readonly IRunRecordFile Record = new RunRecordFile(NullLogger<RunRecordFile>.Instance);
 
     /// <summary>The run as landing meets it when the draft already opened mid-run (#144).</summary>
@@ -938,7 +999,8 @@ public sealed class LandingStepTests
         Func<Run, Run>? adjust = null,
         IStepCommits? commits = null,
         RunOptions? options = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        ILockedFilesGuard? lockedFiles = null)
     {
         var run = NewRun(repository);
         var stepCommits = commits ?? repository.Commits;
@@ -951,9 +1013,26 @@ public sealed class LandingStepTests
             new PullRequestWords(stepCommits, NullLogger<PullRequestWords>.Instance),
             new FixedOptions<RunOptions>(options ?? new RunOptions()),
             time ?? TimeProvider.System,
-            NullLogger<LandingStep>.Instance);
+            NullLogger<LandingStep>.Instance,
+            lockedFiles);
 
         return await landing.RunAsync(adjust is null ? run : adjust(run));
+    }
+
+    /// <summary>A run whose branch changes CLAUDE.md after the base locked it.</summary>
+    private static async Task<(TempOriginRepository Repository, Run Run)> LockedFileRunAsync()
+    {
+        var repository = await TempOriginRepository.NewAsync(Branch);
+
+        await repository.AdvanceBaseAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\n");
+        await repository.AdvanceBaseAsync("CLAUDE.md", "rules\n");
+        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
+        await repository.Git.RunAsync(repository.Directory, ["merge", "--ff-only", "origin/main"]);
+
+        await repository.WriteAsync("CLAUDE.md", "rules, changed\n");
+        await repository.CommitAsync("Change #35", "CLAUDE.md", "rules, changed\n");
+
+        return (repository, NewRun(repository));
     }
 
     /// <summary>Commits that work until the assumptions are read, where git cannot be started.</summary>
