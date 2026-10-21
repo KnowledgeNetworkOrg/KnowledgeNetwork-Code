@@ -47,12 +47,21 @@ internal sealed class RunBuilder
 
     private JudgePick? judge;
 
+    private bool inTheReviewBlock;
+
     private RunBuilder()
     {
     }
 
-    /// <summary>The usual run, on the default workflow's steps.</summary>
+    /// <summary>
+    /// The usual run, on the steps a run stored before the review block holds: a Review, then a Check,
+    /// and no step in a block, so it is under the rules it started with. <see cref="InTheReviewBlock"/>
+    /// is the run a start makes now.
+    /// </summary>
     public static RunBuilder Usual() => new();
+
+    /// <summary>The usual run, on the default workflow's steps: the Check and the Review as one block.</summary>
+    public static RunBuilder InTheReviewBlock() => new() { inTheReviewBlock = true };
 
     /// <summary>The usual run, on these steps in this order.</summary>
     public static RunBuilder WithSteps(params StepBuilder[] steps) => new() { steps = steps };
@@ -150,7 +159,17 @@ internal sealed class RunBuilder
 
     public Run Build()
     {
-        var listed = steps is null ? Workflow.Default.NewSteps() : Numbered(steps);
+        var listed = steps is not null
+            ? Numbered(steps)
+            : inTheReviewBlock
+                ? Workflow.Default.NewSteps()
+                : Workflow.NewSteps(
+                [
+                    .. WorkflowStepsBuilder.OfKinds(
+                        RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Review).Select(
+                        step => step.Kind == RunStepKind.Review ? step with { MaxFixes = Workflow.DefaultMaxFixes } : step),
+                    .. WorkflowStepsBuilder.OfKinds(RunStepKind.Check, RunStepKind.Land),
+                ]);
 
         return new()
         {

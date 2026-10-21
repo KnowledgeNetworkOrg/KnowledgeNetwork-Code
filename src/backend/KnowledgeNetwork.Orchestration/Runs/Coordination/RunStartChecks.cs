@@ -17,7 +17,8 @@ public static class RunStartChecks
     /// and prepare pushes nothing. The list's stages must never move backwards and must end in Delivery,
     /// so the board only ever shows a run moving left to right — since a default stage is never
     /// earlier than the step before it, only an explicitly given stage can trip either of those.
-    /// Anything else about a list is the business of whoever edits it.
+    /// The review block must sit in the Review stage, and a Check needs an Edit to review the change
+    /// of (ADR-013 §1). Anything else about a list is the business of whoever edits it.
     /// </remarks>
     internal static string? Unrunnable(IReadOnlyList<WorkflowStep> list)
     {
@@ -57,6 +58,21 @@ public static class RunStartChecks
         if (stages[^1] != RunStage.Delivery)
         {
             return "A run's last step must sit in the Delivery stage, because that is where the board shows a finished run.";
+        }
+
+        // Read from a list Workflow.WithReviewBlock has been through, so the block is one Check
+        // directly followed by one Review and only a stage given to an earlier step can move it.
+        if (list.Any(step => step.Kind == RunStepKind.Check) && !list.Any(step => step.Kind == RunStepKind.Edit))
+        {
+            return "The review block reviews a change: put an Edit step before it.";
+        }
+
+        var block = Workflow.BlockStart(list.Select(step => step.Kind).ToList());
+
+        if (block >= 0 && (stages[block] != RunStage.Review || stages[block + 1] != RunStage.Review))
+        {
+            return "This list's review block must sit in the Review stage: its Check and its Review are "
+                + "one piece, after the change is made and before Land.";
         }
 
         return null;

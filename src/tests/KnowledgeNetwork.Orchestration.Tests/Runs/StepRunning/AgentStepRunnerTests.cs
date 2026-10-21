@@ -48,13 +48,12 @@ public sealed partial class AgentStepRunnerTests
     {
         var runner = new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits).Build();
 
-        // The default list holds each kind once, so the kind is enough to find the position.
-        var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == kind);
+        var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
 
-        return await runner.RunAsync(
-            RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build(),
-            position,
-            Brief);
+        // The usual run holds each kind once, so the kind is enough to find the position.
+        var position = run.Steps.ToList().FindIndex(step => step.Kind == kind);
+
+        return await runner.RunAsync(run, position, Brief);
     }
 
     /// <summary>The three answers a reviewer may press, and one in a different case.</summary>

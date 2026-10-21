@@ -31,10 +31,13 @@ public enum RunStepOrigin
     /// <summary>Copied from the workflow when the run started. The default, and never null.</summary>
     Workflow,
 
-    /// <summary>Inserted by the review loop: a Fix, a Review, or the Decide step.</summary>
+    /// <summary>Inserted by the review loop: a Fix, a Review, in the review block a Check, or the Decide step.</summary>
     ReviewLoop,
 
-    /// <summary>Inserted by the check loop: a Fix, a Check, or the Decide step.</summary>
+    /// <summary>
+    /// Inserted by the check loop of a run stored before the review block: a Fix, a Check, or the
+    /// Decide step.
+    /// </summary>
     CheckLoop,
 
     /// <summary>
@@ -360,6 +363,16 @@ public enum RunStage
     Delivery,
 }
 
+/// <summary>Which half of the review block a step belongs to (ADR-013 §1).</summary>
+public enum RunStepBlockPart
+{
+    /// <summary>The block's Check, and the Fix answering it.</summary>
+    Tests,
+
+    /// <summary>The block's Review, and the Fix answering it.</summary>
+    Reviews,
+}
+
 /// <summary>One step of one run.</summary>
 public sealed record RunStep
 {
@@ -443,6 +456,18 @@ public sealed record RunStep
     public RunStepOrigin Origin { get; init; } = RunStepOrigin.Workflow;
 
     public int? Round { get; init; }
+
+    /// <summary>
+    /// The part of the review block this step belongs to, or null outside the block. A run is a
+    /// block run exactly when one of its steps carries a part, and no run stored before the block
+    /// existed does, which is what keeps those runs under the rules they started with.
+    /// </summary>
+    /// <remarks>
+    /// On a decision the loop inserted, the part of the step it follows; on a conflict judge's
+    /// decision, the part of the step after it when the review loop added that step. Decided by
+    /// ADR-013 §1.
+    /// </remarks>
+    public RunStepBlockPart? BlockPart { get; init; }
 
     /// <summary>
     /// What a Check step's agent pressed: PASS, FAIL or BLOCKED (#420; a Check recorded before then
@@ -666,13 +691,14 @@ public sealed record Workflow
     public required IReadOnlyList<WorkflowStep> Steps { get; init; }
 
     /// <summary>
-    /// The built-in list: prepare, plan, edit, review, check, land, each named for its own kind —
+    /// The built-in list: prepare, plan, edit, check, review, land, each named for its own kind —
     /// decided by the owner on 2026-09-15, so the word on screen is the word the engine dispatches
     /// on.
     /// </summary>
     /// <remarks>
-    /// The Review is where the review loop starts, and Check stays after it so the build and tests
-    /// judge the final code (<c>ADR-008-loops-live-inside-a-stage.md</c>).
+    /// The Check and the Review are one sealed block (ADR-013 §1): the tests run first, then the
+    /// reviews, then the tests again if the reviews changed the code, and the review loop adds the
+    /// rest. <see cref="WithReviewBlock"/> reads any other list as holding this block.
     /// </remarks>
     public static Workflow Default { get; } = new()
     {
@@ -682,14 +708,123 @@ public sealed record Workflow
             Step(RunStepKind.Prepare),
             Step(RunStepKind.Plan),
             Step(RunStepKind.Edit),
-            Step(RunStepKind.Review) with { MaxFixes = DefaultMaxFixes },
             Step(RunStepKind.Check),
+            Step(RunStepKind.Review) with { MaxFixes = DefaultMaxFixes },
             Step(RunStepKind.Land),
         ],
     };
 
-    /// <summary>The owner's upper bound on a review loop's Fix steps (ADR-008), and the setting's default.</summary>
+    /// <summary>
+    /// The owner's upper bound on a review loop's Fix steps (ADR-008), and the setting's default:
+    /// inside the review block, the review Fixes' default.
+    /// </summary>
     public const int DefaultMaxFixes = 5;
+
+    /// <summary>
+    /// The list as the review block rule reads it (ADR-013 §1): at most one block, a Check directly
+    /// followed by a Review, after the last Edit.
+    /// </summary>
+    /// <remarks>
+    /// Steps before the first Edit stay where they are, a Review among them being a plan review
+    /// outside the block, but a Check among them moves into it. Every other Check and every Review
+    /// after the first Edit is taken out, and one Check and one Review go in where the first taken
+    /// out after the last Edit sat, or directly after the last Edit when none did, so no Edit comes
+    /// after the block untested and unreviewed. Each keeps the name, agent, model and effort of the
+    /// first of its kind taken out, the Review its <see cref="WorkflowStep.MaxFixes"/> or
+    /// <see cref="DefaultMaxFixes"/> when it had none, and a half the list lacked is the default's;
+    /// a given stage is not kept. A list with no Edit has no change to review and comes back as it
+    /// was, and so does one with neither a Check nor a Review after an Edit. Applying it again
+    /// changes nothing.
+    /// </remarks>
+    public static IReadOnlyList<WorkflowStep> WithReviewBlock(IReadOnlyList<WorkflowStep> steps)
+    {
+        var firstEdit = -1;
+        var lastEdit = -1;
+
+        for (var index = 0; index < steps.Count; index++)
+        {
+            if (steps[index].Kind != RunStepKind.Edit)
+            {
+                continue;
+            }
+
+            firstEdit = firstEdit < 0 ? index : firstEdit;
+            lastEdit = index;
+        }
+
+        if (firstEdit < 0)
+        {
+            return steps;
+        }
+
+        var taken = Enumerable.Range(0, steps.Count)
+            .Where(index => steps[index].Kind == RunStepKind.Check
+                || (steps[index].Kind == RunStepKind.Review && index > firstEdit))
+            .ToList();
+
+        if (taken.Count == 0)
+        {
+            return steps;
+        }
+
+        var check = taken.Select(index => steps[index]).FirstOrDefault(step => step.Kind == RunStepKind.Check)
+            ?? Step(RunStepKind.Check);
+        var review = taken.Select(index => steps[index]).FirstOrDefault(step => step.Kind == RunStepKind.Review)
+            ?? Step(RunStepKind.Review);
+
+        var block = new List<WorkflowStep>
+        {
+            Step(RunStepKind.Check) with
+            {
+                Name = check.Name,
+                Performer = check.Performer,
+                Agent = check.Agent,
+                Model = check.Model,
+                Effort = check.Effort,
+            },
+            Step(RunStepKind.Review) with
+            {
+                Name = review.Name,
+                Performer = review.Performer,
+                Agent = review.Agent,
+                Model = review.Model,
+                Effort = review.Effort,
+                MaxFixes = review.MaxFixes ?? DefaultMaxFixes,
+            },
+        };
+
+        var after = taken.FirstOrDefault(index => index > lastEdit, -1);
+        var kept = Enumerable.Range(0, steps.Count).Where(index => !taken.Contains(index)).ToList();
+        var at = kept.Count(index => after >= 0 ? index < after : index <= lastEdit);
+
+        return
+        [
+            .. kept.Take(at).Select(index => steps[index]),
+            .. block,
+            .. kept.Skip(at).Select(index => steps[index]),
+        ];
+    }
+
+    /// <summary>
+    /// Where the review block's Check sits in a list of kinds: the first Check directly followed by
+    /// a Review after an Edit, or -1 when the list holds none.
+    /// </summary>
+    internal static int BlockStart(IReadOnlyList<RunStepKind> kinds)
+    {
+        var sawEdit = false;
+
+        for (var index = 0; index + 1 < kinds.Count; index++)
+        {
+            sawEdit |= kinds[index] == RunStepKind.Edit;
+
+            if (sawEdit && kinds[index] == RunStepKind.Check && kinds[index + 1] == RunStepKind.Review)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
 
     /// <summary>
     /// Who performs a step of this kind: the tool for prepare and land, the agent for plan, edit,
@@ -711,6 +846,7 @@ public sealed record Workflow
     {
         var list = steps.ToList();
         var stages = DefaultStages(list.Select(step => (step.Kind, step.Stage)));
+        var block = BlockStart(list.Select(step => step.Kind).ToList());
 
         return list
             .Select((step, index) => new RunStep
@@ -720,6 +856,7 @@ public sealed record Workflow
                 Kind = step.Kind,
                 Performer = step.Performer,
                 Stage = stages[index],
+                BlockPart = PartAt(block, index),
 
                 // Blank means "not set" rather than a name to look up, and trimming here keeps the
                 // name the run stores identical to the one StartAsync validated against the registry.
@@ -731,16 +868,31 @@ public sealed record Workflow
             .ToList();
     }
 
+    private static RunStepBlockPart? PartAt(int block, int index)
+    {
+        if (block < 0)
+        {
+            return null;
+        }
+
+        if (index == block)
+        {
+            return RunStepBlockPart.Tests;
+        }
+
+        return index == block + 1 ? RunStepBlockPart.Reviews : null;
+    }
+
     /// <summary>
     /// Every step's stage on the run board, resolved left to right along a list.
     /// </summary>
     /// <remarks>
     /// An explicitly given stage is kept exactly as given. Everything else takes its kind's own
     /// stage — Prepare and Plan sit in Plan; Approve and a Review with no Edit before it in the
-    /// list sit in PlanReview, and a Review with one sits in Review; Edit and Check sit in
-    /// Implementation; Land sits in Delivery — or the stage of the step before it, whichever is later,
-    /// so a fix-up edit and check that follow a review stay in Review rather than sending the run
-    /// back to Implementation.
+    /// list sit in PlanReview, and a Review with one sits in Review, where a Check sits too, since
+    /// a Check exists only in the review block; Edit sits in Implementation; Land sits in Delivery —
+    /// or the stage of the step before it, whichever is later, so a fix-up edit that follows a
+    /// review stays in Review rather than sending the run back to Implementation.
     /// <para>
     /// Public rather than private to <see cref="Workflow"/>: <see cref="RunCoordinator"/> resolves a
     /// list's stages before any run exists, to refuse one that would move backwards or not end in
@@ -778,7 +930,8 @@ public sealed record Workflow
         RunStepKind.Prepare or RunStepKind.Plan => RunStage.Plan,
         RunStepKind.Approve => RunStage.PlanReview,
         RunStepKind.Review => sawEditBefore ? RunStage.Review : RunStage.PlanReview,
-        RunStepKind.Edit or RunStepKind.Check => RunStage.Implementation,
+        RunStepKind.Check => RunStage.Review,
+        RunStepKind.Edit => RunStage.Implementation,
         RunStepKind.Land => RunStage.Delivery,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "This step kind has no stage."),
     };

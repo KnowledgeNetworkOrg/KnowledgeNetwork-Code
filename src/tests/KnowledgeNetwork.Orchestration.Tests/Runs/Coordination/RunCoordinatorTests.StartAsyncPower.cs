@@ -131,7 +131,7 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(steps, power: power);
 
         run.State.ShouldBe(RunState.Finished);
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
     }
 
     [Fact]

@@ -30,6 +30,8 @@ internal sealed class StepBuilder
 
     private int? round;
 
+    private RunStepBlockPart? blockPart;
+
     private StepBuilder(RunStepKind kind)
     {
         this.kind = kind;
@@ -116,6 +118,14 @@ internal sealed class StepBuilder
         return this;
     }
 
+    /// <summary>A step of the review block: its Check, its Review, or a Fix or decision of either part.</summary>
+    public StepBuilder InTheBlock(RunStepBlockPart part)
+    {
+        blockPart = part;
+
+        return this;
+    }
+
     /// <summary>
     /// The step alone, in the stage its kind sits in by default, numbered 0. The store refuses a
     /// step numbered below 1, so a step reaches the store inside a run made by
@@ -141,5 +151,6 @@ internal sealed class StepBuilder
         MaxFixes = maxFixes,
         Origin = origin,
         Round = round,
+        BlockPart = blockPart,
     };
 }

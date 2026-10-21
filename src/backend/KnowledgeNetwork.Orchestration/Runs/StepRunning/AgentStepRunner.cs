@@ -111,8 +111,9 @@ public sealed class AgentStepRunner(
         // the prompt and the rule that judges it cannot disagree. Only a fix answering a review
         // raises a flag. Either fix may change nothing if it says why (#477): a review's finding
         // may need no change, and a check may fail on a flaky test or on a failure the card may not
-        // touch. The check loop puts a Check after every fix it adds, and a real failure fails that
-        // Check again. A Resolve is an Edit too but answers a merge, never a review or a check. See
+        // touch. The review block (or, in a run stored before it, the check loop) puts a Check after
+        // every test fix it adds, and a real failure fails that Check again. A Resolve is an Edit
+        // too but answers a merge, never a review or a check. See
         // <see cref="AnsweredBy"/> for why a fix that raised a flag and was continued from is still
         // read as answering its review rather than the flagging fix that now sits before it.
         var answeredStep = StepInstructions.AnsweredBy(run, position);

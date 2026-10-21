@@ -849,6 +849,42 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
+    public void FixAfterCheck_ReviewFollows_SaysSoAndKeepsTheFixToTheFailure()
+    {
+        // A test Fix of the review block is read by the reviews after the tests, so it is not told
+        // that nothing reviews it.
+        var prompt = AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.", reviewFollows: true);
+
+        prompt.ShouldContain(
+            "Change only what the failure needs. Do not refactor, tidy or start new work; a review follows.",
+            Case.Sensitive);
+        prompt.ShouldNotContain("this fix is not reviewed", Case.Sensitive);
+    }
+
+    [Fact]
+    public void FixAfterCheck_NoReviewFollows_SaysThisFixIsNotReviewed()
+    {
+        // The Land loop's Fix, and a test Fix after the reviews ended, reach the pull request unreviewed.
+        var prompt = AgentPrompts.FixAfterCheck(Brief, "FAIL\nReaderTests fails.", reviewFollows: false);
+
+        prompt.ShouldContain(
+            "Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.",
+            Case.Sensitive);
+        prompt.ShouldNotContain("a review follows", Case.Sensitive);
+    }
+
+    [Fact]
+    public void For_EditAfterCheckThatAReviewFollows_ReturnsFixAfterCheckPromptTellingSo()
+    {
+        AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput(
+                    "the check", AfterAgentStep: RunStepKind.Check, ReviewFollows: true))
+            .ShouldBe(AgentPrompts.FixAfterCheck(Brief, "the check", reviewFollows: true));
+    }
+
+    [Fact]
     public void Plan_WithAnAnswer_CarriesIt()
     {
         // A Plan placed after a gate is still a later agent step, so it is handed the answer too.

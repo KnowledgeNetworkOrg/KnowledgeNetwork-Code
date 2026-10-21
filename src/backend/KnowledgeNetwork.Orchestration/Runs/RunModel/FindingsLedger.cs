@@ -153,6 +153,7 @@ public static class FindingsLedger
             .GroupBy(step => step.Id)
             .ToDictionary(group => group.Key, group => group.First());
         var state = new State();
+        var blockRun = LoopRules.IsBlockRun(run);
 
         for (var position = 0; position < count && position < run.Steps.Count; position++)
         {
@@ -227,7 +228,7 @@ public static class FindingsLedger
 
             if (LoopRules.IsDecision(step) && LoopRules.AnswerAt(step) == DecideAnswer.ContinueWithoutResolution)
             {
-                LeaveLoop(state, step, steps);
+                LeaveLoop(state, step, steps, blockRun);
             }
         }
 
@@ -376,11 +377,20 @@ public static class FindingsLedger
         }
     }
 
+    /// <summary>
+    /// Marks Left every open finding raised in the loop a Continue without resolution ended. In the
+    /// review block that is one part of it, the Check's failures or the Review's findings, and a
+    /// decision that ended no part leaves none.
+    /// </summary>
     private static void LeaveLoop(
         State state,
         RunStep decision,
-        IReadOnlyDictionary<int, RunStep> steps)
+        IReadOnlyDictionary<int, RunStep> steps,
+        bool blockRun)
     {
+        var ended = decision.EndedLoop ?? decision.Origin;
+        var part = LoopRules.PartEndedBy(decision);
+
         foreach (var finding in state.Values)
         {
             if (finding.Status is not (FindingStatus.Open or FindingStatus.ClaimedFixed)
@@ -389,7 +399,17 @@ public static class FindingsLedger
                 continue;
             }
 
-            if (LoopRules.OwnerOf(raisedBy)?.Name == (decision.EndedLoop ?? decision.Origin))
+            if (blockRun && ended == RunStepOrigin.ReviewLoop)
+            {
+                if (part is not null && raisedBy.BlockPart == part)
+                {
+                    finding.Status = FindingStatus.Left;
+                }
+
+                continue;
+            }
+
+            if (LoopRules.OwnerOf(raisedBy)?.Name == ended)
             {
                 finding.Status = FindingStatus.Left;
             }

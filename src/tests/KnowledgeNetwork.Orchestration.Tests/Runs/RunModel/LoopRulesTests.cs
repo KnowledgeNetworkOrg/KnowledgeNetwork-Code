@@ -7,7 +7,7 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.RunModel;
 /// The three loops decided in one place: who owns a step's ending, what each loop adds or asks after
 /// a result, and what each does with a person's answer (<c>ADR-008</c> §3).
 /// </summary>
-public sealed class LoopRulesTests
+public sealed partial class LoopRulesTests
 {
     private const RunStepOrigin W = RunStepOrigin.Workflow;
     private const RunStepOrigin RL = RunStepOrigin.ReviewLoop;
@@ -33,11 +33,15 @@ public sealed class LoopRulesTests
             {
                 foreach (var origin in Enum.GetValues<RunStepOrigin>())
                 {
-                    var step = StepBuilder.Of(kind).Named("Any").InStage(stage).InsertedBy(origin).Build();
-
-                    if (LoopRules.Forms.Count(form => form.Owns.Any(match => match.Matches(step))) > 1)
+                    foreach (var part in new RunStepBlockPart?[] { null, RunStepBlockPart.Tests, RunStepBlockPart.Reviews })
                     {
-                        shared.Add($"{kind} in {stage} of {origin}");
+                        var builder = StepBuilder.Of(kind).Named("Any").InStage(stage).InsertedBy(origin);
+                        var step = (part is { } given ? builder.InTheBlock(given) : builder).Build();
+
+                        if (LoopRules.Forms.Count(form => form.Owns.Any(match => match.Matches(step))) > 1)
+                        {
+                            shared.Add($"{kind} in {stage} of {origin} in part {part}");
+                        }
                     }
                 }
             }
@@ -73,8 +77,10 @@ public sealed class LoopRulesTests
     public void Forms_Always_OwnExactlyTheStepsEachLoopDecides()
     {
         // A step no loop owns has no one to decide its ending: a FAIL or REVISE goes unanswered.
-        LoopRules.Review.Owns.Select(Described).ShouldBe(["Review/Review/any", "Edit/Review/Workflow+ReviewLoop"]);
-        LoopRules.Check.Owns.Select(Described).ShouldBe(["Check/any/Workflow+CheckLoop", "Edit/any/CheckLoop"]);
+        LoopRules.Review.Owns.Select(Described).ShouldBe(
+            ["Review/Review/any", "Check/Review/Workflow+ReviewLoop/in the block", "Edit/Review/Workflow+ReviewLoop"]);
+        LoopRules.Check.Owns.Select(Described).ShouldBe(
+            ["Check/any/Workflow+CheckLoop/outside the block", "Edit/any/CheckLoop"]);
         LoopRules.Land.Owns.Select(Described).ShouldBe(["Edit/any/LandLoop", "Check/any/LandLoop"]);
     }
 
@@ -2290,7 +2296,13 @@ public sealed class LoopRulesTests
 
     private static string Described(StepMatch match) =>
         $"{match.Kind}/{match.Stage?.ToString() ?? "any"}/"
-        + (match.Origins.Count == 0 ? "any" : string.Join("+", match.Origins));
+        + (match.Origins.Count == 0 ? "any" : string.Join("+", match.Origins))
+        + match.InBlock switch
+        {
+            true => "/in the block",
+            false => "/outside the block",
+            null => "",
+        };
 
     private static void AssertChange(
         LoopChange? change,

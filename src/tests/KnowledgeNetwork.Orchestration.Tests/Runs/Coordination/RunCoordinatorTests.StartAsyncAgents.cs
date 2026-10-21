@@ -44,7 +44,7 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        run.Steps.Skip(3).Take(2)
+        run.Steps.Skip(4).Take(2)
             .Select(step => (step.Agent, step.Model, step.Effort))
             .ShouldBe(new (string?, string?, string?)[] { ("claude", "haiku", "high"), ("claude", "reviewer", "max") });
     }
@@ -69,7 +69,7 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        run.Steps.Skip(3).Take(2)
+        run.Steps.Skip(4).Take(2)
             .Select(step => (step.Kind, step.Effort))
             .ShouldBe(new (RunStepKind, string?)[] { (RunStepKind.Edit, "high"), (RunStepKind.Review, "max") });
     }
@@ -327,8 +327,8 @@ public sealed partial class RunCoordinatorTests
             .Select(step => (step.Agent, step.Model, step.Effort))
             .ShouldBe(new (string?, string?, string?)[] { ("claude", "haiku", "high"), ("claude", "checker", "max") });
 
-        // The Check sat in Implementation, with no review before it, and its loop stays there.
-        run.Steps.Skip(2).Take(3).Select(step => step.Stage).ShouldBe([RunStage.Implementation, RunStage.Implementation, RunStage.Implementation]);
+        // The Check exists only in the review block, so it and its loop sit in the Review stage.
+        run.Steps.Skip(2).Take(3).Select(step => step.Stage).ShouldBe([RunStage.Review, RunStage.Review, RunStage.Review]);
 
         run.State.ShouldBe(RunState.Finished);
     }

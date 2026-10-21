@@ -441,13 +441,13 @@ public sealed partial class RunCoordinatorTests
         await WithFreshStore(async store =>
         {
             var kinds = WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Land);
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Land);
 
             var backwards = kinds
                 .Select((step, index) => index switch
                 {
-                    2 => step with { Stage = RunStage.Review },
-                    3 => step with { Stage = RunStage.Implementation },
+                    1 => step with { Stage = RunStage.Review },
+                    2 => step with { Stage = RunStage.Implementation },
                     _ => step,
                 })
                 .ToList();
@@ -462,6 +462,77 @@ public sealed partial class RunCoordinatorTests
             refused.Message.ShouldEndWith(".", Case.Sensitive);
             store.All().ShouldBeEmpty();
         });
+    }
+
+    [Fact]
+    public async Task StartAsync_EditGivenDeliveryBeforeTheBlock_RefusedWithASentence()
+    {
+        // The Edit's stage carries the block past Review, and the block is one piece in that stage.
+        await WithFreshStore(async store =>
+        {
+            var list = Workflow.Default.Steps
+                .Select(step => step.Kind == RunStepKind.Edit ? step with { Stage = RunStage.Delivery } : step)
+                .ToList();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(list))
+                .Build();
+
+            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request()))).ShouldBeOfType<ArgumentException>();
+
+            refused.Message.ShouldBe(
+                "This list's review block must sit in the Review stage: its Check and its Review are one piece, "
+                + "after the change is made and before Land.");
+            store.All().ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckButNoEdit_RefusedWithASentence()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithWorkflows(new ListSource(WorkflowStepsBuilder.OfKinds(
+                    RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Check, RunStepKind.Land)))
+                .Build();
+
+            var refused = (await Should.ThrowAsync<ArgumentException>(() => coordinator.StartAsync(Request()))).ShouldBeOfType<ArgumentException>();
+
+            refused.Message.ShouldBe("The review block reviews a change: put an Edit step before it.");
+            store.All().ShouldBeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ListWithAReviewBeforeTheCheck_RunsTheBlockCheckFirst()
+    {
+        // A list saved before the block is read as holding it before anything checks it (#77).
+        var steps = new PretendSteps(PretendSteps.Fine);
+
+        var run = await RunToCompletion(
+            steps,
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Review, RunStepKind.Check, RunStepKind.Land)));
+
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
+        run.Steps.Select(step => step.BlockPart).ShouldBe(
+            [null, null, null, RunStepBlockPart.Tests, RunStepBlockPart.Reviews, null]);
+        run.State.ShouldBe(RunState.Finished);
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckBeforeAnyEdit_MovesTheCheckIntoTheBlockAndRuns()
+    {
+        var steps = new PretendSteps(PretendSteps.Fine);
+
+        var run = await RunToCompletion(
+            steps,
+            workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
+                RunStepKind.Prepare, RunStepKind.Check, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Land)));
+
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Check", "Review", "Land"]);
+        run.State.ShouldBe(RunState.Finished);
     }
 
     [Fact]

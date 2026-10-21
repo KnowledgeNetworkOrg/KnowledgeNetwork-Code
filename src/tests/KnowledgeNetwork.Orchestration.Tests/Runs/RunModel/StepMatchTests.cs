@@ -60,6 +60,30 @@ public sealed class StepMatchTests
         match.Matches(Step(RunStepKind.Edit, RunStage.Review, RunStepOrigin.LandLoop)).ShouldBeFalse();
     }
 
-    private static RunStep Step(RunStepKind kind, RunStage stage, RunStepOrigin origin) =>
-        StepBuilder.Of(kind).Named("Any").InStage(stage).InsertedBy(origin).Build();
+    [Fact]
+    public void Matches_InBlockTrue_MatchesOnlyAStepWithAPart()
+    {
+        // An old run's workflow Check already sits in the Review stage, so only the part a step
+        // carries tells the review block's Check from it.
+        var match = new StepMatch { Kind = RunStepKind.Check, Stage = RunStage.Review, InBlock = true };
+
+        match.Matches(Step(RunStepKind.Check, RunStage.Review, RunStepOrigin.Workflow, RunStepBlockPart.Tests)).ShouldBeTrue();
+        match.Matches(Step(RunStepKind.Check, RunStage.Review, RunStepOrigin.Workflow)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Matches_InBlockFalse_MatchesOnlyAStepWithNoPart()
+    {
+        var match = new StepMatch { Kind = RunStepKind.Check, InBlock = false };
+
+        match.Matches(Step(RunStepKind.Check, RunStage.Review, RunStepOrigin.Workflow)).ShouldBeTrue();
+        match.Matches(Step(RunStepKind.Check, RunStage.Review, RunStepOrigin.Workflow, RunStepBlockPart.Tests)).ShouldBeFalse();
+    }
+
+    private static RunStep Step(RunStepKind kind, RunStage stage, RunStepOrigin origin, RunStepBlockPart? part = null)
+    {
+        var step = StepBuilder.Of(kind).Named("Any").InStage(stage).InsertedBy(origin);
+
+        return (part is { } given ? step.InTheBlock(given) : step).Build();
+    }
 }

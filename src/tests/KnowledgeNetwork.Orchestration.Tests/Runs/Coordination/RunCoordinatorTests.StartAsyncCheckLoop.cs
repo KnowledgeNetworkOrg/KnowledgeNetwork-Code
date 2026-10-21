@@ -34,17 +34,18 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ListWithTwoChecks_RunsCheckAtEachPosition()
+    public async Task StartAsync_ListWithTwoChecks_RunsOneBlockAfterTheEdit()
     {
+        // A list holds at most one Check and one Review, as the one sealed block.
         var steps = new PretendSteps(PretendSteps.Fine);
 
         var run = await RunToCompletion(
             steps,
             workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Check, RunStepKind.Check, RunStepKind.Land)));
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Check, RunStepKind.Check, RunStepKind.Land)));
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Check", "Check"]);
-        steps.RanAt.ToArray().ShouldBe([1, 2, 3]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
+        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4]);
         run.State.ShouldBe(RunState.Finished);
     }
 
@@ -78,7 +79,8 @@ public sealed partial class RunCoordinatorTests
 
             // The Decide sits directly after the Check: no Fix was inserted between them.
             decideAt.ShouldBe(checkAt + 1);
-            waiting.Steps[decideAt].Origin.ShouldBe(RunStepOrigin.CheckLoop);
+            waiting.Steps[decideAt].Origin.ShouldBe(RunStepOrigin.ReviewLoop);
+            waiting.Steps[decideAt].BlockPart.ShouldBe(RunStepBlockPart.Tests);
             waiting.Steps[decideAt].Round.ShouldBe(0);
             waiting.Steps[decideAt].Detail.ShouldBe("The check was blocked by something outside the change, so no fix was tried.");
             waiting.State.ShouldBe(RunState.Idle);
@@ -123,19 +125,21 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, landing);
 
-        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Check", "Fix", "Check", "Land"]);
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Check", "Fix", "Check", "Review", "Land"]);
 
-        run.Steps.Skip(4).Take(3).Select(step => step.Kind).ShouldBe([RunStepKind.Check, RunStepKind.Edit, RunStepKind.Check]);
+        run.Steps.Skip(3).Take(3).Select(step => step.Kind).ShouldBe([RunStepKind.Check, RunStepKind.Edit, RunStepKind.Check]);
 
-        run.Steps.Skip(4).Select(step => step.Stage).ShouldBe([RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery]);
+        run.Steps.Skip(3).Select(step => step.Stage).ShouldBe(
+            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery]);
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check", "Fix", "Check"]);
+        // The tests run first, and the one review reads the change with its test Fix.
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Fix", "Check", "Review"]);
         steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5, 6]);
 
-        run.Steps[4].Detail.ShouldBe("The check step failed: check 1 fails. A fix and another check follow.");
+        run.Steps[3].Detail.ShouldBe("The check step failed: check 1 fails. A fix and another check follow.");
 
-        run.Steps[4].State.ShouldBe(RunStepState.FixRequested);
-        run.Steps.Where((_, position) => position != 4).ShouldAllBe(step => step.State == RunStepState.Succeeded);
+        run.Steps[3].State.ShouldBe(RunStepState.FixRequested);
+        run.Steps.Where((_, position) => position != 3).ShouldAllBe(step => step.State == RunStepState.Succeeded);
         run.State.ShouldBe(RunState.Finished);
         run.CurrentPosition.ShouldBeNull();
         landing.WasAsked.ShouldBeTrue();
@@ -164,7 +168,7 @@ public sealed partial class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"]);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"]);
 
             waiting.Steps.Where(step => step.Kind == RunStepKind.Check).ShouldAllBe(check => check.State == RunStepState.FixRequested);
 
@@ -173,7 +177,8 @@ public sealed partial class RunCoordinatorTests
 
             decide.Kind.ShouldBe(RunStepKind.Approve);
             decide.Performer.ShouldBe(RunPerformer.Person);
-            decide.Origin.ShouldBe(RunStepOrigin.CheckLoop);
+            decide.Origin.ShouldBe(RunStepOrigin.ReviewLoop);
+            decide.BlockPart.ShouldBe(RunStepBlockPart.Tests);
             decide.Round.ShouldBe(3);
             decide.Stage.ShouldBe(waiting.Steps[decideAt - 1].Stage);
             decide.State.ShouldBe(RunStepState.Waiting);
@@ -199,34 +204,89 @@ public sealed partial class RunCoordinatorTests
 
         var run = await RunToCompletion(steps, landing);
 
-        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Check", "Land"]);
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Check", "Review", "Land"]);
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check"]);
         State(run, "Check").ShouldBe(RunStepState.Failed);
         State(run, "Land").ShouldBe(RunStepState.Waiting);
         landing.WasAsked.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task StartAsync_CheckLoop_MarksItsRounds()
+    public async Task StartAsync_CheckLoop_MarksItsRoundsAsTheReviewLoopsAndNeverAsTheCheckLoops()
     {
         var run = await RunToCompletion(Checking(CheckVerdict.Fail, CheckVerdict.Fail, CheckVerdict.Pass));
 
         run.State.ShouldBe(RunState.Finished);
-        Marks(run, 4).ShouldBe([
+        Marks(run, 3).ShouldBe([
                 ("Check", W, null),
-                ("Fix", CL, 1), ("Check", CL, 1),
-                ("Fix", CL, 2), ("Check", CL, 2),
+                ("Fix", RL, 1), ("Check", RL, 1),
+                ("Fix", RL, 2), ("Check", RL, 2),
+                ("Review", W, null),
+                ("Land", W, null),
+            ]);
+        run.Steps.ShouldNotContain(step => step.Origin == CL);
+    }
+
+    [Fact]
+    public async Task StartAsync_BlockStepsAdded_EachCarriesItsPart()
+    {
+        var run = await RunToCompletion(Checking(CheckVerdict.Fail, CheckVerdict.Pass));
+
+        run.Steps.Select(step => step.BlockPart).ShouldBe(
+            [
+                null, null, null,
+                RunStepBlockPart.Tests, RunStepBlockPart.Tests, RunStepBlockPart.Tests,
+                RunStepBlockPart.Reviews, null,
+            ]);
+    }
+
+    [Fact]
+    public async Task StartAsync_CheckPassesAfterAFixThenReviewReturnsAFix_ChecksAgainAndReviewsTheTestFix()
+    {
+        // The block's order end to end: Check FAIL, a Fix, Check PASS, a Review that asks for a Fix,
+        // the Review again, and since that Fix came after the Check passed, the Check once more.
+        var reviews = 0;
+        var checks = 0;
+
+        var steps = new PretendSteps(step => step switch
+        {
+            "Check" => ++checks == 1
+                ? new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The check step failed: check 1 fails.",
+                    Commit = "abcdef1234567890",
+                    CheckVerdict = CheckVerdict.Fail,
+                }
+                : PretendSteps.Fine(step) with { CheckVerdict = CheckVerdict.Pass },
+            "Review" => PretendSteps.Fine(step) with
+            {
+                Verdict = ++reviews == 1 ? ReviewVerdict.Revise : ReviewVerdict.Pass,
+            },
+            _ => PretendSteps.Fine(step),
+        });
+
+        var run = await RunToCompletion(steps);
+
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Fix", "Check", "Review", "Fix", "Review", "Check"]);
+        run.State.ShouldBe(RunState.Finished);
+        Marks(run, 3).ShouldBe([
+                ("Check", W, null),
+                ("Fix", RL, 1), ("Check", RL, 1),
+                ("Review", W, null),
+                ("Fix", RL, 2), ("Review", RL, 2),
+                ("Check", RL, 2),
                 ("Land", W, null),
             ]);
     }
 
     [Fact]
-    public async Task StartAsync_CheckPauseWithoutAReview_OpensTheDraftWithTheReason()
+    public async Task StartAsync_CheckPauseBeforeTheFirstReview_OpensTheDraftWithTheReason()
     {
-        // A run with no Review or approval opens its draft at a check pause: the Decide the pause
-        // inserts is the run's first Approve, so it is the boundary, and the person reads the reason
-        // in the pull request's account while the run waits there (#268, #194).
+        // The block's first Check runs before the draft exists. A run that pauses there opens its
+        // draft at the pause, where the Decide is the first Approve, and the person reads the reason
+        // in the pull request's account while the run waits (#268, #194).
         await WithFreshStore(async store =>
         {
             var pullRequests = new PretendPullRequests();
@@ -250,13 +310,13 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_WorkflowCheckEditCheck_GetsAFullCheckLoop()
+    public async Task StartAsync_WorkflowCheckEditCheck_GetsOneBlockWithAFullTestLoop()
     {
-        // The workflow's Edit between two Checks is not a round the Check loop spent, so the second
-        // Check gets all three Fixes, then asks the person at its bound (#195).
+        // Two Checks around an Edit become one block after the Edit, which gets all three Fixes,
+        // then asks the person at its bound (#195).
         await WithFreshStore(async store =>
         {
-            var steps = Checking(CheckVerdict.Pass, CheckVerdict.Fail);
+            var steps = Checking(CheckVerdict.Fail);
             var landing = new PretendLanding();
 
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -274,7 +334,7 @@ public sealed partial class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitUntil(store, started.Id, run => run.Steps.Any(step => step.Name == "Decide"));
 
-            steps.Ran.ToArray().ShouldBe(["Plan", "Check", "Edit", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"]);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Fix", "Check", "Fix", "Check", "Fix", "Check"]);
             waiting.State.ShouldBe(RunState.Idle);
             landing.WasAsked.ShouldBeFalse();
 

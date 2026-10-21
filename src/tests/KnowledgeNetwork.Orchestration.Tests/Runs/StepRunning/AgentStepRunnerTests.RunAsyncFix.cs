@@ -108,6 +108,40 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_TestFixOfTheReviewBlock_IsToldAReviewFollows()
+    {
+        // The reviews signed off, the Check run to test their Fix failed, and a lone Review will read
+        // the test Fix (ADR-013 §1), so the Fix is told so rather than that it is not reviewed.
+        using var repository = await TempRepository.NewAsync();
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review().InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Check().InsertedBy(RunStepOrigin.ReviewLoop, 1).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Edit().Named("Fix").InsertedBy(RunStepOrigin.ReviewLoop, 2).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Check().InsertedBy(RunStepOrigin.ReviewLoop, 2).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .Build();
+
+        var checkedRun = await BeforeTheCheckFixAsync(repository, run, "FAIL\nReaderTests fails.\ndotnet test");
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        var fixedResult = await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(checkedRun, 5, Brief);
+
+        fixedResult.Succeeded.ShouldBeTrue();
+        fixer.Prompts.ShouldHaveSingleItem().ShouldBe(AgentPrompts.FixAfterCheck(
+            Brief,
+            "FAIL\nReaderTests fails.\ndotnet test",
+            findings: FindingsLedger.ForStep(checkedRun, 5),
+            reviewFollows: true));
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_FixAfterCheckChangesNoFilesAndSaysWhy_Succeeds()
     {
         // #477: a check can fail on a flaky test, or on a test of code this change does not touch,

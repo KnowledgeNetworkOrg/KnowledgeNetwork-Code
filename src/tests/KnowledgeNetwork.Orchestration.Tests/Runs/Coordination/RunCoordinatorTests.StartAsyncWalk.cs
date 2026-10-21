@@ -27,7 +27,7 @@ public sealed partial class RunCoordinatorTests
         var landing = new PretendLanding();
         var run = await RunToCompletion(steps, landing);
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
 
         // Everything between prepare, the first step, and land, the last.
         steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4]);
@@ -125,7 +125,7 @@ public sealed partial class RunCoordinatorTests
             var finished = await WaitForEnd(store, started.Id);
 
             finished.State.ShouldBe(RunState.Finished);
-            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Fix", "Review", "Check"]);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Review", "Check"]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -239,7 +239,7 @@ public sealed partial class RunCoordinatorTests
 
         // A list with no review, so no draft was opened on the way and any pull request on the run
         // could only have come from landing.
-        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, workflows: NoReviewList());
+        var run = await RunToCompletion(new PretendSteps(PretendSteps.Fine), landing, workflows: NoBlockList());
 
         State(run, "Land").ShouldBe(RunStepState.Failed);
         run.State.ShouldBe(RunState.Failed);

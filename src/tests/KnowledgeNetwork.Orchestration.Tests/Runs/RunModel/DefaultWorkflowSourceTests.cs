@@ -8,12 +8,12 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.RunModel;
 /// </summary>
 /// <remarks>
 /// Review rounds are no longer a setting that adds steps here (ADR-008): the list has one Review,
-/// before the Check, and that Review carries the bound its loop runs to.
+/// directly after the Check, and that Review carries the bound its loop runs to.
 /// </remarks>
 public sealed class DefaultWorkflowSourceTests
 {
     [Fact]
-    public void Steps_Always_ReturnsPrepareToLandWithOneReview()
+    public void Steps_Always_ReturnsPrepareToLandWithTheCheckAndReviewAsOneBlock()
     {
         var steps = new DefaultWorkflowSource().Steps();
 
@@ -22,8 +22,8 @@ public sealed class DefaultWorkflowSourceTests
             (RunStepKind.Prepare, "Prepare", RunPerformer.Tool),
             (RunStepKind.Plan, "Plan", RunPerformer.Agent),
             (RunStepKind.Edit, "Edit", RunPerformer.Agent),
-            (RunStepKind.Review, "Review", RunPerformer.Agent),
             (RunStepKind.Check, "Check", RunPerformer.Agent),
+            (RunStepKind.Review, "Review", RunPerformer.Agent),
             (RunStepKind.Land, "Land", RunPerformer.Tool),
         });
     }
@@ -35,6 +35,14 @@ public sealed class DefaultWorkflowSourceTests
 
         // Five is the owner's upper bound, and only the Review carries one: no other step starts
         // a loop.
-        steps.Select(step => step.MaxFixes).ShouldBe([null, null, null, 5, null, null]);
+        steps.Select(step => step.MaxFixes).ShouldBe([null, null, null, null, 5, null]);
+    }
+
+    [Fact]
+    public void Steps_Always_ComeBackUnchangedAsTheReviewBlockReadsThem()
+    {
+        var steps = new DefaultWorkflowSource().Steps();
+
+        Workflow.WithReviewBlock(steps).ShouldBe(steps);
     }
 }

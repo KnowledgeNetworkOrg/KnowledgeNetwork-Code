@@ -85,12 +85,11 @@ public sealed partial class RunCoordinatorTests
 
             var stopped = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
-            // The default list's Review follows Edit (ADR-008). The draft it opened is left open
-            // while the tool stops, and the sentence says so after the stopping sentence.
+            // The default list's review block follows Edit (ADR-013 §1), and its Check comes first.
             State(stopped, "Edit").ShouldBe(RunStepState.Succeeded);
-            State(stopped, "Review").ShouldBe(RunStepState.Interrupted);
-            Step(stopped, "Review").Detail.ShouldStartWith("The tool stopped before this step began.", Case.Sensitive);
-            Step(stopped, "Review").StartedAt.ShouldBeNull();
+            State(stopped, "Check").ShouldBe(RunStepState.Interrupted);
+            Step(stopped, "Check").Detail.ShouldStartWith("The tool stopped before this step began.", Case.Sensitive);
+            Step(stopped, "Check").StartedAt.ShouldBeNull();
             store.Moves(started.Id).ShouldNotContain(move => move.PositionWhenWritten == 3 && move.Event == StepEvent.Start);
         });
     }
@@ -327,7 +326,7 @@ public sealed partial class RunCoordinatorTests
 
     [Theory]
     [InlineData(2, "Edit")]
-    [InlineData(4, "Land")]
+    [InlineData(5, "Land")]
     public async Task Dispose_WhileTheStartingPointIsRead_InterruptsTheStepBeforeItBegan(int position, string name)
     {
         // C3 again: the stopping cut the read short, so the step never starts, rather than
@@ -373,14 +372,14 @@ public sealed partial class RunCoordinatorTests
 
             RunCoordinator? coordinator = null;
 
-            // Prepare reads no starting point, so after the four at Plan, Edit, Check and Land, the
-            // fifth read is the one after landing.
+            // Prepare reads no starting point, so after the five at Plan, Edit, Check, Review and
+            // Land, the sixth read is the one after landing.
             coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
                 .WithWorkflows(NoReviewList())
                 .WithReporter(new PretendReporter())
                 .WithEvents(events)
-                .WithCommits(new HeadsThatStop(5, () => coordinator!.Dispose()))
+                .WithCommits(new HeadsThatStop(6, () => coordinator!.Dispose()))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -392,7 +391,7 @@ public sealed partial class RunCoordinatorTests
 
             var moves = store.Moves(started.Id);
 
-            Tuples(moves)[^1].ShouldBe((4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
+            Tuples(moves)[^1].ShouldBe((5, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
             moves[^1].BranchCommit.ShouldBe(PretendCommits.Head);
         });
     }

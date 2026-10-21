@@ -232,8 +232,8 @@ test('A card that has never run shows the steps start would run, none of them ca
     /^prepare$/,
     /^plan\s*claude$/,
     /^edit\s*claude$/,
-    /^review\s*opencode reviews$/,
     /^check\s*claude$/,
+    /^review\s*opencode reviews$/,
     /^land$/,
   ])
   await expect(stops.first()).toHaveAttribute('aria-selected', 'true')
@@ -251,8 +251,8 @@ test('A card that has never run shows the steps start would run, none of them ca
     /^prepare$/,
     /^plan\s*opencode$/,
     /^edit\s*opencode$/,
-    /^review\s*claude reviews$/,
     /^check\s*opencode$/,
+    /^review\s*claude reviews$/,
     /^land$/,
   ])
 })

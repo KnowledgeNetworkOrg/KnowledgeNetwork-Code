@@ -197,7 +197,7 @@ public sealed partial class AgentStepRunnerTests
     {
         using var repository = await TempRepository.NewAsync();
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
-        var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+        var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
 
         var agent = ScriptedAgent.Checking(
             AgentStepRunnerBuilder.Buttons,
@@ -226,7 +226,7 @@ public sealed partial class AgentStepRunnerTests
         // to answer and no later finding is ever given that number (#420).
         using var repository = await TempRepository.NewAsync();
         var run = RunBuilder.Usual().InDirectory(repository.Path).OnBranch(RunBranch).Build();
-        var position = Workflow.Default.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
+        var position = run.Steps.ToList().FindIndex(step => step.Kind == RunStepKind.Check);
 
         var agent = ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "FAIL", "Failures: none\ndotnet test");
         var result = await new AgentStepRunnerBuilder(new TestAgentRegistry(agent), repository.Commits)

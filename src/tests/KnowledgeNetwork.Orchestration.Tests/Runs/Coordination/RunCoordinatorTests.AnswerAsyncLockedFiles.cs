@@ -203,7 +203,8 @@ public sealed partial class RunCoordinatorTests
             var locked = new UnallowedFiles([]);
             var events = new PretendEventHub();
 
-            var steps = new PretendSteps(step => step == "Check"
+            // The Review is the step that stops: the draft opens at the first Review, after the block's Check.
+            var steps = new PretendSteps(step => step == "Review"
                 ? new AgentStepResult
                 {
                     Succeeded = false,

@@ -1304,6 +1304,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 MaxFixes = step.MaxFixes,
                 Origin = step.Origin,
                 Round = step.Round,
+                BlockPart = step.BlockPart,
                 CheckVerdict = step.CheckVerdict,
                 ReviewVerdict = step.ReviewVerdict,
                 Findings = step.Findings,
@@ -1376,6 +1377,13 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// round was recorded, and on every workflow step.
         /// </summary>
         public int? Round { get; init; }
+
+        /// <summary>
+        /// The part of the review block the step belongs to, or null — in every row written before
+        /// the block existed, and on every step outside it, by the same no-upgrade reasoning as
+        /// <see cref="Agent"/>.
+        /// </summary>
+        public RunStepBlockPart? BlockPart { get; init; }
 
         /// <summary>
         /// What a Check said, or null — in every row written before a Check could be blocked, by the

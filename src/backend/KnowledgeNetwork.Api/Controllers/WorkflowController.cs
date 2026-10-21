@@ -8,7 +8,8 @@ namespace KnowledgeNetwork.Api.Controllers;
 /// </summary>
 /// <remarks>
 /// Read from the injected <see cref="IWorkflowSource"/> rather than a copy of the built-in list, so
-/// the preview a card with no run draws is the same list a start would copy.
+/// the preview a card with no run draws is the same list a start would copy, read as holding the
+/// review block as a start reads it.
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]
@@ -16,5 +17,5 @@ public class WorkflowController(IWorkflowSource workflow) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType(typeof(IReadOnlyList<WorkflowStep>), StatusCodes.Status200OK)]
-    public ActionResult<IReadOnlyList<WorkflowStep>> Get() => Ok(workflow.Steps());
+    public ActionResult<IReadOnlyList<WorkflowStep>> Get() => Ok(Workflow.WithReviewBlock(workflow.Steps()));
 }

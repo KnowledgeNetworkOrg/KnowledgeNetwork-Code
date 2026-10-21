@@ -172,10 +172,34 @@ public sealed record StepMatch
     /// <summary>The origins it matches; empty means any origin.</summary>
     public IReadOnlyList<RunStepOrigin> Origins { get; init; } = [];
 
+    /// <summary>
+    /// Whether the step must belong to the review block (true), must not (false), or either (null).
+    /// A Check of a run stored before the block already sits in the Review stage, so only the part a
+    /// step carries tells the block's Check from the check loop's.
+    /// </summary>
+    public bool? InBlock { get; init; }
+
     public bool Matches(RunStep step) =>
         step.Kind == Kind
         && (Stage is null || step.Stage == Stage)
-        && (Origins.Count == 0 || Origins.Contains(step.Origin));
+        && (Origins.Count == 0 || Origins.Contains(step.Origin))
+        && (InBlock is null || InBlock == (step.BlockPart is not null));
+}
+
+/// <summary>What the review block adds next (ADR-013 §1).</summary>
+public enum BlockAddition
+{
+    /// <summary>A Fix answering the tests, then the Check again, with no review between them.</summary>
+    TestRound,
+
+    /// <summary>The Check alone: after a sign-off, or again after a BLOCKED.</summary>
+    CheckAlone,
+
+    /// <summary>A Review alone, when the reviews begin again after a return to the tests.</summary>
+    ReviewAlone,
+
+    /// <summary>A Fix answering the review, then the Review again.</summary>
+    ReviewRound,
 }
 
 /// <summary>A change to a run's list that a loop decided, applied by RunEdits.Applying in one write.</summary>
@@ -223,8 +247,8 @@ public sealed record LoopDecision
     public required LoopOutcome Outcome { get; init; }
 
     /// <summary>
-    /// The ended step is moved as "fix requested" rather than "finished" (the check loop, or the Land
-    /// loop for its own Check).
+    /// The ended step is moved as "fix requested" rather than "finished" (the review block's Check,
+    /// the check loop of a run stored before it, or the Land loop for its own Check).
     /// </summary>
     public bool EndsAsFixRequested { get; init; }
 
@@ -297,7 +321,9 @@ public static class LoopRules
 
     /// <summary>
     /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round, and
-    /// never stops at a decision on a FLAG or a repeated finding either.
+    /// never stops at a decision on a FLAG or a repeated finding either. It also owns the review
+    /// block's Check, which the check loop does not (ADR-013 §1): the limit of the block's test Fixes
+    /// is that Check's own MaxFixes.
     /// </summary>
     public static readonly LoopForm Review = new()
     {
@@ -305,6 +331,13 @@ public static class LoopRules
         Owns =
         [
             new StepMatch { Kind = RunStepKind.Review, Stage = RunStage.Review },
+            new StepMatch
+            {
+                Kind = RunStepKind.Check,
+                Stage = RunStage.Review,
+                Origins = [RunStepOrigin.Workflow, RunStepOrigin.ReviewLoop],
+                InBlock = true,
+            },
             new StepMatch
             {
                 Kind = RunStepKind.Edit,
@@ -322,7 +355,9 @@ public static class LoopRules
 
     /// <summary>
     /// Its limit is the judged Check's own MaxFixes, the person's setting when the run started.
-    /// Continue with feedback at its decision grants a fresh one.
+    /// Continue with feedback at its decision grants a fresh one. A run started after the review
+    /// block owns its Check through <see cref="Review"/> instead, so this form keeps only the Checks
+    /// of runs stored before.
     /// </summary>
     public static readonly LoopForm Check = new()
     {
@@ -330,7 +365,12 @@ public static class LoopRules
         Limit = DefaultLimit,
         Owns =
         [
-            new StepMatch { Kind = RunStepKind.Check, Origins = [RunStepOrigin.Workflow, RunStepOrigin.CheckLoop] },
+            new StepMatch
+            {
+                Kind = RunStepKind.Check,
+                Origins = [RunStepOrigin.Workflow, RunStepOrigin.CheckLoop],
+                InBlock = false,
+            },
             new StepMatch { Kind = RunStepKind.Edit, Origins = [RunStepOrigin.CheckLoop] },
         ],
     };
@@ -587,6 +627,50 @@ public static class LoopRules
     }
 
     /// <summary>
+    /// The steps the review block adds, each carrying its part and the round given, and copying its
+    /// agent, model and effort as <see cref="AddSomeSteps(Run, RunStepOrigin, int, int, int)"/> does.
+    /// </summary>
+    /// <remarks>
+    /// The caller gives the round: a Fix and the step that judges it share one new number, and a
+    /// Check alone takes the round of the step it follows (ADR-013 §4).
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The run has no Review or Check to copy.</exception>
+    public static IReadOnlyList<RunStep> AddSomeSteps(
+        Run run,
+        int judgedPosition,
+        BlockAddition addition,
+        int round) =>
+        addition switch
+        {
+            BlockAddition.TestRound =>
+            [
+                BlockFixOf(run, judgedPosition, RunStepBlockPart.Tests, round),
+                BlockJudgeOf(run, judgedPosition, RunStepKind.Check, RunStepBlockPart.Tests, round),
+            ],
+            BlockAddition.CheckAlone =>
+            [
+                BlockJudgeOf(run, judgedPosition, RunStepKind.Check, RunStepBlockPart.Tests, round),
+            ],
+            BlockAddition.ReviewAlone =>
+            [
+                BlockJudgeOf(run, judgedPosition, RunStepKind.Review, RunStepBlockPart.Reviews, round),
+            ],
+            BlockAddition.ReviewRound =>
+            [
+                BlockFixOf(run, judgedPosition, RunStepBlockPart.Reviews, round),
+                BlockJudgeOf(run, judgedPosition, RunStepKind.Review, RunStepBlockPart.Reviews, round),
+            ],
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(addition), addition, $"The review block does not add steps for {addition}."),
+        };
+
+    private static RunStep BlockFixOf(Run run, int position, RunStepBlockPart part, int round) =>
+        FixOf(run, position, "Fix", Review.Name, round) with { BlockPart = part };
+
+    private static RunStep BlockJudgeOf(Run run, int position, RunStepKind kind, RunStepBlockPart part, int round) =>
+        JudgeOf(run, position, kind, Review.Name, round) with { BlockPart = part };
+
+    /// <summary>
     /// What the loop that owns an agent step decides once it has returned, before its ending is moved.
     /// </summary>
     /// <remarks>
@@ -605,6 +689,7 @@ public static class LoopRules
         var decided = OwnerOf(step)?.Name switch
         {
             RunStepOrigin.CheckLoop => AfterCheck(run, position, result),
+            RunStepOrigin.ReviewLoop when step.BlockPart is not null => AfterBlockStep(run, position, result),
             RunStepOrigin.ReviewLoop => AfterReviewStep(run, position, result),
             RunStepOrigin.LandLoop when step.Kind == RunStepKind.Check => AfterLandCheck(run, position, result),
             RunStepOrigin.LandLoop when step.ForACheck == true => LoopDecision.NothingToDo,
@@ -730,6 +815,8 @@ public static class LoopRules
 
         return run.Steps[decision].Origin switch
         {
+            RunStepOrigin.ReviewLoop when run.Steps[decision].BlockPart is not null =>
+                AfterBlockAnswer(run, decision, answer),
             RunStepOrigin.ReviewLoop => AfterReviewAnswer(run, decision, answer),
             RunStepOrigin.CheckLoop => AfterCheckAnswer(run, decision, answer),
             RunStepOrigin.LandLoop => AfterLandAnswer(run, decision, answer),
@@ -768,7 +855,8 @@ public static class LoopRules
     /// <summary>
     /// The judge's decision answered. Continue without resolution ends a loop only when the next step
     /// is one that loop added; before anything else it is feedback with no words, so no step the
-    /// workflow placed is ever skipped.
+    /// workflow placed is ever skipped. In the review block it ends the part of the step it held
+    /// back, and the block goes on as it does after that part's own decision.
     /// </summary>
     private static LoopDecision AfterConflictJudgeAnswer(Run run, int decision, DecideAnswer answer)
     {
@@ -790,11 +878,15 @@ public static class LoopRules
         var ended = next.Origin;
         var forACheck = ended == RunStepOrigin.LandLoop && next.ForACheck == true;
 
+        IReadOnlyList<RunStep> added = ended == RunStepOrigin.ReviewLoop && step.BlockPart is { } part
+            ? FollowOnAfterEnding(run, decision, part)
+            : [];
+
         return new LoopDecision
         {
             Loop = RunStepOrigin.ConflictJudge,
             Outcome = LoopOutcome.Passes,
-            Change = ChangeAfter(run, decision, next.Stage, []) with
+            Change = ChangeAfter(run, decision, next.Stage, added) with
             {
                 Answer = answer,
                 DropsTheLoopsWaitingSteps = true,
@@ -944,6 +1036,409 @@ public static class LoopRules
                 AddSomeSteps(run, loop, position, step.RoundIn(loop), 1)),
         };
     }
+
+    /// <summary>
+    /// What the review loop decides once a step of the review block has returned (ADR-013 §1): the
+    /// tests first, then the reviews, then the tests again if the reviews changed the code.
+    /// </summary>
+    /// <remarks>
+    /// Reads each step's part and never its kind or round, because the stored rounds are one sequence
+    /// across the block and tell nothing of which part a step is in (ADR-013 §4).
+    /// </remarks>
+    private static LoopDecision AfterBlockStep(Run run, int position, AgentStepResult result) =>
+        run.Steps[position].Kind == RunStepKind.Check
+            ? AfterBlockCheck(run, position, result)
+            : AfterBlockReviewOrFix(run, position, result);
+
+    private static LoopDecision AfterBlockCheck(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Review.Name;
+        var limit = step.MaxFixes ?? DefaultLimit;
+
+        if (!EndsAsFixRequested(step, result.CheckVerdict))
+        {
+            // Passed, or finished with no answer, which ends the run. A Review is added only when the
+            // reviews begin again after a return to the tests.
+            if (!result.Succeeded || !ReviewsBeginAgain(run, position))
+            {
+                return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            }
+
+            return new LoopDecision
+            {
+                Loop = loop,
+                Outcome = LoopOutcome.Again,
+                Change = ChangeAfter(
+                    run,
+                    position,
+                    RunStage.Review,
+                    AddSomeSteps(run, position, BlockAddition.ReviewAlone, HighestBlockRound(run) + 1)),
+            };
+        }
+
+        // A blocked Check runs no Fix, because the agent cannot fix the machine.
+        if (result.CheckVerdict == CheckVerdict.Blocked)
+        {
+            return BlockCheckDecidesAfter(
+                run, position, "The check was blocked by something outside the change, so no fix was tried.");
+        }
+
+        if (TestFixesInARow(run, position) >= limit)
+        {
+            return BlockCheckDecidesAfter(run, position, $"{RoundsOf(limit)} of fixes did not make the check pass.");
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            EndsAsFixRequested = true,
+            SentenceAdded = $"A fix and another {step.Name.ToLowerInvariant()} follow.",
+            Change = ChangeAfter(
+                run,
+                position,
+                RunStage.Review,
+                AddSomeSteps(run, position, BlockAddition.TestRound, HighestBlockRound(run) + 1)),
+        };
+    }
+
+    private static LoopDecision AfterBlockReviewOrFix(Run run, int position, AgentStepResult result)
+    {
+        var step = run.Steps[position];
+        var loop = Review.Name;
+        var part = step.BlockPart!.Value;
+
+        // A step that did not succeed has no flag, no findings and no verdict to read.
+        if (!result.Succeeded)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // A Review with no bound starts no loop, as outside the block.
+        if (step.Origin != RunStepOrigin.ReviewLoop && step.MaxFixes is null)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        // Asking the person wins over going again, so a flag or a repeat is read first.
+        if (result.Flag is { } flag)
+        {
+            return AsksThePersonAfter(
+                run, position, loop, $"{flag.Category}: {flag.Question}", reviewerQuestion: true, blockPart: part);
+        }
+
+        if (step.Kind == RunStepKind.Review && result.HadNoProgress)
+        {
+            return AsksThePersonAfter(
+                run,
+                position,
+                loop,
+                "The review repeated an earlier finding, so another round will not change it.",
+                blockPart: part);
+        }
+
+        if (step.Kind != RunStepKind.Review)
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        if (!ReviewLevels.Of(run).GoesRoundOn(result.Verdict) || step.MaxFixes is not { } bound)
+        {
+            return SignedOff(run, position);
+        }
+
+        if (ReviewFixesSinceDecision(run, position) >= bound)
+        {
+            return AsksThePersonAfter(
+                run, position, loop, $"{RoundsOf(bound)} of review did not reach a clean review.", blockPart: part);
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            Change = ChangeAfter(
+                run,
+                position,
+                RunStage.Review,
+                AddSomeSteps(run, position, BlockAddition.ReviewRound, HighestBlockRound(run) + 1)),
+        };
+    }
+
+    /// <summary>
+    /// The sign-off: the block is done unless a Fix came after the Check last passed, when the Check
+    /// runs again, taking the sign-off's round. Not after the tests ended without resolution.
+    /// </summary>
+    private static LoopDecision SignedOff(Run run, int position)
+    {
+        var loop = Review.Name;
+
+        if (PartEnded(run, RunStepBlockPart.Tests) || !FixCameAfterTheCheckPassed(run, position))
+        {
+            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+        }
+
+        return new LoopDecision
+        {
+            Loop = loop,
+            Outcome = LoopOutcome.Again,
+            Change = ChangeAfter(
+                run,
+                position,
+                RunStage.Review,
+                AddSomeSteps(run, position, BlockAddition.CheckAlone, run.Steps[position].Round ?? 0)),
+        };
+    }
+
+    private static LoopDecision BlockCheckDecidesAfter(Run run, int position, string reason) =>
+        AsksThePersonAfter(run, position, Review.Name, reason, blockPart: RunStepBlockPart.Tests) with
+        {
+            EndsAsFixRequested = true,
+            SentenceAdded = "A person decides how to go on.",
+        };
+
+    /// <summary>
+    /// A decision of the review block answered. Continue with feedback grants the part it was asked in
+    /// a fresh count; Continue without resolution ends that part for good, and the block goes on to
+    /// what the other part still owes.
+    /// </summary>
+    private static LoopDecision AfterBlockAnswer(Run run, int decision, DecideAnswer answer)
+    {
+        var loop = Review.Name;
+        var step = run.Steps[decision];
+        var part = step.BlockPart!.Value;
+
+        if (answer == DecideAnswer.ContinueWithoutResolution)
+        {
+            return Answered(run, decision, loop, answer, step.Stage, FollowOnAfterEnding(run, decision, part));
+        }
+
+        var before = Before(run, decision);
+
+        if (part == RunStepBlockPart.Reviews)
+        {
+            if (!run.Steps.Take(decision).Any(earlier => earlier.Kind == RunStepKind.Review))
+            {
+                return NotTaken(loop, "Run {RunId} carried on from a decision with no review before it to answer.");
+            }
+
+            // The waiting Review a Fix's decision left behind is dropped with the answer, and the
+            // fresh round takes its place.
+            return Answered(
+                run,
+                decision,
+                loop,
+                answer,
+                RunStage.Review,
+                AddSomeSteps(run, decision, BlockAddition.ReviewRound, HighestBlockRound(run) + 1));
+        }
+
+        if (before < 0 || run.Steps[before].Kind is not (RunStepKind.Check or RunStepKind.Edit))
+        {
+            return NotTaken(loop, "Run {RunId} carried on from a check decision with no check before it to answer.");
+        }
+
+        // A blocked Check runs no Fix: it runs again alone, keeping the decision's round.
+        if (run.Steps[before] is { Kind: RunStepKind.Check, CheckVerdict: CheckVerdict.Blocked })
+        {
+            return Answered(
+                run,
+                decision,
+                loop,
+                answer,
+                RunStage.Review,
+                AddSomeSteps(run, decision, BlockAddition.CheckAlone, step.Round ?? 0));
+        }
+
+        return Answered(
+            run,
+            decision,
+            loop,
+            answer,
+            RunStage.Review,
+            AddSomeSteps(run, decision, BlockAddition.TestRound, HighestBlockRound(run) + 1));
+    }
+
+    /// <summary>
+    /// What the block adds once <paramref name="ended"/> has been ended without resolution at the
+    /// decision at <paramref name="decision"/>: after the tests, a Review alone if the reviews begin
+    /// again; after the reviews, the Check alone if a Fix came after it last passed. Nothing when
+    /// the other part has ended too, or has nothing left to do.
+    /// </summary>
+    private static IReadOnlyList<RunStep> FollowOnAfterEnding(Run run, int decision, RunStepBlockPart ended)
+    {
+        if (ended == RunStepBlockPart.Tests)
+        {
+            return ReviewsBeginAgain(run, decision)
+                ? AddSomeSteps(run, decision, BlockAddition.ReviewAlone, HighestBlockRound(run) + 1)
+                : [];
+        }
+
+        if (PartEnded(run, RunStepBlockPart.Tests) || !FixCameAfterTheCheckPassed(run, decision))
+        {
+            return [];
+        }
+
+        // A judge's decision carries no round of its own, so the Check takes that of the step it
+        // follows.
+        var before = Before(run, decision);
+        var round = run.Steps[decision].Round ?? (before >= 0 ? run.Steps[before].Round : null) ?? 0;
+
+        return AddSomeSteps(run, decision, BlockAddition.CheckAlone, round);
+    }
+
+    /// <summary>The part a decision ended by being answered Continue without resolution, or null when it ended none.</summary>
+    /// <remarks>
+    /// Read from the stored decision and its part, never from the step beside it, so a judge's
+    /// decision before a step the workflow placed, which carries none, ends nothing.
+    /// </remarks>
+    public static RunStepBlockPart? PartEndedBy(RunStep decision) =>
+        IsDecision(decision)
+        && AnswerAt(decision) == DecideAnswer.ContinueWithoutResolution
+        && (decision.Origin == RunStepOrigin.ReviewLoop || decision.EndedLoop == RunStepOrigin.ReviewLoop)
+            ? decision.BlockPart
+            : null;
+
+    /// <summary>Whether a run is one of the review block: some step carries a part, and no run stored before the block does.</summary>
+    public static bool IsBlockRun(Run run) => run.Steps.Any(step => step.BlockPart is not null);
+
+    /// <summary>Whether a person continued without resolution in this part, so the block never goes back to it.</summary>
+    public static bool PartEnded(Run run, RunStepBlockPart part) => run.Steps.Any(step => PartEndedBy(step) == part);
+
+    /// <summary>
+    /// Whether a review follows a Fix of the block: a test Fix whose reviews have not ended. False
+    /// for a Fix of the Land loop, which no review sees, and for one of a run stored before the block.
+    /// </summary>
+    public static bool ReviewFollows(Run run, RunStep fix) =>
+        fix.BlockPart == RunStepBlockPart.Tests && !PartEnded(run, RunStepBlockPart.Reviews);
+
+    /// <summary>
+    /// Whether a Fix of the block succeeded after the Check last passed, walking back from the
+    /// position. A Fix that changed nothing and said why counts too.
+    /// </summary>
+    private static bool FixCameAfterTheCheckPassed(Run run, int position)
+    {
+        for (var at = position - 1; at >= 0; at--)
+        {
+            var step = run.Steps[at];
+
+            if (step is { Kind: RunStepKind.Edit, BlockPart: not null, State: RunStepState.Succeeded })
+            {
+                return true;
+            }
+
+            if (step is { Kind: RunStepKind.Check, BlockPart: not null, State: RunStepState.Succeeded })
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the reviews begin again after a return to the tests: a Review of the block has already
+    /// succeeded, a test Fix came after it, and the reviews have not ended. Otherwise the Review the
+    /// workflow placed is still waiting, or the reviews are done.
+    /// </summary>
+    private static bool ReviewsBeginAgain(Run run, int position)
+    {
+        if (PartEnded(run, RunStepBlockPart.Reviews))
+        {
+            return false;
+        }
+
+        var testFix = false;
+
+        for (var at = position - 1; at >= 0; at--)
+        {
+            var step = run.Steps[at];
+
+            if (step is { Kind: RunStepKind.Review, BlockPart: not null, State: RunStepState.Succeeded })
+            {
+                return testFix;
+            }
+
+            if (step is { Kind: RunStepKind.Edit, BlockPart: RunStepBlockPart.Tests, State: RunStepState.Succeeded })
+            {
+                testFix = true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// How many test Fixes the run has had in a row, walking back over the tests part and stopping at
+    /// a step of the reviews or at the tests part's own last decision. A judge's or locked-files
+    /// decision is passed over, so it restarts no count.
+    /// </summary>
+    private static int TestFixesInARow(Run run, int position)
+    {
+        var fixes = 0;
+
+        for (var at = position; at >= 0; at--)
+        {
+            var step = run.Steps[at];
+
+            if (IsPauseOutsideALoop(step))
+            {
+                continue;
+            }
+
+            if (step.BlockPart != RunStepBlockPart.Tests || step.Kind == RunStepKind.Approve)
+            {
+                break;
+            }
+
+            if (step.Kind == RunStepKind.Edit)
+            {
+                fixes++;
+            }
+        }
+
+        return fixes;
+    }
+
+    /// <summary>
+    /// How many review Fixes the run has had since the reviews part's own last decision. The tests
+    /// part's steps are passed over, so they neither count nor restart it.
+    /// </summary>
+    private static int ReviewFixesSinceDecision(Run run, int position)
+    {
+        var fixes = 0;
+
+        for (var at = position; at >= 0; at--)
+        {
+            var step = run.Steps[at];
+
+            if (IsPauseOutsideALoop(step) || step.BlockPart == RunStepBlockPart.Tests)
+            {
+                continue;
+            }
+
+            if (step.BlockPart != RunStepBlockPart.Reviews || step.Kind == RunStepKind.Approve)
+            {
+                break;
+            }
+
+            if (step.Kind == RunStepKind.Edit)
+            {
+                fixes++;
+            }
+        }
+
+        return fixes;
+    }
+
+    /// <summary>The highest round any step of the block carries; a step the workflow placed is round 0.</summary>
+    private static int HighestBlockRound(Run run) =>
+        run.Steps
+            .Where(step => step.BlockPart is not null)
+            .Select(step => step.Round ?? 0)
+            .DefaultIfEmpty(0)
+            .Max();
 
     private static LoopDecision AfterResolve(Run run, int position, AgentStepResult result)
     {
@@ -1200,7 +1695,8 @@ public static class LoopRules
         int? round = null,
         bool? forACheck = null,
         IReadOnlyList<string>? conflictedFiles = null,
-        bool reviewerQuestion = false)
+        bool reviewerQuestion = false,
+        RunStepBlockPart? blockPart = null)
     {
         var step = run.Steps[position];
 
@@ -1221,6 +1717,7 @@ public static class LoopRules
                         Detail = reason,
                         Origin = loop,
                         Round = round ?? step.RoundIn(loop),
+                        BlockPart = blockPart,
                         ForACheck = forACheck,
                         ConflictedFiles = conflictedFiles,
                         ReviewerQuestion = reviewerQuestion,

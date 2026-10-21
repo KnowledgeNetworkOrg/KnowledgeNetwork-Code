@@ -256,7 +256,9 @@ public sealed class RunCoordinator(
 
     public async Task<Run> StartAsync(StartRunRequest request, CancellationToken cancellationToken = default)
     {
-        var list = workflows.Steps();
+        // Read as holding the review block before anything else looks at it, so a list saved before
+        // the block (#77) runs as one that has it.
+        var list = Workflow.WithReviewBlock(workflows.Steps());
 
         if (RunStartChecks.Unrunnable(list) is { } refusal)
         {
@@ -738,7 +740,7 @@ public sealed class RunCoordinator(
 
             if (decision is { Change: not null } decided && choice is { } logged)
             {
-                _parts.LoopLog.LogAfterAnswer(id, logged, decided, step.ForACheck == true);
+                _parts.LoopLog.LogAfterAnswer(id, logged, decided, step.ForACheck == true, step.BlockPart);
             }
 
             // The answer is a step that wrote a commit, so the draft's account is one step stale

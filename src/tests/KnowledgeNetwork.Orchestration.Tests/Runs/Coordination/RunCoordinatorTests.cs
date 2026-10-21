@@ -56,12 +56,22 @@ public sealed partial class RunCoordinatorTests
     /// </summary>
     private static readonly TimeSpan WellPastALook = TimeSpan.FromMinutes(10);
 
-    /// <summary>A list with neither a review nor an approve, so no draft pull request opens.</summary>
+    /// <summary>
+    /// A list with a Check and no Review, which a start reads as the review block: the Check, then
+    /// the Review that goes with it.
+    /// </summary>
     private static ListSource NoReviewList() => new(WorkflowStepsBuilder.OfKinds(
         RunStepKind.Prepare,
         RunStepKind.Plan,
         RunStepKind.Edit,
         RunStepKind.Check,
+        RunStepKind.Land));
+
+    /// <summary>A list with no Check, no Review and no approve, so no draft pull request opens.</summary>
+    private static ListSource NoBlockList() => new(WorkflowStepsBuilder.OfKinds(
+        RunStepKind.Prepare,
+        RunStepKind.Plan,
+        RunStepKind.Edit,
         RunStepKind.Land));
 
     /// <summary>The list the approval tests run: a plan, the gate, then the rest.</summary>

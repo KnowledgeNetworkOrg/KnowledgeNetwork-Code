@@ -354,9 +354,9 @@ public sealed partial class RunCoordinatorTests
             await WaitUntilNoPassUnderWay(coordinator);
 
             judge.Calls.ShouldContain(call =>
-                call.Moment == JudgeMoment.AfterRound && call.Followed == 3 && call.Loop == RunStepOrigin.ReviewLoop);
+                call.Moment == JudgeMoment.AfterRound && call.Followed == 4 && call.Loop == RunStepOrigin.ReviewLoop);
 
-            nextStarted.ShouldContain(entry => entry.Followed == 3 && !entry.Started);
+            nextStarted.ShouldContain(entry => entry.Followed == 4 && !entry.Started);
 
             await Cleared(coordinator, started.Id);
         });
@@ -392,7 +392,7 @@ public sealed partial class RunCoordinatorTests
 
             decideReached.ShouldBeFalse();
             judge.Calls.ShouldContain(call =>
-                call.Moment == JudgeMoment.AfterRound && call.Followed == 3);
+                call.Moment == JudgeMoment.AfterRound && call.Followed == 4);
 
             await Cleared(coordinator, started.Id);
         });
@@ -407,7 +407,7 @@ public sealed partial class RunCoordinatorTests
 
             var judge = new RecordingJudge((id, moment, followed) =>
             {
-                if (moment == JudgeMoment.AfterRound && followed == 4)
+                if (moment == JudgeMoment.AfterRound && followed == 3)
                 {
                     var current = store.Find(id)!;
 
@@ -430,7 +430,7 @@ public sealed partial class RunCoordinatorTests
             await WaitUntilNoPassUnderWay(coordinator);
 
             judge.Calls.ShouldContain(call =>
-                call.Moment == JudgeMoment.AfterRound && call.Followed == 4);
+                call.Moment == JudgeMoment.AfterRound && call.Followed == 3);
             startedBeforeJudge.ShouldBeFalse();
 
             await Cleared(coordinator, started.Id);
@@ -471,7 +471,7 @@ public sealed partial class RunCoordinatorTests
 
             decideReached.ShouldBeFalse();
             judge.Calls.ShouldContain(call =>
-                call.Moment == JudgeMoment.AfterRound && call.Followed == 3);
+                call.Moment == JudgeMoment.AfterRound && call.Followed == 4);
 
             await Cleared(coordinator, started.Id);
         });
@@ -482,7 +482,8 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 4);
 
             var steps = new PretendSteps(step => step == "Review"
                 ? PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass, Held = ["CLAUDE.md"] }
@@ -524,7 +525,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_FixPlanEditAndUnboundReview_RunNoSessionAfterARound()
+    public async Task StartAsync_PlanEditAndPlanReviewWithoutABound_RunNoSessionAfterARound()
     {
         var judge = new RecordingJudge();
 
@@ -534,9 +535,8 @@ public sealed partial class RunCoordinatorTests
             [
                 new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
                 new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
-                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
                 new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent },
-                new() { Kind = RunStepKind.Edit, Name = "Fix", Performer = RunPerformer.Agent },
+                new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]),
             judge: judge,
@@ -547,8 +547,10 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_ReviewPassesDirectlyBeforeLand_RunsNoRoundSessionAndOneBeforeLand()
+    public async Task StartAsync_ReviewPassesDirectlyBeforeLand_RunsNoRoundSessionAfterItAndOneBeforeLand()
     {
+        // The Check before it ended a round of its own, and the Review changed nothing with Land next,
+        // so the session before Land is its round.
         var judge = new RecordingJudge();
 
         var run = await RunToCompletion(
@@ -571,7 +573,7 @@ public sealed partial class RunCoordinatorTests
             judgeOptions: Judging());
 
         run.State.ShouldBe(RunState.Finished);
-        judge.Calls.ShouldNotContain(call => call.Moment == JudgeMoment.AfterRound);
+        judge.Calls.Where(call => call.Moment == JudgeMoment.AfterRound).Select(call => call.Followed).ShouldBe([3]);
         judge.Calls.Count(call => call.Moment == JudgeMoment.BeforeLand).ShouldBe(1);
     }
 
@@ -1034,7 +1036,8 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 4);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
@@ -1050,6 +1053,7 @@ public sealed partial class RunCoordinatorTests
             var at = waiting.Steps.ToList().IndexOf(decision);
 
             waiting.Steps[at + 1].Name.ShouldBe("Fix");
+            decision.BlockPart.ShouldBe(RunStepBlockPart.Reviews);
             decision.Concerns.ShouldNotBeNull();
             decision.Concerns!.ShouldHaveSingleItem().Kind.ShouldBe(PauseConcernKind.JudgeQuestion);
             decision.Concerns![0].Id.ShouldBe($"{decision.Id}.1");
@@ -1066,11 +1070,82 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
+    public async Task StartAsync_FailingCheckAndAnAsk_TheDecisionBeforeTheTestFixCarriesTheTestsPart()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 3);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Fail, CheckVerdict.Pass))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+            var at = waiting.Steps.ToList().IndexOf(decision);
+
+            waiting.Steps[at + 1].Name.ShouldBe("Fix");
+            waiting.Steps[at + 1].Origin.ShouldBe(RunStepOrigin.ReviewLoop);
+            decision.BlockPart.ShouldBe(RunStepBlockPart.Tests);
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_PassingCheckAndAnAsk_TheDecisionBeforeTheWorkflowReviewCarriesNoPart()
+    {
+        await WithFreshStore(async store =>
+        {
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 3);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(Checking(CheckVerdict.Pass))
+                .WithJudge(judge)
+                .WithJudgeSessions(store)
+                .WithJudgeOptions(Judging())
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var decision = waiting.Steps.Single(step => step.Origin == RunStepOrigin.ConflictJudge);
+            var at = waiting.Steps.ToList().IndexOf(decision);
+
+            waiting.Steps[at + 1].Kind.ShouldBe(RunStepKind.Review);
+            waiting.Steps[at + 1].Origin.ShouldBe(RunStepOrigin.Workflow);
+            decision.BlockPart.ShouldBeNull();
+
+            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            await WaitForEnd(store, started.Id);
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
     public async Task StartAsync_ReviewFlagAndAskPerson_JoinOneDecisionWithTwoConcerns()
     {
         await WithFreshStore(async store =>
         {
-            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 4);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(FlaggingOnce())
@@ -1170,7 +1245,8 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 4);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
@@ -1204,7 +1280,8 @@ public sealed partial class RunCoordinatorTests
     {
         await WithFreshStore(async store =>
         {
-            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 4);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
@@ -1305,7 +1382,7 @@ public sealed partial class RunCoordinatorTests
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
-                .WithWorkflows(NoReviewList())
+                .WithWorkflows(NoBlockList())
                 .WithJudge(new RecordingJudge())
                 .WithJudgeSessions(sessions)
                 .WithJudgeOptions(Judging())
@@ -1468,7 +1545,8 @@ public sealed partial class RunCoordinatorTests
             var commits = new WordsCommits((_, path) => path.Contains("review", StringComparison.OrdinalIgnoreCase)
                 ? "Must fix:\n1. src/Reader.cs:2 does not buffer."
                 : "");
-            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 4);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(Reviewing(ReviewVerdict.Revise, ReviewVerdict.Pass))
@@ -1514,7 +1592,8 @@ public sealed partial class RunCoordinatorTests
                     : PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass }
                 : PretendSteps.Fine(step));
 
-            var judge = new RecordingJudge(asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true);
+            var judge = new RecordingJudge(
+                asked: [Question()], askAt: JudgeMoment.AfterRound, askOnce: true, askWhenFollowed: 4);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)

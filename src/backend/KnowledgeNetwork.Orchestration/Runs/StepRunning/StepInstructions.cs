@@ -92,7 +92,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                         handedOver,
                         AfterAgentStep: afterAgentStep,
                         Answer: answer,
-                        Findings: FindingsLedger.ForStep(run, position))),
+                        Findings: FindingsLedger.ForStep(run, position),
+                        ReviewFollows: LoopRules.ReviewFollows(run, step))),
                 previous.Length == 0);
         }
 
@@ -188,7 +189,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     /// <remarks>
     /// <para>
     /// A step the review loop added walks back through the steps the loop added before it — every
-    /// Fix, Review and decision — and stops at the first step it did not, which is taken too when
+    /// Fix, Review and decision, and in the review block every Check and test Fix too — and stops at
+    /// the first step it did not, which is taken too when
     /// it is the Review that started the loop. A step the workflow wrote is no round of any loop,
     /// so the walk does not start, and the next loop down a list a person wrote begins a thread of
     /// its own.
@@ -405,16 +407,24 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     /// answer, and whose Must fix findings it must still be handed, sits one step further back. Only
     /// an added Fix is skipped for that reason: a workflow Edit is never skipped, so a workflow Edit
     /// directly after a Review still answers that Review.
+    /// <para>
+    /// A Review of the review block answers the change and not the Check before it, so it passes over
+    /// the block's Checks to the nearest Fix or Edit: its first review covers the whole change,
+    /// every test Fix included. A test Fix still answers its Check.
+    /// </para>
     /// </remarks>
     internal static (int Position, RunStep Step)? AnsweredBy(Run run, int position)
     {
-        var answers = run.Steps[position].Kind == RunStepKind.Edit;
+        var step = run.Steps[position];
+        var answers = step.Kind == RunStepKind.Edit;
+        var reviewsTheChange = step is { Kind: RunStepKind.Review, BlockPart: not null };
 
         return LastBefore(
             run,
             position,
             earlier => earlier.Performer == RunPerformer.Agent
-                && !(answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow }));
+                && !(answers && earlier is { Kind: RunStepKind.Edit, Origin: not RunStepOrigin.Workflow })
+                && !(reviewsTheChange && earlier is { Kind: RunStepKind.Check, BlockPart: not null }));
     }
 
     /// <summary>

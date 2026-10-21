@@ -48,7 +48,7 @@ public sealed partial class RunCoordinatorTests
                 PullRequestNumber = 77,
                 PullRequestUrl = "https://github.com/someone/some-repo/pull/77",
             }),
-            workflows: NoReviewList(),
+            workflows: NoBlockList(),
             discard: false);
 
         run.State.ShouldBe(RunState.Failed);

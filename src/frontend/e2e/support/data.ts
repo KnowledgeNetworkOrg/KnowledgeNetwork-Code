@@ -135,8 +135,8 @@ export const workflowSteps = (): WorkflowStepApi[] => [
   { name: 'Prepare', kind: 'Prepare', performer: 'Tool', agent: null },
   { name: 'Plan', kind: 'Plan', performer: 'Agent', agent: null },
   { name: 'Edit', kind: 'Edit', performer: 'Agent', agent: null },
-  { name: 'Review', kind: 'Review', performer: 'Agent', agent: null },
   { name: 'Check', kind: 'Check', performer: 'Agent', agent: null },
+  { name: 'Review', kind: 'Review', performer: 'Agent', agent: null },
   { name: 'Land', kind: 'Land', performer: 'Tool', agent: null },
 ]
 

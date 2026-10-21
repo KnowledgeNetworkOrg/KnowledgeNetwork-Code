@@ -456,6 +456,98 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public void ContinueWithoutResolutionFindingsSection_WhenOnlyATestsDecisionOfTheBlockWasAnswered_IsNull()
+    {
+        // A tests-part decision is a review-loop decision too, but it has no review findings to list:
+        // the Check's failure is left to the check section.
+        var run = BlockRunWithATestsDecisionAnswered();
+
+        PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.").ShouldBeNull();
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionFindingsSection_WhenAReviewsDecisionOfTheBlockWasAnswered_ListsTheFindings()
+    {
+        var run = BlockRunWithATestsDecisionAnswered()
+            .WithStep(4, step => step with { BlockPart = RunStepBlockPart.Reviews });
+
+        var section = PullRequestWords.ContinueWithoutResolutionFindingsSection(
+            run, "REVISE\n\nMust fix:\n1. src/Reader.cs:2 does not buffer.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("src/Reader.cs:2 does not buffer.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionCheckSection_WhenATestsDecisionOfTheBlockWasAnswered_QuotesTheCheck()
+    {
+        var run = BlockRunWithATestsDecisionAnswered();
+
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("A person chose to land this change although its last check did not pass.", Case.Sensitive);
+        section.ShouldContain("> ReaderTests fails.", Case.Sensitive);
+        section.ShouldNotContain("No check ran after these fixes", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionCheckSection_ReviewFixesRanAfterTheTestsDecision_NamesThemAsUntested()
+    {
+        // No Check ran after these Fixes, so the description says so. A review Fix before the
+        // decision is not named: the failing Check tested it.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Approve,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Edit,
+                RunStepKind.Land)
+            .WithStep(3, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 1,
+                BlockPart = RunStepBlockPart.Reviews,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(4, step => step with { BlockPart = RunStepBlockPart.Tests })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Tests,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            })
+            .WithStep(7, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 2,
+                BlockPart = RunStepBlockPart.Reviews,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(8, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 3,
+                BlockPart = RunStepBlockPart.Reviews,
+                State = RunStepState.Succeeded,
+            });
+
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "FAIL\nReaderTests fails.");
+
+        section.ShouldNotBeNull();
+        section.ShouldContain("No check ran after these fixes: Fix (round 2), Fix (round 3)", Case.Sensitive);
+        section.ShouldNotContain("round 1", Case.Sensitive);
+    }
+
+    [Fact]
     public void ContinueWithoutResolutionCheckSection_WhenACheckDecisionWasAnswered_QuotesTheCheck()
     {
         // A person landed the change although the Check did not pass, so the Check's own words are
@@ -703,6 +795,79 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task Body_WithATestsDecisionOfTheBlock_NamesThePauseForTheTests()
+    {
+        // A tests-part pause is a review-loop decision by origin, but it is about a failing Check.
+        var run = BlockRunWithATestsDecisionAnswered()
+            .Succeeded(3, "The build and tests failed.")
+            .Recording(3, "check-commit", null) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var words = new PullRequestWords(
+            new BodyCommits("", "FAIL\nReaderTests fails."), NullLogger<PullRequestWords>.Instance);
+
+        var body = await words.BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("- Pause 5 (review block's tests): continued without resolution", Case.Sensitive);
+        body.ShouldNotContain("(review loop)", Case.Sensitive);
+    }
+
+    [Fact]
+    public void ContinueWithoutResolutionCheckSection_JudgeHeldBackTheCheckAfterASignOff_NamesTheReviewFixWithoutClaimingAFailure()
+    {
+        // The Check passed, a review Fix followed, the reviews signed off, and the judge paused before
+        // the Check added to test that Fix. No Check failed, and the review Fix was never tested.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Check,
+                RunStepKind.Review,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .WithStep(3, step => step with { BlockPart = RunStepBlockPart.Tests, State = RunStepState.Succeeded })
+            .WithStep(4, step => step with { BlockPart = RunStepBlockPart.Reviews, State = RunStepState.Succeeded })
+            .WithStep(5, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 1,
+                BlockPart = RunStepBlockPart.Reviews,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(6, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Round = 1,
+                BlockPart = RunStepBlockPart.Reviews,
+                State = RunStepState.Succeeded,
+            })
+            .WithStep(7, step => step with
+            {
+                Origin = RunStepOrigin.ConflictJudge,
+                EndedLoop = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Tests,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            });
+
+        var section = PullRequestWords.ContinueWithoutResolutionCheckSection(run, "");
+
+        section.ShouldNotBeNull();
+        section.ShouldStartWith(
+            "A person chose to land this change without running its check again after the reviews' fixes.",
+            Case.Sensitive);
+        section.ShouldNotContain("did not pass", Case.Sensitive);
+        section.ShouldNotContain("could not be read back", Case.Sensitive);
+        section.ShouldContain("No check ran after these fixes: Fix (round 1)", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task Body_ConflictJudgeQuestion_ListsItUnderBothNewHeadings()
     {
         // A question the judge asked is one of the run's concerns, so the body lists it with its
@@ -908,6 +1073,57 @@ public sealed class PullRequestWordsTests
         section.ShouldContain("Fixed what the check found.", Case.Sensitive);
         section.ShouldContain("Resolved the conflict.", Case.Sensitive);
         section.ShouldNotContain("The failed fix changed files but is not listed.", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_ATestFixAfterTheReviewsEnded_IsNamedAsAChangeNoReviewSaw()
+    {
+        // The reviews ended without resolution, and the Check after them still asked for a Fix, which
+        // reaches the pull request with no review after it.
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Check,
+                RunStepKind.Edit,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change in 9s: REVISE.")
+            .WithStep(3, step => step with { Commit = "review-commit", BlockPart = RunStepBlockPart.Reviews })
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Reviews,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+            })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Tests,
+            })
+            .WithStep(6, step => step with
+            {
+                Name = "Fix",
+                Origin = RunStepOrigin.ReviewLoop,
+                BlockPart = RunStepBlockPart.Tests,
+                State = RunStepState.Succeeded,
+                StartCommit = "fix-base",
+                Commit = "fix-changed",
+                Detail = "Fixed what the check found.",
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var commits = new BodyCommits("") { SizeOfCommit = _ => new DiffSize(1, 1, 1) };
+
+        var body = await new PullRequestWords(commits, NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        Section(body, "Changed after the last review").ShouldContain("Fixed what the check found.", Case.Sensitive);
     }
 
     [Fact]
@@ -1919,6 +2135,25 @@ public sealed class PullRequestWordsTests
             Origin = RunStepOrigin.CheckLoop,
             Decision = DecideAnswer.ContinueWithoutResolution,
         });
+
+    /// <summary>The review block's Check failed and its tests part ended without resolution, with its Review still waiting.</summary>
+    private static Run BlockRunWithATestsDecisionAnswered() =>
+        BareRun(
+            RunStepKind.Prepare,
+            RunStepKind.Plan,
+            RunStepKind.Edit,
+            RunStepKind.Check,
+            RunStepKind.Approve,
+            RunStepKind.Review,
+            RunStepKind.Land)
+        .WithStep(3, step => step with { BlockPart = RunStepBlockPart.Tests })
+        .WithStep(4, step => step with
+        {
+            Origin = RunStepOrigin.ReviewLoop,
+            BlockPart = RunStepBlockPart.Tests,
+            Decision = DecideAnswer.ContinueWithoutResolution,
+        })
+        .WithStep(5, step => step with { BlockPart = RunStepBlockPart.Reviews });
 
     /// <summary>
     /// A body built from a run whose review reply is read back out of its commit, so the sections

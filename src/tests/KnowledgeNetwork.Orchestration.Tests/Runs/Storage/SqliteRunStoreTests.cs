@@ -2676,6 +2676,20 @@ public sealed class SqliteRunStoreTests : IDisposable
         restarted.Steps[2].Concerns![1].Session.ShouldBe(2);
     }
 
+    [Fact]
+    public void Add_StepsOfTheReviewBlock_ReadTheirPartsBack()
+    {
+        // The part rides in the same JSON step list, so a row written before the block reads it as null.
+        var store = NewStore();
+        var steps = Workflow.Default.NewSteps().ToList();
+
+        var run = store.Add(NewRun() with { Steps = steps, NextStepId = steps.Count + 1 });
+        var restarted = NewStore().Find(run.Id)!;
+
+        restarted.Steps.Select(step => step.BlockPart).ShouldBe(
+            [null, null, null, RunStepBlockPart.Tests, RunStepBlockPart.Reviews, null]);
+    }
+
     /// <summary>A waiting step a loop added, told apart from the others by its name.</summary>
     private static RunStep LoopStep(string name, RunStepOrigin origin = RunStepOrigin.CheckLoop) =>
         StepBuilder.Edit().Named(name).InStage(RunStage.Plan).InsertedBy(origin, 1).Build();

@@ -200,6 +200,98 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_ReviewOfTheBlock_IsHandedTheEditsWordsAndNotTheChecks()
+    {
+        // The first review covers the whole change, so it answers the Edit and not the Check before it.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews).AllowingFixes(5),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build();
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Buffered the reads."));
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "The checks passed."));
+
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
+        await RanAsync(repository, run, 4, reviewer);
+
+        var prompt = reviewer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldContain("Buffered the reads.", Case.Sensitive);
+        prompt.ShouldNotContain("The checks passed.", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_ReviewAloneAfterTestFixes_SendsTheChecksAndFixesInItsThread()
+    {
+        // The reviewers see why each test Fix was made, labelled by the one sequence of rounds that
+        // runs across the block.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews).AllowingFixes(5),
+                StepBuilder.Edit().Named("Fix").InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1)
+                    .InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1)
+                    .InTheBlock(RunStepBlockPart.Reviews).AllowingFixes(5),
+                StepBuilder.Check().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1)
+                    .InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Edit().Named("Fix").InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 2)
+                    .InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Check().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 2)
+                    .InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 3)
+                    .InTheBlock(RunStepBlockPart.Reviews).AllowingFixes(5),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build();
+
+        run = await RanAsync(repository, run, 1, ScriptedAgent.Saying("1. Buffer the reads.\nAssumptions: none"));
+        run = await RanAsync(repository, run, 2, ScriptedAgent.Editing("src/Reader.cs", "one\n", "Buffered the reads."));
+        run = await RanAsync(repository, run, 3, ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "The first checks passed."));
+        run = await RanAsync(repository, run, 4, ScriptedAgent.Reviewing(
+            AgentStepRunnerBuilder.Buttons, "REVISE", "Must fix:\n1. src/Reader.cs:2 does not buffer."));
+        run = await RanAsync(repository, run, 5, ScriptedAgent.Saying("1. fixed"));
+        run = await RanAsync(repository, run, 6, ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none."));
+
+        var failing = await new AgentStepRunnerBuilder(
+                new TestAgentRegistry(ScriptedAgent.Checking(
+                    AgentStepRunnerBuilder.Buttons, "FAIL", "The reader test fails.", failures: ["ReaderTests.Buffers"])),
+                repository.Commits)
+            .Build()
+            .RunAsync(run, 7, Brief);
+
+        run = After(run, (7, failing));
+        run = await RanAsync(repository, run, 8, ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Fixed the reader test."));
+        run = await RanAsync(repository, run, 9, ScriptedAgent.Checking(AgentStepRunnerBuilder.Buttons, "PASS", "The last checks passed."));
+
+        var reviewer = ScriptedAgent.Reviewing(AgentStepRunnerBuilder.Buttons, "PASS", "Must fix: none.");
+        await RanAsync(repository, run, 10, reviewer);
+
+        var prompt = reviewer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldContain("Fixed the reader test.", Case.Sensitive);
+        prompt.ShouldContain("<entry step=\"Check, round 1\">", Case.Sensitive);
+        prompt.ShouldContain("<entry step=\"Check, round 2\">", Case.Sensitive);
+        prompt.ShouldContain("<entry step=\"Fix, round 1\">", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_ThirdRound_SendsEveryEarlierRound()
     {
         // #212: a review loop reads as one thread. Round 3's Review is handed the workflow's review

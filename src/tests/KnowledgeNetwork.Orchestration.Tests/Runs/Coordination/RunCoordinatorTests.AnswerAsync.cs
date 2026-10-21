@@ -118,9 +118,9 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task AnswerAsync_ContinueWithoutResolution_EndsTheLoopAndNotesOpenFindings()
     {
-        // Continue without resolution ends the loop: no Fix or Review follows, the run moves on to
-        // Check and lands, and the Decide step records the answer, which is what lists the findings
-        // left open.
+        // Continue without resolution ends the loop: no Fix or Review follows, and no Fix came after
+        // the Check passed, so no Check follows either. The run moves on to Land, and the Decide step
+        // records the answer, which is what lists the findings left open.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
@@ -148,9 +148,9 @@ public sealed partial class RunCoordinatorTests
             decide.Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
             landing.WasAsked.ShouldBeTrue();
 
-            // No Fix or Review was inserted after the decision: the next step is straight to Check.
+            // No Fix, Review or Check was inserted after the decision: the next step is Land.
             var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
-            finished.Steps[decideAt + 1].Kind.ShouldBe(RunStepKind.Check);
+            finished.Steps[decideAt + 1].Kind.ShouldBe(RunStepKind.Land);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -201,9 +201,9 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task AnswerAsync_FromAFixersFlag_ContinueWithoutResolutionSkipsToCheck()
     {
-        // Continuing without resolution at a fixer-raised flag ends the loop: the review queued to
-        // re-read the fix is dropped, and the run moves straight on to Check rather than running
-        // that queued review.
+        // Continuing without resolution at a fixer-raised flag ends the reviews: the review queued to
+        // re-read the fix is dropped, and since the Fix came after the Check passed, the block goes
+        // on to its Check rather than running that queued review.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingFixOnce();
@@ -441,9 +441,10 @@ public sealed partial class RunCoordinatorTests
             var failingCheck = waiting.Steps[decideAt - 1];
             var editBefore = waiting.Steps.Take(decideAt).Last(step => step.Kind == RunStepKind.Edit);
 
-            (fix.Name, fix.Kind, fix.Origin, fix.Round).ShouldBe(("Fix", RunStepKind.Edit, RunStepOrigin.CheckLoop, 4));
+            (fix.Name, fix.Kind, fix.Origin, fix.Round).ShouldBe(("Fix", RunStepKind.Edit, RunStepOrigin.ReviewLoop, 4));
             (fix.Agent, fix.Model).ShouldBe((editBefore.Agent, editBefore.Model));
-            (check.Name, check.Kind, check.Origin, check.Round).ShouldBe(("Check", RunStepKind.Check, RunStepOrigin.CheckLoop, 4));
+            (check.Name, check.Kind, check.Origin, check.Round).ShouldBe(("Check", RunStepKind.Check, RunStepOrigin.ReviewLoop, 4));
+            (fix.BlockPart, check.BlockPart).ShouldBe((RunStepBlockPart.Tests, RunStepBlockPart.Tests));
             (check.Agent, check.Model).ShouldBe((failingCheck.Agent, failingCheck.Model));
             person.Answered.ShouldHaveSingleItem().Words.ShouldBe("Keep going.");
             landing.WasAsked.ShouldBeTrue();
@@ -474,7 +475,7 @@ public sealed partial class RunCoordinatorTests
             var decideAt = waiting.Steps.ToList().FindLastIndex(step => step.Name == "Decide");
             var decide = waiting.Steps[decideAt];
 
-            decide.Origin.ShouldBe(RunStepOrigin.CheckLoop);
+            decide.Origin.ShouldBe(RunStepOrigin.ReviewLoop);
             decide.Round.ShouldBe(6);
             waiting.State.ShouldBe(RunState.Idle);
 
@@ -509,7 +510,7 @@ public sealed partial class RunCoordinatorTests
 
             finished.State.ShouldBe(RunState.Finished);
             checks.Count.ShouldBe(2);
-            (checks[1].Origin, checks[1].Round).ShouldBe((RunStepOrigin.CheckLoop, 0));
+            (checks[1].Origin, checks[1].Round).ShouldBe((RunStepOrigin.ReviewLoop, 0));
             finished.Steps.ShouldNotContain(step => step.Name == "Fix");
             landing.WasAsked.ShouldBeTrue();
 
@@ -673,6 +674,7 @@ public sealed partial class RunCoordinatorTests
                 store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
 
             Marks(waiting).ShouldBe([
+                    ("Check", W, null),
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Review", RL, 1),
                     ("Fix", RL, 2), ("Review", RL, 2),
@@ -680,7 +682,7 @@ public sealed partial class RunCoordinatorTests
                     ("Fix", RL, 3), ("Review", RL, 3),
                     ("Fix", RL, 4), ("Review", RL, 4),
                     ("Decide", RL, 4),
-                    ("Check", W, null), ("Land", W, null),
+                    ("Land", W, null),
                 ]);
 
             await Cleared(coordinator, started.Id);
@@ -702,9 +704,10 @@ public sealed partial class RunCoordinatorTests
             var waiting = await WaitForDecide(store, started.Id);
 
             Marks(waiting).ShouldBe([
+                    ("Check", W, null),
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Decide", RL, 1), ("Review", RL, 1),
-                    ("Check", W, null), ("Land", W, null),
+                    ("Land", W, null),
                 ]);
 
             (await coordinator.AnswerAsync(started.Id, "Stay inside the card.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
@@ -713,10 +716,12 @@ public sealed partial class RunCoordinatorTests
 
             finished.State.ShouldBe(RunState.Finished);
             Marks(finished).ShouldBe([
+                    ("Check", W, null),
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Decide", RL, 1),
                     ("Fix", RL, 2), ("Review", RL, 2),
-                    ("Check", W, null), ("Land", W, null),
+                    ("Check", RL, 2),
+                    ("Land", W, null),
                 ]);
 
             await coordinator.DiscardAsync(started.Id);
@@ -840,18 +845,16 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueWithoutResolution_KeepsAWorkflowsSecondReview()
+    public async Task AnswerAsync_ContinueWithoutResolutionAtTheFirstReview_EndsTheReviewsAndLands()
     {
-        // Continue without resolution drops only the loop's own queued steps, and the decision
-        // directly before the second Review has none: the workflow's second Review still runs
-        // (#183 §4).
+        // The Check passed and nothing changed since, so ending the reviews leaves nothing for the
+        // block to do: no Fix, no Review, no Check.
         await WithFreshStore(async store =>
         {
             var steps = FlaggingOnce();
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithWorkflows(TwoWorkflowReviews())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -862,75 +865,27 @@ public sealed partial class RunCoordinatorTests
             var finished = await WaitForEnd(store, started.Id);
 
             finished.State.ShouldBe(RunState.Finished);
-            Marks(finished).ShouldBe([("Review", W, null), ("Decide", RL, 0), ("Review", W, null), ("Check", W, null), ("Land", W, null)]);
+            Marks(finished).ShouldBe([("Check", W, null), ("Review", W, null), ("Decide", RL, 0), ("Land", W, null)]);
             Step(finished, "Decide").Decision.ShouldBe(DecideAnswer.ContinueWithoutResolution);
-            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Review", "Check"]);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
 
             await coordinator.DiscardAsync(started.Id);
         });
     }
 
     [Fact]
-    public async Task AnswerAsync_ContinueWithFeedbackWithTwoReviewsOnTheList_InsertsAFullRound()
+    public async Task AnswerAsync_ContinueWithoutResolutionAtAFixersFlag_ChecksTheFixAndEndsTheReviews()
     {
-        // A workflow Review directly after the decision is not the loop's queued Review, so Continue
-        // with feedback starts a full new round after the decision rather than inserting only a Fix
-        // before it (#183 §4).
+        // The reviews ended with a Fix that came after the Check passed, so the block goes on to its
+        // Check, and the queued Review is dropped and never runs.
         await WithFreshStore(async store =>
         {
             var landing = new PretendLanding();
+            var steps = FlaggingFixOnce();
 
             using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(FlaggingOnce())
+                .WithAgentSteps(steps)
                 .WithLanding(landing)
-                .WithWorkflows(TwoWorkflowReviews())
-                .Build();
-
-            var started = await coordinator.StartAsync(Request());
-            await WaitForDecide(store, started.Id);
-
-            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
-
-            var finished = await WaitForEnd(store, started.Id);
-
-            finished.State.ShouldBe(RunState.Finished);
-
-            var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
-
-            // The loop's round 1 sits between the decision and the workflow's own second Review, which
-            // is still there and still a workflow step.
-            finished.Steps.Select(step => (step.Name, step.Origin, step.Round)).ShouldBe([
-                    ("Prepare", RunStepOrigin.Workflow, (int?)null),
-                    ("Plan", RunStepOrigin.Workflow, (int?)null),
-                    ("Edit", RunStepOrigin.Workflow, (int?)null),
-                    ("Review", RunStepOrigin.Workflow, (int?)null),
-                    ("Decide", RunStepOrigin.ReviewLoop, (int?)0),
-                    ("Fix", RunStepOrigin.ReviewLoop, (int?)1),
-                    ("Review", RunStepOrigin.ReviewLoop, (int?)1),
-                    ("Review", RunStepOrigin.Workflow, (int?)null),
-                    ("Check", RunStepOrigin.Workflow, (int?)null),
-                    ("Land", RunStepOrigin.Workflow, (int?)null),
-                ]);
-            landing.WasAsked.ShouldBeTrue();
-
-            await coordinator.DiscardAsync(started.Id);
-        });
-    }
-
-    [Fact]
-    public async Task AnswerAsync_ContinueWithoutResolutionWithTwoWorkflowReviews_KeepsTheWorkflowReview()
-    {
-        // With two Reviews on the workflow's list, Continue without resolution drops only the loop's
-        // own queued steps: the workflow's second Review is kept, so the run still reaches it
-        // (#183 §4).
-        await WithFreshStore(async store =>
-        {
-            var landing = new PretendLanding();
-
-            using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(FlaggingFixOnce())
-                .WithLanding(landing)
-                .WithWorkflows(TwoWorkflowReviews())
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
@@ -941,26 +896,15 @@ public sealed partial class RunCoordinatorTests
             var finished = await WaitForEnd(store, started.Id);
 
             finished.State.ShouldBe(RunState.Finished);
-
-            var decideAt = finished.Steps.ToList().FindIndex(step => step.Name == "Decide");
-
-            // The queued loop Review is gone; the workflow's own Review is next and is kept.
-            (finished.Steps[decideAt + 1].Kind, finished.Steps[decideAt + 1].Origin).ShouldBe((RunStepKind.Review, RunStepOrigin.Workflow));
-            landing.WasAsked.ShouldBeTrue();
-
-            // Only the loop's own queued Review is dropped; the workflow's second Review keeps its
-            // Workflow origin and no round.
-            finished.Steps.Select(step => (step.Name, step.Origin, step.Round)).ShouldBe([
-                    ("Prepare", RunStepOrigin.Workflow, (int?)null),
-                    ("Plan", RunStepOrigin.Workflow, (int?)null),
-                    ("Edit", RunStepOrigin.Workflow, (int?)null),
-                    ("Review", RunStepOrigin.Workflow, (int?)null),
-                    ("Fix", RunStepOrigin.ReviewLoop, (int?)1),
-                    ("Decide", RunStepOrigin.ReviewLoop, (int?)1),
-                    ("Review", RunStepOrigin.Workflow, (int?)null),
-                    ("Check", RunStepOrigin.Workflow, (int?)null),
-                    ("Land", RunStepOrigin.Workflow, (int?)null),
+            Marks(finished).ShouldBe([
+                    ("Check", W, null),
+                    ("Review", W, null),
+                    ("Fix", RL, 1), ("Decide", RL, 1),
+                    ("Check", RL, 1),
+                    ("Land", W, null),
                 ]);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Check"]);
+            landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -998,7 +942,7 @@ public sealed partial class RunCoordinatorTests
             finished.State.ShouldBe(RunState.Finished);
             store.Moves(started.Id).Last(move => move.PositionWhenWritten == 2).Event.ShouldBe(StepEvent.Answer);
             Step(finished, "Decide").Decision.ShouldBeNull();
-            finished.Steps.Count.ShouldBe(6);
+            finished.Steps.Count.ShouldBe(7);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -1106,7 +1050,7 @@ public sealed partial class RunCoordinatorTests
             approve.Detail.ShouldBe(PretendPersonSteps.Detail);
 
             // The run carries on from the answer, through the steps after it, to landing.
-            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check"]);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
             landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
@@ -1248,7 +1192,7 @@ public sealed partial class RunCoordinatorTests
             var finished = await WaitForEnd(store, waiting.Id);
 
             finished.State.ShouldBe(RunState.Finished);
-            steps.Ran.ToArray().ShouldBe(["Edit", "Check"]);
+            steps.Ran.ToArray().ShouldBe(["Edit", "Check", "Review"]);
             landing.WasAsked.ShouldBeTrue();
 
             await after.DiscardAsync(waiting.Id);
@@ -1432,11 +1376,11 @@ public sealed partial class RunCoordinatorTests
             finished.State.ShouldBe(RunState.Finished);
 
             // The answer is a step that wrote a commit, so the draft's account is rebuilt from it,
-            // then from each step the run carried on with — the edit and the check — and once more
-            // after landing, from the finished run.
-            await Eventually(() => pullRequests.Updated.Count >= 4);
+            // then from each step the run carried on with — the edit, the check and the review — and
+            // once more after landing, from the finished run.
+            await Eventually(() => pullRequests.Updated.Count >= 5);
 
-            pullRequests.Updated.Count.ShouldBe(4);
+            pullRequests.Updated.Count.ShouldBe(5);
 
             pullRequests.Updated[0].Body.ShouldContain("The person answered", Case.Sensitive);
 

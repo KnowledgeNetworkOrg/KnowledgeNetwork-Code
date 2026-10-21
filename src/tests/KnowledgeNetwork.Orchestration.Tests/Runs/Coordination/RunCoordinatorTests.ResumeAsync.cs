@@ -117,8 +117,9 @@ public sealed partial class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             await WaitForDecide(store, started.Id);
 
+            // The block's Check and its flagged Review each end a round.
             var rounds = store.Of(started.Id).Count(session => session.Moment == JudgeMoment.AfterRound);
-            rounds.ShouldBe(1);
+            rounds.ShouldBe(2);
 
             (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Pause))!.Succeeded.ShouldBeTrue();
             (await coordinator.ResumeAsync(started.Id))!.Succeeded.ShouldBeTrue();

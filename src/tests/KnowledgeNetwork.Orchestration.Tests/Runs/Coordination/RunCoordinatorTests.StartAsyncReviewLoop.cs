@@ -38,7 +38,8 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Check,
                 RunStepKind.Land)));
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
+        // The tests come first: a list with the Review before the Check is read as the block.
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
         steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4]);
         run.State.ShouldBe(RunState.Finished);
         landing.WasAsked.ShouldBeTrue();
@@ -48,8 +49,9 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_FixStepChangesNothing_Lands()
     {
-        // The second Edit is the fix: it found nothing to fix and changed no files, which the step
-        // runner judges a success. The run must carry on to its pull request rather than stop.
+        // The second Edit found nothing to fix and changed no files, which the step runner judges a
+        // success. The run must carry on to its pull request rather than stop. The block goes after
+        // the last Edit, so no Edit is left untested and unreviewed.
         var edits = 0;
 
         var steps = new PretendSteps(step => step == "Edit" && ++edits == 2
@@ -76,8 +78,8 @@ public sealed partial class RunCoordinatorTests
                 RunStepKind.Check,
                 RunStepKind.Land)));
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Edit", "Check"]);
-        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5, 6]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Edit", "Check", "Review"]);
+        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5]);
         run.State.ShouldBe(RunState.Finished);
         landing.WasAsked.ShouldBeTrue();
     }
@@ -85,16 +87,16 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_FirstReviewPasses_InsertsNothing()
     {
-        // A clean review ends the loop where it started: the run moves straight on to the check
-        // and to landing, and the list is the one it began with.
+        // A clean review ends the loop where it started: the Check passed before it and nothing
+        // changed since, so the run moves straight on to landing, and the list is the one it began with.
         var steps = Reviewing(ReviewVerdict.Pass);
         var landing = new PretendLanding();
 
         var run = await RunToCompletion(steps, landing);
 
-        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Check", "Land"]);
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Check", "Review", "Land"]);
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Check"]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
         run.State.ShouldBe(RunState.Finished);
         landing.WasAsked.ShouldBeTrue();
     }
@@ -104,23 +106,26 @@ public sealed partial class RunCoordinatorTests
     {
         // At Minimal, a REVISE goes round once more, directly after that review, and a MINOR ends
         // the loop: Optional findings alone are no reason for another round. The run always ends
-        // the loop on a review, so no fix goes unreviewed, and nothing is skipped along the way.
+        // the loop on a review, so no fix goes unreviewed, and a Fix that came after the Check
+        // passed is checked again before Land.
         var steps = Reviewing(ReviewVerdict.Revise, ReviewVerdict.Minor);
         var landing = new PretendLanding();
 
         var run = await RunToCompletion(
             steps, landing, request: Request(ReviewLevels.MinimalName));
 
-        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"]);
+        run.Steps.Select(step => step.Name).ShouldBe(
+            ["Prepare", "Plan", "Edit", "Check", "Review", "Fix", "Review", "Check", "Land"]);
 
-        run.Steps.Skip(3).Take(3).Select(step => step.Kind).ShouldBe([RunStepKind.Review, RunStepKind.Edit, RunStepKind.Review]);
+        run.Steps.Skip(4).Take(3).Select(step => step.Kind).ShouldBe([RunStepKind.Review, RunStepKind.Edit, RunStepKind.Review]);
 
-        // Everything from the first review on sits in the Review stage, the check included, until
-        // Land: the run never goes back to Implementation on the board.
-        run.Steps.Skip(3).Select(step => step.Stage).ShouldBe([RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery]);
+        // Everything from the Check on sits in the Review stage until Land: the run never goes back
+        // to Implementation on the board.
+        run.Steps.Skip(3).Select(step => step.Stage).ShouldBe(
+            [RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Review, RunStage.Delivery]);
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Fix", "Review", "Check"]);
-        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5, 6]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Review", "Check"]);
+        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5, 6, 7]);
         run.Steps.ShouldAllBe(step => step.State == RunStepState.Succeeded);
         landing.WasAsked.ShouldBeTrue();
     }
@@ -139,8 +144,9 @@ public sealed partial class RunCoordinatorTests
             steps, landing, request: Request(ReviewLevels.BalancedName));
 
         run.Level.ShouldBe(ReviewLevels.BalancedName);
-        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Edit", "Review", "Fix", "Review", "Check", "Land"]);
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Fix", "Review", "Check"]);
+        run.Steps.Select(step => step.Name).ShouldBe(
+            ["Prepare", "Plan", "Edit", "Check", "Review", "Fix", "Review", "Check", "Land"]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review", "Fix", "Review", "Check"]);
         run.Steps.ShouldAllBe(step => step.State == RunStepState.Succeeded);
         landing.WasAsked.ShouldBeTrue();
     }
@@ -239,17 +245,17 @@ public sealed partial class RunCoordinatorTests
         var run = await RunToCompletion(steps);
 
         run.State.ShouldBe(RunState.Failed);
-        run.CurrentPosition.ShouldBe(6);
+        run.CurrentPosition.ShouldBe(7);
 
-        var failed = run.Steps[6];
+        var failed = run.Steps[7];
 
         (failed.Name, failed.Kind, failed.Stage).ShouldBe(("Fix", RunStepKind.Edit, RunStage.Review));
         failed.State.ShouldBe(RunStepState.Failed);
 
         // Every step before it keeps what it recorded, at the position it recorded it.
-        run.Steps.Skip(3).Take(3).Select(step => step.SessionId).ShouldBe(["review-1", "sess-Fix", "review-2"]);
+        run.Steps.Skip(4).Take(3).Select(step => step.SessionId).ShouldBe(["review-1", "sess-Fix", "review-2"]);
 
-        run.Steps[5].MaxFixes.ShouldBe(Workflow.DefaultMaxFixes);
+        run.Steps[6].MaxFixes.ShouldBe(Workflow.DefaultMaxFixes);
     }
 
     [Fact]
@@ -344,9 +350,10 @@ public sealed partial class RunCoordinatorTests
 
         Marks(run, 0).ShouldBe([
                 ("Prepare", W, null), ("Plan", W, null), ("Edit", W, null),
+                ("Check", W, null),
                 ("Review", W, null),
                 ("Fix", RL, 1), ("Review", RL, 1),
-                ("Check", W, null), ("Land", W, null),
+                ("Check", RL, 1), ("Land", W, null),
             ]);
     }
 
@@ -363,6 +370,7 @@ public sealed partial class RunCoordinatorTests
             var waiting = await WaitForDecide(store, started.Id);
 
             Marks(waiting).ShouldBe([
+                    ("Check", W, null),
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Review", RL, 1),
                     ("Fix", RL, 2), ("Review", RL, 2),
@@ -370,7 +378,7 @@ public sealed partial class RunCoordinatorTests
                     ("Fix", RL, 4), ("Review", RL, 4),
                     ("Fix", RL, 5), ("Review", RL, 5),
                     ("Decide", RL, 5),
-                    ("Check", W, null), ("Land", W, null),
+                    ("Land", W, null),
                 ]);
 
             await Cleared(coordinator, started.Id);
@@ -390,7 +398,8 @@ public sealed partial class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Marks(waiting).ShouldBe([("Review", W, null), ("Decide", RL, 0), ("Check", W, null), ("Land", W, null)]);
+            Marks(waiting).ShouldBe([("Check", W, null), ("Review", W, null), ("Decide", RL, 0), ("Land", W, null)]);
+            waiting.Steps.Single(step => step.Name == "Decide").BlockPart.ShouldBe(RunStepBlockPart.Reviews);
 
             (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
 
@@ -398,9 +407,10 @@ public sealed partial class RunCoordinatorTests
 
             finished.State.ShouldBe(RunState.Finished);
             Marks(finished).ShouldBe([
+                    ("Check", W, null),
                     ("Review", W, null), ("Decide", RL, 0),
                     ("Fix", RL, 1), ("Review", RL, 1),
-                    ("Check", W, null), ("Land", W, null),
+                    ("Check", RL, 1), ("Land", W, null),
                 ]);
 
             await coordinator.DiscardAsync(started.Id);
@@ -408,40 +418,28 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task StartAsync_SecondReviewLoop_CountsItsOwnRounds()
+    public async Task StartAsync_TwoWorkflowReviews_AreOneBlockThatAsksAfterItsOwnRounds()
     {
-        // Each workflow Review starts a loop of its own, so the second restarts at round 1 and asks
-        // the person after its own two rounds, whatever the first loop used.
+        // A list holds one block, so the second workflow Review is taken out and the one that stays
+        // carries the bound the person's setting gave it.
         await WithFreshStore(async store =>
         {
-            var steps = Reviewing(
-                ReviewVerdict.Revise, ReviewVerdict.Revise, ReviewVerdict.Revise, ReviewVerdict.Pass, ReviewVerdict.Revise);
-
             using var coordinator = new RunCoordinatorBuilder(store)
-                .WithAgentSteps(steps)
+                .WithAgentSteps(Reviewing(ReviewVerdict.Revise))
                 .WithWorkflows(TwoWorkflowReviews(maxFixes: 2))
                 .WithRunOptions(Rounds(2))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            await WaitForDecide(store, started.Id);
-
-            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!.Succeeded.ShouldBeTrue();
-
-            var waiting = await WaitUntil(
-                store, started.Id, run => run.Steps.Count(step => step.Name == "Decide" && step.StartedAt is not null) == 2);
+            var waiting = await WaitForDecide(store, started.Id);
 
             Marks(waiting).ShouldBe([
+                    ("Check", W, null),
                     ("Review", W, null),
                     ("Fix", RL, 1), ("Review", RL, 1),
                     ("Fix", RL, 2), ("Review", RL, 2),
                     ("Decide", RL, 2),
-                    ("Fix", RL, 3), ("Review", RL, 3),
-                    ("Review", W, null),
-                    ("Fix", RL, 1), ("Review", RL, 1),
-                    ("Fix", RL, 2), ("Review", RL, 2),
-                    ("Decide", RL, 2),
-                    ("Check", W, null), ("Land", W, null),
+                    ("Land", W, null),
                 ]);
 
             await Cleared(coordinator, started.Id);
@@ -452,8 +450,8 @@ public sealed partial class RunCoordinatorTests
     public async Task StartAsync_LoopLimitsInTheSettings_AreCopiedOntoTheRunsSteps()
     {
         // The person's settings decide each loop's limit, and the run keeps them from its start, so a
-        // later change never moves the limit under it. A Review the workflow gives no bound still
-        // starts no loop.
+        // later change never moves the limit under it. The block's test Fixes take the Check's
+        // setting and its review Fixes the review's.
         await WithFreshStore(async store =>
         {
             using var coordinator = new RunCoordinatorBuilder(store)
@@ -473,44 +471,70 @@ public sealed partial class RunCoordinatorTests
 
             var started = await coordinator.StartAsync(Request());
 
-            started.Steps.Select(step => step.MaxFixes).ShouldBe([null, null, 7, null, 4, 2]);
+            started.Steps.Select(step => step.MaxFixes).ShouldBe([null, null, 4, 7, 2]);
 
             await Cleared(coordinator, started.Id);
         });
     }
 
     [Fact]
-    public async Task StartAsync_ReviewWithoutABound_InsertsNothing()
+    public async Task StartAsync_CheckFixesSetToOne_TheBlockAsksAfterOneTestFix()
     {
-        // Only a Review that carries a bound starts a loop. Any other lets a REVISE stand, as a
-        // review always did before the loop, and the run moves on.
+        // The block's test Fixes take the person's Check setting, stamped on the run at its start
+        // (ADR-013's addendum of 2026-10-13), so a lower setting asks sooner than the default three.
+        await WithFreshStore(async store =>
+        {
+            var steps = Checking(CheckVerdict.Fail, CheckVerdict.Fail);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithRunOptions(new FixedOptions<RunOptions>(
+                    new RunOptions { RunsAtOnce = 5, ReviewRounds = 5, CheckFixes = 1, ConflictRounds = 2 }))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Fix", "Check"]);
+
+            var decide = waiting.Steps.Last(step => step.Name == "Decide");
+
+            (decide.Origin, decide.BlockPart).ShouldBe((RunStepOrigin.ReviewLoop, RunStepBlockPart.Tests));
+            decide.Detail.ShouldNotBeNull().ShouldContain("One round of fixes did not make the check pass.", Case.Sensitive);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_ReviewBeforeAnyEditWithoutABound_InsertsNothing()
+    {
+        // A Review before any Edit reviews the plan, outside the block: it starts no loop, so a REVISE
+        // lets the run move on as a review always did before the loop.
         var steps = Reviewing(ReviewVerdict.Revise);
 
         var run = await RunToCompletion(
             steps,
             workflows: new ListSource(WorkflowStepsBuilder.OfKinds(
-                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Edit, RunStepKind.Review, RunStepKind.Land)));
+                RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Review, RunStepKind.Edit, RunStepKind.Land)));
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review"]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Review", "Edit"]);
+        run.Steps.Select(step => step.Name).ShouldBe(["Prepare", "Plan", "Review", "Edit", "Land"]);
         run.State.ShouldBe(RunState.Finished);
     }
 
     [Fact]
-    public async Task StartAsync_CheckFixBeforeALaterReview_DoesNotCountTowardItsBound()
+    public async Task StartAsync_TestFixBeforeTheReviews_DoesNotCountTowardTheReviewsBound()
     {
-        // The Check loop's Fix sits in the Review stage, but it is not the review loop's, so the
-        // later Review gets its whole bound.
+        // The block's test Fix sits in the Review stage, but test rounds are not counted against the
+        // reviews' bound, so the Review gets its whole bound of two Fixes.
         await WithFreshStore(async store =>
         {
-            var reviews = 0;
             var checks = 0;
 
             var steps = new PretendSteps(step => step switch
             {
-                "Review" => PretendSteps.Fine(step) with
-                {
-                    Verdict = reviews++ == 0 ? ReviewVerdict.Pass : ReviewVerdict.Revise,
-                },
+                "Review" => PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Revise },
                 "Check" when ++checks == 1 => new AgentStepResult
                 {
                     Succeeded = false,
@@ -524,29 +548,19 @@ public sealed partial class RunCoordinatorTests
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
-                .WithWorkflows(new ListSource(
-                [
-                    new() { Kind = RunStepKind.Prepare, Name = "Prepare", Performer = RunPerformer.Tool },
-                    new() { Kind = RunStepKind.Plan, Name = "Plan", Performer = RunPerformer.Agent },
-                    new() { Kind = RunStepKind.Edit, Name = "Edit", Performer = RunPerformer.Agent },
-                    new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 5 },
-                    new() { Kind = RunStepKind.Check, Name = "Check", Performer = RunPerformer.Agent },
-                    new() { Kind = RunStepKind.Review, Name = "Review", Performer = RunPerformer.Agent, MaxFixes = 2 },
-                    new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
-                ]))
                 .WithRunOptions(Rounds(2))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            Marks(waiting, 4).ShouldBe([
+            Marks(waiting).ShouldBe([
                     ("Check", W, null),
-                    ("Fix", CL, 1), ("Check", CL, 1),
+                    ("Fix", RL, 1), ("Check", RL, 1),
                     ("Review", W, null),
-                    ("Fix", RL, 1), ("Review", RL, 1),
                     ("Fix", RL, 2), ("Review", RL, 2),
-                    ("Decide", RL, 2),
+                    ("Fix", RL, 3), ("Review", RL, 3),
+                    ("Decide", RL, 3),
                     ("Land", W, null),
                 ]);
 
@@ -557,8 +571,8 @@ public sealed partial class RunCoordinatorTests
     [Fact]
     public async Task StartAsync_TwoReviewRounds_RunsEveryStepAndLands()
     {
-        // Two rounds of Review and Fix in one list. To the engine the rounds are ordinary steps,
-        // each judged by its kind, and the run lands at the end of the second.
+        // Edits between reviews are read with the block after the last of them. To the engine the
+        // steps are ordinary ones, each judged by its kind, and the run lands at the end.
         var steps = new PretendSteps(PretendSteps.Fine);
         var landing = new PretendLanding();
 
@@ -578,8 +592,8 @@ public sealed partial class RunCoordinatorTests
                 new() { Kind = RunStepKind.Land, Name = "Land", Performer = RunPerformer.Tool },
             ]));
 
-        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review", "Fix", "Review", "Fix", "Check"]);
-        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5, 6, 7]);
+        steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Fix", "Fix", "Check", "Review"]);
+        steps.RanAt.ToArray().ShouldBe([1, 2, 3, 4, 5, 6]);
         run.State.ShouldBe(RunState.Finished);
         landing.WasAsked.ShouldBeTrue();
     }

@@ -94,6 +94,8 @@ public sealed partial class RunCoordinatorTests
                 (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
                 (4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
                 (4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
+                (5, RunStepState.Waiting, StepEvent.Start, RunStepState.Running),
+                (5, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded),
             ]);
 
             moves.Select(move => move.Number).ShouldBe(Enumerable.Range(1, moves.Count));
@@ -103,12 +105,12 @@ public sealed partial class RunCoordinatorTests
             var starts = moves.Where(move => move.Event == StepEvent.Start).ToList();
 
             starts[0].BranchCommit.ShouldBeNull();
-            starts.Skip(1).Select(move => move.BranchCommit).ShouldBe(["head-1", "head-2", "head-3", "head-4"]);
-            finished.Steps.Skip(1).Select(step => step.StartCommit).ShouldBe(["head-1", "head-2", "head-3", "head-4"]);
+            starts.Skip(1).Select(move => move.BranchCommit).ShouldBe(["head-1", "head-2", "head-3", "head-4", "head-5"]);
+            finished.Steps.Skip(1).Select(step => step.StartCommit).ShouldBe(["head-1", "head-2", "head-3", "head-4", "head-5"]);
 
             // A step's ending carries the commit it ended on; Land's is read after it published.
             moves[3].BranchCommit.ShouldBe("abcdef1234567890");
-            moves[^1].BranchCommit.ShouldBe("head-5");
+            moves[^1].BranchCommit.ShouldBe("head-6");
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -196,7 +198,7 @@ public sealed partial class RunCoordinatorTests
 
             var run = await RunAndKeep(store, new PretendSteps(PretendSteps.Fine), NoReviewList(), landing);
 
-            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4).ShouldBe([(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 5).ShouldBe([(5, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (5, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
 
             Step(run, "Land").Detail.ShouldBe("The branch could not be pushed to GitHub, so nothing was published.");
         });
@@ -211,7 +213,7 @@ public sealed partial class RunCoordinatorTests
             var run = await RunAndKeep(
                 store, new PretendSteps(PretendSteps.Fine), NoReviewList(), new ThrowingLanding("GitHub is down."));
 
-            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 4).ShouldBe([(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
+            Tuples(store.Moves(run.Id)).Where(move => move.PositionWhenWritten == 5).ShouldBe([(5, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (5, RunStepState.Running, StepEvent.Fail, RunStepState.Failed)]);
 
             Step(run, "Land").Detail.ShouldBe("The work could not be published: GitHub is down.");
         });
@@ -297,7 +299,8 @@ public sealed partial class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            var last = waiting.Steps.Count - 3;
+            // The Decide, the block's Review still waiting, and Land follow the last Check.
+            var last = waiting.Steps.Count - 4;
             var moves = store.Moves(started.Id);
 
             waiting.Steps[last].Kind.ShouldBe(RunStepKind.Check);
@@ -339,12 +342,12 @@ public sealed partial class RunCoordinatorTests
             var finished = await WaitUntil(store, started.Id, run => events.Closed.Contains(run.Id));
 
             finished.State.ShouldBe(RunState.Finished);
-            finished.Steps[3].Kind.ShouldBe(RunStepKind.Review);
-            finished.Steps[3].State.ShouldBe(RunStepState.Succeeded);
-            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 3).ShouldBe([(3, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (3, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded)]);
+            finished.Steps[4].Kind.ShouldBe(RunStepKind.Review);
+            finished.Steps[4].State.ShouldBe(RunStepState.Succeeded);
+            Tuples(store.Moves(started.Id)).Where(move => move.PositionWhenWritten == 4).ShouldBe([(4, RunStepState.Waiting, StepEvent.Start, RunStepState.Running), (4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded)]);
 
             // What it asked for came next: a Fix, then a new Review.
-            finished.Steps.Skip(4).Take(2).Select(step => step.Name).ShouldBe(["Fix", "Review"]);
+            finished.Steps.Skip(5).Take(2).Select(step => step.Name).ShouldBe(["Fix", "Review"]);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -363,7 +366,7 @@ public sealed partial class RunCoordinatorTests
                 .WithWorkflows(NoReviewList())
                 .WithReporter(new PretendReporter())
                 .WithEvents(events)
-                .WithCommits(new HeadsThatStop(5, () => throw new InvalidOperationException("git could not be run.")))
+                .WithCommits(new HeadsThatStop(6, () => throw new InvalidOperationException("git could not be run.")))
                 .WithLoggerFactory(factory)
                 .Build();
 
@@ -373,7 +376,7 @@ public sealed partial class RunCoordinatorTests
             landed.State.ShouldBe(RunState.Finished);
             landed.PullRequestNumber.ShouldBe(50);
             Step(landed, "Land").Commit.ShouldBeNull();
-            Tuples(store.Moves(started.Id))[^1].ShouldBe((4, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
+            Tuples(store.Moves(started.Id))[^1].ShouldBe((5, RunStepState.Running, StepEvent.Finish, RunStepState.Succeeded));
             factory.EntriesOf<StepCommitPoints>().ShouldContain(entry => entry.Message.Contains("could not read the commit it landed at"));
         });
     }

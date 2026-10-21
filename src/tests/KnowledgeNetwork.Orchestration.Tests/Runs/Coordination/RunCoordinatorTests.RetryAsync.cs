@@ -74,7 +74,7 @@ public sealed partial class RunCoordinatorTests
                     (decideAt, RunStepState.Cancelled, StepEvent.Retry, RunStepState.Waiting),
                 ]);
             pullRequests.Reopened.ShouldBe(("someone/some-repo", 50));
-            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Review"]);
+            steps.Ran.ToArray().ShouldBe(["Plan", "Edit", "Check", "Review"]);
 
             await Cleared(coordinator, id);
         });
@@ -301,7 +301,7 @@ public sealed partial class RunCoordinatorTests
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
-        var baseSteps = Workflow.Default.NewSteps();
+        var baseSteps = RunBuilder.Usual().Build().Steps;
 
         RunStep fix = new()
         {
@@ -375,7 +375,7 @@ public sealed partial class RunCoordinatorTests
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
-        var baseSteps = Workflow.Default.NewSteps();
+        var baseSteps = RunBuilder.Usual().Build().Steps;
 
         RunStep workflowReview = baseSteps[3] with { MaxFixes = 2 };
 
@@ -539,7 +539,7 @@ public sealed partial class RunCoordinatorTests
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
-        var baseSteps = Workflow.Default.NewSteps();
+        var baseSteps = RunBuilder.Usual().Build().Steps;
 
         RunStep decision = new()
         {
@@ -660,7 +660,7 @@ public sealed partial class RunCoordinatorTests
         using var repository = await TempRepository.NewAsync();
 
         var start = await RevAsync(repository, "HEAD");
-        var baseSteps = Workflow.Default.NewSteps();
+        var baseSteps = RunBuilder.Usual().Build().Steps;
 
         var run = TempRun(repository) with
         {
@@ -1308,7 +1308,7 @@ public sealed partial class RunCoordinatorTests
         CardNumber = 31,
         CardTitle = "The agent steps",
         StartedAt = DateTimeOffset.UtcNow,
-        Steps = Workflow.Default.NewSteps(),
+        Steps = RunBuilder.Usual().Build().Steps,
         Directory = repository.Path,
         Branch = "run/31-the-agent-steps-0badcafe",
         BaseBranch = "main",

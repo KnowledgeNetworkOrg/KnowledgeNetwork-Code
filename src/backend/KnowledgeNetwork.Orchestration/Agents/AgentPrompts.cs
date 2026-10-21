@@ -102,6 +102,10 @@ public static class AgentPrompts
     /// The run's review level, which says what its Fix must fix (ADR-013 §3). Null reads as
     /// Minimal, what a run stored before levels existed amounts to.
     /// </param>
+    /// <param name="ReviewFollows">
+    /// Whether a review of the review block will read the fix a Check asked for, which only a test
+    /// Fix before the reviews have ended is told. Every other fix after a Check is not reviewed.
+    /// </param>
     public sealed record PromptInput(
         string Previous,
         string Plan = "",
@@ -111,7 +115,8 @@ public static class AgentPrompts
         string Answer = "",
         IReadOnlyList<string>? Conflicted = null,
         FindingsHanded? Findings = null,
-        ReviewLevelForm? Level = null);
+        ReviewLevelForm? Level = null,
+        bool ReviewFollows = false);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
     /// <param name="Label">Which step it was, such as "Review, round 2".</param>
@@ -184,7 +189,8 @@ public static class AgentPrompts
         {
             RunStepKind.Review => Fix(
                 brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level),
-            RunStepKind.Check => FixAfterCheck(brief, input.Previous, input.Answer, input.Findings),
+            RunStepKind.Check => FixAfterCheck(
+                brief, input.Previous, input.Answer, input.Findings, input.ReviewFollows),
             _ => Edit(brief, input.Previous, input.Answer),
         },
         RunStepKind.Check => Check(brief, input.Plan, input.Previous, input.Answer),
@@ -374,15 +380,20 @@ public static class AgentPrompts
     /// </summary>
     /// <remarks>
     /// Handed the Check's reply, which carries the commands it ran, and the ledger's open failures
-    /// with their IDs. It is not handed the plan: this fix is not reviewed (ADR-008 §3), so it is
-    /// kept to what failed and given nothing that invites more. The person's answer is handed on for
-    /// the same reason only as context: it says what the change is for, never what else this step
-    /// may change. A failure this change did not cause and the card may not touch is left alone,
-    /// answered NOT_FIXED with why: the step may then change nothing, and the Check after it runs
-    /// again (#477).
+    /// with their IDs. It is not handed the plan: the fix is kept to what failed and given nothing
+    /// that invites more, whether or not a review follows it. A test Fix of the review block is read
+    /// by the reviews that come after the tests (ADR-013 §1), and says so; every other fix after a
+    /// Check is not reviewed (ADR-008 §3). The person's answer is handed on only as context: it says
+    /// what the change is for, never what else this step may change. A failure this change did not
+    /// cause and the card may not touch is left alone, answered NOT_FIXED with why: the step may
+    /// then change nothing, and the Check after it runs again (#477).
     /// </remarks>
     public static string FixAfterCheck(
-        TaskBrief brief, string check, string answer = "", FindingsHanded? findings = null) =>
+        TaskBrief brief,
+        string check,
+        string answer = "",
+        FindingsHanded? findings = null,
+        bool reviewFollows = false) =>
         $"""
         {Header(brief)}
 
@@ -400,7 +411,7 @@ public static class AgentPrompts
         - {CommentInstruction}
         - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
         - {NoLastingProgramsInstruction}
-        - Change only what the failure needs. Do not refactor, tidy or start new work; this fix is not reviewed.
+        - Change only what the failure needs. Do not refactor, tidy or start new work; {(reviewFollows ? "a review follows" : "this fix is not reviewed")}.
         - {NotThisChangeInstruction}
         - {LockedFilesInstruction}
 

@@ -562,7 +562,7 @@ public sealed partial class RunCoordinatorTests
     {
         var pullRequests = new PretendPullRequests();
 
-        await RunToCompletion(new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests, workflows: NoReviewList());
+        await RunToCompletion(new PretendSteps(PretendSteps.Fine), pullRequests: pullRequests, workflows: NoBlockList());
 
         // A run whose list has neither kind asks for its pull request at landing, exactly as it
         // did before #144: the coordinator opens nothing on its own. Its one body write is the

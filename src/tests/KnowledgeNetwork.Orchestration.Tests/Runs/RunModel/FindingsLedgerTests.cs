@@ -292,6 +292,45 @@ public sealed class FindingsLedgerTests
     }
 
     [Fact]
+    public void Of_ContinueWithoutResolutionAtATestsDecision_LeavesTheChecksFailuresAndKeepsTheReviewsOpen()
+    {
+        // The block ends one part, not both, so the reviewers' open findings still stand.
+        var run = BlockWithOpenCheckFailureAndReviewFinding(RunStepBlockPart.Tests);
+
+        run.Findings.Select(finding => (finding.Id, finding.Status)).ShouldBe(
+            [("C0-1", FindingStatus.Left), ("R0-2", FindingStatus.Open)]);
+    }
+
+    [Fact]
+    public void Of_ContinueWithoutResolutionAtAReviewsDecision_LeavesTheReviewsFindingsAndKeepsTheChecksOpen()
+    {
+        var run = BlockWithOpenCheckFailureAndReviewFinding(RunStepBlockPart.Reviews);
+
+        run.Findings.Select(finding => (finding.Id, finding.Status)).ShouldBe(
+            [("C0-1", FindingStatus.Open), ("R0-2", FindingStatus.Left)]);
+    }
+
+    [Fact]
+    public void Of_ContinueWithoutResolutionAtADecisionThatEndedNoPart_LeavesNothing()
+    {
+        // A judge's decision before a step the workflow placed ends no part, so no finding is left.
+        var run = BlockWithOpenCheckFailureAndReviewFinding(null);
+
+        run.Findings.Select(finding => finding.Status).ShouldBe([FindingStatus.Open, FindingStatus.Open]);
+    }
+
+    [Fact]
+    public void Of_ReviewLoopEndedWithNoPartInABlockRun_LeavesNothing()
+    {
+        // In a block run the review loop's findings are left by part, so a decision that ended the
+        // loop but carries no part leaves none, rather than every finding the loop owns.
+        var run = BlockWithOpenCheckFailureAndReviewFinding(null)
+            .WithStep(2, step => step with { EndedLoop = RunStepOrigin.ReviewLoop });
+
+        run.Findings.Select(finding => finding.Status).ShouldBe([FindingStatus.Open, FindingStatus.Open]);
+    }
+
+    [Fact]
     public void Of_StepStoredBeforeFindings_AddsNothing()
     {
         RunBuilder.Usual().Build().Findings.ShouldBeEmpty();
@@ -499,6 +538,32 @@ public sealed class FindingsLedgerTests
 
         handed.Open.Select(finding => finding.Id).ShouldBe(["C1-1"]);
         handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["C1-1"]);
+    }
+
+    /// <summary>
+    /// A block run with a Check's failure and a Review's finding both open, then a decision of the
+    /// part given answered Continue without resolution; a null part is a judge's decision that ended none.
+    /// </summary>
+    private static Run BlockWithOpenCheckFailureAndReviewFinding(RunStepBlockPart? decisionPart)
+    {
+        var decision = StepBuilder.Decide(
+                decisionPart is null ? RunStepOrigin.ConflictJudge : RunStepOrigin.ReviewLoop)
+            .InStage(RunStage.Review);
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Check().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Tests),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                decisionPart is { } part ? decision.InTheBlock(part) : decision)
+            .Build();
+
+        return run
+            .WithStep(0, step => step with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                Findings = Reported(Report("C0-1", failure: "ReaderTests.Buffers")),
+            })
+            .WithStep(1, step => step with { Findings = Reported(Report("R0-2")) })
+            .WithStep(2, step => step with { Decision = DecideAnswer.ContinueWithoutResolution });
     }
 
     private static Run ReviewAndFix(

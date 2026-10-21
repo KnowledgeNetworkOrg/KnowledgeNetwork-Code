@@ -81,8 +81,21 @@ public sealed class PullRequestWords(
     private const string ContinueWithoutResolutionCheckLeadLaterPassed =
         "A person chose to carry on although a check did not pass; a later check in this run passed. This is what the failing check said:";
 
+    /// <summary>
+    /// The opening sentence instead when a Review sits before the decision: a judge's pause held
+    /// back the review block's Check after its sign-off, and the person carried on without it.
+    /// </summary>
+    private const string ContinueWithoutResolutionCheckLeadNotRun =
+        "A person chose to land this change without running its check again after the reviews' fixes.";
+
     private const string ContinueWithoutResolutionCheckUnreadable =
         "(The check's words could not be read back from its commit.)";
+
+    /// <summary>
+    /// What the line naming the review Fixes made after a continued check opens with: once the tests
+    /// part has ended no Check runs again, so these reached the pull request untested.
+    /// </summary>
+    private const string NoCheckRanAfterTheseFixes = "No check ran after these fixes: ";
 
     /// <summary>
     /// The heading the pull request lists the changes no review saw under: a Fix or Resolve the run
@@ -583,13 +596,15 @@ public sealed class PullRequestWords(
     /// facts, and then only the review's own Must fix findings are listed — a clean review has
     /// nothing open to leave unresolved. A check decision's Continue without resolution says the
     /// same but has no review findings to list, so it is left to
-    /// <see cref="ContinueWithoutResolutionCheckSection"/>.
+    /// <see cref="ContinueWithoutResolutionCheckSection"/>; so does a decision of the review block's
+    /// tests, which is a review-loop decision too.
     /// </remarks>
     public static string? ContinueWithoutResolutionFindingsSection(Run run, string reply)
     {
         if (!LoopRules.PausesOf(run).Any(pause =>
             pause.Loop == RunStepOrigin.ReviewLoop
-            && pause.Answer == DecideAnswer.ContinueWithoutResolution))
+            && pause.Answer == DecideAnswer.ContinueWithoutResolution
+            && LoopRules.PartEndedBy(run.Steps[pause.Position]) != RunStepBlockPart.Tests))
         {
             return null;
         }
@@ -644,30 +659,76 @@ public sealed class PullRequestWords(
 
         var section = new StringBuilder();
 
-        section.AppendLine(
-            laterPassed ? ContinueWithoutResolutionCheckLeadLaterPassed : ContinueWithoutResolutionCheckLead);
-        section.AppendLine();
-
-        if (check.Trim().Length == 0)
+        // A judge's pause held back the block's Check after a sign-off, so no Check failed: nothing
+        // is quoted, and the untested Fixes below say why the section is here.
+        if (LoopRules.Before(run, decision) is var before and >= 0 && run.Steps[before].Kind == RunStepKind.Review)
         {
-            section.AppendLine(ContinueWithoutResolutionCheckUnreadable);
-
-            return section.ToString().TrimEnd();
+            section.AppendLine(ContinueWithoutResolutionCheckLeadNotRun);
+        }
+        else
+        {
+            section.AppendLine(
+                laterPassed ? ContinueWithoutResolutionCheckLeadLaterPassed : ContinueWithoutResolutionCheckLead);
+            section.AppendLine();
+            AppendCheckWords(section, check);
         }
 
-        // GitHub refuses a body over 65,536 characters and a Check's reply is not length-bounded, so
-        // it is cut the same way a review is.
-        var text = check.Length <= MaxReviewLength
-            ? check
-            : check[..MaxReviewLength] + "\n\n(...truncated)";
-
-        foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+        if (UntestedReviewFixes(run, decision) is { Length: > 0 } untested)
         {
-            section.AppendLine($"> {line.TrimEnd('\r')}");
+            section.AppendLine();
+            section.AppendLine(NoCheckRanAfterTheseFixes + untested);
         }
 
         return section.ToString().TrimEnd();
     }
+
+    private static void AppendCheckWords(StringBuilder section, string check)
+    {
+        if (check.Trim().Length == 0)
+        {
+            section.AppendLine(ContinueWithoutResolutionCheckUnreadable);
+        }
+        else
+        {
+            // GitHub refuses a body over 65,536 characters and a Check's reply is not length-bounded,
+            // so it is cut the same way a review is.
+            var text = check.Length <= MaxReviewLength
+                ? check
+                : check[..MaxReviewLength] + "\n\n(...truncated)";
+
+            foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+            {
+                section.AppendLine($"> {line.TrimEnd('\r')}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The review Fixes that succeeded after the block's last Check before a tests-part decision, by
+    /// name and round, which no Check tested; empty when the decision is not one of the tests or none
+    /// ran.
+    /// </summary>
+    /// <remarks>
+    /// Once the tests have ended no block Check runs again, so the last one before the decision is
+    /// the last that ran: a failing Check tested the review Fixes before it. A judge's pause before
+    /// the Check after a sign-off leaves that sign-off's Fixes after the last Check, before the
+    /// decision.
+    /// </remarks>
+    private static string UntestedReviewFixes(Run run, int decision) =>
+        LoopRules.PartEndedBy(run.Steps[decision]) == RunStepBlockPart.Tests
+            ? string.Join(
+                ", ",
+                run.Steps
+                    .Skip(run.Steps.Take(decision).ToList().FindLastIndex(
+                        step => step is { Kind: RunStepKind.Check, BlockPart: not null }) + 1)
+                    .Where(step => step is
+                    {
+                        Kind: RunStepKind.Edit,
+                        BlockPart: RunStepBlockPart.Reviews,
+                        State: RunStepState.Succeeded,
+                    })
+                    .Select(step => $"{step.Name} (round {step.Round ?? 0})"))
+            : "";
 
     /// <summary>
     /// The sentence the pull request carries when a person at a Land-loop decision continued
@@ -774,7 +835,7 @@ public sealed class PullRequestWords(
                 continue;
             }
 
-            section.AppendLine($"- Pause {pause.Position + 1} ({LoopWord(pause.Loop)}): {AnswerWord(pause.Answer)}{WordsClause(words)}");
+            section.AppendLine($"- Pause {pause.Position + 1} ({LoopWord(pause.Loop, step.BlockPart)}): {AnswerWord(pause.Answer)}{WordsClause(words)}");
 
             foreach (var concern in pause.Concerns)
             {
@@ -795,8 +856,13 @@ public sealed class PullRequestWords(
         _ => "locked files",
     };
 
-    private static string LoopWord(RunStepOrigin loop) => loop switch
+    /// <summary>
+    /// Which loop a pause belongs to, as the account names it. A pause of the review block's tests is
+    /// a review-loop decision by origin, but it is about a failing Check, so it is named for its part.
+    /// </summary>
+    private static string LoopWord(RunStepOrigin loop, RunStepBlockPart? part) => loop switch
     {
+        RunStepOrigin.ReviewLoop when part == RunStepBlockPart.Tests => "review block's tests",
         RunStepOrigin.ReviewLoop => "review loop",
         RunStepOrigin.CheckLoop => "check loop",
         RunStepOrigin.LandLoop => "Land loop",
@@ -1175,7 +1241,8 @@ public sealed class PullRequestWords(
         LoopRules.PausesOf(run)
             .LastOrDefault(pause =>
                 (pause.Loop == RunStepOrigin.CheckLoop
-                    || (pause.Loop == RunStepOrigin.LandLoop && run.Steps[pause.Position].ForACheck == true))
+                    || (pause.Loop == RunStepOrigin.LandLoop && run.Steps[pause.Position].ForACheck == true)
+                    || LoopRules.PartEndedBy(run.Steps[pause.Position]) == RunStepBlockPart.Tests)
                 && pause.Answer == DecideAnswer.ContinueWithoutResolution)
             ?.Position;
 

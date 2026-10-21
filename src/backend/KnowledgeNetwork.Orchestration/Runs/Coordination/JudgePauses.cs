@@ -127,6 +127,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
                     Origin = RunStepOrigin.ConflictJudge,
                     Detail = DecisionSentence,
                     Stage = stage,
+                    BlockPart = PartHeldBack(run, insertAfter),
                 },
             ],
             AddsADecision = true,
@@ -144,6 +145,16 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
 
         return new JudgePause(position);
     }
+
+    /// <summary>
+    /// The part of the review block the step directly after the new decision belongs to, when the
+    /// review loop added that step; null before a step the workflow placed, whose Continue without
+    /// resolution ends nothing (ADR-014 §5).
+    /// </summary>
+    private static RunStepBlockPart? PartHeldBack(Run run, int insertAfter) =>
+        insertAfter + 1 < run.Steps.Count && run.Steps[insertAfter + 1].Origin == RunStepOrigin.ReviewLoop
+            ? run.Steps[insertAfter + 1].BlockPart
+            : null;
 
     /// <summary>
     /// The round's own decision among the steps it added, if any. A locked-files decision is never
