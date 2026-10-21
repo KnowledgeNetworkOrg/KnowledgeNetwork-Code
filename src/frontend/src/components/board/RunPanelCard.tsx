@@ -5,6 +5,12 @@ import type { RunChoice } from '../../hooks/useHeldStart'
 import { ConfirmationText } from '../RunChoices'
 import { RunPanel } from './RunPanel'
 
+// A run moves its card on the configured board, so another board offers no start. Removed when
+// runs follow their own board (#539).
+export function RunStartNote() {
+  return <p className="text-xs text-ink-3">Runs start from the board set in Settings.</p>
+}
+
 /** Between pressing ▶ run and the run starting, drawn where the grown card was. */
 export function RunPanelCard({
   card,

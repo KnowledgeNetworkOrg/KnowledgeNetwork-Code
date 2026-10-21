@@ -48,6 +48,8 @@ export interface BoardColumn {
 export interface ProjectBoard {
   projectId: string
   title: string
+  /** True when this is the board set in Settings, where a run can keep its card up to date. */
+  configured: boolean
   /** The project's own page on GitHub. */
   url: string | null
   /** How many items GitHub says the project has archived. */

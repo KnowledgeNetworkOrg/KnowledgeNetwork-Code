@@ -29,6 +29,11 @@ public interface IGitHubBoardClient
         string projectId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The owner and number behind a project's node id, so a caller can compare it to the configured board.</summary>
+    Task<ProjectLocation> ResolveProjectAsync(
+        string projectId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// The project's archived items, read when the Done column's search opens so it can reach what
     /// the board no longer shows. Read only then, never with the board.
@@ -317,9 +322,9 @@ public sealed class GitHubBoardClient(
         string projectId,
         CancellationToken cancellationToken = default)
     {
-        var (owner, number) = await ResolveProjectAsync(projectId, cancellationToken);
+        var location = await ResolveProjectAsync(projectId, cancellationToken);
 
-        return await GetBoardAsync(owner, number, cancellationToken);
+        return await GetBoardAsync(location.Owner, location.Number, cancellationToken);
     }
 
     public async Task<IReadOnlyList<ProjectSummary>> GetProjectsAsync(
@@ -354,15 +359,15 @@ public sealed class GitHubBoardClient(
         string projectId,
         CancellationToken cancellationToken = default)
     {
-        var (owner, number) = await ResolveProjectAsync(projectId, cancellationToken);
+        var location = await ResolveProjectAsync(projectId, cancellationToken);
 
-        return await GetArchivedItemsAsync(owner, number, cancellationToken);
+        return await GetArchivedItemsAsync(location.Owner, location.Number, cancellationToken);
     }
 
     /// <summary>The owner and number behind a project's node id, through GitHub's own <c>node</c> query.</summary>
-    private async Task<(string Owner, int Number)> ResolveProjectAsync(
+    public async Task<ProjectLocation> ResolveProjectAsync(
         string projectId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(projectId))
         {
@@ -397,7 +402,7 @@ public sealed class GitHubBoardClient(
             throw new ProjectBoardNotFoundException($"GitHub has no project {projectId}.");
         }
 
-        return (owner!, number.GetInt32());
+        return new ProjectLocation(owner!, number.GetInt32());
     }
 
     private async Task<List<ProjectSummary>> ReadOwnerProjectsAsync(

@@ -9,13 +9,14 @@ import {
 import type { BoardCard } from '../../api/board'
 import { canCancel, cancelWaitsOffline, canResume, type Run } from '../../api/runs'
 import { ArchiveButton } from '../ArchiveButton'
-import { RunPanelCard } from './RunPanelCard'
+import { RunPanelCard, RunStartNote } from './RunPanelCard'
 import { cardRun, cardRuns, doneOf, hasIssue, isClosed, type CardActions } from './cardParts'
 
 /** A card on the board: its face, or grown in the same place, or the Run panel in place of that. */
 export function ColumnCard({
   card,
   project,
+  configured,
   column,
   index,
   runs,
@@ -33,6 +34,8 @@ export function ColumnCard({
   card: BoardCard
   /** The shown project, whose item ids the card carries. */
   project?: string | null
+  /** The shown board is the one set in Settings, so its cards offer a run. */
+  configured: boolean
   column: number
   index: number
   runs: Run[]
@@ -93,7 +96,8 @@ export function ColumnCard({
       tabIndex={tabIndex}
       className="flex flex-col gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ink-accent"
     >
-      {isChoosing ? (
+      {/* Off the configured board the grown card is drawn instead, with its note in place of ▶ run. */}
+      {isChoosing && configured ? (
         <RunPanelCard
           card={card}
           runs={cardRuns(card, runs)}
@@ -118,7 +122,7 @@ export function ColumnCard({
             onOpen={() => actions.open(card.itemId)}
             onShrink={() => actions.shrink(card.itemId)}
             // GrownCard's ▶ run has no disabled state, so offline it is left out.
-            onRun={offline ? undefined : actions.choose}
+            onRun={offline || !configured ? undefined : actions.choose}
             onCancel={canCancelRun && run ? () => void actions.cancel(run) : undefined}
             cancelDisabled={stopping}
             onResume={run && canResume(run) ? () => void actions.resume(run) : undefined}
@@ -129,6 +133,8 @@ export function ColumnCard({
                 : undefined
             }
           />
+
+          {!closed && !configured && run === null && <RunStartNote />}
 
           {closed && (
             <div className="flex justify-end gap-2">

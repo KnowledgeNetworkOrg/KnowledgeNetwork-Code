@@ -17,22 +17,7 @@ namespace KnowledgeNetwork.Orchestration.Tests.Api.Controllers;
 public sealed class BoardControllerTests
 {
     [Fact]
-    public async Task Get_ProjectNamed_ReadsThatProject()
-    {
-        var board = new ProjectBoard { ProjectId = "PVT_other", Title = "Other", Columns = [], FetchedAt = DateTimeOffset.UtcNow };
-        var client = Substitute.For<IGitHubBoardClient>();
-        client.GetBoardAsync("PVT_other", Arg.Any<CancellationToken>()).Returns(board);
-        var controller = Controller(client);
-
-        var result = await controller.Get("PVT_other", CancellationToken.None);
-
-        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBe(board);
-        await client.Received(1).GetBoardAsync("PVT_other", Arg.Any<CancellationToken>());
-        await client.DidNotReceive().GetBoardAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Get_NoProjectNamed_ReadsTheConfiguredBoard()
+    public async Task Get_NoProjectNamed_ReadsTheConfiguredBoardAndSaysItIsConfigured()
     {
         var board = new ProjectBoard { ProjectId = "PVT_board", Title = "Configured", Columns = [], FetchedAt = DateTimeOffset.UtcNow };
         var client = Substitute.For<IGitHubBoardClient>();
@@ -41,8 +26,59 @@ public sealed class BoardControllerTests
 
         var result = await controller.Get(null, CancellationToken.None);
 
-        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBe(board);
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>().Configured.ShouldBeTrue();
         await client.Received(1).GetBoardAsync("acme", 1, Arg.Any<CancellationToken>());
+        await client.DidNotReceive().ResolveProjectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Get_ConfiguredBoardNamedById_ReadsItAndSaysItIsConfigured()
+    {
+        var board = new ProjectBoard { ProjectId = "PVT_board", Title = "Configured", Columns = [], FetchedAt = DateTimeOffset.UtcNow };
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.ResolveProjectAsync("PVT_board", Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("ACME", 1));
+        client.GetBoardAsync("ACME", 1, Arg.Any<CancellationToken>()).Returns(board);
+        var controller = Controller(client);
+
+        var result = await controller.Get("PVT_board", CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>().Configured.ShouldBeTrue();
+        await client.Received(1).ResolveProjectAsync("PVT_board", Arg.Any<CancellationToken>());
+        await client.Received(1).GetBoardAsync("ACME", 1, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Get_AnotherProjectNamed_ReadsItAndSaysItIsNotConfigured()
+    {
+        var board = new ProjectBoard { ProjectId = "PVT_other", Title = "Other", Columns = [], FetchedAt = DateTimeOffset.UtcNow };
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.ResolveProjectAsync("PVT_other", Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("acme", 2));
+        client.GetBoardAsync("acme", 2, Arg.Any<CancellationToken>()).Returns(board);
+        var controller = Controller(client);
+
+        var result = await controller.Get("PVT_other", CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>().Configured.ShouldBeFalse();
+        await client.Received(1).GetBoardAsync("acme", 2, Arg.Any<CancellationToken>());
+        await client.DidNotReceive().GetBoardAsync("acme", 1, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Get_SameNumberUnderAnotherOwner_SaysItIsNotConfigured()
+    {
+        // The menu lists the viewer's own projects beside the owner's, so a number can repeat.
+        var board = new ProjectBoard { ProjectId = "PVT_mine", Title = "Mine", Columns = [], FetchedAt = DateTimeOffset.UtcNow };
+        var client = Substitute.For<IGitHubBoardClient>();
+        client.ResolveProjectAsync("PVT_mine", Arg.Any<CancellationToken>())
+            .Returns(new ProjectLocation("cookc", 1));
+        client.GetBoardAsync("cookc", 1, Arg.Any<CancellationToken>()).Returns(board);
+        var controller = Controller(client);
+
+        var result = await controller.Get("PVT_mine", CancellationToken.None);
+
+        result.Result.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<ProjectBoard>().Configured.ShouldBeFalse();
     }
 
     [Fact]

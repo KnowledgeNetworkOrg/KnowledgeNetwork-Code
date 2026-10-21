@@ -8,6 +8,7 @@ import {
   CARD_TITLE,
   decidingRun,
   failedRun,
+  finishedRun,
   mergeableRun,
   pausedRun,
   progress,
@@ -63,6 +64,55 @@ test('Pressing ▶ run sends the start once the five seconds are up', async ({ p
 
   expect(app.sent('POST', '/api/runs'), 'No start within half a second of the five').toHaveLength(1)
   await expect(startNotice(page)).toBeHidden()
+})
+
+test('A board other than the one in Settings offers no run, and says why', async ({ page, app }) => {
+  // A run moves its card on the configured board, so this board's cards cannot offer one.
+  app.board = board({ Ready: [card()], 'In progress': [], Done: [] }, { configured: false })
+  await app.open()
+
+  await openPopup(page)
+  await expect(dialog(page).getByRole('button', { name: /start/i })).toHaveCount(0)
+  await expect(dialog(page).getByRole('button', { name: 'change…' })).toHaveCount(0)
+  await expect(dialog(page).getByText('Runs start from the board set in Settings.')).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(grown(page).getByRole('button', { name: /run/ })).toHaveCount(0)
+  await expect(grown(page).getByText('Runs start from the board set in Settings.')).toBeVisible()
+})
+
+test('Off the board in Settings a card whose run ended offers no run again, and keeps its retry', async ({
+  page,
+  app,
+}) => {
+  // Only a new start is withheld there; what a person does with a run that already exists stays.
+  app.board = board({ Ready: [card()], 'In progress': [], Done: [] }, { configured: false })
+  app.runs = [finishedRun()]
+  await app.open()
+
+  await openPopup(page)
+  await expect(dialog(page).getByRole('button', { name: /run again/ })).toHaveCount(0)
+  await expect(dialog(page).getByText('Runs start from the board set in Settings.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toHaveCount(0)
+
+  app.runs = [failedRun()]
+  await page.reload()
+  await openPopup(page)
+  await expect(dialog(page).getByRole('button', { name: /retry/ })).toBeVisible()
+  await expect(dialog(page).getByRole('button', { name: /run again/ })).toHaveCount(0)
+})
+
+test('On the board set in Settings a card still offers Run', async ({ page, app }) => {
+  await app.open()
+
+  await openPopup(page)
+  await expect(dialog(page).getByRole('button', { name: /start/i })).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(grown(page).getByRole('button', { name: /run/ })).toBeVisible()
 })
 
 test('Esc on a grown card shrinks it, and focus returns to its face', async ({ page, app }) => {

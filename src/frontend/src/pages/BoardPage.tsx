@@ -268,6 +268,7 @@ export function BoardPage({
   const board = base === null ? null : ownDone ? withOwnDone(base) : base
 
   const projectId = board?.projectId ?? null
+  const configured = board?.configured ?? false
   // The board's own id is unknown until the first read, so the stored sorts are taken the first time
   // it is, and only then: a later read of the same board must not overwrite a pick. Before paint, so
   // a reload never flashes GitHub's order first.
@@ -1260,6 +1261,7 @@ export function BoardPage({
         key={card.itemId}
         card={card}
         project={project}
+        configured={configured}
         column={column}
         index={spot?.index ?? 0}
         runs={runs}
@@ -1342,6 +1344,7 @@ export function BoardPage({
                       key={card.itemId}
                       card={card}
                       project={project}
+                      configured={configured}
                       column={index}
                       index={at}
                       runs={runs}
@@ -1447,6 +1450,7 @@ export function BoardPage({
           key={openedCard.itemId}
           card={openedCard}
           project={project}
+          configured={configured}
           runs={cardRuns(openedCard, runs)}
           isClosed={isClosed(openedCard)}
           prUrl={doneOf(openedCard).prUrl}

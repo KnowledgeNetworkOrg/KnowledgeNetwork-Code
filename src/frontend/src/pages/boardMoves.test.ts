@@ -34,6 +34,7 @@ const card = (itemId: string, over: Partial<BoardCard> = {}): BoardCard => ({
 const board = (columns: Record<string, BoardCard[]>): ProjectBoard => ({
   projectId: 'project',
   title: 'Board',
+  configured: true,
   url: null,
   archivedCount: 0,
   archivedUrl: null,

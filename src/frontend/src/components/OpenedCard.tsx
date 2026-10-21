@@ -52,6 +52,7 @@ import { ArchiveButton, SAVING_TITLE } from './ArchiveButton'
 import { JudgeSessions } from './JudgeSessions'
 import { isMerging, mergePullRequest, MERGE_FAILED_TITLE } from './mergePullRequest'
 import { ConfirmationText, RunChoices } from './RunChoices'
+import { RunStartNote } from './board/RunPanelCard'
 import { StepStop } from './StepStop'
 import {
   ago,
@@ -175,6 +176,7 @@ function PrStepDetail({
 export function OpenedCard({
   card,
   project,
+  configured,
   runs: storedRuns,
   isClosed,
   prUrl,
@@ -195,6 +197,8 @@ export function OpenedCard({
   card: BoardCard
   /** The shown project, whose item ids the card carries. */
   project?: string | null
+  /** The shown board is the one set in Settings, so its cards offer a start. */
+  configured: boolean
   /** The card's own runs, every one of them. */
   runs: Run[]
   isClosed: boolean
@@ -339,7 +343,7 @@ export function OpenedCard({
     levels,
     reviewerPicked,
     setReviewerPicked,
-  } = useAgentChoice(startable)
+  } = useAgentChoice(startable && configured)
   const plannedStops = plannedStopsOf(workflow ?? [], choice)
   const canStart = agents !== null && choice !== null ? canStartWith(agents, choice) : agentsError !== null
   const again = runs.length > 0 || isWaiting
@@ -351,7 +355,7 @@ export function OpenedCard({
   const setSheet = (kind: 'change' | 'start' | null) =>
     setSheetOpen(kind === null ? null : { kind, on: latest?.id ?? null })
   const sheet =
-    sheetOpen !== null && sheetOpen.on === (latest?.id ?? null) && startable && !viewing
+    configured && sheetOpen !== null && sheetOpen.on === (latest?.id ?? null) && startable && !viewing
       ? sheetOpen.kind
       : null
 
@@ -554,6 +558,8 @@ export function OpenedCard({
     }
 
     if (latest === undefined) {
+      if (!configured) return <RunStartNote />
+
       return (
         <>
           <span className="text-xs text-ink-3">
@@ -669,14 +675,18 @@ export function OpenedCard({
         return (
           <>
             {discardButton}
-            <PillButton
-              glyph="▶"
-              disabled={busy || offline}
-              title={offline ? CARD_DROP_REASONS.offline : undefined}
-              onClick={() => setSheet('start')}
-            >
-              run again
-            </PillButton>
+            {configured ? (
+              <PillButton
+                glyph="▶"
+                disabled={busy || offline}
+                title={offline ? CARD_DROP_REASONS.offline : undefined}
+                onClick={() => setSheet('start')}
+              >
+                run again
+              </PillButton>
+            ) : (
+              <RunStartNote />
+            )}
             {mergeable && (
               <PillButton
                 tone="primary"
@@ -700,16 +710,19 @@ export function OpenedCard({
         return (
           <>
             {discardButton}
-            {(!retryable || refused) && (
-              <PillButton
-                glyph="▶"
-                disabled={busy || offline}
-                title={offline ? CARD_DROP_REASONS.offline : undefined}
-                onClick={() => setSheet('start')}
-              >
-                run again
-              </PillButton>
-            )}
+            {(!retryable || refused) &&
+              (configured ? (
+                <PillButton
+                  glyph="▶"
+                  disabled={busy || offline}
+                  title={offline ? CARD_DROP_REASONS.offline : undefined}
+                  onClick={() => setSheet('start')}
+                >
+                  run again
+                </PillButton>
+              ) : (
+                <RunStartNote />
+              ))}
             {retryable && (
               <PillButton
                 tone="primary"

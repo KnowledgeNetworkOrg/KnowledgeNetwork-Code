@@ -132,6 +132,9 @@ public sealed record ProjectSummary
     public int Open { get; init; }
 }
 
+/// <summary>Where a project lives: the login that owns it and the number GitHub gives it.</summary>
+public sealed record ProjectLocation(string Owner, int Number);
+
 /// <summary>
 /// A snapshot of a GitHub project board at a moment in time. Columns appear in the order the
 /// project defines them, and empty columns are kept — an empty "Ready" column is information,
@@ -142,6 +145,12 @@ public sealed record ProjectBoard
     public required string ProjectId { get; init; }
 
     public required string Title { get; init; }
+
+    /// <summary>
+    /// True when this is the board set in Settings. A run moves its card on that board, so only
+    /// here does a card offer one; removed when runs follow their own board (#539).
+    /// </summary>
+    public bool Configured { get; init; }
 
     /// <summary>The project's own page on GitHub, as GitHub reports it.</summary>
     public string? Url { get; init; }

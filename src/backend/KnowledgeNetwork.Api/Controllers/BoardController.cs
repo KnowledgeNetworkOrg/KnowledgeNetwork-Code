@@ -40,9 +40,19 @@ public class BoardController(
 
         try
         {
-            return Ok(string.IsNullOrWhiteSpace(project)
-                ? await boardClient.GetBoardAsync(board.Owner, board.ProjectNumber, cancellationToken)
-                : await boardClient.GetBoardAsync(project, cancellationToken));
+            var location = string.IsNullOrWhiteSpace(project)
+                ? new ProjectLocation(board.Owner, board.ProjectNumber)
+                : await boardClient.ResolveProjectAsync(project, cancellationToken);
+
+            var drawn = await boardClient.GetBoardAsync(location.Owner, location.Number, cancellationToken);
+
+            // Only the configured board's cards offer a run, since a run moves its card there.
+            // Removed when runs follow their own board (#539).
+            return Ok(drawn with
+            {
+                Configured = location.Number == board.ProjectNumber
+                    && string.Equals(location.Owner, board.Owner, StringComparison.OrdinalIgnoreCase),
+            });
         }
         catch (ProjectBoardNotFoundException ex)
         {

@@ -50,16 +50,21 @@ export function card(over: Partial<BoardCard> = {}): BoardCard {
 }
 
 /** The columns left to right, each with its cards. */
-export function board(columns: Record<string, BoardCard[]>): ProjectBoard {
+export function board(
+  columns: Record<string, BoardCard[]>,
+  over: Partial<ProjectBoard> = {},
+): ProjectBoard {
   return {
     projectId: 'project-1',
     title: 'Shop board',
+    configured: true,
     url: null,
     archivedCount: 0,
     archivedUrl: null,
     columns: Object.entries(columns).map(([name, cards]) => ({ name, cards })),
     unsetColumnName: 'No Status',
     fetchedAt: before(0),
+    ...over,
   }
 }
 
