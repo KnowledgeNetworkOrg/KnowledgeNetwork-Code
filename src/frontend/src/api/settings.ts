@@ -68,6 +68,8 @@ export interface JudgeSettings {
   agent: string
   /** The model that agent runs with; empty or null is the agent's configured model. */
   model: string | null
+  /** The effort that agent runs with; empty or null is the agent's configured effort. */
+  effort: string | null
   /** Minutes a session may run before it is stopped and recorded as not run; 1 or more. */
   timeLimitMinutes: number
 }
@@ -86,7 +88,12 @@ export interface ToolSettings {
  */
 export const settled = (settings: ToolSettings): ToolSettings => ({
   ...settings,
-  judge: { ...settings.judge, agent: settings.judge.agent ?? '', model: settings.judge.model ?? '' },
+  judge: {
+    ...settings.judge,
+    agent: settings.judge.agent ?? '',
+    model: settings.judge.model ?? '',
+    effort: settings.judge.effort ?? '',
+  },
 })
 
 /** A mapping pointing at a column the board no longer has. */

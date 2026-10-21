@@ -27,8 +27,8 @@ public sealed record JudgeSessionStart
 }
 
 /// <summary>
-/// Everything a judge session knows when it ends. The cost fields are here so #440 fills them
-/// without changing the store; until then the judge leaves them null.
+/// Everything a judge session knows when it ends. The cost fields come from the closing event; a
+/// session that never closed leaves them null.
 /// </summary>
 public sealed record JudgeSessionEnd
 {

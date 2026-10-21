@@ -356,7 +356,7 @@ export const settings = (): SettingsView => ({
       checkFixes: 3,
       conflictRounds: 3,
     },
-    judge: { agent: '', model: '', timeLimitMinutes: 15 },
+    judge: { agent: '', model: '', effort: '', timeLimitMinutes: 15 },
   },
   filePath: 'C:/kn/settings.json',
   availableStatuses: ['Ready', 'In progress', 'Done'],

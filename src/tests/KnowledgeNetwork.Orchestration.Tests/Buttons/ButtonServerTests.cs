@@ -303,6 +303,21 @@ public sealed class ButtonServerTests
     }
 
     [Fact]
+    public void Answer_NoCostFigure_IsRecorded()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.ReportSituation, new { criterion = "no-cost-figure", seen = "x", evidence = "y" }));
+
+        Result(reply)["isError"].ShouldBeNull();
+        Text(reply).ShouldContain("Recorded", Case.Sensitive);
+        session.Situations.ShouldHaveSingleItem().Criterion.ShouldBe(JudgeCriteria.NoCostFigure);
+    }
+
+    [Fact]
     public void Answer_OtherWithoutAProposedName_IsRefused()
     {
         var server = Server();

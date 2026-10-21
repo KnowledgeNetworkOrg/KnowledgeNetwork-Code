@@ -971,12 +971,14 @@ must not share.
 The conflict judge is not a step, so its sessions are recorded beside the steps rather than in
 them. The layout change is two things: a `Judge` column on `Runs`, and a `JudgeSessions` table.
 
-- **`Runs.Judge`** holds the run's judge pick (`Agent`, `Model`) as JSON, or null when the run has
-  no judge. JSON rather than two columns, so a field added to the pick later needs no new layout.
+- **`Runs.Judge`** holds the run's judge pick (`Agent`, `Model`, `Effort`) as JSON, or null when
+  the run has no judge. JSON rather than two columns, so a field added to the pick later needs no
+  new layout.
 - **`JudgeSessions`** has one row per session: `RunId`, `Number` (from 1 within its run),
   `Moment`, `Loop`, `Round`, `StepId`, `StepAttempt`, `StartedAt`, `FinishedAt`, `Agent`, `Model`,
   `Effort`, `Outcome`, `Situations`, `FilesLeft`, `FilesPutBack`, and the same cost columns
-  `StepCosts` has. The cost columns stay null in this card; the cost epic fills them.
+  `StepCosts` has. A session with a closing event fills the cost columns when it ends (#440); one
+  that never closed leaves them null.
 - **A row is written at the start and completed once.** `Begin` inserts it with a null `Outcome`;
   `Complete` fills it in when the session ends. The trigger `JudgeSessionsAreCompletedOnce` aborts
   any later update, so a second completion is refused by the database. `DropUnfinished` marks every

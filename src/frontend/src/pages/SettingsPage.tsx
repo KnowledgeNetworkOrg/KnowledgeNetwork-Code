@@ -3,6 +3,7 @@ import { Check, Save } from 'lucide-react'
 import clsx from 'clsx'
 import { LoadingLine, Notice, Select, Spinner, type SelectOption } from '../ds/components'
 import { fetchAgents, type AgentEntry } from '../api/agents'
+import { judgeEffortOptions } from '../components/judgeEffortOptions'
 import { messageOf } from '../api/http'
 import { settingsLevelChoices } from '../api/levels'
 import {
@@ -301,7 +302,7 @@ export function SettingsPage() {
 
           <Section
             title="Conflict judge"
-            blurb="An agent that reads each run at fixed moments and records what went wrong into a folder on this machine."
+            blurb="An agent that reads each run at fixed moments and records what went wrong into a folder on this machine; each session's cost is recorded with it."
           >
             <JudgeFields
               judge={draft.judge}
@@ -428,7 +429,9 @@ function JudgeFields({
   const agent = judge.agent
   const model = judge.model ?? ''
   const savedModel = saved.model ?? ''
+  const effort = judge.effort ?? ''
   const chosen = agents?.find((entry) => entry.name === agent)
+  const effortOptions = judgeEffortOptions(judge, saved, agents)
 
   const agentOptions: SelectOption[] = [
     { value: '', label: 'Off' },
@@ -478,7 +481,7 @@ function JudgeFields({
         ariaLabel="Conflict judge agent"
         value={agent}
         options={agentOptions}
-        onChange={(next) => onChange({ ...judge, agent: next, model: '' })}
+        onChange={(next) => onChange({ ...judge, agent: next, model: '', effort: '' })}
       />
 
       {agent !== '' && (
@@ -488,6 +491,16 @@ function JudgeFields({
           value={model}
           options={modelOptions}
           onChange={(next) => onChange({ ...judge, model: next })}
+        />
+      )}
+
+      {effortOptions !== null && (
+        <SelectField
+          label="Effort"
+          ariaLabel="Conflict judge effort"
+          value={effort}
+          options={effortOptions}
+          onChange={(next) => onChange({ ...judge, effort: next })}
         />
       )}
 

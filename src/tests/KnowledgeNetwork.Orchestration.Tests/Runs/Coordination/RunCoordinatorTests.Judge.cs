@@ -165,6 +165,7 @@ public sealed partial class RunCoordinatorTests
             new NothingLocked(),
             store,
             new TestAgentRegistry(ScriptedAgent.Judging(server, [])),
+            new PretendAgentModels(PretendAgentModels.Claude, PretendAgentModels.Opencode),
             server,
             new FixedOptions<JudgeOptions>(new JudgeOptions { Agent = "claude", TimeLimitMinutes = 15 }),
             DataFolder.Resolve(folder.Path),
@@ -256,6 +257,25 @@ public sealed partial class RunCoordinatorTests
                 call.RunId == run.Id && call.Moment == JudgeMoment.BeforeLand).ShouldBeTrue();
             judge.Calls.Any(call =>
                 call.RunId == run.Id && call.Moment == JudgeMoment.AfterSuccess).ShouldBeTrue();
+        });
+    }
+
+    [Fact]
+    public async Task StartAsync_RunWithAJudgeEffort_StoresTheEffortOnTheRun()
+    {
+        await WithFreshStore(async store =>
+        {
+            var coordinator = new RunCoordinatorBuilder(store)
+                .WithJudge(new RecordingJudge())
+                .WithJudgeOptions(new FixedOptions<JudgeOptions>(
+                    new JudgeOptions { Agent = "claude", Model = "haiku", Effort = "high" }))
+                .Build();
+
+            var run = await coordinator.StartAsync(Request());
+
+            await WaitUntilNoPassUnderWay(coordinator);
+
+            store.Find(run.Id)!.Judge!.Effort.ShouldBe("high");
         });
     }
 

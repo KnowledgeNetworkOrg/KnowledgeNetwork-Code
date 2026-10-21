@@ -56,6 +56,7 @@ public sealed class ConflictJudge(
     ILockedFilesGuard lockedFiles,
     IJudgeSessions sessions,
     IAgentHarnessRegistry agents,
+    IAgentModels agentModels,
     ButtonServer buttons,
     IOptionsMonitor<JudgeOptions> judgeOptions,
     DataFolder data,
@@ -101,6 +102,7 @@ public sealed class ConflictJudge(
             await RunSessionAsync(
                 run,
                 moment,
+                followedPosition,
                 followed,
                 given?.Loop ?? LoopRules.OwnerOf(followed)?.Name,
                 given is not null ? given.Round : followed.Round,
@@ -115,6 +117,7 @@ public sealed class ConflictJudge(
     private async Task RunSessionAsync(
         Run run,
         JudgeMoment moment,
+        int followedPosition,
         RunStep followed,
         RunStepOrigin? loop,
         int? round,
@@ -123,6 +126,9 @@ public sealed class ConflictJudge(
         var options = judgeOptions.CurrentValue;
         var startedAt = time.GetUtcNow();
         var harness = agents.Get(run.Judge!.Agent);
+        var numbers = NumbersFor(run, moment, followedPosition, loop);
+        var launchEffort = await LaunchEffortAsync(run.Judge, cancellationToken);
+        var usedEffort = launchEffort ?? harness.Effort;
         var number = sessions.Begin(new JudgeSessionStart
         {
             RunId = run.Id,
@@ -134,7 +140,7 @@ public sealed class ConflictJudge(
             StartedAt = startedAt,
             Agent = run.Judge.Agent,
             Model = run.Judge.Model,
-            Effort = harness.Effort,
+            Effort = usedEffort,
         });
 
         var folder = Path.Combine(data.Judge, run.Id, number.ToString(CultureInfo.InvariantCulture));
@@ -158,6 +164,18 @@ public sealed class ConflictJudge(
 
             Directory.CreateDirectory(folder);
 
+            try
+            {
+                await File.WriteAllTextAsync(
+                    Path.Combine(folder, "numbers.json"),
+                    JsonSerializer.Serialize(numbers, JsonOptions),
+                    cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not write the numbers for judge session {Session}", run.Id, number);
+            }
+
             await CopyRecordAsync(run, folder, cancellationToken);
             await CopyWordsAsync(run, folder, cancellationToken);
             await WriteCardAsync(run, folder, cancellationToken);
@@ -170,6 +188,7 @@ public sealed class ConflictJudge(
                 WorkingDirectory = folder,
                 Prompt = AgentPrompts.Judge(await SafeBriefAsync(run, cancellationToken)),
                 Model = run.Judge.Model,
+                Effort = launchEffort,
                 Timeout = TimeSpan.FromMinutes(options.TimeLimitMinutes),
                 ButtonsAddress = pressed.Address,
             };
@@ -201,6 +220,23 @@ public sealed class ConflictJudge(
             }
 
             situations.AddRange(pressed.Situations);
+
+            if (numbers.StepsWithoutCost is null or <= 0)
+            {
+                foreach (var named in situations
+                    .Where(situation => situation.Criterion == JudgeCriteria.NoCostFigure
+                        && situation.WrittenBy == "judge")
+                    .ToList())
+                {
+                    situations.Remove(named);
+
+                    logger.LogInformation(
+                        "Run {RunId} judge session {Session} named {Criterion} while the tool has no count of steps without a cost",
+                        run.Id,
+                        number,
+                        JudgeCriteria.NoCostFigure);
+                }
+            }
 
             if (cancelled)
             {
@@ -291,7 +327,7 @@ public sealed class ConflictJudge(
                 {
                     await WriteReportAsync(
                         run, moment, followed, loop, round, number, outcome, situations,
-                        actualModel ?? run.Judge!.Model, endedAt);
+                        actualModel ?? run.Judge!.Model, usedEffort, numbers, endedAt);
                 }
                 catch (Exception ex)
                 {
@@ -308,8 +344,17 @@ public sealed class ConflictJudge(
                     Situations = situations,
                     FilesLeft = filesLeft,
                     FilesPutBack = filesPutBack,
-
-                    // Each session's cost is #440's: its columns stay null until then.
+                    Turns = finished?.Turns,
+                    DurationMs = finished is null ? null : (long)finished.Duration.TotalMilliseconds,
+                    ModelMs = finished?.Usage?.ModelTime is { } modelTime
+                        ? (long)modelTime.TotalMilliseconds
+                        : null,
+                    SizeInDollars = finished?.SizeInDollars,
+                    InputTokens = finished?.Usage?.InputTokens,
+                    OutputTokens = finished?.Usage?.OutputTokens,
+                    CacheReadTokens = finished?.Usage?.CacheReadTokens,
+                    CacheWriteTokens = finished?.Usage?.CacheWriteTokens,
+                    ReasoningTokens = finished?.Usage?.ReasoningTokens,
                 });
             }
             catch (Exception ex)
@@ -319,6 +364,78 @@ public sealed class ConflictJudge(
 
             DeleteFolder(folder);
             DeleteEmptyRunFolder(Path.GetDirectoryName(folder));
+        }
+    }
+
+    /// <summary>The tool's numbers for one session, or every number empty when one cannot be worked out.</summary>
+    private JudgeNumbers NumbersFor(Run run, JudgeMoment moment, int followedPosition, RunStepOrigin? loop)
+    {
+        try
+        {
+            return new JudgeNumbers
+            {
+                RoundsSinceLastDecision =
+                    moment == JudgeMoment.AfterRound && loop is { } named && named != RunStepOrigin.LockedFiles
+                        ? LoopRules.RoundsSinceLastDecision(run, followedPosition, named)
+                        : null,
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not work out the numbers for its conflict judge", run.Id);
+
+            return new JudgeNumbers();
+        }
+    }
+
+    /// <summary>
+    /// The pick's effort in the agent's own spelling, or null when it cannot be checked or is not
+    /// listed. A hand-edited setting must not make the judge record an effort it never ran at.
+    /// </summary>
+    private async Task<string?> LaunchEffortAsync(JudgePick pick, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(pick.Effort))
+        {
+            return null;
+        }
+
+        try
+        {
+            var entries = await agentModels.ListAsync(cancellationToken);
+            var entry = entries.FirstOrDefault(one =>
+                string.Equals(one.Name, pick.Agent, StringComparison.OrdinalIgnoreCase));
+
+            if (entry is not { Available: true })
+            {
+                logger.LogWarning(
+                    "The conflict judge's effort {Effort} was dropped: agent {Agent} could not be read",
+                    pick.Effort,
+                    pick.Agent);
+
+                return null;
+            }
+
+            var listed = entry.Efforts.FirstOrDefault(one =>
+                string.Equals(one, pick.Effort, StringComparison.OrdinalIgnoreCase));
+
+            if (listed is null)
+            {
+                logger.LogWarning(
+                    "The conflict judge's effort {Effort} was dropped: agent {Agent} does not list it",
+                    pick.Effort,
+                    pick.Agent);
+            }
+
+            return listed;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                ex,
+                "The conflict judge's effort {Effort} was dropped: the agents could not be read",
+                pick.Effort);
+
+            return null;
         }
     }
 
@@ -549,6 +666,8 @@ public sealed class ConflictJudge(
         JudgeSessionOutcome outcome,
         IReadOnlyList<JudgeSituation> situations,
         string? model,
+        string? effort,
+        JudgeNumbers numbers,
         DateTimeOffset writtenAt)
     {
         Directory.CreateDirectory(data.ConflictReports);
@@ -569,7 +688,7 @@ public sealed class ConflictJudge(
             {
                 agent = run.Judge!.Agent,
                 model,
-                effort = agents.Get(run.Judge.Agent).Effort,
+                effort,
             },
             moment,
             followed = new
@@ -590,11 +709,11 @@ public sealed class ConflictJudge(
             },
             numbers = new
             {
-                roundsSinceLastDecision = (int?)null,
-                openFindings = (int?)null,
-                lowestOpenFindings = (int?)null,
-                runCostSoFar = (decimal?)null,
-                stepsWithoutCost = (int?)null,
+                roundsSinceLastDecision = numbers.RoundsSinceLastDecision,
+                openFindings = numbers.OpenFindings,
+                lowestOpenFindings = numbers.LowestOpenFindings,
+                runCostSoFar = numbers.RunCostSoFar,
+                stepsWithoutCost = numbers.StepsWithoutCost,
             },
             outcome = outcome == JudgeSessionOutcome.Done ? "done" : "didNotRun",
             situations,

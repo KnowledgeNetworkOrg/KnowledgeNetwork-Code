@@ -720,7 +720,7 @@ public sealed record JudgeSituation
     public bool Asked { get; init; }
 }
 
-/// <summary>Which agent and model judge a run, copied from the settings when the run starts.</summary>
+/// <summary>Which agent, model and effort judge a run, copied from the settings when the run starts.</summary>
 /// <remarks>
 /// Stored on the run rather than read from the settings while it runs, so a setting changed later
 /// never changes who judges a run already going (ADR-014 §1).
@@ -731,6 +731,9 @@ public sealed record JudgePick
 
     public string? Model { get; init; }
 
+    /// <summary>The effort the judge runs at, or null for the agent's configured effort.</summary>
+    public string? Effort { get; init; }
+
     /// <summary>The pick as the settings hold it, or null when no agent is set.</summary>
     public static JudgePick? From(JudgeOptions options) =>
         string.IsNullOrWhiteSpace(options.Agent)
@@ -739,6 +742,7 @@ public sealed record JudgePick
             {
                 Agent = options.Agent.Trim(),
                 Model = string.IsNullOrWhiteSpace(options.Model) ? null : options.Model.Trim(),
+                Effort = string.IsNullOrWhiteSpace(options.Effort) ? null : options.Effort.Trim(),
             };
 }
 

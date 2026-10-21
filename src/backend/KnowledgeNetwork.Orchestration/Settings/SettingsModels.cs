@@ -88,6 +88,9 @@ public sealed class JudgeOptions
     /// <summary>The model that agent runs with, or empty for its configured model.</summary>
     public string? Model { get; set; } = "opencode-go/deepseek-v4.1-flash";
 
+    /// <summary>The effort that agent runs with, or empty for its configured effort.</summary>
+    public string? Effort { get; set; } = "";
+
     /// <summary>How long one judge session may run before it is stopped.</summary>
     public int TimeLimitMinutes { get; set; } = 15;
 }

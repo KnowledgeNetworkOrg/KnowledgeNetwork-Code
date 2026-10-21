@@ -2747,7 +2747,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [Fact]
     public void Find_AfterRestart_KeepsTheJudgePick()
     {
-        var pick = new JudgePick { Agent = "opencode", Model = "a-model" };
+        var pick = new JudgePick { Agent = "opencode", Model = "a-model", Effort = "high" };
 
         NewStore().Add(NewRun() with { Judge = pick });
 

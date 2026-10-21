@@ -85,9 +85,9 @@ internal sealed class RunBuilder
         return this;
     }
 
-    public RunBuilder JudgedBy(string agent, string? model = null)
+    public RunBuilder JudgedBy(string agent, string? model = null, string? effort = null)
     {
-        judge = new JudgePick { Agent = agent, Model = model };
+        judge = new JudgePick { Agent = agent, Model = model, Effort = effort };
 
         return this;
     }

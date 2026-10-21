@@ -46,11 +46,9 @@ public sealed class ConflictJudgeTests
 
         row.Outcome.ShouldBe(JudgeSessionOutcome.Done);
         row.Situations.ShouldHaveSingleItem().Criterion.ShouldBe("claimed-fixed");
-
-        // Each session's cost is #440's, so the row leaves it empty even when the agent reported one.
-        row.Turns.ShouldBeNull();
-        row.DurationMs.ShouldBeNull();
-        row.SizeInDollars.ShouldBeNull();
+        row.Turns.ShouldBe(3);
+        row.DurationMs.ShouldBe(2_000);
+        row.SizeInDollars.ShouldBe(0.1m);
         row.InputTokens.ShouldBeNull();
     }
 
@@ -72,6 +70,8 @@ public sealed class ConflictJudgeTests
         row.Situations.Select(situation => situation.Criterion)
             .ShouldBe(["flag-again", JudgeCriteria.DidNotRun]);
         row.Situations.Last().Seen.ShouldBe("The session ended without pressing done.");
+        row.Turns.ShouldBe(3);
+        row.SizeInDollars.ShouldBe(0.1m);
     }
 
     [Fact]
@@ -244,10 +244,20 @@ public sealed class ConflictJudgeTests
 
         await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
 
-        var situation = store.Of(run.Id).ShouldHaveSingleItem().Situations.ShouldHaveSingleItem();
+        var row = store.Of(run.Id).ShouldHaveSingleItem();
+        var situation = row.Situations.ShouldHaveSingleItem();
 
         situation.Criterion.ShouldBe(JudgeCriteria.DidNotRun);
         situation.Seen.ShouldBe("The session failed: The agent broke.");
+        row.Turns.ShouldBeNull();
+        row.DurationMs.ShouldBeNull();
+        row.ModelMs.ShouldBeNull();
+        row.SizeInDollars.ShouldBeNull();
+        row.InputTokens.ShouldBeNull();
+        row.OutputTokens.ShouldBeNull();
+        row.CacheReadTokens.ShouldBeNull();
+        row.CacheWriteTokens.ShouldBeNull();
+        row.ReasoningTokens.ShouldBeNull();
     }
 
     [Fact]
@@ -274,7 +284,7 @@ public sealed class ConflictJudgeTests
         var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
         var run = StoredRun(store, folder);
 
-        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 3, null);
 
         using var json = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
         var root = json.RootElement;
@@ -289,7 +299,7 @@ public sealed class ConflictJudgeTests
         root.GetProperty("judge").GetProperty("agent").GetString().ShouldBe("claude");
         root.GetProperty("judge").GetProperty("model").GetString().ShouldBe("haiku");
         root.GetProperty("judge").GetProperty("effort").ValueKind.ShouldBe(JsonValueKind.Null);
-        root.GetProperty("moment").GetString().ShouldBe("afterRound");
+        root.GetProperty("moment").GetString().ShouldBe("beforeLand");
         root.GetProperty("followed").GetProperty("id").GetInt32().ShouldBe(run.Steps[3].Id);
         root.GetProperty("followed").GetProperty("attempt").GetInt32().ShouldBe(run.Steps[3].Attempt);
         root.GetProperty("followed").GetProperty("name").GetString().ShouldBe(run.Steps[3].Name);
@@ -301,6 +311,386 @@ public sealed class ConflictJudgeTests
         root.GetProperty("numbers").EnumerateObject()
             .ShouldAllBe(number => number.Value.ValueKind == JsonValueKind.Null);
         root.GetProperty("outcome").GetString().ShouldBe("done");
+    }
+
+    [Fact]
+    public async Task RunAsync_AfterTwoRounds_HandsTwoRoundsSinceTheLastDecision()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? written = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            written = File.ReadAllText(Path.Combine(request.WorkingDirectory, "numbers.json"));
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Of(RunStepKind.Prepare),
+                StepBuilder.Of(RunStepKind.Plan),
+                StepBuilder.Of(RunStepKind.Edit),
+                StepBuilder.Review().AllowingFixes(5),
+                StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                StepBuilder.Of(RunStepKind.Check),
+                StepBuilder.Of(RunStepKind.Land))
+            .Identified("a3f21b9c")
+            .JudgedBy("claude", "haiku")
+            .Build();
+
+        store.Add(run);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 7, new JudgeRound(RunStepOrigin.ReviewLoop, 2));
+
+        using var file = JsonDocument.Parse(written!);
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+
+        file.RootElement.GetProperty("roundsSinceLastDecision").GetInt32().ShouldBe(2);
+        file.RootElement.GetProperty("openFindings").ValueKind.ShouldBe(JsonValueKind.Null);
+        file.RootElement.GetProperty("lowestOpenFindings").ValueKind.ShouldBe(JsonValueKind.Null);
+        file.RootElement.GetProperty("runCostSoFar").ValueKind.ShouldBe(JsonValueKind.Null);
+        file.RootElement.GetProperty("stepsWithoutCost").ValueKind.ShouldBe(JsonValueKind.Null);
+        report.RootElement.GetProperty("numbers").GetProperty("roundsSinceLastDecision")
+            .GetInt32().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task RunAsync_AfterADecisionAndAnotherRound_HandsOneRoundSinceTheDecision()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? written = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            written = File.ReadAllText(Path.Combine(request.WorkingDirectory, "numbers.json"));
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Of(RunStepKind.Prepare),
+                StepBuilder.Of(RunStepKind.Plan),
+                StepBuilder.Of(RunStepKind.Edit),
+                StepBuilder.Review().AllowingFixes(5),
+                StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Decide(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Of(RunStepKind.Edit).Named("Fix").InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                StepBuilder.Review().InsertedBy(RunStepOrigin.ReviewLoop, 2),
+                StepBuilder.Of(RunStepKind.Check),
+                StepBuilder.Of(RunStepKind.Land))
+            .Identified("a3f21b9c")
+            .JudgedBy("claude", "haiku")
+            .Build();
+
+        store.Add(run);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 8, new JudgeRound(RunStepOrigin.ReviewLoop, 2));
+
+        using var file = JsonDocument.Parse(written!);
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+
+        file.RootElement.GetProperty("roundsSinceLastDecision").GetInt32().ShouldBe(1);
+        report.RootElement.GetProperty("numbers").GetProperty("roundsSinceLastDecision")
+            .GetInt32().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task RunAsync_AfterTheWorkflowsOwnReview_HandsZeroRounds()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? written = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            written = File.ReadAllText(Path.Combine(request.WorkingDirectory, "numbers.json"));
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+        var run = StoredRun(store, folder);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        using var file = JsonDocument.Parse(written!);
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+
+        file.RootElement.GetProperty("roundsSinceLastDecision").GetInt32().ShouldBe(0);
+        report.RootElement.GetProperty("numbers").GetProperty("roundsSinceLastDecision")
+            .GetInt32().ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(JudgeMoment.BeforeLand, 3)]
+    [InlineData(JudgeMoment.AfterSuccess, 3)]
+    [InlineData(JudgeMoment.AfterFailure, 3)]
+    public async Task RunAsync_AMomentOtherThanARound_LeavesEveryNumberNull(JudgeMoment moment, int followed)
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? written = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            written = File.ReadAllText(Path.Combine(request.WorkingDirectory, "numbers.json"));
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+        var run = StoredRun(store, folder);
+
+        await judge.RunAsync(run.Id, moment, followed, null);
+
+        using var file = JsonDocument.Parse(written!);
+
+        file.RootElement.EnumerateObject()
+            .ShouldAllBe(number => number.Value.ValueKind == JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task RunAsync_TheNumbersFile_HoldsAllFiveFields()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? written = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            written = File.ReadAllText(Path.Combine(request.WorkingDirectory, "numbers.json"));
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+        var run = StoredRun(store, folder);
+
+        await judge.RunAsync(run.Id, JudgeMoment.BeforeLand, 4, null);
+
+        using var file = JsonDocument.Parse(written!);
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+
+        var expected = new[]
+        {
+            "roundsSinceLastDecision",
+            "openFindings",
+            "lowestOpenFindings",
+            "runCostSoFar",
+            "stepsWithoutCost",
+        };
+
+        file.RootElement.EnumerateObject().Select(property => property.Name)
+            .ShouldBe(expected, ignoreOrder: true);
+        report.RootElement.GetProperty("numbers").EnumerateObject().Select(property => property.Name)
+            .ShouldBe(expected, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task RunAsync_NoCostFigureWhileTheCountIsEmpty_IsNotRecorded()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(
+            buttons,
+            [(JudgeCriteria.NoCostFigure, "A step reported no cost.", "numbers.json", null)]));
+        var run = StoredRun(store, folder);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        store.Of(run.Id).ShouldHaveSingleItem().Situations.ShouldBeEmpty();
+
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+
+        report.RootElement.GetProperty("situations").GetArrayLength().ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task RunAsync_AClosingEventWithUsage_RecordsEveryCostField()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
+            Task.FromResult<IReadOnlyList<AgentEvent>>(
+            [
+                new AgentRunFinished(
+                    AgentOutcome.Succeeded,
+                    "judged",
+                    TimeSpan.FromSeconds(2),
+                    4,
+                    0.25m,
+                    "session",
+                    new AgentUsage(11, 12, 13, 14, 15, TimeSpan.FromMilliseconds(1_500))),
+            ])));
+        var run = StoredRun(store, folder);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        var row = store.Of(run.Id).ShouldHaveSingleItem();
+
+        row.Turns.ShouldBe(4);
+        row.DurationMs.ShouldBe(2_000);
+        row.ModelMs.ShouldBe(1_500);
+        row.SizeInDollars.ShouldBe(0.25m);
+        row.InputTokens.ShouldBe(11);
+        row.OutputTokens.ShouldBe(12);
+        row.CacheReadTokens.ShouldBe(13);
+        row.CacheWriteTokens.ShouldBe(14);
+        row.ReasoningTokens.ShouldBe(15);
+    }
+
+    [Fact]
+    public async Task RunAsync_APickWithAListedEffort_LaunchesWithAndRecordsItInTheAgentsSpelling()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        AgentRunRequest? asked = null;
+        var harness = new ScriptedAgent(request =>
+        {
+            asked = request;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        });
+        var (judge, store, _, _) = Make(folder, _ => harness);
+        var run = StoredRun(store, folder, effort: "High");
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        asked!.Effort.ShouldBe("high");
+        store.Of(run.Id).ShouldHaveSingleItem().Effort.ShouldBe("high");
+
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+
+        report.RootElement.GetProperty("judge").GetProperty("effort").GetString().ShouldBe("high");
+    }
+
+    [Fact]
+    public async Task RunAsync_APickWithoutAnEffort_RecordsTheLaunchersConfiguredEffort()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        AgentRunRequest? asked = null;
+        var harness = new ScriptedAgent(request =>
+        {
+            asked = request;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        })
+        {
+            Effort = "xhigh",
+        };
+        var agentModels = new PretendAgentModels(PretendAgentModels.Claude);
+        var (judge, store, _, _) = Make(folder, _ => harness, agentModels: agentModels);
+        var run = StoredRun(store, folder);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        asked!.Effort.ShouldBeNull();
+        store.Of(run.Id).ShouldHaveSingleItem().Effort.ShouldBe("xhigh");
+
+        // Listing the agents starts each one's own program, so a pick without an effort never asks.
+        agentModels.Asked.ShouldBe(0);
+
+        using var report = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+
+        report.RootElement.GetProperty("judge").GetProperty("effort").GetString().ShouldBe("xhigh");
+    }
+
+    [Fact]
+    public async Task RunAsync_AnEffortTheAgentDoesNotList_IsDroppedAndTheConfiguredOneRecorded()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        AgentRunRequest? asked = null;
+        var harness = new ScriptedAgent(request =>
+        {
+            asked = request;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        })
+        {
+            Effort = "medium",
+        };
+        var (judge, store, _, _) = Make(folder, _ => harness);
+        var run = StoredRun(store, folder, effort: "ultra");
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        asked!.Effort.ShouldBeNull();
+        store.Of(run.Id).ShouldHaveSingleItem().Effort.ShouldBe("medium");
+    }
+
+    [Fact]
+    public async Task RunAsync_AnAgentThatListsNoEffort_IsDroppedAndTheConfiguredOneRecorded()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        AgentRunRequest? asked = null;
+        var harness = new ScriptedAgent(request =>
+        {
+            asked = request;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        })
+        {
+            Effort = "medium",
+        };
+        var (judge, store, _, _) = Make(
+            folder,
+            _ => harness,
+            agentModels: new PretendAgentModels(PretendAgentModels.Claude with { Efforts = [] }));
+        var run = StoredRun(store, folder, effort: "high");
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        asked!.Effort.ShouldBeNull();
+        store.Of(run.Id).ShouldHaveSingleItem().Effort.ShouldBe("medium");
+    }
+
+    [Fact]
+    public async Task RunAsync_ListingTheAgentsThatThrows_DropsTheEffortAndRuns()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        AgentRunRequest? asked = null;
+        var harness = new ScriptedAgent(request =>
+        {
+            asked = request;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        })
+        {
+            Effort = "medium",
+        };
+        var (judge, store, _, _) = Make(
+            folder,
+            _ => harness,
+            agentModels: new FailingAgentModels(_ => new InvalidOperationException("no list")));
+        var run = StoredRun(store, folder, effort: "high");
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        asked!.Effort.ShouldBeNull();
+        store.Of(run.Id).ShouldHaveSingleItem().Effort.ShouldBe("medium");
+    }
+
+    [Fact]
+    public async Task RunAsync_ListingTheAgentsWithAStoppedToken_BeginsNoSession()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var launched = false;
+        var (judge, store, _, _) = Make(
+            folder,
+            _ => new ScriptedAgent(_ =>
+            {
+                launched = true;
+
+                return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                    [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+            }),
+            agentModels: new FailingAgentModels(token => new OperationCanceledException(token)));
+        var run = StoredRun(store, folder, effort: "high");
+        using var stop = new CancellationTokenSource();
+
+        stop.Cancel();
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null, stop.Token);
+
+        launched.ShouldBeFalse();
+        store.Of(run.Id).ShouldBeEmpty();
     }
 
     [Fact]
@@ -539,14 +929,18 @@ public sealed class ConflictJudgeTests
         (Directory.Exists(reports) ? Directory.EnumerateFiles(reports) : []).ShouldBeEmpty();
     }
 
-    private static Run StoredRun(SqliteRunStore store, TempFolder folder, bool finished = false)
+    private static Run StoredRun(
+        SqliteRunStore store,
+        TempFolder folder,
+        bool finished = false,
+        string? effort = null)
     {
         var work = Path.Combine(folder.Path, "work");
         Directory.CreateDirectory(Path.Combine(work, ".kncode", "runs"));
 
         var run = RunBuilder.Usual()
             .Identified("a3f21b9c")
-            .JudgedBy("claude", "haiku")
+            .JudgedBy("claude", "haiku", effort)
             .InDirectory(work)
             .CutFrom("main", "base1234")
             .Build();
@@ -582,7 +976,8 @@ public sealed class ConflictJudgeTests
         TempFolder folder,
         Func<ButtonServer, IAgentHarness> harness,
         IStepCommits? commits = null,
-        ILockedFilesGuard? guard = null)
+        ILockedFilesGuard? guard = null,
+        IAgentModels? agentModels = null)
     {
         SqliteConnection.ClearAllPools();
 
@@ -601,6 +996,7 @@ public sealed class ConflictJudgeTests
             guard ?? new HeldFiles([]),
             store,
             new TestAgentRegistry(harness(server)),
+            agentModels ?? new PretendAgentModels(PretendAgentModels.Claude, PretendAgentModels.Opencode),
             server,
             new FixedOptions<JudgeOptions>(new JudgeOptions { Agent = "claude", TimeLimitMinutes = 15 }),
             data,
@@ -655,6 +1051,13 @@ public sealed class ConflictJudgeTests
 
             return Task.FromResult(PretendCommits.Head);
         }
+    }
+
+    /// <summary>An agent listing that fails, or stops with the token, so a test can see what follows.</summary>
+    private sealed class FailingAgentModels(Func<CancellationToken, Exception> failure) : IAgentModels
+    {
+        public Task<IReadOnlyList<AgentEntry>> ListAsync(CancellationToken cancellationToken = default) =>
+            Task.FromException<IReadOnlyList<AgentEntry>>(failure(cancellationToken));
     }
 
     private sealed class HeldFiles(IReadOnlyList<string> locked) : ILockedFilesGuard

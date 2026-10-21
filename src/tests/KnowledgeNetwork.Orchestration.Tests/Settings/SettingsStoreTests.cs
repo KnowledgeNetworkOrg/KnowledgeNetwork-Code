@@ -126,6 +126,42 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public async Task SaveAsync_JudgeEffort_KeepsItTrimmedAndEmpty()
+    {
+        using var folder = new TempFolder();
+
+        var judge = new FixedOptions<JudgeOptions>(new JudgeOptions());
+        var store = NewStore(
+            FileIn(folder),
+            new FixedOptions<StatusMappingOptions>(new StatusMappingOptions()),
+            judge: judge);
+
+        var stored = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Judge = new JudgeOptions { Agent = "claude", Effort = "  high  " },
+        });
+
+        stored.Judge.Effort.ShouldBe("high");
+
+        judge.CurrentValue = stored.Judge;
+
+        store.Read().Judge.Effort.ShouldBe("high");
+
+        var empty = await store.SaveAsync(new ToolSettings
+        {
+            Board = new BoardOptions { Owner = "someone", ProjectNumber = 7 },
+            Judge = new JudgeOptions { Agent = "claude", Effort = "   " },
+        });
+
+        empty.Judge.Effort.ShouldBe("");
+
+        judge.CurrentValue = empty.Judge;
+
+        store.Read().Judge.Effort.ShouldBe("");
+    }
+
+    [Fact]
     public async Task SaveAsync_RunsAtOnceSet_KeepsIt()
     {
         // The store copies each section by hand, so a section it forgets is dropped before it
@@ -363,12 +399,13 @@ public sealed class SettingsStoreTests
     private static SettingsStore NewStore(
         DataFolder file,
         FixedOptions<StatusMappingOptions> mapping,
-        FixedOptions<RunOptions>? runs = null) =>
+        FixedOptions<RunOptions>? runs = null,
+        FixedOptions<JudgeOptions>? judge = null) =>
         new(
             new FixedOptions<BoardOptions>(new BoardOptions { Owner = "someone", ProjectNumber = 7 }),
             mapping,
             runs ?? new FixedOptions<RunOptions>(new RunOptions()),
-            new FixedOptions<JudgeOptions>(new JudgeOptions()),
+            judge ?? new FixedOptions<JudgeOptions>(new JudgeOptions()),
             file,
             NullLogger<SettingsStore>.Instance);
 

@@ -19,6 +19,9 @@ public static class JudgeCriteria
     /// <summary>The row the tool writes when a session failed, ran out of time, or never pressed done.</summary>
     public const string DidNotRun = "judge-did-not-run";
 
+    /// <summary>The row a judge may name only when the tool's count of steps without a cost is above zero.</summary>
+    public const string NoCostFigure = "no-cost-figure";
+
     public static readonly IReadOnlyList<JudgeCriterion> Rows =
     [
         new("failure-returns",
@@ -45,6 +48,9 @@ public static class JudgeCriteria
         new("out-of-scope",
             "the change edits what the card does not ask for, and no agent flagged scope",
             "the card and the change"),
+        new(NoCostFigure,
+            "agent steps that reported no cost, so the ceiling cannot hold",
+            "the tool's numbers, numbers.json: stepsWithoutCost"),
         new("rule-gap",
             "the run reached a state no record says how to handle",
             "anywhere"),

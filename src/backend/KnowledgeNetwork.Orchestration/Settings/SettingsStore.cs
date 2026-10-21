@@ -79,6 +79,7 @@ public sealed class SettingsStore(
         {
             Agent = judge.CurrentValue.Agent?.Trim(),
             Model = judge.CurrentValue.Model?.Trim(),
+            Effort = judge.CurrentValue.Effort?.Trim(),
             TimeLimitMinutes = judge.CurrentValue.TimeLimitMinutes,
         },
     };
@@ -141,6 +142,7 @@ public sealed class SettingsStore(
         {
             Agent = settings.Judge.Agent?.Trim(),
             Model = settings.Judge.Model?.Trim(),
+            Effort = settings.Judge.Effort?.Trim(),
             TimeLimitMinutes = settings.Judge.TimeLimitMinutes,
         },
     };
