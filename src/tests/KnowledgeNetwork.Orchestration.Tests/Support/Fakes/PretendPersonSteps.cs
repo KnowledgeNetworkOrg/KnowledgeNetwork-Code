@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 
@@ -18,7 +19,8 @@ internal sealed class PretendPersonSteps : IPersonStepRunner
         int position,
         string words,
         CancellationToken cancellationToken = default,
-        DecideAnswer? answer = null)
+        DecideAnswer? answer = null,
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null)
     {
         Answered.Enqueue((position, words));
 

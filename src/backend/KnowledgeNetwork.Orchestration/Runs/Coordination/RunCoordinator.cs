@@ -92,8 +92,16 @@ public interface IRunCoordinator
     /// coordinator to read the words back. Pause rests the run: nothing is sealed and nothing is
     /// cancelled, and a later <see cref="ResumeAsync"/> brings the three choices back.
     /// </remarks>
+    /// <param name="heldFiles">
+    /// Each open held file's Allow or Drop, when the decision carries them. A file named twice, or one
+    /// the decision does not carry, is refused.
+    /// </param>
     /// <returns>Null if there is no such run; otherwise whether the answer was taken.</returns>
-    Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null);
+    Task<AnswerResult?> AnswerAsync(
+        string id,
+        string words,
+        DecideAnswer? answer = null,
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null);
 
     /// <summary>
     /// Cancels a run that is working, waiting at a person's step, or paused at a decision: ends its
@@ -588,7 +596,11 @@ public sealed class RunCoordinator(
     /// <summary>The one sentence a run that cannot be discarded is told, for the caller to hand on.</summary>
     private static DiscardResult DiscardRefused(string detail) => new() { Succeeded = false, Detail = detail };
 
-    public async Task<AnswerResult?> AnswerAsync(string id, string words, DecideAnswer? answer = null)
+    public async Task<AnswerResult?> AnswerAsync(
+        string id,
+        string words,
+        DecideAnswer? answer = null,
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null)
     {
         // One writer per run. The window disables its box once an answer is sent, and this makes the
         // endpoint itself refuse a second answer that races the first, or a cancel, rather than
@@ -615,26 +627,34 @@ public sealed class RunCoordinator(
 
             var step = run.Steps[position];
             var deciding = LoopRules.IsDecision(step);
+            var storedLockedFiles = step.Origin == RunStepOrigin.LockedFiles && step.Concerns is null;
+            var open = step.Concerns?
+                .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
+                    && concern.Answer is null
+                    && concern.File is { Length: > 0 })
+                .ToList() ?? [];
+            var sent = heldFiles ?? [];
 
             // A decision is answered by its choice, which its move names (ADR-009 §5). Words alone
             // there would be recorded as a plain answer and resolve nothing, leaving the loop
             // neither carried on nor ended.
             if (deciding && answer is null)
             {
-                return Refused(step.Origin == RunStepOrigin.LockedFiles
+                return Refused(storedLockedFiles
                     ? "This run is at a decision: choose allow, drop or pause."
                     : "This run is at a decision: choose continue with feedback, continue without resolution or pause.");
             }
 
-            // Each decision offers its own choices: a loop's carry on, a locked-files decision's
-            // Allow and Drop (ADR-010, addendum of 2026-10-13).
+            // Each decision offers its own choices: a loop's carry on, a locked-files decision stored
+            // before concerns its Allow and Drop (ADR-010, addendum of 2026-10-13).
             if (deciding && !LoopRules.ChoicesAt(step).Contains(answer!.Value))
             {
                 return Refused($"This decision does not offer {answer}.");
             }
 
             // Pause is not an answer to the loop: the run rests where it is, nothing is sealed and
-            // nothing is cancelled. This request already holds the run's one writer slot.
+            // nothing is cancelled. This request already holds the run's one writer slot. It comes
+            // before the held files are read, so it writes nothing but the pause, whatever was sent.
             if (deciding && answer == DecideAnswer.Pause)
             {
                 if (_parts.StepMoves.Moving(id, position, StepEvent.Pause) is null)
@@ -649,13 +669,47 @@ public sealed class RunCoordinator(
                 return new AnswerResult { Succeeded = true, Detail = "The run was paused." };
             }
 
+            var answers = new Dictionary<string, DecideAnswer>(StringComparer.Ordinal);
+
+            foreach (var one in sent)
+            {
+                if (!answers.TryAdd(one.File, one.Answer))
+                {
+                    return Refused($"The held file `{one.File}` was named twice in one answer.");
+                }
+
+                if (one.Answer is not (DecideAnswer.Allow or DecideAnswer.Drop))
+                {
+                    return Refused($"`{one.File}` may only be allowed or dropped.");
+                }
+
+                if (!open.Any(concern => concern.File == one.File))
+                {
+                    return Refused($"`{one.File}` is not a held file this decision asks about.");
+                }
+            }
+
+            var unanswered = open
+                .Where(concern => !answers.ContainsKey(concern.File!))
+                .ToList();
+
+            // A held file is never published unanswered, so the run cannot be carried on as it is
+            // until each one has its Allow or Drop.
+            if (deciding && answer == DecideAnswer.ContinueWithoutResolution && unanswered.Count > 0)
+            {
+                return Refused(
+                    $"Continue without resolution is refused while `{unanswered[0].File}` has neither "
+                        + "Allow nor Drop: a held file is never published unanswered.");
+            }
+
             var attempt = _parts.Live.AttemptFor(id, _stopping.Token);
 
             PersonStepResult result;
 
             try
             {
-                result = await personSteps.AnswerAsync(run, position, words, attempt.Token, deciding ? answer : null);
+                result = await personSteps.AnswerAsync(
+                    run, position, words, attempt.Token, deciding ? answer : null, sent);
             }
             catch (Exception ex)
             {
@@ -691,7 +745,12 @@ public sealed class RunCoordinator(
             // decided it (#194, #268). An answer the loop cannot take is still recorded, with only
             // a warning.
             var decision = choice is { } decisionAnswer
-                ? LoopRules.AfterAnswer(run, position, decisionAnswer)
+                ? LoopRules.AfterAnswer(
+                    run,
+                    position,
+                    decisionAnswer,
+                    [.. sent.Where(one => one.Answer == DecideAnswer.Drop).Select(one => one.File)],
+                    unanswered)
                 : null;
 
             if (decision?.NotTakenWarning is { } warning)
@@ -716,7 +775,18 @@ public sealed class RunCoordinator(
                     {
                         var answeredRun = current
                             .Recording(position, result.Commit, sessionId: null)
-                            .WithStep(position, step => step with { Decision = choice ?? step.Decision });
+                            .WithStep(position, step => step with
+                            {
+                                Decision = choice ?? step.Decision,
+                                Concerns = step.Concerns is { } concerns
+                                    ? [.. concerns.Select(concern =>
+                                        concern.Kind == PauseConcernKind.LockedFiles
+                                            && concern.File is { } file
+                                            && answers.TryGetValue(file, out var one)
+                                                ? concern with { Answer = one }
+                                                : concern)]
+                                    : null,
+                            });
 
                         return decision?.Change is { } change ? answeredRun.Applying(change) : answeredRun;
                     });
@@ -740,7 +810,8 @@ public sealed class RunCoordinator(
 
             if (decision is { Change: not null } decided && choice is { } logged)
             {
-                _parts.LoopLog.LogAfterAnswer(id, logged, decided, step.ForACheck == true, step.BlockPart);
+                _parts.LoopLog.LogAfterAnswer(
+                    id, logged, decided, step.ForACheck == true, step.BlockPart, sent);
             }
 
             // The answer is a step that wrote a commit, so the draft's account is one step stale

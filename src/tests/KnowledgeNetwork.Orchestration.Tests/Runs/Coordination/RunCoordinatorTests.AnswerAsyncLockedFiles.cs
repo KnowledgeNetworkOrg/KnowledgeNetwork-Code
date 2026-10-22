@@ -1,5 +1,6 @@
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepRunning;
 using Shouldly;
@@ -9,7 +10,7 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.Coordination;
 public sealed partial class RunCoordinatorTests
 {
     [Fact]
-    public async Task AnswerAsync_ALockedFileDiffersBeforeLand_StopsThereAndPublishesNothing()
+    public async Task AnswerAsync_ALockedFileHeldAtARoundEnd_AsksInThatPauseAndPublishesNothing()
     {
         await WithFreshStore(async store =>
         {
@@ -28,20 +29,24 @@ public sealed partial class RunCoordinatorTests
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Origin == RunStepOrigin.LockedFiles);
-            var decide = waiting.Steps[decideAt];
+            var decide = waiting.Steps[waiting.CurrentPosition!.Value];
 
-            decideAt.ShouldBe(waiting.Steps.Count - 2);
-            decide.HeldFiles.ShouldBe(["CLAUDE.md"]);
-            decide.Detail!.ShouldContain("CLAUDE.md", Case.Sensitive);
+            decide.Origin.ShouldBe(RunStepOrigin.LockedFiles);
+            decide.Concerns!.ShouldContain(concern =>
+                concern.Kind == PauseConcernKind.LockedFiles && concern.File == "CLAUDE.md");
             landing.WasAsked.ShouldBeFalse();
 
-            // The decision comes before the trial merge, so nothing is asked of the base while it waits.
+            // The pause comes before the trial merge, so nothing is asked of the base while it waits.
             baseMerge.Trials.ShouldBe(0);
 
             locked.Files.Clear();
 
-            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                [new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow }]))!
+                .Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
@@ -54,7 +59,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_AStepThatHoldsALockedFile_PushesItAndStillStopsAfterTheStep()
+    public async Task AnswerAsync_AStepThatHoldsALockedFile_PushesItAndDoesNotStopAfterTheStep()
     {
         await WithFreshStore(async store =>
         {
@@ -69,11 +74,10 @@ public sealed partial class RunCoordinatorTests
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
-            var waiting = await WaitForDecide(store, started.Id);
+            var finished = await WaitForEnd(store, started.Id);
 
-            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Origin == RunStepOrigin.LockedFiles);
-
-            waiting.Steps[decideAt - 1].Kind.ShouldBe(RunStepKind.Edit);
+            finished.Steps.ShouldNotContain(step => step.Origin == RunStepOrigin.LockedFiles);
+            finished.Steps.ShouldContain(step => step.Kind == RunStepKind.Check);
             commits.Pushed.ShouldNotBeEmpty();
 
             await coordinator.DiscardAsync(started.Id);
@@ -81,7 +85,7 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_DropBeforeLand_AddsACheckAndThenLands()
+    public async Task AnswerAsync_DropOfAHeldFile_RestoresItInTheAnswersCommitAndThenLands()
     {
         await WithFreshStore(async store =>
         {
@@ -100,12 +104,18 @@ public sealed partial class RunCoordinatorTests
 
             locked.Files.Clear();
 
-            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Drop))!.Succeeded.ShouldBeTrue();
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                [new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Drop }]))!
+                .Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
             finished.State.ShouldBe(RunState.Finished);
-            steps.Ran.Count(step => step == "Check").ShouldBeGreaterThanOrEqualTo(2);
+            finished.Steps.ShouldContain(step => step.Concerns != null
+                && step.Concerns.Any(concern => concern.File == "CLAUDE.md" && concern.Answer == DecideAnswer.Drop));
             landing.WasAsked.ShouldBeTrue();
 
             await coordinator.DiscardAsync(started.Id);
@@ -113,7 +123,47 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_AnEarlierAllowNoLongerApplies_SaysSoAtTheDecision()
+    public async Task AnswerAsync_AllowForOneHeldFileAndDropForAnother_DropsOnlyTheDroppedFile()
+    {
+        await WithFreshStore(async store =>
+        {
+            var locked = new UnallowedFiles(["CLAUDE.md", "docs/ADR-099.md"]);
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLockedFiles(locked)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            locked.Files.Clear();
+
+            var answered = await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                [
+                    new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow },
+                    new HeldFileAnswer { File = "docs/ADR-099.md", Answer = DecideAnswer.Drop },
+                ]);
+
+            answered!.Succeeded.ShouldBeTrue(answered.Detail);
+
+            var finished = await WaitForEnd(store, started.Id);
+            var decision = finished.Steps.Single(step => step.Origin == RunStepOrigin.LockedFiles);
+
+            decision.Concerns!.ShouldContain(concern =>
+                concern.File == "CLAUDE.md" && concern.Answer == DecideAnswer.Allow);
+            decision.Concerns!.ShouldContain(concern =>
+                concern.File == "docs/ADR-099.md" && concern.Answer == DecideAnswer.Drop);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_AnEarlierAllowNoLongerApplies_SaysSoOnItsConcern()
     {
         await WithFreshStore(async store =>
         {
@@ -129,9 +179,10 @@ public sealed partial class RunCoordinatorTests
 
             var decide = waiting.Steps.Single(step => step.Origin == RunStepOrigin.LockedFiles);
 
-            decide.Detail!.ShouldContain(
-                "The change you allowed to `CLAUDE.md` does not apply to the newer base, so the earlier Allow no longer counts.",
-                Case.Sensitive);
+            decide.Concerns!.ShouldContain(concern =>
+                concern.Kind == PauseConcernKind.LockedFiles
+                && concern.File == "CLAUDE.md"
+                && concern.EarlierAllowNoLongerApplies);
 
             await coordinator.DiscardAsync(started.Id);
         });
@@ -183,7 +234,12 @@ public sealed partial class RunCoordinatorTests
             locked.Files.Clear();
             locked.Cards.Clear();
 
-            (await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Allow))!.Succeeded.ShouldBeTrue();
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                [new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow }]))!
+                .Succeeded.ShouldBeTrue();
 
             await WaitForEnd(store, started.Id);
             await WaitUntilNoPassUnderWay(coordinator);
@@ -231,6 +287,145 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
+    [Fact]
+    public async Task AnswerAsync_ContinueWithoutResolutionWithAHeldFileUnanswered_RefusesAndNamesIt()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+
+            var refused = await coordinator.AnswerAsync(
+                started.Id, "", DecideAnswer.ContinueWithoutResolution);
+
+            refused!.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldContain("`CLAUDE.md`");
+            store.Find(started.Id)!.CurrentPosition.ShouldBe(waiting.CurrentPosition);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_ContinueWithFeedbackWithAHeldFileUnanswered_AsksItAgainDirectlyAfter()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+            var first = waiting.Steps[waiting.CurrentPosition!.Value].Concerns!
+                .ShouldHaveSingleItem();
+
+            (await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback))!
+                .Succeeded.ShouldBeTrue();
+
+            var again = await WaitUntil(store, started.Id, run =>
+                run.Steps.Any(step => step.Origin == RunStepOrigin.LockedFiles
+                    && step.State == RunStepState.Waiting));
+
+            var second = again.Steps[again.CurrentPosition!.Value].Concerns!.ShouldHaveSingleItem();
+
+            second.Id.ShouldBe(first.Id);
+            second.File.ShouldBe("CLAUDE.md");
+            second.Answer.ShouldBeNull();
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_PauseAtAPauseCarryingOnlyHeldFiles_KeepsTheFilesUnansweredUntilResume()
+    {
+        // Pause writes nothing but the pause, whatever else was sent, a file the pause does not
+        // carry included; Resume brings the same pause back with the file unanswered.
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            var waiting = await WaitForDecide(store, started.Id);
+            var decision = waiting.Steps[waiting.CurrentPosition!.Value];
+
+            (await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.Pause,
+                [
+                    new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow },
+                    new HeldFileAnswer { File = "not-held.md", Answer = DecideAnswer.Drop },
+                ]))!
+                .Succeeded.ShouldBeTrue();
+
+            var paused = store.Find(started.Id)!;
+
+            paused.State.ShouldBe(RunState.Paused);
+            paused.Steps[paused.CurrentPosition!.Value].Concerns!
+                .ShouldContain(concern => concern.File == "CLAUDE.md" && concern.Answer == null);
+
+            (await coordinator.ResumeAsync(started.Id))!.Succeeded.ShouldBeTrue();
+
+            var resumed = store.Find(started.Id)!;
+            var again = resumed.Steps.Single(step => step.Id == decision.Id);
+
+            resumed.CurrentPosition.ShouldBe(waiting.CurrentPosition);
+            again.State.ShouldBe(RunStepState.Waiting);
+            again.Concerns!.ShouldContain(concern => concern.File == "CLAUDE.md" && concern.Answer == null);
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task AnswerAsync_AnUnknownOrRepeatedHeldFile_IsRefusedBeforeAnythingIsCommitted()
+    {
+        await WithFreshStore(async store =>
+        {
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]))
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+            await WaitForDecide(store, started.Id);
+
+            var unknown = await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                [new HeldFileAnswer { File = "OTHER.md", Answer = DecideAnswer.Allow }]);
+
+            unknown!.Succeeded.ShouldBeFalse();
+            unknown.Detail.ShouldContain("OTHER.md");
+
+            var repeated = await coordinator.AnswerAsync(
+                started.Id,
+                "",
+                DecideAnswer.ContinueWithFeedback,
+                [
+                    new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow },
+                    new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Drop },
+                ]);
+
+            repeated!.Succeeded.ShouldBeFalse();
+            repeated.Detail.ShouldContain("CLAUDE.md");
+
+            await coordinator.DiscardAsync(started.Id);
+        });
+    }
+
     /// <summary>A step that seals and pushes its commit as the agent runner does, so a held commit reaches the remote.</summary>
     private sealed class PushingSteps(PretendCommits commits, Func<string, AgentStepResult> answer) : IAgentStepRunner
     {
@@ -263,6 +458,8 @@ public sealed partial class RunCoordinatorTests
 
         /// <summary>Every card text a whole-change check was handed.</summary>
         public List<string> Cards { get; } = [];
+
+        public List<string> Restored { get; } = [];
 
         public bool Lapsed { get; init; }
 
@@ -301,8 +498,12 @@ public sealed partial class RunCoordinatorTests
             string directory,
             Run run,
             IReadOnlyList<string> paths,
-            CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+            CancellationToken cancellationToken = default)
+        {
+            Restored.AddRange(paths);
+
+            return Task.CompletedTask;
+        }
 
         public Task PutBackAsync(
             string directory,
@@ -313,10 +514,10 @@ public sealed partial class RunCoordinatorTests
     }
 
     [Fact]
-    public async Task AnswerAsync_AllowAtALockedFilesDecision_CarriesOnAndLands()
+    public async Task AnswerAsync_AllowForAHeldFileAtItsPause_CarriesOnAndLands()
     {
-        // The Edit's commit held a locked file, so the run waits at Allow or Drop before its Review
-        // (ADR-010, addendum of 2026-10-13); a loop's choice is refused there.
+        // The Edit's commit held a locked file, and the end of the Check's round asks for it before
+        // the Review runs; a loop's choice alone does not answer the file.
         await WithFreshStore(async store =>
         {
             var steps = new PretendSteps(step => step == "Edit"
@@ -324,35 +525,45 @@ public sealed partial class RunCoordinatorTests
                 : PretendSteps.Fine(step) with { Verdict = ReviewVerdict.Pass });
             var person = new PretendPersonSteps();
             var landing = new PretendLanding();
+            var locked = new UnallowedFiles(["CLAUDE.md"]);
 
             using var coordinator = new RunCoordinatorBuilder(store)
                 .WithAgentSteps(steps)
                 .WithPersonSteps(person)
                 .WithLanding(landing)
+                .WithLockedFiles(locked)
                 .Build();
 
             var started = await coordinator.StartAsync(Request());
             var waiting = await WaitForDecide(store, started.Id);
 
-            var decideAt = waiting.Steps.ToList().FindIndex(step => step.Name == "Decide");
+            var decideAt = waiting.CurrentPosition!.Value;
 
             waiting.Steps[decideAt].Origin.ShouldBe(RunStepOrigin.LockedFiles);
-            waiting.Steps[decideAt - 1].Kind.ShouldBe(RunStepKind.Edit);
+            waiting.Steps[decideAt - 1].Kind.ShouldBe(RunStepKind.Check);
             steps.Ran.ShouldNotContain("Review");
 
-            var refused = await coordinator.AnswerAsync(started.Id, "Go on.", DecideAnswer.ContinueWithFeedback);
+            var refused = await coordinator.AnswerAsync(
+                started.Id, "Go on.", DecideAnswer.ContinueWithoutResolution);
 
             refused!.Succeeded.ShouldBeFalse();
 
-            var answer = await coordinator.AnswerAsync(started.Id, "", DecideAnswer.Allow);
+            locked.Files.Clear();
+
+            var answer = await coordinator.AnswerAsync(
+                started.Id,
+                "Go on.",
+                DecideAnswer.ContinueWithFeedback,
+                [new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow }]);
 
             answer!.Succeeded.ShouldBeTrue();
 
             var finished = await WaitForEnd(store, started.Id);
 
             finished.State.ShouldBe(RunState.Finished);
-            finished.Steps[decideAt].Decision.ShouldBe(DecideAnswer.Allow);
-            finished.Steps[decideAt].Detail.ShouldEndWith(LoopRules.AllowEnding, Case.Sensitive);
+            finished.Steps[decideAt].Decision.ShouldBe(DecideAnswer.ContinueWithFeedback);
+            finished.Steps[decideAt].Concerns!.ShouldContain(concern =>
+                concern.File == "CLAUDE.md" && concern.Answer == DecideAnswer.Allow);
             steps.Ran.ShouldContain("Review");
             landing.WasAsked.ShouldBeTrue();
 

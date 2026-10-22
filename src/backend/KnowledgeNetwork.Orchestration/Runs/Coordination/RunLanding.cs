@@ -59,6 +59,8 @@ public sealed class RunLanding(
             return false;
         }
 
+        IReadOnlyList<HeldFileFact> held = [];
+
         if (lockedFiles is not null)
         {
             IReadOnlyList<string> unallowed;
@@ -92,18 +94,13 @@ public sealed class RunLanding(
                 return false;
             }
 
-            if (unallowed.Count > 0)
-            {
-                await AskAboutLockedFilesAsync(runId, run, land, unallowed, card, stopping);
-
-                return false;
-            }
+            held = await HeldFileFactsAsync(run, unallowed, attempt, stopping);
         }
 
         // A Land the person continued without resolution runs without a trial.
         if (!LoopRules.TriesBeforeLand(run))
         {
-            if (await JudgeBeforeLandAsync(runId, run, attempt, stopping) is { } paused)
+            if (await JudgeBeforeLandAsync(runId, run, held, attempt, stopping) is { } paused)
             {
                 await ReachAsync(runId, paused, stopping, card);
 
@@ -154,7 +151,7 @@ public sealed class RunLanding(
 
         if (decision.Change is not { } change)
         {
-            if (await JudgeBeforeLandAsync(runId, run, attempt, stopping) is { } paused)
+            if (await JudgeBeforeLandAsync(runId, run, held, attempt, stopping) is { } paused)
             {
                 await ReachAsync(runId, paused, stopping, card);
 
@@ -191,11 +188,10 @@ public sealed class RunLanding(
         await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping, card);
 
         JudgePause? pause = null;
+        IReadOnlyList<JudgeQuestion> asked = [];
 
         if (judge is not null && run.Judge is not null)
         {
-            IReadOnlyList<JudgeQuestion> asked = [];
-
             try
             {
                 // The trial is where the Land loop's round, or the round before Land, ends (ADR-014 §2).
@@ -210,11 +206,11 @@ public sealed class RunLanding(
             {
                 logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after its trial merge", runId);
             }
+        }
 
-            if (judgePauses is not null && runs.Find(runId) is { } ended)
-            {
-                pause = judgePauses.AfterRound(runId, ended, change.InsertAfterPosition, decision, asked);
-            }
+        if (judgePauses is not null && runs.Find(runId) is { } endedForPause)
+        {
+            pause = judgePauses.AfterRound(runId, endedForPause, change.InsertAfterPosition, decision, asked, held);
         }
 
         // A question is reached only once the pull request shows why the run stopped. A decision
@@ -254,121 +250,62 @@ public sealed class RunLanding(
         runs.Update(runId, current => current.Waiting(pause.Position, time.GetUtcNow()));
     }
 
-    /// <summary>
-    /// Puts one locked-files decision directly before Land, carrying every file the check held, and
-    /// leaves the run waiting there.
-    /// </summary>
-    private async Task AskAboutLockedFilesAsync(
-        string runId,
+    /// <summary>Each held file's fact, reading whether an earlier Allow no longer applies.</summary>
+    private async Task<IReadOnlyList<HeldFileFact>> HeldFileFactsAsync(
         Run run,
-        int land,
         IReadOnlyList<string> files,
-        string card,
+        LiveAttempt attempt,
         CancellationToken stopping)
     {
-        var decision = new RunStep
-        {
-            Name = LoopRules.DecisionName,
-            Kind = RunStepKind.Approve,
-            Performer = RunPerformer.Person,
-            Stage = RunStage.Delivery,
-            Origin = RunStepOrigin.LockedFiles,
-            HeldFiles = files,
-            Detail = await LockedFilesSentenceAsync(run, files, stopping),
-        };
-
-        var change = new LoopChange
-        {
-            InsertAfterPosition = land - 1,
-            StepCountWhenDecided = run.Steps.Count,
-            KindAtInsertPosition = run.Steps[land - 1].Kind,
-            Stage = RunStage.Delivery,
-            Added = [decision],
-            AddsADecision = true,
-        };
-
-        try
-        {
-            runs.Update(runId, current => current.Applying(change));
-        }
-        catch (InvalidOperationException ex)
-        {
-            logger.LogError(ex, "Run {RunId} could not write what its locked files decided", runId);
-
-            await stepStopping.StopAsync(
-                runId,
-                land,
-                "The run's list changed while its locked files were checked, so what follows could "
-                    + "not be written. Nothing was published.",
-                stopping);
-
-            return;
-        }
-
-        await draftPullRequests.KeepPullRequestCurrentAsync(runId, change.InsertAfterPosition, stopping, card);
-
-        runs.Update(runId, current => current.Waiting(change.InsertAfterPosition + 1, time.GetUtcNow()));
-    }
-
-    private async Task<string> LockedFilesSentenceAsync(
-        Run run,
-        IReadOnlyList<string> files,
-        CancellationToken cancellationToken)
-    {
-        var sentence =
-            $"This change leaves locked files that differ from the version the person allowed: "
-            + $"{FileListText.FilesNamed(files)}. Allow keeps the change; Drop puts back the version "
-            + "you last allowed, on the base as the run last merged it.";
-
-        var lapsed = new List<string>();
+        var held = new List<HeldFileFact>();
 
         foreach (var file in files)
         {
             try
             {
                 var allowed = await lockedFiles!.AllowedVersionAsync(
-                    run.Directory!, run, file, cancellationToken);
+                    run.Directory!, run, file, attempt.Token);
 
-                if (allowed.EarlierAllowNoLongerApplies)
-                {
-                    lapsed.Add(file);
-                }
+                held.Add(new HeldFileFact(file, allowed.EarlierAllowNoLongerApplies));
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                throw;
             }
             catch (GitCommandException ex)
             {
                 logger.LogWarning(ex, "Run {RunId} could not read the allowed version of {Path}", run.Id, file);
+
+                held.Add(new HeldFileFact(file, false));
             }
         }
 
-        foreach (var file in lapsed)
-        {
-            sentence += $" The change you allowed to `{file}` does not apply to the newer base, so the earlier Allow no longer counts.";
-        }
-
-        return sentence;
+        return held;
     }
 
     /// <summary>
-    /// Runs the before-Land session and writes its questions as a pause directly before Land. Null
-    /// when it asked nothing, so Land may publish.
+    /// Runs the before-Land session and writes its questions and held files as a pause directly
+    /// before Land. Null when there is nothing to ask, so Land may publish.
     /// </summary>
     private async Task<JudgePause?> JudgeBeforeLandAsync(
-        string runId, Run run, LiveAttempt attempt, CancellationToken stopping)
+        string runId,
+        Run run,
+        IReadOnlyList<HeldFileFact> held,
+        LiveAttempt attempt,
+        CancellationToken stopping)
     {
-        if (judge is null || run.Judge is null)
-        {
-            return null;
-        }
-
         IReadOnlyList<JudgeQuestion> asked = [];
 
-        try
+        if (judge is not null && run.Judge is not null)
         {
-            asked = await judge.RunAsync(runId, JudgeMoment.BeforeLand, run.Steps.Count - 2, null, attempt.Token);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not run its conflict judge before landing", runId);
+            try
+            {
+                asked = await judge.RunAsync(runId, JudgeMoment.BeforeLand, run.Steps.Count - 2, null, attempt.Token);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not run its conflict judge before landing", runId);
+            }
         }
 
         if (judgePauses is null || runs.Find(runId) is not { } current)
@@ -376,7 +313,7 @@ public sealed class RunLanding(
             return null;
         }
 
-        return judgePauses.BeforeLand(runId, current, asked);
+        return judgePauses.BeforeLand(runId, current, asked, held);
     }
 
     /// <summary>

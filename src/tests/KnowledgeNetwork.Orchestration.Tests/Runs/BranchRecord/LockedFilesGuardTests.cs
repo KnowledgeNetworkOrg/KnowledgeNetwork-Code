@@ -519,6 +519,156 @@ public sealed class LockedFilesGuardTests
         allowed.EarlierAllowNoLongerApplies.ShouldBeFalse();
     }
 
+    [NeedsGitFact]
+    public async Task UnallowedAsync_AnAllowOnAHeldFileConcern_IsReadAtADecisionOfAnyOrigin()
+    {
+        // The joined pause records each file's answer on its concern, on a loop's or a judge's
+        // decision as much as on a pause carrying only held files; a Drop there is no Allow.
+        using var repository = await RepositoryWithListAsync();
+        var guard = new LockedFilesGuard(repository.Git);
+        var basis = await HeadAsync(repository);
+
+        await repository.WriteAsync("CLAUDE.md", "rules, allowed at a pause\n");
+        await CommitAsync(repository, "A step's change");
+        await repository.WriteAsync("README.md", "the answer's own file\n");
+        await CommitAsync(repository, "Approve #5");
+        var answer = await HeadAsync(repository);
+
+        (await guard.UnallowedAsync(
+                repository.Path, Run(basis, AtAPause(answer, RunStepOrigin.ReviewLoop, DecideAnswer.Allow)), ""))
+            .ShouldBeEmpty();
+        (await guard.UnallowedAsync(
+                repository.Path, Run(basis, AtAPause(answer, RunStepOrigin.ConflictJudge, DecideAnswer.Allow)), ""))
+            .ShouldBeEmpty();
+        (await guard.UnallowedAsync(
+                repository.Path, Run(basis, AtAPause(answer, RunStepOrigin.ReviewLoop, DecideAnswer.Drop)), ""))
+            .ShouldBe(["CLAUDE.md"]);
+    }
+
+    [NeedsGitFact]
+    public async Task UnallowedAsync_AChangeToALockedFilesModeAlone_IsHeld()
+    {
+        using var repository = await RepositoryWithListAsync();
+        var guard = new LockedFilesGuard(repository.Git);
+        var basis = await HeadAsync(repository);
+
+        await ExecutableAsync(repository, "CLAUDE.md");
+        await CommitAsync(repository, "Only the executable bit");
+
+        (await guard.UnallowedAsync(repository.Path, Run(basis), "")).ShouldBe(["CLAUDE.md"]);
+    }
+
+    [NeedsGitFact]
+    public async Task UnallowedAsync_AnAllowedChangeToTheModeAlone_IsNotHeldAgain()
+    {
+        using var repository = await RepositoryWithListAsync();
+        var guard = new LockedFilesGuard(repository.Git);
+        var basis = await HeadAsync(repository);
+
+        await ExecutableAsync(repository, "CLAUDE.md");
+        await CommitAsync(repository, "Approve #1");
+        var answer = await HeadAsync(repository);
+        var run = Run(basis, Allow(answer, "CLAUDE.md"));
+
+        (await guard.AllowedVersionAsync(repository.Path, run, "CLAUDE.md")).Mode.ShouldBe("100755");
+        (await guard.UnallowedAsync(repository.Path, run, "")).ShouldBeEmpty();
+    }
+
+    [NeedsGitFact]
+    public async Task RestoreAllowedAsync_AChangeToTheModeAlone_PutsTheAllowedModeBack()
+    {
+        using var repository = await RepositoryWithListAsync();
+        var guard = new LockedFilesGuard(repository.Git);
+        var basis = await HeadAsync(repository);
+
+        await ExecutableAsync(repository, "CLAUDE.md");
+        await CommitAsync(repository, "Only the executable bit");
+
+        await guard.RestoreAllowedAsync(repository.Path, Run(basis), ["CLAUDE.md"]);
+
+        (await IndexModeAsync(repository.Git, repository.Path, "CLAUDE.md")).ShouldBe("100644");
+    }
+
+    [NeedsGitFact]
+    public async Task RestoreAllowedAsync_AMergedAllowedVersion_KeepsTheModeTheAllowGaveIt()
+    {
+        // No commit holds a merged version, so its mode is the one the Allow's commit gave the file.
+        using var repository = await TempOriginRepository.NewAsync("run/1-locked-files");
+        var guard = new LockedFilesGuard(repository.Git);
+
+        await repository.AdvanceBaseAsync(LockedFiles.ListPath, List);
+        await repository.AdvanceBaseAsync("CLAUDE.md", "one\ntwo\nthree\n");
+        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
+        await repository.Git.RunAsync(repository.Directory, ["merge", "--ff-only", "origin/main"]);
+
+        await File.WriteAllTextAsync(Path.Combine(repository.Directory, "CLAUDE.md"), "one allowed\ntwo\nthree\n");
+        await repository.Git.RunAsync(repository.Directory, ["add", "CLAUDE.md"]);
+        await repository.Git.RunAsync(repository.Directory, ["update-index", "--chmod=+x", "CLAUDE.md"]);
+        await repository.Git.RunAsync(repository.Directory, ["commit", "--message", "Approve"]);
+        var answer = (await repository.Git.RunAsync(repository.Directory, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        await repository.AdvanceBaseAsync("CLAUDE.md", "one\ntwo\nthree from the base\n");
+        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
+        await repository.Git.RunAsync(repository.Directory, ["merge", "--no-edit", "origin/main"]);
+
+        await repository.CommitAsync("A later step's change", "CLAUDE.md", "something else\n");
+
+        var run = Run(repository.BaseCommit, Allow(answer, "CLAUDE.md")) with { BaseBranch = "main" };
+
+        (await guard.AllowedVersionAsync(repository.Directory, run, "CLAUDE.md")).Revision.ShouldBeNull();
+
+        await guard.RestoreAllowedAsync(repository.Directory, run, ["CLAUDE.md"]);
+
+        (await IndexModeAsync(repository.Git, repository.Directory, "CLAUDE.md")).ShouldBe("100755");
+    }
+
+    [NeedsGitFact]
+    public async Task AllowedVersionAsync_ANewerBaseMadeTheFileExecutable_KeepsTheBasesModeInTheMergedVersion()
+    {
+        // The Allow changed only the bytes, so the mode merges as the base left it.
+        using var repository = await TempOriginRepository.NewAsync("run/1-locked-files");
+        var guard = new LockedFilesGuard(repository.Git);
+
+        await repository.AdvanceBaseAsync(LockedFiles.ListPath, List);
+        await repository.AdvanceBaseAsync("CLAUDE.md", "one\ntwo\nthree\n");
+        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
+        await repository.Git.RunAsync(repository.Directory, ["merge", "--ff-only", "origin/main"]);
+
+        var answer = await repository.CommitAsync("Approve", "CLAUDE.md", "one allowed\ntwo\nthree\n");
+
+        await repository.AdvanceBaseAsync("CLAUDE.md", "one\ntwo\nthree from the base\n", executable: true);
+        await repository.Git.RunAsync(repository.Directory, ["fetch", "origin"]);
+        await repository.Git.RunAsync(repository.Directory, ["merge", "--no-edit", "origin/main"]);
+
+        var run = Run(repository.BaseCommit, Allow(answer, "CLAUDE.md")) with { BaseBranch = "main" };
+
+        var allowed = await guard.AllowedVersionAsync(repository.Directory, run, "CLAUDE.md");
+
+        (await TextOfAsync(repository, allowed)).ShouldBe("one allowed\ntwo\nthree from the base\n");
+        allowed.Mode.ShouldBe("100755");
+    }
+
+    [NeedsGitFact]
+    public async Task UnallowedAsync_AnAllowWhoseCommitIsGone_NoLongerAppliesAndTheFileIsAskedAgain()
+    {
+        // A hand reset or a fresh clone can lose the Allow's commit: the file is asked again, and
+        // Land's check does not stop on a commit git cannot read.
+        using var repository = await RepositoryWithListAsync();
+        var guard = new LockedFilesGuard(repository.Git);
+        var basis = await HeadAsync(repository);
+
+        await repository.WriteAsync("CLAUDE.md", "rules, allowed once\n");
+        await CommitAsync(repository, "A step's change");
+
+        var run = Run(basis, Allow("0123456789abcdef0123456789abcdef01234567", "CLAUDE.md"));
+
+        var allowed = await guard.AllowedVersionAsync(repository.Path, run, "CLAUDE.md");
+
+        allowed.EarlierAllowNoLongerApplies.ShouldBeTrue();
+        (await TextOfAsync(repository, allowed)).ShouldBe("rules\n");
+        (await guard.UnallowedAsync(repository.Path, run, "")).ShouldBe(["CLAUDE.md"]);
+    }
+
     private static RunStep Allow(string commit, params string[] files) => new()
     {
         Name = "Decide",
@@ -529,6 +679,36 @@ public sealed class LockedFilesGuardTests
         Commit = commit,
         HeldFiles = files,
     };
+
+    /// <summary>A loop's or the judge's decision whose concern answered CLAUDE.md.</summary>
+    private static RunStep AtAPause(string commit, RunStepOrigin origin, DecideAnswer file) => new()
+    {
+        Name = "Decide",
+        Kind = RunStepKind.Approve,
+        Performer = RunPerformer.Person,
+        Origin = origin,
+        Decision = DecideAnswer.ContinueWithFeedback,
+        Commit = commit,
+        Concerns =
+        [
+            new PauseConcern
+            {
+                Id = "5.1",
+                Kind = PauseConcernKind.LockedFiles,
+                Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                File = "CLAUDE.md",
+                Answer = file,
+            },
+        ],
+    };
+
+    /// <summary>Sets a file's executable bit in the index, as git records it on any platform.</summary>
+    private static Task ExecutableAsync(TempRepository repository, string file) =>
+        repository.Git.RunAsync(repository.Path, ["update-index", "--chmod=+x", file]);
+
+    /// <summary>The mode the index holds for a path, as the next commit records it.</summary>
+    private static async Task<string> IndexModeAsync(IGitRunner git, string directory, string file) =>
+        (await git.RunAsync(directory, ["ls-files", "--stage", "--", file])).StandardOutput.Split(' ')[0];
 
     private static Run Run(string baseCommit, params RunStep[] steps) => new()
     {

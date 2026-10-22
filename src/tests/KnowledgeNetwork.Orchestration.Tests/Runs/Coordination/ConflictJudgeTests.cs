@@ -1,6 +1,7 @@
 using System.Text.Json;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
@@ -164,6 +165,111 @@ public sealed class ConflictJudgeTests
         var runFolder = Path.Combine(folder.Path, "judge", run.Id);
 
         (!Directory.Exists(runFolder) || !Directory.EnumerateDirectories(runFolder).Any()).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_TheJudgeFolder_HoldsEachHeldFileStillUnanswered()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? held = null;
+
+        var (judge, store, _, _) = Make(
+            folder,
+            _ => new ScriptedAgent(request =>
+            {
+                var path = Path.Combine(request.WorkingDirectory, "held-files.json");
+
+                held = File.Exists(path) ? File.ReadAllText(path) : null;
+
+                return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                    [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+            }),
+            guard: new HeldFiles(["CLAUDE.md", "docs/ADR-099.md"]));
+        var run = StoredRun(store, folder);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        held.ShouldNotBeNull();
+
+        using var json = JsonDocument.Parse(held!);
+
+        json.RootElement.GetArrayLength().ShouldBe(2);
+        json.RootElement[0].GetProperty("file").GetString().ShouldBe("CLAUDE.md");
+        json.RootElement[1].GetProperty("file").GetString().ShouldBe("docs/ADR-099.md");
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AHeldFilesChange_IsWrittenUnderItsOwnPath()
+    {
+        // The judge reads each held file's change from its allowed version, named by the file's
+        // path and never by a folder the change was written through.
+        using var folder = new TempFolder("kn-judge-");
+        using var repository = await TempRepository.NewAsync();
+        await repository.WriteAsync("docs/ADR-099.md", "one\ntwo\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The allowed version"]);
+        var allowedId = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD:docs/ADR-099.md"]))
+            .StandardOutput.Trim();
+        await repository.WriteAsync("docs/ADR-099.md", "one\nTWO\n");
+        string? held = null;
+
+        var (judge, store, _, _) = Make(
+            folder,
+            _ => new ScriptedAgent(request =>
+            {
+                held = File.ReadAllText(Path.Combine(request.WorkingDirectory, "held-files.json"));
+
+                return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                    [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+            }),
+            guard: new HeldFiles(["docs/ADR-099.md"], new Dictionary<string, string> { ["docs/ADR-099.md"] = allowedId }),
+            git: repository.Git);
+        var run = StoredRun(store, folder, directory: repository.Path);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        using var json = JsonDocument.Parse(held.ShouldNotBeNull());
+        json.RootElement.GetArrayLength().ShouldBe(1);
+        var change = json.RootElement[0].GetProperty("change").GetString().ShouldNotBeNull();
+
+        change.ShouldContain("--- a/docs/ADR-099.md", Case.Sensitive);
+        change.ShouldContain("+++ b/docs/ADR-099.md", Case.Sensitive);
+        change.ShouldContain("-two", Case.Sensitive);
+        change.ShouldContain("+TWO", Case.Sensitive);
+        change.ShouldNotContain(allowedId, Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_AHeldFileWhoseModeAloneChanged_SaysSoInsteadOfAnEmptyChange()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        using var repository = await TempRepository.NewAsync();
+        await repository.WriteAsync("docs/ADR-099.md", "one\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The allowed version"]);
+        var allowedId = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD:docs/ADR-099.md"]))
+            .StandardOutput.Trim();
+        string? held = null;
+
+        var (judge, store, _, _) = Make(
+            folder,
+            _ => new ScriptedAgent(request =>
+            {
+                held = File.ReadAllText(Path.Combine(request.WorkingDirectory, "held-files.json"));
+
+                return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                    [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+            }),
+            guard: new HeldFiles(["docs/ADR-099.md"], new Dictionary<string, string> { ["docs/ADR-099.md"] = allowedId }),
+            git: repository.Git);
+        var run = StoredRun(store, folder, directory: repository.Path);
+
+        await judge.RunAsync(run.Id, JudgeMoment.AfterRound, 3, null);
+
+        using var json = JsonDocument.Parse(held.ShouldNotBeNull());
+
+        json.RootElement[0].GetProperty("change").GetString().ShouldBe(
+            "(Only the file's mode differs from the version you allowed.)");
     }
 
     [Fact]
@@ -1021,9 +1127,10 @@ public sealed class ConflictJudgeTests
         TempFolder folder,
         bool finished = false,
         string? effort = null,
-        RunStep? extra = null)
+        RunStep? extra = null,
+        string? directory = null)
     {
-        var work = Path.Combine(folder.Path, "work");
+        var work = directory ?? Path.Combine(folder.Path, "work");
         Directory.CreateDirectory(Path.Combine(work, ".kncode", "runs"));
 
         var run = RunBuilder.Usual()
@@ -1069,7 +1176,8 @@ public sealed class ConflictJudgeTests
         Func<ButtonServer, IAgentHarness> harness,
         IStepCommits? commits = null,
         ILockedFilesGuard? guard = null,
-        IAgentModels? agentModels = null)
+        IAgentModels? agentModels = null,
+        IGitRunner? git = null)
     {
         SqliteConnection.ClearAllPools();
 
@@ -1093,7 +1201,8 @@ public sealed class ConflictJudgeTests
             new FixedOptions<JudgeOptions>(new JudgeOptions { Agent = "claude", TimeLimitMinutes = 15 }),
             data,
             TimeProvider.System,
-            NullLogger<ConflictJudge>.Instance);
+            NullLogger<ConflictJudge>.Instance,
+            git);
 
         return (judge, store, server, new RecordingJudge());
     }
@@ -1153,7 +1262,9 @@ public sealed class ConflictJudgeTests
             Task.FromException<IReadOnlyList<AgentEntry>>(failure(cancellationToken));
     }
 
-    private sealed class HeldFiles(IReadOnlyList<string> locked) : ILockedFilesGuard
+    private sealed class HeldFiles(
+        IReadOnlyList<string> locked,
+        IReadOnlyDictionary<string, string>? allowedIds = null) : ILockedFilesGuard
     {
         public IReadOnlyList<string> PutBack { get; private set; } = [];
 
@@ -1169,14 +1280,14 @@ public sealed class ConflictJudgeTests
             KnowledgeNetwork.Orchestration.Runs.RunModel.Run run,
             string path,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(new AllowedVersion(null, false));
+            Task.FromResult(new AllowedVersion(allowedIds?.GetValueOrDefault(path), false));
 
         public Task<IReadOnlyList<string>> UnallowedAsync(
             string directory,
             KnowledgeNetwork.Orchestration.Runs.RunModel.Run run,
             string card,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+            Task.FromResult<IReadOnlyList<string>>(locked);
 
         public Task RestoreAllowedAsync(
             string directory,

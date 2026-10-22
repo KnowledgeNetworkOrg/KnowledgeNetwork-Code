@@ -917,6 +917,59 @@ public sealed class PullRequestWordsTests
     }
 
     [Fact]
+    public async Task Body_HeldFilesInAPause_ListEachFilesAllowOrDropAndAnAskedAgainPause()
+    {
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.LockedFiles,
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Detail = LoopRules.AnsweredSentence("Locked files changed.", DecideAnswer.ContinueWithFeedback),
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "5.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs.",
+                        File = "CLAUDE.md",
+                        Answer = DecideAnswer.Allow,
+                    },
+                    new PauseConcern
+                    {
+                        Id = "3.2",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`.claude/settings.json` differs.",
+                        File = ".claude/settings.json",
+                        Answer = DecideAnswer.Drop,
+                        EarlierAllowNoLongerApplies = true,
+                    },
+                ],
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await new PullRequestWords(new BodyCommits("Must fix: none."), NullLogger<PullRequestWords>.Instance)
+            .BodyAsync(run, DiffSize.Nothing);
+
+        body.ShouldContain("5.1 (locked file): `CLAUDE.md` — allowed.", Case.Sensitive);
+        body.ShouldContain("3.2 (locked file): `.claude/settings.json` — dropped.", Case.Sensitive);
+        body.ShouldContain("The change you allowed no longer applies", Case.Sensitive);
+        body.ShouldContain("Asked again from pause 3.", Case.Sensitive);
+    }
+
+    [Fact]
     public async Task Body_JudgeRecordedSituationsOnly_CountsThemInOneLine()
     {
         // A session that recorded without asking puts nothing in the body's list, only the count

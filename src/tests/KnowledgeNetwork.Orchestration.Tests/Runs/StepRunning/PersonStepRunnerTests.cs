@@ -265,6 +265,121 @@ public sealed class PersonStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task AnswerAsync_AllowForOneHeldFileAndDropForAnother_RestoresOnlyTheDroppedOne()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.WriteAsync("docs/ADR-014.md", "a decision\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The base"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+        await repository.WriteAsync("docs/ADR-014.md", "the run's decision\n");
+
+        var held = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #42",
+            StageEverything = true,
+            Trailers = [new("Held", "CLAUDE.md"), new("Held", "docs/ADR-014.md"), new("Outcome", "succeeded")],
+        });
+
+        var run = LockedFilesDecisionRun(repository.Path, held, basis);
+
+        var result = await NewGuarded(repository).AnswerAsync(
+            run,
+            3,
+            "",
+            CancellationToken.None,
+            DecideAnswer.ContinueWithFeedback,
+            [
+                new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow },
+                new HeldFileAnswer { File = "docs/ADR-014.md", Answer = DecideAnswer.Drop },
+            ]);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "CLAUDE.md")))
+            .ShouldBe("rules, rewritten\n");
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "docs", "ADR-014.md")))
+            .ShouldBe("a decision\n");
+
+        var committed = await repository.Git.RunAsync(repository.Path, ["show", "--name-only", "--format=", "HEAD"]);
+
+        committed.StandardOutput.ShouldContain("docs/ADR-014.md", Case.Sensitive);
+        committed.StandardOutput.ShouldNotContain("CLAUDE.md", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task AnswerAsync_AllowAndDropAtAJoinedPause_TheRealGuardHoldsNeitherFileAgain()
+    {
+        // The answer's commit and each concern's answer, recorded together as the coordinator records
+        // them, are what the guard reads an Allow from: neither file is held after the answer.
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync(LockedFiles.ListPath, "[locked]\nCLAUDE.md\ndocs/ADR-*.md\n");
+        await repository.WriteAsync("CLAUDE.md", "rules\n");
+        await repository.WriteAsync("docs/ADR-014.md", "a decision\n");
+        await repository.Git.RunAsync(repository.Path, ["add", "--all"]);
+        await repository.Git.RunAsync(repository.Path, ["commit", "--message", "The base"]);
+
+        var basis = (await repository.Git.RunAsync(repository.Path, ["rev-parse", "HEAD"])).StandardOutput.Trim();
+
+        await repository.WriteAsync("CLAUDE.md", "rules, rewritten\n");
+        await repository.WriteAsync("docs/ADR-014.md", "the run's decision\n");
+
+        var held = await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Change #42",
+            StageEverything = true,
+            Trailers = [new("Held", "CLAUDE.md"), new("Held", "docs/ADR-014.md"), new("Outcome", "succeeded")],
+        });
+
+        var guard = new LockedFilesGuard(repository.Git);
+        var run = LockedFilesDecisionRun(repository.Path, held, basis)
+            .WithStep(3, step => step with
+            {
+                Concerns =
+                [
+                    new PauseConcern { Id = "4.1", Kind = PauseConcernKind.LockedFiles, Sentence = "", File = "CLAUDE.md" },
+                    new PauseConcern { Id = "4.2", Kind = PauseConcernKind.LockedFiles, Sentence = "", File = "docs/ADR-014.md" },
+                ],
+            });
+
+        (await guard.UnallowedAsync(repository.Path, run, "")).Order().ShouldBe(["CLAUDE.md", "docs/ADR-014.md"]);
+
+        var result = await NewGuarded(repository).AnswerAsync(
+            run,
+            3,
+            "",
+            CancellationToken.None,
+            DecideAnswer.ContinueWithFeedback,
+            [
+                new HeldFileAnswer { File = "CLAUDE.md", Answer = DecideAnswer.Allow },
+                new HeldFileAnswer { File = "docs/ADR-014.md", Answer = DecideAnswer.Drop },
+            ]);
+
+        result.Succeeded.ShouldBeTrue(result.Detail);
+
+        var answered = run.WithStep(3, step => step with
+        {
+            State = RunStepState.Succeeded,
+            Commit = result.Commit,
+            Decision = DecideAnswer.ContinueWithFeedback,
+            Concerns =
+            [
+                step.Concerns![0] with { Answer = DecideAnswer.Allow },
+                step.Concerns![1] with { Answer = DecideAnswer.Drop },
+            ],
+        });
+
+        (await guard.UnallowedAsync(repository.Path, answered, "")).ShouldBeEmpty();
+    }
+
+    [NeedsGitFact]
     public async Task AnswerAsync_DropBeforeLand_RestoresTheFilesTheDecisionStores()
     {
         // Land's decision has no held step before it, so its own stored list is what Drop reads.

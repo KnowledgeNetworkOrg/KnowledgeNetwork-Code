@@ -15,6 +15,12 @@ namespace KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 public sealed record AllowedVersion(string? ObjectId, bool EarlierAllowNoLongerApplies)
 {
     /// <summary>
+    /// The file's mode as git records it (<c>100644</c>, or <c>100755</c> for an executable file);
+    /// null when the file is allowed to be absent. A change to the mode alone is a change.
+    /// </summary>
+    public string? Mode { get; init; }
+
+    /// <summary>
     /// A commit that has the file exactly as the allowed version, which a drop restores from; null
     /// for a version the tool merged, which no commit has.
     /// </summary>
@@ -87,8 +93,8 @@ public interface ILockedFilesGuard
     /// commit records it. A file the revision does not have is removed.
     /// </summary>
     /// <param name="revision">
-    /// For a drop, the held commit's first parent (<c>&lt;commit&gt;^1</c>): the branch before the
-    /// step, a Resolve's merge included. <c>HEAD</c> undoes a drop that was not committed.
+    /// The revision whose version of each path is wanted, <c>HEAD</c> to put back what the working
+    /// copy changed since its last commit. A Drop restores through <see cref="RestoreAllowedAsync"/>.
     /// </param>
     Task PutBackAsync(
         string directory,
@@ -171,8 +177,8 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
         CancellationToken cancellationToken = default)
     {
         var baseRevision = await BaseAsLastMergedAsync(directory, run, "HEAD", cancellationToken);
-        var baseId = await ObjectIdAsync(directory, baseRevision, path, cancellationToken);
-        var asBase = new AllowedVersion(baseId, false) { Revision = baseId is null ? null : baseRevision };
+        var atBase = await EntryAsync(directory, baseRevision, path, cancellationToken);
+        var asBase = VersionOf(atBase, false) with { Revision = atBase is null ? null : baseRevision };
         var asBaseAllowLapsed = asBase with { EarlierAllowNoLongerApplies = true };
 
         if (await LastAllowAsync(directory, run, path, cancellationToken) is not { } allow)
@@ -180,46 +186,60 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
             return asBase;
         }
 
-        var allowedId = await ObjectIdAsync(directory, allow.Commit!, path, cancellationToken);
-        var allowBase = await BaseAsLastMergedAsync(directory, run, allow.Commit!, cancellationToken);
-        var allowBaseId = await ObjectIdAsync(directory, allowBase, path, cancellationToken);
+        // A hand reset or a fresh clone can lose the Allow's commit: that Allow no longer applies,
+        // and the file is asked again rather than Land stopping on a commit git cannot read.
+        if (!await CommitExistsAsync(directory, allow.Commit!, cancellationToken))
+        {
+            return asBaseAllowLapsed;
+        }
 
-        if (allowedId == allowBaseId)
+        // Mode and bytes together, every comparison: an Allowed change to the mode alone is a change.
+        var allowed = await EntryAsync(directory, allow.Commit!, path, cancellationToken);
+        var allowBase = await BaseAsLastMergedAsync(directory, run, allow.Commit!, cancellationToken);
+        var atAllowBase = await EntryAsync(directory, allowBase, path, cancellationToken);
+
+        if (allowed == atAllowBase)
         {
             return asBase;
         }
 
-        if (allowBaseId is null)
+        if (atAllowBase is null)
         {
-            if (baseId is null)
+            if (atBase is null)
             {
-                return new AllowedVersion(allowedId, false) { Revision = allow.Commit };
+                return VersionOf(allowed, false) with { Revision = allow.Commit };
             }
 
-            return allowedId is null ? asBase : asBaseAllowLapsed;
+            return allowed is null ? asBase : asBaseAllowLapsed;
         }
 
-        if (allowedId is null)
+        if (allowed is null)
         {
-            return baseId is null || baseId == allowBaseId
+            return atBase is null || atBase == atAllowBase
                 ? new AllowedVersion(null, false)
                 : asBaseAllowLapsed;
         }
 
-        if (baseId is null)
+        if (atBase is null)
         {
             return new AllowedVersion(null, true);
         }
 
         // The base has not changed the file since the Allow, so the file is exactly as the Allow's
         // commit has it; a merge would decode bytes that need not be text at all.
-        if (baseId == allowBaseId)
+        if (atBase == atAllowBase)
         {
-            return new AllowedVersion(allowedId, false) { Revision = allow.Commit };
+            return VersionOf(allowed, false) with { Revision = allow.Commit };
         }
 
-        return await MergeAsync(directory, allowedId, allowBaseId, baseId, cancellationToken) is { } merged
-            ? new AllowedVersion(merged, false)
+        // A merged version no commit holds: the mode merges as the bytes do, the Allow's when the
+        // Allow changed it, else the newer base's.
+        var merged = await MergeAsync(
+            directory, allowed.Value.Id, atAllowBase.Value.Id, atBase.Value.Id, cancellationToken);
+        var mode = allowed.Value.Mode != atAllowBase.Value.Mode ? allowed.Value.Mode : atBase.Value.Mode;
+
+        return merged is not null
+            ? new AllowedVersion(merged, false) { Mode = mode }
             : asBaseAllowLapsed;
     }
 
@@ -260,10 +280,12 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
             }
 
             var allowed = await AllowedVersionAsync(directory, run, path, cancellationToken);
-            var atHead = await ObjectIdAsync(directory, "HEAD", path, cancellationToken);
+            var atHead = await EntryAsync(directory, "HEAD", path, cancellationToken);
 
-            // Git's identifiers for the exact bytes: equal only when the files are the same.
-            if (!string.Equals(atHead, allowed.ObjectId, StringComparison.Ordinal))
+            // Git's identifiers for the exact bytes, and the mode beside them: equal only when the
+            // files are the same, an executable bit included.
+            if (!string.Equals(atHead?.Id, allowed.ObjectId, StringComparison.Ordinal)
+                || !string.Equals(atHead?.Mode, allowed.Mode, StringComparison.Ordinal))
             {
                 held.Add(path);
             }
@@ -295,11 +317,11 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
             }
             else if (allowed.ObjectId is { } objectId)
             {
-                // A merged version no commit has: put its object in the index, then check it out.
-                // The mode is the ordinary file's; locked files are documents and settings.
+                // A merged version no commit has: put its object in the index with its allowed mode,
+                // then check it out.
                 await git.RunAsync(
                     directory,
-                    ["update-index", "--add", "--cacheinfo", $"100644,{objectId},{path}"],
+                    ["update-index", "--add", "--cacheinfo", $"{allowed.Mode ?? OrdinaryFile},{objectId},{path}"],
                     cancellationToken: cancellationToken);
                 await git.RunAsync(
                     directory,
@@ -371,15 +393,15 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
     }
 
     /// <summary>
-    /// Git's identifier for the exact bytes of a path at a revision, or null when the revision lacks
-    /// it.
+    /// The mode and git's identifier for the exact bytes of a path at a revision, or null when the
+    /// revision lacks it.
     /// </summary>
     /// <remarks>
     /// Listing the tree answers "absent" with an empty list and a revision git cannot read with a
     /// failure, which <c>rev-parse --quiet</c> would not tell apart: both exit 1 without a word. A
     /// failure is thrown, so a base git cannot find never reads as "the file is absent".
     /// </remarks>
-    private async Task<string?> ObjectIdAsync(
+    private async Task<TreeEntry?> EntryAsync(
         string directory,
         string revision,
         string path,
@@ -397,14 +419,30 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
 
             if (tab > 0
                 && string.Equals(entry[(tab + 1)..], path, StringComparison.Ordinal)
-                && entry[..tab].Split(' ') is [_, _, { Length: > 0 } id])
+                && entry[..tab].Split(' ') is [{ Length: > 0 } mode, _, { Length: > 0 } id])
             {
-                return id;
+                return new TreeEntry(mode, id);
             }
         }
 
         return null;
     }
+
+    /// <summary>A path's mode and object, as one tree lists it.</summary>
+    private readonly record struct TreeEntry(string Mode, string Id);
+
+    /// <summary>The mode git gives an ordinary file, for a merged version whose Allow named none.</summary>
+    private const string OrdinaryFile = "100644";
+
+    private static AllowedVersion VersionOf(TreeEntry? entry, bool lapsed) =>
+        new(entry?.Id, lapsed) { Mode = entry?.Mode };
+
+    /// <summary>Whether the working copy holds a commit; a lost one is no error, it is an Allow gone.</summary>
+    private async Task<bool> CommitExistsAsync(string directory, string commit, CancellationToken cancellationToken) =>
+        (await git.TryRunAsync(
+            directory,
+            ["cat-file", "-e", $"{commit}^{{commit}}"],
+            cancellationToken: cancellationToken)).Succeeded;
 
     /// <summary>
     /// The text of an allowed version, for the one file the tool itself must read as text: the list.
@@ -428,7 +466,7 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
         return result.StandardOutput;
     }
 
-    /// <summary>The last locked-files decision answered Allow that named a path.</summary>
+    /// <summary>The last decision whose Allow named a path, and so whose commit holds its allowed version.</summary>
     private async Task<RunStep?> LastAllowAsync(
         string directory,
         Run run,
@@ -441,14 +479,12 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
         {
             var step = run.Steps[position];
 
-            if (step.Origin != RunStepOrigin.LockedFiles
-                || step.Decision != DecideAnswer.Allow
-                || step.Commit is not { Length: > 0 })
+            if (step.Commit is not { Length: > 0 })
             {
                 continue;
             }
 
-            var files = await HeldFilesOfAsync(directory, run, position, cancellationToken);
+            var files = await AllowedFilesOfAsync(directory, run, position, cancellationToken);
 
             if (files.Contains(path, StringComparer.Ordinal))
             {
@@ -469,15 +505,38 @@ public sealed class LockedFilesGuard(IGitRunner git) : ILockedFilesGuard
 
         for (var position = 0; position < run.Steps.Count; position++)
         {
-            var step = run.Steps[position];
-
-            if (step.Origin == RunStepOrigin.LockedFiles && step.Decision == DecideAnswer.Allow)
-            {
-                paths.AddRange(await HeldFilesOfAsync(directory, run, position, cancellationToken));
-            }
+            paths.AddRange(await AllowedFilesOfAsync(directory, run, position, cancellationToken));
         }
 
         return paths.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// The files a decision allowed: each held-file concern answered Allow, on a decision of any
+    /// origin, or every file of a locked-files decision stored before concerns and answered Allow.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> AllowedFilesOfAsync(
+        string directory,
+        Run run,
+        int position,
+        CancellationToken cancellationToken)
+    {
+        var step = run.Steps[position];
+
+        if (step.Concerns is { } concerns)
+        {
+            return
+            [
+                .. concerns
+                    .Where(concern => concern is
+                        { Kind: PauseConcernKind.LockedFiles, Answer: DecideAnswer.Allow, File: { Length: > 0 } })
+                    .Select(concern => concern.File!),
+            ];
+        }
+
+        return step.Origin == RunStepOrigin.LockedFiles && step.Decision == DecideAnswer.Allow
+            ? await HeldFilesOfAsync(directory, run, position, cancellationToken)
+            : [];
     }
 
     /// <summary>A decision's stored files, or the step before it for a decision stored before they were.</summary>

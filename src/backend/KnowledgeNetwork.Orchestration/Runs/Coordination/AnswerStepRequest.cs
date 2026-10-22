@@ -18,4 +18,10 @@ public sealed record AnswerStepRequest
     /// ordinary approve step with words alone.
     /// </summary>
     public DecideAnswer? Answer { get; init; }
+
+    /// <summary>
+    /// Each open held file's Allow or Drop at a decision that carries them. A file named twice, or
+    /// one the decision does not carry, is refused.
+    /// </summary>
+    public IReadOnlyList<HeldFileAnswer>? HeldFiles { get; init; }
 }

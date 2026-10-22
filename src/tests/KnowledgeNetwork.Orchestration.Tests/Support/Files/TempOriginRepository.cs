@@ -166,7 +166,8 @@ internal sealed class TempOriginRepository : IDisposable
     /// Adds a commit to the base branch at the far end, as somebody else's change on the branch a
     /// run merges into would, and leaves the working copy's remote-tracking ref untouched.
     /// </summary>
-    public async Task AdvanceBaseAsync(string file, string contents)
+    /// <param name="executable">Whether the commit also sets the file's executable bit.</param>
+    public async Task AdvanceBaseAsync(string file, string contents, bool executable = false)
     {
         using var clone = new TempFolder("kn-base-");
 
@@ -180,6 +181,12 @@ internal sealed class TempOriginRepository : IDisposable
         await File.WriteAllTextAsync(full, contents);
 
         await Git.RunAsync(clone.Path, ["add", "--all"]);
+
+        if (executable)
+        {
+            await Git.RunAsync(clone.Path, ["update-index", "--chmod=+x", file]);
+        }
+
         await Git.RunAsync(clone.Path, ["commit", "--message", "The base branch moved"]);
         await Git.RunAsync(clone.Path, ["push", "origin", "HEAD:main"]);
     }

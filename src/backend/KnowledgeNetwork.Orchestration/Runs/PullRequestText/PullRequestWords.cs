@@ -827,18 +827,40 @@ public sealed class PullRequestWords(
             var step = run.Steps[pause.Position];
             var words = await DecisionWordsAsync(run, step, directory, cancellationToken);
 
-            if (step.Origin == RunStepOrigin.LockedFiles && pause.Concerns.Count == 1)
-            {
-                section.AppendLine(
-                    $"- Locked files: {pause.Concerns[0].Sentence} {AnswerWord(pause.Answer)}{WordsClause(words)}");
+            // A concern asked again keeps the id its first pause gave it; that pause is named by the
+            // same number the line beside it uses, not by its step's id.
+            var earlier = pause.Concerns
+                .Select(concern => concern.Id.Split('.')[0])
+                .Where(prefix => prefix != step.Id.ToString())
+                .Select(prefix => run.Steps.ToList().FindIndex(one => one.Id.ToString() == prefix))
+                .Where(position => position >= 0)
+                .Distinct()
+                .Select(position => $"pause {position + 1}")
+                .ToList();
+            var askedAgain = earlier.Count > 0
+                ? $" Asked again from {string.Join(", ", earlier)}."
+                : "";
 
-                continue;
-            }
-
-            section.AppendLine($"- Pause {pause.Position + 1} ({LoopWord(pause.Loop, step.BlockPart)}): {AnswerWord(pause.Answer)}{WordsClause(words)}");
+            section.AppendLine(
+                $"- Pause {pause.Position + 1} ({LoopWord(pause.Loop, step.BlockPart)}): "
+                    + $"{AnswerWord(pause.Answer)}{WordsClause(words)}{askedAgain}");
 
             foreach (var concern in pause.Concerns)
             {
+                if (concern.Kind == PauseConcernKind.LockedFiles)
+                {
+                    var file = concern.File is { Length: > 0 } path ? $"`{path}`" : concern.Sentence;
+                    var word = concern.Answer
+                        ?? (step is { Origin: RunStepOrigin.LockedFiles, Concerns: null } ? pause.Answer : null);
+                    var lapsed = concern.EarlierAllowNoLongerApplies
+                        ? " The change you allowed no longer applies to the newer base, so the earlier Allow no longer counts."
+                        : "";
+
+                    section.AppendLine($"  - {concern.Id} (locked file): {file} — {AnswerWord(word)}.{lapsed}");
+
+                    continue;
+                }
+
                 var seen = concern.Seen is { Length: > 0 } value ? $" It saw: {value}" : "";
 
                 section.AppendLine($"  - {concern.Id} ({ConcernWord(concern.Kind)}): {concern.Sentence}{seen}");
@@ -1066,7 +1088,33 @@ public sealed class PullRequestWords(
     {
         var step = run.Steps[position];
 
-        if (step.Origin != RunStepOrigin.LockedFiles || step.Decision != DecideAnswer.Drop)
+        IReadOnlyList<string> dropped;
+
+        if (step.Concerns is { } concerns)
+        {
+            dropped = [.. concerns
+                .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
+                    && concern.Answer == DecideAnswer.Drop
+                    && concern.File is { Length: > 0 })
+                .Select(concern => concern.File!)];
+        }
+        else if (step.Origin == RunStepOrigin.LockedFiles && step.Decision == DecideAnswer.Drop)
+        {
+            try
+            {
+                dropped = step.HeldFiles
+                    ?? (position > 0 && run.Steps[position - 1].Commit is { } commit && lockedFiles is not null
+                        ? await lockedFiles.HeldByAsync(directory, commit, cancellationToken)
+                        : []);
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not read what a drop named", run.Id);
+
+                return null;
+            }
+        }
+        else
         {
             return null;
         }
@@ -1075,22 +1123,6 @@ public sealed class PullRequestWords(
             .Skip(position + 1)
             .Any(later => later is { Kind: RunStepKind.Review, State: RunStepState.Succeeded }))
         {
-            return null;
-        }
-
-        IReadOnlyList<string> dropped;
-
-        try
-        {
-            dropped = step.HeldFiles
-                ?? (position > 0 && run.Steps[position - 1].Commit is { } commit && lockedFiles is not null
-                    ? await lockedFiles.HeldByAsync(directory, commit, cancellationToken)
-                    : []);
-        }
-        catch (GitCommandException ex)
-        {
-            logger.LogWarning(ex, "Run {RunId} could not read what a drop named", run.Id);
-
             return null;
         }
 

@@ -10,6 +10,7 @@ import {
 import type { RunEvent } from '../api/runEvents'
 import {
   gateOf,
+  type HeldFileAnswer,
   type PullRequestRun,
   type PullRequestRunStep,
   type Run,
@@ -263,3 +264,26 @@ export const numbered = (runs: Run[]) =>
   [...runs]
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
     .map((run, index) => ({ run, n: index + 1 }))
+
+/**
+ * The held files left unanswered, with the answer chosen beside each, as the request carries them.
+ * A choice is kept by its concern's id, so one made at another pause never rides along; a
+ * locked-files decision stored before concerns is answered whole, so it carries none.
+ */
+export function heldAnswers(
+  run: Run,
+  pause: Run['pauses'][number] | undefined,
+  choices: Record<string, 'Allow' | 'Drop'>,
+): HeldFileAnswer[] {
+  if (pause === undefined || run.steps[pause.position]?.concerns == null) return []
+
+  return pause.concerns
+    .filter(
+      (concern) =>
+        concern.kind === 'LockedFiles' &&
+        concern.file !== null &&
+        concern.answer === null &&
+        choices[concern.id] !== undefined,
+    )
+    .map((concern) => ({ file: concern.file as string, answer: choices[concern.id] }))
+}

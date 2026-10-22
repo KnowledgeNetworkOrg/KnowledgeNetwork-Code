@@ -6,11 +6,14 @@ namespace KnowledgeNetwork.Orchestration.Runs.Coordination;
 /// <summary>A pause the judge's questions were written onto, at its zero-based position.</summary>
 public sealed record JudgePause(int Position);
 
+/// <summary>A locked file still unanswered, as a pause asks the person about it.</summary>
+public sealed record HeldFileFact(string File, bool EarlierAllowNoLongerApplies);
+
 /// <summary>
-/// Gathers every question a judge session asked into the one pause a run stops at, joining a loop's
-/// own decision where there is one (ADR-014 §5).
+/// Gathers every question a judge session asked, and every locked file still unanswered, into the
+/// one pause a run stops at, joining a loop's own decision where there is one (ADR-014 §5).
 /// </summary>
-public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
+public sealed class JudgePauses(IRunStore runs, IJudgeSessions? sessions)
 {
     /// <summary>The sentence a new judge's decision carries; its questions are its concerns.</summary>
     private const string DecisionSentence = "The conflict judge has something to ask the person.";
@@ -37,7 +40,7 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             }
         }
 
-        foreach (var session in sessions.Of(runId))
+        foreach (var session in sessions?.Of(runId) ?? [])
         {
             if (session.Outcome != JudgeSessionOutcome.Done)
             {
@@ -58,26 +61,28 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
     }
 
     /// <summary>
-    /// Writes the questions onto the round's own decision, or onto a new judge's decision directly
-    /// before what follows it. Null when there is no question to write.
+    /// Writes the questions and held files onto the round's own decision, or onto a new decision
+    /// directly before what follows it. Null when there is nothing to ask.
     /// </summary>
     public JudgePause? AfterRound(
         string runId,
         Run ended,
         int followedPosition,
         LoopDecision decision,
-        IReadOnlyList<JudgeQuestion> asked)
+        IReadOnlyList<JudgeQuestion> asked,
+        IReadOnlyList<HeldFileFact>? held = null)
     {
         var questions = Gather(runId, ended, asked);
+        var files = held ?? [];
 
-        if (questions.Count == 0)
+        if (questions.Count == 0 && files.Count == 0)
         {
             return null;
         }
 
         if (RoundDecision(ended, decision) is { } existing)
         {
-            var concerns = Joined(existing.Step, questions);
+            var concerns = Joined(existing.Step, questions, files);
 
             runs.Update(runId, current => current.WithStep(
                 PositionOf(current, existing.Step.Id),
@@ -88,20 +93,28 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
 
         var insertAfter = InsertAfter(ended, followedPosition, decision);
 
-        return Insert(runId, ended, insertAfter, ended.Steps[insertAfter].Stage, questions);
+        return Insert(
+            runId,
+            ended,
+            insertAfter,
+            ended.Steps[insertAfter].Stage,
+            questions,
+            files);
     }
 
-    /// <summary>Writes the questions onto a new judge's decision directly before Land.</summary>
+    /// <summary>Writes the questions and held files onto a new decision directly before Land.</summary>
     public JudgePause? BeforeLand(
         string runId,
         Run run,
-        IReadOnlyList<JudgeQuestion> asked)
+        IReadOnlyList<JudgeQuestion> asked,
+        IReadOnlyList<HeldFileFact>? held = null)
     {
         var questions = Gather(runId, run, asked);
+        var files = held ?? [];
 
-        return questions.Count == 0
+        return questions.Count == 0 && files.Count == 0
             ? null
-            : Insert(runId, run, run.Steps.Count - 2, RunStage.Delivery, questions);
+            : Insert(runId, run, run.Steps.Count - 2, RunStage.Delivery, questions, files);
     }
 
     private JudgePause Insert(
@@ -109,8 +122,11 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
         Run run,
         int insertAfter,
         RunStage stage,
-        IReadOnlyList<JudgeQuestion> questions)
+        IReadOnlyList<JudgeQuestion> questions,
+        IReadOnlyList<HeldFileFact> held)
     {
+        var origin = questions.Count > 0 ? RunStepOrigin.ConflictJudge : RunStepOrigin.LockedFiles;
+
         var change = new LoopChange
         {
             InsertAfterPosition = insertAfter,
@@ -124,10 +140,11 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
                     Name = LoopRules.DecisionName,
                     Kind = RunStepKind.Approve,
                     Performer = RunPerformer.Person,
-                    Origin = RunStepOrigin.ConflictJudge,
-                    Detail = DecisionSentence,
+                    Origin = origin,
+                    Detail = questions.Count > 0 ? DecisionSentence : HeldSentence(held),
                     Stage = stage,
-                    BlockPart = PartHeldBack(run, insertAfter),
+                    BlockPart = origin == RunStepOrigin.ConflictJudge ? PartHeldBack(run, insertAfter) : null,
+                    HeldFiles = held.Count > 0 ? [.. held.Select(file => file.File)] : null,
                 },
             ],
             AddsADecision = true,
@@ -140,11 +157,15 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             var applied = current.Applying(change);
             var id = applied.Steps[position].Id;
 
-            return applied.WithStep(position, step => step with { Concerns = Built(id, questions) });
+            return applied.WithStep(position, step => step with { Concerns = Built(id, questions, held) });
         });
 
         return new JudgePause(position);
     }
+
+    private static string HeldSentence(IReadOnlyList<HeldFileFact> held) =>
+        $"This run changed locked files: {FileListText.FilesNamed([.. held.Select(file => file.File)])}. "
+        + "Allow keeps a file's change; Drop puts back the version you last allowed, on the base as the run last merged it.";
 
     /// <summary>
     /// The part of the review block the step directly after the new decision belongs to, when the
@@ -204,7 +225,10 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
         return at;
     }
 
-    private static IReadOnlyList<PauseConcern> Built(int decision, IReadOnlyList<JudgeQuestion> questions)
+    private static IReadOnlyList<PauseConcern> Built(
+        int decision,
+        IReadOnlyList<JudgeQuestion> questions,
+        IReadOnlyList<HeldFileFact> held)
     {
         var concerns = new List<PauseConcern>();
 
@@ -213,10 +237,18 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             concerns.Add(ConcernOf(decision, concerns.Count + 1, question));
         }
 
+        foreach (var file in held)
+        {
+            concerns.Add(HeldConcernOf(decision, concerns.Count + 1, file));
+        }
+
         return concerns;
     }
 
-    private static IReadOnlyList<PauseConcern> Joined(RunStep step, IReadOnlyList<JudgeQuestion> questions)
+    private static IReadOnlyList<PauseConcern> Joined(
+        RunStep step,
+        IReadOnlyList<JudgeQuestion> questions,
+        IReadOnlyList<HeldFileFact> held)
     {
         var concerns = step.Concerns is { Count: > 0 } stored
             ? stored.ToList()
@@ -232,12 +264,24 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
             .Where(concern => concern.Kind == PauseConcernKind.JudgeQuestion)
             .Select(concern => (concern.Session, concern.Place))
             .ToHashSet();
+        var files = concerns
+            .Where(concern => concern.Kind == PauseConcernKind.LockedFiles && concern.File is not null)
+            .Select(concern => concern.File!)
+            .ToHashSet(StringComparer.Ordinal);
 
         foreach (var question in questions)
         {
             if (carried.Add((question.Session, question.Place)))
             {
                 concerns.Add(ConcernOf(step.Id, concerns.Count + 1, question));
+            }
+        }
+
+        foreach (var file in held)
+        {
+            if (files.Add(file.File))
+            {
+                concerns.Add(HeldConcernOf(step.Id, concerns.Count + 1, file));
             }
         }
 
@@ -253,6 +297,15 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions sessions)
         Reason = question.Reason,
         Session = question.Session,
         Place = question.Place,
+    };
+
+    private static PauseConcern HeldConcernOf(int decision, int number, HeldFileFact file) => new()
+    {
+        Id = $"{decision}.{number}",
+        Kind = PauseConcernKind.LockedFiles,
+        Sentence = $"`{file.File}` differs from the version you last allowed.",
+        File = file.File,
+        EarlierAllowNoLongerApplies = file.EarlierAllowNoLongerApplies,
     };
 
     private static HashSet<(int Session, int Place)> Carried(Run run) =>

@@ -463,7 +463,7 @@ public sealed class AgentStepRunner(
 
             // A Review or a Check was told only to read, so anything else it left behind is committed
             // apart rather than swept into the next step's commit (ADR-013 §5). The commit apart becomes
-            // this step's recorded commit, which is what Drop reads the held files back from.
+            // this step's recorded commit, which still names the held files.
             IReadOnlyList<string> filesCommittedApart = [];
 
             if (commit is not null && step.Kind is RunStepKind.Review or RunStepKind.Check)
@@ -767,9 +767,9 @@ public sealed class AgentStepRunner(
     /// <remarks>
     /// The stray files are the step's doing whether or not it claimed them, so they are named in a
     /// commit of their own rather than left for the next step to absorb. That commit carries the
-    /// step's trailers and any locked files among them, so Drop at the decision after the step reads
-    /// them back and restores the version the person last allowed. A commit that cannot be written
-    /// is logged and the step's own commit is kept, exactly as a lost step commit is today.
+    /// step's trailers and any locked files among them, so the pause asks about them and a Drop
+    /// restores the version the person last allowed. A commit that cannot be written is logged and
+    /// the step's own commit is kept, exactly as a lost step commit is today.
     /// </remarks>
     private async Task<(string Commit, IReadOnlyList<string> Held, IReadOnlyList<string> Files)> CommitApartAsync(
         Run run,

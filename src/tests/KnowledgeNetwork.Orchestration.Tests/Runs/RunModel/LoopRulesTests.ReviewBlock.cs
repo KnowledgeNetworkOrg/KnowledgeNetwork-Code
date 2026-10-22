@@ -379,6 +379,37 @@ public sealed partial class LoopRulesTests
         Ended(run, Position(run, last), check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.AskThePerson);
     }
 
+    [Theory]
+    [InlineData(DecideAnswer.ContinueWithFeedback)]
+    [InlineData(DecideAnswer.ContinueWithoutResolution)]
+    public void AfterStepEnded_BlockCheckAfterAHeldFilesPauseBetweenTwoRounds_DoesNotRestartTheCount(DecideAnswer answer)
+    {
+        // A pause carrying only held files is no part's decision: the tests' count runs on past it,
+        // whichever Continue answered it.
+        var last = BlockCheck(RL, 2) with { MaxFixes = 2 };
+        var run = Around(
+            BlockCheck(W, null, RunStepState.FixRequested) with { MaxFixes = 2 }, BlockFix(TestsPart, 1),
+            BlockCheck(RL, 1, RunStepState.FixRequested) with { MaxFixes = 2 },
+            BlockHeldFilesPause(answer),
+            BlockFix(TestsPart, 2), last, BlockReview(W, null, RunStepState.Waiting));
+
+        Ended(run, Position(run, last), check: CheckVerdict.Fail).Outcome.ShouldBe(LoopOutcome.AskThePerson);
+    }
+
+    [Fact]
+    public void PartEndedBy_AHeldFilesPauseContinuedWithoutResolution_EndsNoPart()
+    {
+        var pause = BlockHeldFilesPause(DecideAnswer.ContinueWithoutResolution);
+        var run = Around(
+            BlockCheck(W, null, RunStepState.FixRequested), BlockFix(TestsPart, 1), pause,
+            BlockCheck(RL, 1, RunStepState.Waiting), BlockReview(W, null, RunStepState.Waiting));
+
+        LoopRules.PartEndedBy(pause).ShouldBeNull();
+        LoopRules.PartEnded(run, TestsPart).ShouldBeFalse();
+        LoopRules.AfterAnswer(run, Position(run, pause), DecideAnswer.ContinueWithoutResolution)
+            .Change!.EndedLoop.ShouldBeNull();
+    }
+
     [Fact]
     public void AfterStepEnded_ReviewAfterATestsDecision_DoesNotRestartTheReviewCount()
     {
@@ -788,4 +819,24 @@ public sealed partial class LoopRulesTests
 
     private static RunStep BlockJudgeDecision(RunStepBlockPart? part, DecideAnswer? answer = null) =>
         Decision(RunStepOrigin.ConflictJudge, 0, RunStage.Review, answer) with { Round = null, BlockPart = part };
+
+    /// <summary>A pause carrying only held files, as the walk writes one inside the block: no part of its own.</summary>
+    private static RunStep BlockHeldFilesPause(DecideAnswer? answer = null) =>
+        Decision(RunStepOrigin.LockedFiles, 0, RunStage.Review, answer) with
+        {
+            Round = null,
+            BlockPart = null,
+            HeldFiles = ["CLAUDE.md"],
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = "9.1",
+                    Kind = PauseConcernKind.LockedFiles,
+                    Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                    File = "CLAUDE.md",
+                    Answer = answer is null ? null : DecideAnswer.Allow,
+                },
+            ],
+        };
 }

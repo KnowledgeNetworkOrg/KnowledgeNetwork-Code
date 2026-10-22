@@ -8,6 +8,7 @@ import {
   decidingRun,
   failedRun,
   finishedRun,
+  heldFilesRun,
   interruptedRun,
   judgeAskingRun,
   mergeableRun,
@@ -329,6 +330,54 @@ test('At the conflict judge\'s pause the popup lists each concern with its id an
   await expect(concerns.nth(1)).toContainText('5.2')
   await expect(concerns.nth(1)).toContainText('Should the reader stay unbuffered?')
   await expect(dialog(page)).toContainText('asked the person')
+})
+
+test('At a pause carrying a locked file, the popup lists it with Allow and Drop and sends the answer with the choice', async ({
+  page,
+  app,
+}) => {
+  app.runs = [heldFilesRun()]
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page)).toContainText('5.1')
+  await expect(dialog(page)).toContainText('CLAUDE.md')
+  await expect(dialog(page)).toContainText('no longer applies')
+
+  await dialog(page).getByRole('button', { name: 'allow', exact: true }).click()
+  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
+
+  await expect
+    .poll(() => app.sent('POST', '/api/runs/run-1/answer').map(({ body }) => body))
+    .toEqual([
+      {
+        words: '',
+        answer: 'ContinueWithoutResolution',
+        heldFiles: [{ file: 'CLAUDE.md', answer: 'Allow' }],
+      },
+    ])
+})
+
+test('A pause carrying a locked file shows the server\'s refusal when the file is unanswered', async ({
+  page,
+  app,
+}) => {
+  app.runs = [heldFilesRun()]
+  app.answer('POST', '/api/runs/run-1/answer', {
+    status: 409,
+    json: {
+      error:
+        'Continue without resolution is refused while `CLAUDE.md` has neither Allow nor Drop: a held file is never published unanswered.',
+    },
+  })
+  await app.open()
+  await openPopup(page)
+
+  await dialog(page).getByRole('button', { name: 'continue without resolution', exact: true }).click()
+
+  await expect(dialog(page)).toContainText(
+    'Continue without resolution is refused while `CLAUDE.md` has neither Allow nor Drop',
+  )
 })
 
 test("A loop's own decision with no concerns joined shows as before, with no concern list", async ({

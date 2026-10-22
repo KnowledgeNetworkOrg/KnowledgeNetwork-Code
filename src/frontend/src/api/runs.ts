@@ -36,8 +36,8 @@ export type RunStepKind = 'Prepare' | 'Plan' | 'Edit' | 'Check' | 'Review' | 'Ap
  * Added by ADR-009 §6. `Workflow` is a step copied from the workflow when the run started — the
  * default; the others are steps a loop inserted. `LandLoop` is a Resolve, the Check after it, a Fix
  * answering that Check, or the Decide pause of the Land loop. `LockedFiles` is the decision the tool
- * inserts after a step that changed locked files, answered Allow or Drop (ADR-010, addendum of
- * 2026-10-13). Never null.
+ * inserts when locked files a step changed are still unanswered; each file is answered Allow or Drop
+ * beside the pause's own choice (ADR-010, addendum of 2026-10-13). Never null.
  */
 export type RunStepOrigin =
   | 'Workflow'
@@ -200,6 +200,12 @@ export interface RunPauseConcern {
   reason: string | null
   session: number | null
   place: number | null
+  /** The locked file this concern holds, on a locked-file concern; null on every other kind. */
+  file: string | null
+  /** Whether an earlier Allow no longer applies to this file. */
+  earlierAllowNoLongerApplies: boolean
+  /** This file's Allow or Drop once answered; null while it waits. */
+  answer: DecideAnswer | null
 }
 
 /** What an agent step actually ran with, recorded when the step ends. */
@@ -508,15 +514,28 @@ export const fetchJudgeSessions = (id: string, signal?: AbortSignal) =>
  *
  * At a decision (an approve step the tool inserted, recognised by its origin rather than its name)
  * the answer carries which choice it was — continue with feedback, continue without resolution or
- * pause at a loop's, allow, drop or pause at a locked-files decision — rather than leaving the
- * server to read the words back. An ordinary approve step is answered with words alone.
+ * pause at a loop's, allow, drop or pause at a locked-files decision stored before concerns — rather
+ * than leaving the server to read the words back. A decision carrying held files takes each file's
+ * Allow or Drop beside the choice. An ordinary approve step is answered with words alone.
  */
 export const answerRun = (
   id: string,
   words: string,
   answer?: DecideAnswer,
+  heldFiles?: HeldFileAnswer[],
   signal?: AbortSignal,
-) => postJson<Run>(`/api/runs/${id}/answer`, { words, answer }, signal)
+) =>
+  postJson<Run>(
+    `/api/runs/${id}/answer`,
+    heldFiles !== undefined && heldFiles.length > 0 ? { words, answer, heldFiles } : { words, answer },
+    signal,
+  )
+
+/** One held file's Allow or Drop, sent beside the pause's own choice. */
+export interface HeldFileAnswer {
+  file: string
+  answer: 'Allow' | 'Drop'
+}
 
 /** The answers a person may give at a decision. Mirrors the backend's `DecideAnswer`. */
 export type DecideAnswer = 'ContinueWithFeedback' | 'ContinueWithoutResolution' | 'Pause' | 'Allow' | 'Drop'

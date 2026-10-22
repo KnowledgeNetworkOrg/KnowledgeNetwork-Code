@@ -1014,6 +1014,102 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_FixAfterAPauseCarryingOnlyHeldFiles_SendsTheAnswer()
+    {
+        // The words given at a pause carrying only held files reach the agent step after it.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Approve(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build()
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.LockedFiles,
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = $"{step.Id}.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                    },
+                ],
+            });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+        var answer = "Keep the reading of the rules as it is.";
+        var decided = await AnsweredAsync(repository, reviewed, 4, answer);
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(decided, 5, Brief);
+
+        fixer.Prompts.ShouldHaveSingleItem().ShouldContain(answer, Case.Sensitive);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterAWordlessPauseCarryingOnlyHeldFiles_SendsTheDecisionsWordsBeforeIt()
+    {
+        // A held file asked again directly after a loop's decision, answered with no words, says
+        // nothing about the work: the Fix still gets the words given at the loop's decision.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Approve(),
+                StepBuilder.Approve(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build()
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.LockedFiles,
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "5.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                    },
+                ],
+            });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+        var answer = "Buffer the reads in one place.";
+        var decided = await AnsweredAsync(repository, reviewed, 4, answer);
+        var askedAgain = await AnsweredAsync(repository, decided, 5, "");
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(askedAgain, 6, Brief);
+
+        fixer.Prompts.ShouldHaveSingleItem().ShouldContain(answer, Case.Sensitive);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_FixAfterAConflictJudgeDecision_KeepsTheReviewsThread()
     {
         // A judge's pause outside the review loop does not cut the thread its next Fix is handed:

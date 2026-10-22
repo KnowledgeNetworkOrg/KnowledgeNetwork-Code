@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using KnowledgeNetwork.Orchestration.Agents;
 using KnowledgeNetwork.Orchestration.Buttons;
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
@@ -61,7 +62,8 @@ public sealed class ConflictJudge(
     IOptionsMonitor<JudgeOptions> judgeOptions,
     DataFolder data,
     TimeProvider time,
-    ILogger<ConflictJudge> logger) : IConflictJudge
+    ILogger<ConflictJudge> logger,
+    IGitRunner? git = null) : IConflictJudge
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -207,6 +209,11 @@ public sealed class ConflictJudge(
             await CopyWordsAsync(run, folder, cancellationToken);
             await WriteCardAsync(run, folder, cancellationToken);
             await WriteChangeAsync(run, folder, cancellationToken);
+
+            if (moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand)
+            {
+                await WriteHeldFilesAsync(run, folder, cancellationToken);
+            }
 
             pressed = buttons.OpenJudge(run.Id, number, moment);
 
@@ -665,6 +672,125 @@ public sealed class ConflictJudge(
         }
 
         await File.WriteAllTextAsync(Path.Combine(folder, "change.diff"), change, cancellationToken);
+    }
+
+    /// <summary>Each locked file still unanswered, whether an earlier Allow lapsed, and its change.</summary>
+    private async Task WriteHeldFilesAsync(Run run, string folder, CancellationToken cancellationToken)
+    {
+        if (run.Directory is not { Length: > 0 } directory || !Directory.Exists(directory))
+        {
+            return;
+        }
+
+        IReadOnlyList<string> held;
+
+        try
+        {
+            var card = (await SafeBriefAsync(run, cancellationToken)).CardText;
+
+            held = await lockedFiles.UnallowedAsync(directory, run, card, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not list its locked files for the judge", run.Id);
+
+            return;
+        }
+
+        var listed = new List<object>();
+
+        foreach (var file in held)
+        {
+            AllowedVersion allowed;
+
+            try
+            {
+                allowed = await lockedFiles.AllowedVersionAsync(directory, run, file, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not read the allowed version of {Path}", run.Id, file);
+
+                allowed = new AllowedVersion(null, false);
+            }
+
+            listed.Add(new
+            {
+                file,
+                earlierAllowNoLongerApplies = allowed.EarlierAllowNoLongerApplies,
+                change = await DifferenceAsync(directory, file, allowed, cancellationToken),
+            });
+        }
+
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(folder, "held-files.json"),
+                JsonSerializer.Serialize(listed, JsonOptions),
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not write the held files for judge session", run.Id);
+        }
+    }
+
+    /// <summary>How the run's file differs from its allowed version, the whole file when it was absent.</summary>
+    private async Task<string> DifferenceAsync(
+        string directory,
+        string file,
+        AllowedVersion allowed,
+        CancellationToken cancellationToken)
+    {
+        var working = Path.Combine(directory, file.Replace('/', Path.DirectorySeparatorChar));
+
+        if (allowed.ObjectId is not { } objectId)
+        {
+            return File.Exists(working)
+                ? $"The file was absent from the version you allowed; the run has it as:\n{await File.ReadAllTextAsync(working, cancellationToken)}"
+                : "(The file is absent in both.)";
+        }
+
+        if (git is null)
+        {
+            return "(The change could not be written.)";
+        }
+
+        if (!File.Exists(working))
+        {
+            return "(The run removed the file.)";
+        }
+
+        try
+        {
+            // Both versions are compared as git's own objects, never as decoded text, and git names
+            // them by their ids, which are swapped for the file's path: a path on disk would be
+            // printed quoted on Windows and never match.
+            var stored = await git.RunAsync(
+                directory, ["hash-object", "-w", "--", file], cancellationToken: cancellationToken);
+            var workingId = stored.StandardOutput.Trim();
+
+            // The same bytes held all the same: the guard holds a change to the mode alone.
+            if (string.Equals(workingId, objectId, StringComparison.Ordinal))
+            {
+                return "(Only the file's mode differs from the version you allowed.)";
+            }
+
+            var diff = await git.TryRunAsync(
+                directory,
+                ["diff", "--no-color", objectId, workingId],
+                cancellationToken: cancellationToken);
+
+            return diff.StandardOutput
+                .Replace($"a/{objectId}", $"a/{file}", StringComparison.Ordinal)
+                .Replace($"b/{workingId}", $"b/{file}", StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "A locked file could not be diffed for the judge: {Path}", file);
+
+            return "(The change could not be written.)";
+        }
     }
 
     /// <summary>

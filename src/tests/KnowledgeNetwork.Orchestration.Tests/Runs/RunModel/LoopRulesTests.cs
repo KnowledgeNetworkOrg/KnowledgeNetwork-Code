@@ -1951,31 +1951,24 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
-    public void AfterStepEnded_EditHeldLockedFiles_AsksThePersonAtALockedFilesDecision()
+    public void AfterStepEnded_EditHeldLockedFiles_AddsNoDecisionAfterTheStep()
     {
         var run = Around(ReviewStep(W, null));
 
-        var decision = Ended(run, 2, held: ["CLAUDE.md"]);
-
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
-        AssertChange(decision.Change, 2, 5, RunStepKind.Edit, RunStage.Implementation, added: 1);
-        decision.Change!.AddsADecision.ShouldBeTrue();
-        decision.Change.Added[0].Origin.ShouldBe(RunStepOrigin.LockedFiles);
-        decision.Change.Added[0].Kind.ShouldBe(RunStepKind.Approve);
-        decision.Change.Added[0].Detail.ShouldStartWith("This step changed a locked file: CLAUDE.md.", Case.Sensitive);
+        Ended(run, 2, held: ["CLAUDE.md"]).ShouldBeSameAs(LoopDecision.NothingToDo);
     }
 
     [Fact]
-    public void AfterStepEnded_CheckFailsAndHeldLockedFiles_PutsTheLockedFilesDecisionBeforeTheRound()
+    public void AfterStepEnded_CheckFailsAndHeldLockedFiles_AddsTheRoundWithoutALockedFilesDecision()
     {
-        // The person allows or drops the change before a Fix builds on it.
+        // The held file is asked at the next pause, not before the Fix builds on it.
         var run = Around(ReviewStep(W, null), CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review));
 
         var decision = Ended(run, 4, check: CheckVerdict.Fail, held: ["docs/ADR-004.md"]);
 
-        decision.Outcome.ShouldBe(LoopOutcome.AskThePerson);
+        decision.Outcome.ShouldBe(LoopOutcome.Again);
         decision.EndsAsFixRequested.ShouldBeTrue();
-        decision.Change!.Added.Select(step => step.Origin).ShouldBe([RunStepOrigin.LockedFiles, CL, CL]);
+        decision.Change!.Added.Select(step => step.Origin).ShouldBe([CL, CL]);
     }
 
     [Fact]
@@ -2012,6 +2005,114 @@ public sealed partial class LoopRulesTests
         var decision = LoopRules.AfterAnswer(run, 4, DecideAnswer.Drop);
 
         decision.Change!.Added.ShouldHaveSingleItem().MaxFixes.ShouldBe(2);
+    }
+
+    [Fact]
+    public void AfterAnswer_DropAtAJudgesDecisionBeforeLand_AddsTheCheckBeforeLand()
+    {
+        var run = Around(ConflictJudgeDecision(RunStage.Delivery));
+
+        var decision = LoopRules.AfterAnswer(
+            run,
+            3,
+            DecideAnswer.ContinueWithFeedback,
+            ["CLAUDE.md"],
+            []);
+
+        var check = decision.Change!.Added.ShouldHaveSingleItem();
+
+        check.Kind.ShouldBe(RunStepKind.Check);
+        check.Origin.ShouldBe(RunStepOrigin.LandLoop);
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionAfterADrop_StillAddsTheCheckBeforeLand()
+    {
+        var run = Around(ConflictJudgeDecision(RunStage.Delivery));
+
+        var decision = LoopRules.AfterAnswer(
+            run,
+            3,
+            DecideAnswer.ContinueWithoutResolution,
+            ["CLAUDE.md"],
+            []);
+
+        decision.Change!.Added.ShouldHaveSingleItem().Kind.ShouldBe(RunStepKind.Check);
+    }
+
+    [Fact]
+    public void AfterAnswer_DropWithContinueWithFeedbackAtAJudgesDecisionBeforeAResolve_AddsNoCheck()
+    {
+        // The kept Resolve brings its own Check, so the decision is not directly before Land.
+        var run = Around(ConflictJudgeDecision(RunStage.Delivery), Resolve(1));
+
+        var decision = LoopRules.AfterAnswer(
+            run,
+            3,
+            DecideAnswer.ContinueWithFeedback,
+            ["CLAUDE.md"],
+            []);
+
+        decision.Change!.Added.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void AfterAnswer_DropWithContinueWithoutResolutionAtAJudgesDecisionBeforeAResolve_AddsTheCheckBeforeLand()
+    {
+        // Continue without resolution drops the Resolve, so nothing else checks the restored file.
+        var run = Around(ConflictJudgeDecision(RunStage.Delivery), Resolve(1));
+
+        var decision = LoopRules.AfterAnswer(
+            run,
+            3,
+            DecideAnswer.ContinueWithoutResolution,
+            ["CLAUDE.md"],
+            []);
+
+        decision.Change!.Added.ShouldHaveSingleItem().Kind.ShouldBe(RunStepKind.Check);
+    }
+
+    [Fact]
+    public void AfterAnswer_DropWithContinueWithoutResolutionAtALandDecisionBeforeLand_AddsTheCheckBeforeLand()
+    {
+        var run = Around(Decision(LL, 2, RunStage.Delivery));
+
+        var decision = LoopRules.AfterAnswer(
+            run,
+            3,
+            DecideAnswer.ContinueWithoutResolution,
+            ["CLAUDE.md"],
+            []);
+
+        decision.Change!.Added.ShouldHaveSingleItem().Kind.ShouldBe(RunStepKind.Check);
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithFeedbackAtAPauseCarryingOnlyHeldFiles_AddsNoRoundAndCountsAsNoRound()
+    {
+        var run = Run(
+            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
+            Fix(CL, 4),
+            LockedFilesDecision(RunStage.Review) with
+            {
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "3.1",
+                        Kind = PauseConcernKind.LockedFiles,
+                        Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                        File = "CLAUDE.md",
+                    },
+                ],
+            },
+            CheckStep(CL, 4));
+
+        var decision = LoopRules.AfterAnswer(run, 2, DecideAnswer.ContinueWithFeedback);
+
+        decision.Change!.Added.ShouldBeEmpty();
+        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
+        LoopRules.RoundsSinceLastDecision(run.Applying(decision.Change), 3, CL).ShouldBe(1);
     }
 
     [Fact]

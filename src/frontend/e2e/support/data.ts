@@ -198,6 +198,9 @@ function pausesOf(steps: RunStep[], at: number | null): RunPause[] {
             reason: null,
             session: null,
             place: null,
+            file: null,
+            earlierAllowNoLongerApplies: false,
+            answer: null,
           },
         ],
     }))
@@ -317,6 +320,9 @@ export const judgeAskingRun = (over: Partial<Run> = {}) => {
           reason: 'rule-gap',
           session: 1,
           place: 0,
+          file: null,
+          earlierAllowNoLongerApplies: false,
+          answer: null,
         },
         {
           id: '5.2',
@@ -326,6 +332,40 @@ export const judgeAskingRun = (over: Partial<Run> = {}) => {
           reason: 'rule-gap',
           session: 1,
           place: 1,
+          file: null,
+          earlierAllowNoLongerApplies: false,
+          answer: null,
+        },
+      ],
+    }),
+    step('Land', 'Land', 'Delivery', 'Tool'),
+  ]
+
+  return run('Idle', progress(steps, 4, 'Waiting'), { ...DRAFT, ...over })
+}
+
+/** A run waiting at a pause carrying one locked file, with an Allow or Drop to choose beside it. */
+export const heldFilesRun = (over: Partial<Run> = {}) => {
+  const steps = [
+    step('Prepare', 'Prepare', 'Plan', 'Tool'),
+    step('Plan', 'Plan', 'Plan', 'Agent'),
+    step('Edit', 'Edit', 'Implementation', 'Agent'),
+    step('Review', 'Review', 'Review', 'Agent', { maxFixes: 3 }),
+    step('Decide', 'Approve', 'Review', 'Person', {
+      origin: 'LockedFiles',
+      detail: 'This run changed locked files: `CLAUDE.md`.',
+      concerns: [
+        {
+          id: '5.1',
+          kind: 'LockedFiles',
+          sentence: '`CLAUDE.md` differs from the version you last allowed.',
+          seen: null,
+          reason: null,
+          session: null,
+          place: null,
+          file: 'CLAUDE.md',
+          earlierAllowNoLongerApplies: true,
+          answer: null,
         },
       ],
     }),

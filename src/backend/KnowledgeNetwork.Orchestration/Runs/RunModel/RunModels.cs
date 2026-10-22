@@ -47,9 +47,9 @@ public enum RunStepOrigin
     LandLoop,
 
     /// <summary>
-    /// The Decide step the tool inserts after a step whose commit changed locked files, to Allow or
-    /// Drop the change (ADR-010, addendum of 2026-10-13). Not a loop: it adds no rounds, and every
-    /// loop's walk passes over it.
+    /// The Decide step the tool inserts for locked files a step changed, asked in the run's one
+    /// pause at a judge's moment (ADR-010, addendum of 2026-10-13; ADR-014 §5). Not a loop: it adds
+    /// no rounds, and every loop's walk passes over it.
     /// </summary>
     LockedFiles,
 
@@ -177,12 +177,16 @@ public enum StepEvent
     /// <summary>A person answered a decision with Continue without resolution.</summary>
     ContinueWithoutResolution,
 
-    /// <summary>A person kept a step's change to locked files.</summary>
+    /// <summary>
+    /// A person kept a file's change to locked files, recorded on its concern beside the decision's
+    /// own choice. Still the move of a locked-files decision stored before it carried concerns.
+    /// </summary>
     Allow,
 
     /// <summary>
-    /// A person dropped a step's change to locked files: the files go back to the version last
-    /// allowed.
+    /// A person dropped a file's change to locked files, recorded on its concern; the file goes back
+    /// to the version last allowed. Still the move of a locked-files decision stored before it
+    /// carried concerns.
     /// </summary>
     Drop,
 
@@ -273,14 +277,22 @@ public enum DecideAnswer
     /// <summary>Rest the run: the loop stops, the draft pull request stays open, and nothing is cancelled.</summary>
     Pause,
 
-    /// <summary>At a locked-files decision: keep the step's change to the locked files.</summary>
+    /// <summary>Keep a file's change to a locked file, recorded on its concern.</summary>
     Allow,
 
     /// <summary>
-    /// At a locked-files decision: put the locked files back to the version the person last allowed,
-    /// on the base as the run last merged it.
+    /// Put a locked file back to the version the person last allowed, on the base as the run last
+    /// merged it, recorded on its concern.
     /// </summary>
     Drop,
+}
+
+/// <summary>One held file's Allow or Drop, as a person sent it beside a decision's own choice.</summary>
+public sealed record HeldFileAnswer
+{
+    public required string File { get; init; }
+
+    public required DecideAnswer Answer { get; init; }
 }
 
 /// <summary>What one concern in a pause is, so the person can read them apart (ADR-014 §5).</summary>
@@ -295,7 +307,7 @@ public enum PauseConcernKind
     /// <summary>A question the conflict judge asked with <c>ask_person</c>.</summary>
     JudgeQuestion,
 
-    /// <summary>A locked-files decision, displayed as one entry of its own kind.</summary>
+    /// <summary>A locked file the person must Allow or Drop.</summary>
     LockedFiles,
 }
 
@@ -324,6 +336,15 @@ public sealed record PauseConcern
 
     /// <summary>The situation's place in its session, for a judge's question.</summary>
     public int? Place { get; init; }
+
+    /// <summary>The locked file this concern holds, for a <see cref="PauseConcernKind.LockedFiles"/> one.</summary>
+    public string? File { get; init; }
+
+    /// <summary>Whether an earlier Allow no longer applies to this file.</summary>
+    public bool EarlierAllowNoLongerApplies { get; init; }
+
+    /// <summary>This file's Allow or Drop once answered; null while it waits.</summary>
+    public DecideAnswer? Answer { get; init; }
 }
 
 /// <summary>A question one judge session asked, as the walk gathers it into a pause.</summary>
@@ -542,9 +563,10 @@ public sealed record RunStep
     public IReadOnlyList<string> FilesCommittedApart { get; init; } = Array.Empty<string>();
 
     /// <summary>
-    /// The answer a person gave at this decision: Continue with feedback or Continue without
-    /// resolution, or Allow or Drop. Null on every other step, and on a decision not yet answered. Never Pause: that
-    /// rests the run before anything is recorded.
+    /// The choice a person gave at this decision: Continue with feedback or Continue without
+    /// resolution, or Allow or Drop on a locked-files decision stored before it carried concerns.
+    /// Null on every other step, and on a decision not yet answered. Never Pause: that rests the run
+    /// before anything is recorded.
     /// </summary>
     public DecideAnswer? Decision { get; init; }
 

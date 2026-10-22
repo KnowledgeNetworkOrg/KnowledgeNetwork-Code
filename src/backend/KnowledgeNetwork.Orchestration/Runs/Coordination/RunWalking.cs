@@ -1,5 +1,7 @@
 using KnowledgeNetwork.Orchestration.Agents;
+using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Power;
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
@@ -33,7 +35,8 @@ public sealed class RunWalking(
     StepCommitPoints commitPoints,
     IConflictJudge? judge,
     ILogger<RunWalking> logger,
-    JudgePauses? judgePauses = null)
+    JudgePauses? judgePauses = null,
+    ILockedFilesGuard? lockedFiles = null)
 {
     /// <summary>Read through <see cref="PassesUnderWay"/>.</summary>
     private int _passes;
@@ -480,48 +483,49 @@ public sealed class RunWalking(
 
             // The judge looks after the round's one write and before anything follows it, a decision
             // the round added included. When the round changed nothing and Land is next, the
-            // BeforeLand session is the round's, so it does not run twice with only the trial between.
+            // BeforeLand session is the round's, so it does not run twice with only the trial
+            // between; the pause for a held file is still written here.
             JudgePause? pause = null;
 
-            if (judge is not null
-                && run.Judge is not null
-                && LoopRules.EndsARound(step)
-                && !(decision.Change is null && position + 1 == ended.Steps.Count - 1))
+            if (LoopRules.EndsARound(step))
             {
                 IReadOnlyList<JudgeQuestion> asked = [];
+                var judgeRunsHere = judge is not null
+                    && run.Judge is not null
+                    && !(decision.Change is null && position + 1 == ended.Steps.Count - 1);
 
-                try
+                if (judgeRunsHere)
                 {
-                    asked = await judge.RunAsync(
-                        runId,
-                        JudgeMoment.AfterRound,
-                        position,
-                        decision.Loop is { } loop ? new JudgeRound(loop, step.Round) : null,
-                        attempt.Token);
+                    try
+                    {
+                        asked = await judge!.RunAsync(
+                            runId,
+                            JudgeMoment.AfterRound,
+                            position,
+                            decision.Loop is { } loop ? new JudgeRound(loop, step.Round) : null,
+                            attempt.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after {Step}", runId, step.Name);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Run {RunId} could not run its conflict judge after {Step}", runId, step.Name);
-                }
+
+                var held = await HeldFilesAtAsync(ended, card, attempt);
 
                 if (judgePauses is not null)
                 {
-                    pause = judgePauses.AfterRound(runId, ended, position, decision, asked);
+                    pause = judgePauses.AfterRound(runId, ended, position, decision, asked, held);
                 }
             }
 
             // A question is reached only once the pull request shows why the run stopped, and a
-            // question beside a round's own decision updates the pull request a second time. A
-            // locked-files decision the round put first is answered before the question is reached.
+            // question beside a round's own decision updates the pull request a second time.
             if (pause is not null)
             {
                 await draftPullRequests.KeepPullRequestCurrentAsync(runId, pause.Position, stopping, card);
 
-                var waitingAt = decision.Change is { } paused
-                    ? HeldDecisionPosition(paused) ?? pause.Position
-                    : pause.Position;
-
-                runs.Update(runId, current => current.Waiting(waitingAt, time.GetUtcNow()));
+                runs.Update(runId, current => current.Waiting(pause.Position, time.GetUtcNow()));
 
                 return;
             }
@@ -548,17 +552,53 @@ public sealed class RunWalking(
         }
     }
 
-    /// <summary>Where the round's locked-files decision sits, or null when it added none.</summary>
-    private static int? HeldDecisionPosition(LoopChange change)
+    /// <summary>
+    /// The locked files still unanswered, with whether an earlier Allow no longer applies. A git
+    /// failure is logged here and gathered again at the next moment: only Land's own check stops
+    /// the run on one. A file whose allowed version cannot be read is still asked, as Land asks it.
+    /// </summary>
+    private async Task<IReadOnlyList<HeldFileFact>> HeldFilesAtAsync(Run run, string card, LiveAttempt attempt)
     {
-        for (var index = 0; index < change.Added.Count; index++)
+        if (lockedFiles is null || run.Directory is not { Length: > 0 } directory)
         {
-            if (change.Added[index].Origin == RunStepOrigin.LockedFiles)
+            return [];
+        }
+
+        IReadOnlyList<string> files;
+
+        try
+        {
+            files = await lockedFiles.UnallowedAsync(directory, run, card, attempt.Token);
+        }
+        catch (OperationCanceledException) when (attempt.Token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not gather its locked files for a pause", run.Id);
+
+            return [];
+        }
+
+        var held = new List<HeldFileFact>();
+
+        foreach (var file in files)
+        {
+            try
             {
-                return change.InsertAfterPosition + 1 + index;
+                var allowed = await lockedFiles.AllowedVersionAsync(directory, run, file, attempt.Token);
+
+                held.Add(new HeldFileFact(file, allowed.EarlierAllowNoLongerApplies));
+            }
+            catch (GitCommandException ex)
+            {
+                logger.LogWarning(ex, "Run {RunId} could not read the allowed version of {Path}", run.Id, file);
+
+                held.Add(new HeldFileFact(file, false));
             }
         }
 
-        return null;
+        return held;
     }
 }

@@ -5,6 +5,7 @@ using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.LiveUpdates;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.StepMoves;
@@ -923,7 +924,8 @@ public sealed partial class RunCoordinatorTests
             int position,
             string words,
             CancellationToken cancellationToken = default,
-            DecideAnswer? answer = null)
+            DecideAnswer? answer = null,
+            IReadOnlyList<HeldFileAnswer>? heldFiles = null)
         {
             stop();
 
@@ -947,7 +949,8 @@ public sealed partial class RunCoordinatorTests
             int position,
             string words,
             CancellationToken cancellationToken = default,
-            DecideAnswer? answer = null)
+            DecideAnswer? answer = null,
+            IReadOnlyList<HeldFileAnswer>? heldFiles = null)
         {
             started.TrySetResult();
 
@@ -970,7 +973,8 @@ public sealed partial class RunCoordinatorTests
             int position,
             string words,
             CancellationToken cancellationToken = default,
-            DecideAnswer? answer = null) =>
+            DecideAnswer? answer = null,
+            IReadOnlyList<HeldFileAnswer>? heldFiles = null) =>
             throw new InvalidOperationException("The person's step runner failed.");
     }
 

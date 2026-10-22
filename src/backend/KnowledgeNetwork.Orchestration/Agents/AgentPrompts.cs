@@ -133,6 +133,9 @@ public static class AgentPrompts
         var questionsFile = asking
             ? "- `questions.json`: the questions you asked earlier in this run, with their reasons, the person's answers and any words they gave.\n"
             : "";
+        var heldFilesFile = asking
+            ? "- `held-files.json`: each locked file the person has not yet allowed, whether an earlier Allow no longer applies, and how it differs from the version last allowed. You may flag a held file in a question of your own, but need not: the tool asks the person about every one.\n"
+            : "";
         var askRule = asking
             ? $"""
 
@@ -156,7 +159,7 @@ public static class AgentPrompts
         - `card.md`: the card's title and text, or one line saying it could not be read.
         - `change.diff`: everything the run changed from the base commit to its head.
         - `numbers.json`: the tool's own numbers about this run.
-        {questionsFile}
+        {questionsFile}{heldFilesFile}
         These are what the numbers mean:
         - `roundsSinceLastDecision`: how many rounds the loop has added since its last decision. It is 0 after the workflow's own Review or Check.
         - `openFindings` and `lowestOpenFindings`: how many findings the run holds open, and the lowest that count has been. Empty until the tool keeps them.

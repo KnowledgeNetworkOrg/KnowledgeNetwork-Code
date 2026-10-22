@@ -1228,7 +1228,11 @@ public sealed partial class RunCoordinatorTests
 
             var waiting = await WaitForDecide(store, run.Id);
 
+            var decision = waiting.Steps[waiting.CurrentPosition!.Value];
+
             waiting.Steps.Any(step => step.Origin == RunStepOrigin.LockedFiles).ShouldBeTrue();
+            decision.Concerns!.ShouldContain(concern =>
+                concern.Kind == PauseConcernKind.LockedFiles && concern.File == "CLAUDE.md");
             landing.WasAsked.ShouldBeFalse();
 
             // The earlier step's change stays; only the failed step's own file is put back.
@@ -1257,6 +1261,7 @@ public sealed partial class RunCoordinatorTests
                 .WithCommits(commits)
                 .WithPullRequests(pullRequests)
                 .WithLanding(landing)
+                .WithLockedFiles(new UnallowedFiles(["CLAUDE.md"]))
                 .Build();
 
             var started = await coordinator.StartAsync(Request());

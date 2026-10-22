@@ -11,8 +11,18 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
         DecideAnswer answer,
         LoopDecision decision,
         bool forACheck = false,
-        RunStepBlockPart? blockPart = null)
+        RunStepBlockPart? blockPart = null,
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null)
     {
+        foreach (var file in heldFiles ?? [])
+        {
+            logger.LogInformation(
+                "Run {RunId} carries on with its change to locked file {File} {Answer}.",
+                runId,
+                file.File,
+                file.Answer == DecideAnswer.Allow ? "allowed" : "dropped");
+        }
+
         switch (decision.Loop)
         {
             case RunStepOrigin.ReviewLoop when blockPart == RunStepBlockPart.Tests && answer == DecideAnswer.ContinueWithoutResolution:
@@ -67,7 +77,7 @@ public sealed class LoopDecisionLog(ILogger<LoopDecisionLog> logger)
                 logger.LogInformation("Run {RunId} resolves its conflict again from the decision.", runId);
                 break;
 
-            case RunStepOrigin.LockedFiles:
+            case RunStepOrigin.LockedFiles when answer is DecideAnswer.Allow or DecideAnswer.Drop:
                 logger.LogInformation("Run {RunId} carries on with its change to locked files {Answer}.", runId, answer == DecideAnswer.Allow ? "allowed" : "dropped");
                 break;
 

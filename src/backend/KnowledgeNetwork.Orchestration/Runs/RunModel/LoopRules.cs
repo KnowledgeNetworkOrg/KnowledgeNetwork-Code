@@ -427,8 +427,13 @@ public static class LoopRules
     };
 
     /// <summary>The answers a decision offers, in the order the card shows them.</summary>
+    /// <remarks>
+    /// A locked-files decision stored before it carried concerns is answered Allow or Drop. One
+    /// carrying them, and every loop's or the judge's decision, is answered with a Continue or
+    /// Pause, each held file's Allow or Drop travelling beside the choice.
+    /// </remarks>
     public static IReadOnlyList<DecideAnswer> ChoicesAt(RunStep step) =>
-        step.Origin == RunStepOrigin.LockedFiles
+        step.Origin == RunStepOrigin.LockedFiles && step.Concerns is null
             ? [DecideAnswer.Allow, DecideAnswer.Drop, DecideAnswer.Pause]
             : [DecideAnswer.ContinueWithFeedback, DecideAnswer.ContinueWithoutResolution, DecideAnswer.Pause];
 
@@ -484,20 +489,28 @@ public static class LoopRules
     };
 
     /// <summary>
-    /// The concerns a pause shows: the ones it stores, or one made from its own sentence when it was
-    /// stored before concerns existed.
+    /// The concerns a pause shows: the ones it stores, one per held file when it is a locked-files
+    /// decision stored before concerns existed, or one made from its own sentence otherwise.
     /// </summary>
     private static IReadOnlyList<PauseConcern> ConcernsOf(RunStep step) =>
         step.Concerns is { Count: > 0 } stored
             ? stored
-            : [
-                new PauseConcern
+            : step is { Origin: RunStepOrigin.LockedFiles, HeldFiles: { Count: > 0 } files }
+                ? [.. files.Select((file, index) => new PauseConcern
                 {
-                    Id = $"{step.Id}.1",
-                    Kind = ConcernKindOf(step),
-                    Sentence = ReasonOf(step),
-                },
-            ];
+                    Id = $"{step.Id}.{index + 1}",
+                    Kind = PauseConcernKind.LockedFiles,
+                    Sentence = $"`{file}` differs from the version you last allowed.",
+                    File = file,
+                })]
+                : [
+                    new PauseConcern
+                    {
+                        Id = $"{step.Id}.1",
+                        Kind = ConcernKindOf(step),
+                        Sentence = ReasonOf(step),
+                    },
+                ];
 
     /// <summary>The kind of the one concern a decision shows when it stores none of its own.</summary>
     public static PauseConcernKind ConcernKindOf(RunStep step) =>
@@ -678,15 +691,14 @@ public static class LoopRules
     /// changes a position or a field the change copies, so deciding early gives the same list.
     /// </remarks>
     /// <para>
-    /// A step whose commit held locked files is followed first by a locked-files decision, before
-    /// whatever its loop adds, so the person allows or drops the change before anything builds on
-    /// it. A step that ends the run gets none: a retry puts its files back anyway.
+    /// A step whose commit held locked files adds no decision of its own: the files are asked in the
+    /// run's next pause at one of the judge's moments, so the person answers once at a place.
     /// </para>
     public static LoopDecision AfterStepEnded(Run run, int position, AgentStepResult result)
     {
         var step = run.Steps[position];
 
-        var decided = OwnerOf(step)?.Name switch
+        return OwnerOf(step)?.Name switch
         {
             RunStepOrigin.CheckLoop => AfterCheck(run, position, result),
             RunStepOrigin.ReviewLoop when step.BlockPart is not null => AfterBlockStep(run, position, result),
@@ -695,40 +707,6 @@ public static class LoopRules
             RunStepOrigin.LandLoop when step.ForACheck == true => LoopDecision.NothingToDo,
             RunStepOrigin.LandLoop => AfterResolve(run, position, result),
             _ => LoopDecision.NothingToDo,
-        };
-
-        var endsTheRun = !result.Succeeded && decided.Outcome == LoopOutcome.Passes;
-
-        return result.Held.Count == 0 || endsTheRun ? decided : HoldingLockedFiles(run, position, result.Held, decided);
-    }
-
-    /// <summary>The loop's decision with a locked-files decision put first, directly after the step.</summary>
-    private static LoopDecision HoldingLockedFiles(
-        Run run,
-        int position,
-        IReadOnlyList<string> held,
-        LoopDecision decided)
-    {
-        var step = run.Steps[position];
-
-        var decision = new RunStep
-        {
-            Name = DecisionName,
-            Kind = RunStepKind.Approve,
-            Performer = RunPerformer.Person,
-            Detail = $"This step changed {(held.Count == 1 ? "a locked file" : "locked files")}: {FileListText.FilesNamed(held)}. "
-                + "Allow keeps the change; Drop puts back the version you last allowed, on the base as the run last merged it.",
-            Origin = RunStepOrigin.LockedFiles,
-            HeldFiles = held,
-        };
-
-        var change = decided.Change ?? ChangeAfter(run, position, step.Stage, []);
-
-        return decided with
-        {
-            Loop = decided.Loop ?? RunStepOrigin.LockedFiles,
-            Outcome = LoopOutcome.AskThePerson,
-            Change = change with { Added = [decision, .. change.Added], AddsADecision = true },
         };
     }
 
@@ -801,7 +779,17 @@ public static class LoopRules
     /// the answer itself was already recorded with its move. Nothing a step's answer reaches should
     /// crash the run.
     /// </remarks>
-    public static LoopDecision AfterAnswer(Run run, int decision, DecideAnswer answer)
+    /// <param name="droppedFiles">The held files answered Drop at this decision.</param>
+    /// <param name="openConcerns">
+    /// The held-file concerns left unanswered, which the same write asks again in a new decision
+    /// directly after this one.
+    /// </param>
+    public static LoopDecision AfterAnswer(
+        Run run,
+        int decision,
+        DecideAnswer answer,
+        IReadOnlyList<string>? droppedFiles = null,
+        IReadOnlyList<PauseConcern>? openConcerns = null)
     {
         if (answer == DecideAnswer.Pause || !IsDecision(run.Steps[decision]))
         {
@@ -813,7 +801,7 @@ public static class LoopRules
             return NotTaken(run.Steps[decision].Origin, $"Run {{RunId}} was answered {answer}, which its decision does not offer.");
         }
 
-        return run.Steps[decision].Origin switch
+        var decided = run.Steps[decision].Origin switch
         {
             RunStepOrigin.ReviewLoop when run.Steps[decision].BlockPart is not null =>
                 AfterBlockAnswer(run, decision, answer),
@@ -824,33 +812,117 @@ public static class LoopRules
             RunStepOrigin.ConflictJudge => AfterConflictJudgeAnswer(run, decision, answer),
             _ => LoopDecision.NothingToDo,
         };
+
+        return WithHeldFiles(run, decision, answer, decided, droppedFiles ?? [], openConcerns ?? []);
     }
 
     /// <summary>
-    /// A locked-files decision answered: a Drop directly before Land adds the Check that judges the
-    /// code after the restored files, as a Resolve does. A judge's decision directly after it is
-    /// passed over, so the Check still sits before Land.
+    /// The answer's own change, with the held files it settles: unanswered ones asked again directly
+    /// after the decision, and a Drop directly before Land given the Check that judges the restored
+    /// files unless the answer already adds a step whose own Check or Review follows.
     /// </summary>
-    private static LoopDecision AfterLockedFilesAnswer(Run run, int decision, DecideAnswer answer)
+    private static LoopDecision WithHeldFiles(
+        Run run,
+        int decision,
+        DecideAnswer answer,
+        LoopDecision decided,
+        IReadOnlyList<string> droppedFiles,
+        IReadOnlyList<PauseConcern> openConcerns)
     {
-        var after = decision + 1;
-
-        while (after < run.Steps.Count && run.Steps[after].Origin == RunStepOrigin.ConflictJudge)
+        if (decided.NotTakenWarning is not null)
         {
-            after++;
+            return decided;
         }
 
-        IReadOnlyList<RunStep> added = answer == DecideAnswer.Drop && after == run.Steps.Count - 1
-            ? [CheckBeforeLand(run, decision)]
-            : [];
+        var step = run.Steps[decision];
+        var added = decided.Change?.Added.ToList() ?? [];
+        var answerAddedAStep = added.Count > 0;
+        var dropped = droppedFiles.Count > 0
+            || (step is { Origin: RunStepOrigin.LockedFiles, Concerns: null } && answer == DecideAnswer.Drop);
 
-        return new LoopDecision
+        if (openConcerns.Count > 0)
+        {
+            added.Insert(0, ReaskDecision(run, decision, openConcerns));
+        }
+
+        if (dropped && !answerAddedAStep && LandFollows(run, decision, decided.Change))
+        {
+            added.Add(CheckBeforeLand(run, decision));
+        }
+
+        if (added.Count == 0)
+        {
+            return decided;
+        }
+
+        var change = decided.Change is { } existing
+            ? existing with { Added = added, AddsADecision = existing.AddsADecision || openConcerns.Count > 0 }
+            : ChangeAfter(run, decision, step.Stage, added) with { Answer = answer };
+
+        return decided with { Change = change };
+    }
+
+    /// <summary>The new decision a held file left unanswered is asked in, keeping the id it was first given.</summary>
+    private static RunStep ReaskDecision(Run run, int decision, IReadOnlyList<PauseConcern> open)
+    {
+        var files = open
+            .Select(concern => concern.File)
+            .Where(file => file is { Length: > 0 })
+            .Select(file => file!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        return new RunStep
+        {
+            Name = DecisionName,
+            Kind = RunStepKind.Approve,
+            Performer = RunPerformer.Person,
+            Stage = run.Steps[decision].Stage,
+            Origin = RunStepOrigin.LockedFiles,
+            HeldFiles = files,
+            Detail = $"This run still needs your Allow or Drop for {FileListText.FilesNamed(files)}. "
+                + "Allow keeps the change; Drop puts back the version you last allowed, on the base as the run last merged it.",
+            Concerns = [.. open.Select(concern => concern with { Answer = null })],
+        };
+    }
+
+    /// <summary>
+    /// Whether Land is the next step that survives the answer, a judge's decision passed over and a
+    /// Land-loop step passed over only when the answer drops it.
+    /// </summary>
+    private static bool LandFollows(Run run, int decision, LoopChange? change)
+    {
+        var landsStepsDropped = change is { DropsTheLoopsWaitingSteps: true }
+            && (change.EndedLoop ?? run.Steps[decision].Origin) == RunStepOrigin.LandLoop;
+
+        for (var at = decision + 1; at < run.Steps.Count - 1; at++)
+        {
+            var step = run.Steps[at];
+
+            if (step.Origin == RunStepOrigin.ConflictJudge)
+            {
+                continue;
+            }
+
+            if (step.Origin == RunStepOrigin.LandLoop && landsStepsDropped)
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>A locked-files decision answered Allow or Drop as a whole, as one stored before concerns was.</summary>
+    private static LoopDecision AfterLockedFilesAnswer(Run run, int decision, DecideAnswer answer) =>
+        new()
         {
             Loop = RunStepOrigin.LockedFiles,
             Outcome = LoopOutcome.Passes,
-            Change = ChangeAfter(run, decision, run.Steps[decision].Stage, added) with { Answer = answer },
+            Change = ChangeAfter(run, decision, run.Steps[decision].Stage, []) with { Answer = answer },
         };
-    }
 
     /// <summary>
     /// The judge's decision answered. Continue without resolution ends a loop only when the next step

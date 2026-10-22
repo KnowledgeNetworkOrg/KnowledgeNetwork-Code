@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
@@ -120,6 +121,37 @@ public sealed partial class RunCoordinatorTests
         });
     }
 
+    [Theory]
+    [InlineData(DecideAnswer.Allow)]
+    [InlineData(DecideAnswer.Drop)]
+    public async Task AnswerAsync_AStoredLockedFilesDecision_IsAnsweredAllowOrDrop(DecideAnswer answer)
+    {
+        await WithFreshStore(async store =>
+        {
+            var steps = new PretendSteps(PretendSteps.Fine);
+            var landing = new PretendLanding();
+            var locked = new UnallowedFiles([]);
+            var run = StoredBeforeTheBlock(OldDecision(RunStepOrigin.LockedFiles))
+                .WithStep(3, step => step with
+                {
+                    HeldFiles = ["CLAUDE.md"],
+                    Detail = "This step changed a locked file: CLAUDE.md.",
+                });
+
+            using var coordinator = await ReachedAsync(store, run, steps, landing, locked);
+
+            var answered = await coordinator.AnswerAsync(run.Id, "", answer);
+            answered!.Succeeded.ShouldBeTrue(answered.Detail);
+
+            var finished = await WaitForEnd(store, run.Id);
+
+            finished.State.ShouldBe(RunState.Finished);
+            finished.Steps.Single(step => step.Name == "Decide").Decision.ShouldBe(answer);
+
+            await coordinator.DiscardAsync(run.Id);
+        });
+    }
+
     /// <summary>
     /// Prepare, Plan and Edit done, then <paramref name="middle"/>, then Land: a list in an order the
     /// block no longer allows, which only a run stored before it can hold.
@@ -155,15 +187,22 @@ public sealed partial class RunCoordinatorTests
         SqliteRunStore store,
         Run run,
         PretendSteps steps,
-        PretendLanding landing)
+        PretendLanding landing,
+        ILockedFilesGuard? lockedFiles = null)
     {
         StoredRuns.AddWithMoves(store, run);
 
-        var coordinator = new RunCoordinatorBuilder(store)
+        var builder = new RunCoordinatorBuilder(store)
             .WithAgentSteps(steps)
             .WithPersonSteps(new PretendPersonSteps())
-            .WithLanding(landing)
-            .Build();
+            .WithLanding(landing);
+
+        if (lockedFiles is not null)
+        {
+            builder = builder.WithLockedFiles(lockedFiles);
+        }
+
+        var coordinator = builder.Build();
 
         await coordinator.EndInterruptedRunsAsync();
 

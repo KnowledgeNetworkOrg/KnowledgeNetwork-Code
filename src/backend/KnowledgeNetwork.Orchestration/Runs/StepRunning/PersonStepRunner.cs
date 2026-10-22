@@ -28,12 +28,17 @@ public interface IPersonStepRunner
     /// The choice at a decision, or null at an ordinary gate. Drop restores the locked files to the
     /// version the person last allowed, in the same commit as the answer.
     /// </param>
+    /// <param name="heldFiles">
+    /// Each open held file's Allow or Drop. Every file answered Drop is restored together in this
+    /// same commit; an allowed file is kept as the run has it.
+    /// </param>
     Task<PersonStepResult> AnswerAsync(
         Run run,
         int position,
         string words,
         CancellationToken cancellationToken = default,
-        DecideAnswer? answer = null);
+        DecideAnswer? answer = null,
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null);
 }
 
 /// <summary>
@@ -65,7 +70,8 @@ public sealed class PersonStepRunner(
         int position,
         string words,
         CancellationToken cancellationToken = default,
-        DecideAnswer? answer = null)
+        DecideAnswer? answer = null,
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(position);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(position, run.Steps.Count);
@@ -94,7 +100,34 @@ public sealed class PersonStepRunner(
 
         IReadOnlyList<string> dropped = [];
 
-        if (answer == DecideAnswer.Drop)
+        if (lockedFiles is null
+            && (answer == DecideAnswer.Drop
+                || (heldFiles?.Any(one => one.Answer == DecideAnswer.Drop) ?? false)))
+        {
+            return Refused("There is no held change before this decision to drop.");
+        }
+
+        if (heldFiles is { Count: > 0 })
+        {
+            dropped = [.. heldFiles
+                .Where(one => one.Answer == DecideAnswer.Drop)
+                .Select(one => one.File)];
+        }
+        else if (answer == DecideAnswer.Drop)
+        {
+            dropped = run.Steps[position].HeldFiles
+                ?? (position > 0 && run.Steps[position - 1].Commit is { } held
+                    ? await lockedFiles!.HeldByAsync(directory, held, cancellationToken)
+                    : []);
+
+            // A decision that names nothing held would be dropped in words only.
+            if (dropped.Count == 0)
+            {
+                return Refused("This decision names no held files, so nothing was dropped.");
+            }
+        }
+
+        if (dropped.Count > 0)
         {
             if (lockedFiles is null)
             {
@@ -103,17 +136,6 @@ public sealed class PersonStepRunner(
 
             try
             {
-                dropped = run.Steps[position].HeldFiles
-                    ?? (position > 0 && run.Steps[position - 1].Commit is { } held
-                        ? await lockedFiles.HeldByAsync(directory, held, cancellationToken)
-                        : []);
-
-                // A decision that names nothing held would be dropped in words only.
-                if (dropped.Count == 0)
-                {
-                    return Refused("This decision names no held files, so nothing was dropped.");
-                }
-
                 await lockedFiles.RestoreAllowedAsync(directory, run, dropped, cancellationToken);
             }
             catch (GitCommandException ex)

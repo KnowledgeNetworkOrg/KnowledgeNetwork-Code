@@ -447,15 +447,21 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         {
             var earlier = run.Steps[at];
 
-            // A locked-files decision is about which files the run keeps, not about the work.
-            if (earlier.Performer != RunPerformer.Person || earlier.Origin == RunStepOrigin.LockedFiles)
+            // A locked-files decision stored before concerns is about which files the run keeps, not
+            // about the work; one carrying concerns is a pause like any other, and its words reach
+            // the steps after it.
+            if (earlier.Performer != RunPerformer.Person
+                || (earlier is { Origin: RunStepOrigin.LockedFiles, Concerns: null }))
             {
                 continue;
             }
 
             var words = await AnswerAsync(run, (at, earlier), directory, cancellationToken);
 
-            if (earlier is { Kind: RunStepKind.Approve, Decision: DecideAnswer.ContinueWithoutResolution }
+            // A pause carrying only held files, answered with no words, says nothing about the work,
+            // so the words of the decision before it still reach this step.
+            if ((earlier is { Kind: RunStepKind.Approve, Decision: DecideAnswer.ContinueWithoutResolution }
+                    || earlier.Origin == RunStepOrigin.LockedFiles)
                 && words.Length == 0)
             {
                 continue;

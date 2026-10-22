@@ -59,6 +59,7 @@ import {
   chipOf,
   currentStop,
   hasItsRecord,
+  heldAnswers,
   numbered,
   paintable,
   plannedStopsOf,
@@ -314,6 +315,22 @@ export function OpenedCard({
   const selected = picked.run === viewedKey ? picked.key : current
   const position = positionOf(viewed, selected)
 
+  // Each held file's Allow or Drop chosen beside it, sent with whichever choice is pressed.
+  const [heldChoices, setHeldChoices] = useState<Record<string, 'Allow' | 'Drop'>>({})
+
+  const heldAnswersAtGate = (run: Run) => {
+    const gate = gateOf(run)
+
+    return heldAnswers(
+      run,
+      gate === null ? undefined : run.pauses.find((one) => one.position === gate),
+      heldChoices,
+    )
+  }
+
+  const chooseHeld = (concern: string, answer: 'Allow' | 'Drop') =>
+    setHeldChoices((chosen) => ({ ...chosen, [concern]: answer }))
+
   const attempts = viewed === undefined ? 0 : attemptsOf(viewed)
   const events = useRunEvents(viewed?.id ?? null, attempts)
   // The words of a step that has just ended are new, so a step ending is what reads them again. A
@@ -479,7 +496,8 @@ export function OpenedCard({
 
   const decide = (run: Run, answer: Exclude<DecideAnswer, 'ContinueWithFeedback'>) =>
     act(DECIDE_REFUSED[answer], async () => {
-      await answerRun(run.id, '', answer)
+      await answerRun(run.id, '', answer, heldAnswersAtGate(run))
+      setHeldChoices({})
       onChanged(false)
     })
 
@@ -970,7 +988,10 @@ export function OpenedCard({
             wordsError={wordsError}
             readOnly={viewing || isClosed}
             offline={offline}
+            heldChoices={heldChoices}
+            onHeldChoice={chooseHeld}
             onAnswered={() => {
+              setHeldChoices({})
               onChanged(false)
               issue.reload()
             }}

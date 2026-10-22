@@ -32,10 +32,11 @@ public static class StepMoveTable
         // Pause and Resume exist only at a decision.
         (_, StepEvent.Pause or StepEvent.Resume) when !LoopRules.IsDecision(step) => null,
 
-        // Allow and Drop answer only a locked-files decision, and only it is answered by them.
-        (_, StepEvent.Allow or StepEvent.Drop) when step.Origin != RunStepOrigin.LockedFiles => null,
+        // Allow and Drop are a locked-files decision stored before it carried concerns; a decision
+        // carrying them is answered by its own choice, with each file's answer written beside it.
+        (_, StepEvent.Allow or StepEvent.Drop) when !StoredLockedFilesDecision(step) => null,
         (_, StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution)
-            when step.Origin == RunStepOrigin.LockedFiles => null,
+            when StoredLockedFilesDecision(step) => null,
 
         (RunStepState.Waiting, StepEvent.Start) => RunStepState.Running,
         (RunStepState.Waiting, StepEvent.Answer or StepEvent.ContinueWithFeedback or StepEvent.ContinueWithoutResolution
@@ -67,4 +68,7 @@ public static class StepMoveTable
 
         _ => null,
     };
+
+    private static bool StoredLockedFilesDecision(RunStep step) =>
+        step.Origin == RunStepOrigin.LockedFiles && step.Concerns is null;
 }

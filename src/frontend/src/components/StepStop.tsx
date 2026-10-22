@@ -7,6 +7,7 @@ import {
   chipOf,
   eventsOf,
   factsOf,
+  heldAnswers,
   repeatOf,
   stopState,
   troubleOf,
@@ -36,6 +37,8 @@ export function StepStop({
   wordsError,
   readOnly,
   offline,
+  heldChoices,
+  onHeldChoice,
   onAnswered,
 }: {
   run: Run
@@ -50,6 +53,9 @@ export function StepStop({
   readOnly: boolean
   /** GitHub can't be reached: an answer would set the run pushing, so it is refused here. */
   offline: boolean
+  /** Each held file's Allow or Drop chosen so far, by its concern's id. */
+  heldChoices: Record<string, 'Allow' | 'Drop'>
+  onHeldChoice: (concern: string, answer: 'Allow' | 'Drop') => void
   onAnswered: () => void
 }) {
   const step = run.steps[position]
@@ -84,7 +90,12 @@ export function StepStop({
     }
 
     try {
-      await answerRun(run.id, text, decision ? 'ContinueWithFeedback' : undefined)
+      await answerRun(
+        run.id,
+        text,
+        decision ? 'ContinueWithFeedback' : undefined,
+        decision ? heldAnswers(run, pause, heldChoices) : undefined,
+      )
       onAnswered()
     } catch (caught) {
       // The server's own sentence, kept where the person is looking: it is the difference between
@@ -162,8 +173,36 @@ export function StepStop({
                 >
                   <span className="mr-2 font-mono text-[12px] text-ink-3">{concern.id}</span>
                   <span className="break-words">{concern.sentence}</span>
+                  {concern.earlierAllowNoLongerApplies && (
+                    <span className="mt-1 block text-[12.5px] text-ink-2">
+                      The change you allowed no longer applies to the newer base.
+                    </span>
+                  )}
                   {concern.seen !== null && concern.seen.length > 0 && (
                     <span className="mt-1 block text-[12.5px] text-ink-2">It saw: {concern.seen}</span>
+                  )}
+                  {concern.kind === 'LockedFiles' && concern.file !== null && (
+                    <span className="mt-2 flex gap-2">
+                      {(['Allow', 'Drop'] as const).map((one) => (
+                        <button
+                          key={one}
+                          type="button"
+                          disabled={readOnly || concern.answer !== null}
+                          className={
+                            'rounded-full border px-2.5 py-0.5 text-[12px] ' +
+                            (concern.answer === one || heldChoices[concern.id] === one
+                              ? 'border-ink-1 text-ink-1'
+                              : 'border-rule text-ink-3')
+                          }
+                          onClick={() => onHeldChoice(concern.id, one)}
+                        >
+                          {one.toLowerCase()}
+                        </button>
+                      ))}
+                      {concern.answer !== null && (
+                        <span className="text-[12px] text-ink-3">{concern.answer.toLowerCase()}</span>
+                      )}
+                    </span>
                   )}
                 </li>
               ))}
