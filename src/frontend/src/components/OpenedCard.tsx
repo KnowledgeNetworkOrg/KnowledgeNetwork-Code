@@ -360,6 +360,8 @@ export function OpenedCard({
     levels,
     reviewerPicked,
     setReviewerPicked,
+    secondReviewerPicked,
+    setSecondReviewerPicked,
   } = useAgentChoice(startable && configured)
   const plannedStops = plannedStopsOf(workflow ?? [], choice)
   const canStart = agents !== null && choice !== null ? canStartWith(agents, choice) : agentsError !== null
@@ -788,8 +790,10 @@ export function OpenedCard({
             choice={choice}
             levels={levels}
             reviewerPicked={reviewerPicked}
+            secondReviewerPicked={secondReviewerPicked}
             onChange={setChoice}
             onReviewerPicked={() => setReviewerPicked(true)}
+            onSecondReviewerPicked={() => setSecondReviewerPicked(true)}
           />
         ) : agentsError === null ? (
           <LoadingLine size="sm">Asking the agents which models they offer…</LoadingLine>

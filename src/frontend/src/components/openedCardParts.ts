@@ -164,6 +164,10 @@ export const factsOf = (run: Run, step: RunStep) => {
   const facts: Array<{ label: string; value: string }> = []
 
   if (step.performer === 'Agent') {
+    if (step.kind === 'Review' && step.reviewerRole === 'Second') {
+      facts.push({ label: 'role', value: 'second reviewer' })
+    }
+
     facts.push({ label: 'agent', value: step.agent?.trim() || run.agent })
 
     const model = step.ranWith?.model ?? step.model

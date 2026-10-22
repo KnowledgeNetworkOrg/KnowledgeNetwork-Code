@@ -31,7 +31,11 @@ public sealed record RunBlockStep
     public string? Sentence { get; init; }
 }
 
-/// <summary>The last review's verdict and its still-open findings, as the run block carries them.</summary>
+/// <summary>
+/// The last round's verdict and its still-open findings, as the run block carries them. With two
+/// reviewers the verdict is the worse of the two and the findings are both lists, the journey
+/// reviewer's first.
+/// </summary>
 public sealed record RunBlockReview
 {
     public string? Verdict { get; init; }
@@ -70,15 +74,20 @@ public sealed record RunBlock
         Encoder = JavaScriptEncoder.Default,
     };
 
-    /// <summary>The block as the description carries it: the marker, the JSON, and the closing comment.</summary>
+    /// <summary>
+    /// The block as the description carries it: the marker, the JSON, and the closing comment.
+    /// <paramref name="reviews"/> are the last round's reviews, the journey reviewer's first.
+    /// </summary>
     public static string Write(
-        Run run, string reviewReply, IReadOnlyList<string> assumptions, ReviewVerdict? verdict = null)
+        Run run,
+        IReadOnlyList<(string Reply, ReviewVerdict? Verdict)> reviews,
+        IReadOnlyList<string> assumptions)
     {
         var block = new RunBlock
         {
             Card = run.CardNumber,
             Steps = StepsOf(run),
-            Review = ReviewOf(reviewReply, verdict),
+            Review = ReviewOf(reviews),
             Assumptions = assumptions,
         };
 
@@ -140,17 +149,20 @@ public sealed record RunBlock
         _ => "the tool",
     };
 
-    private static RunBlockReview? ReviewOf(string reviewReply, ReviewVerdict? verdict)
+    private static RunBlockReview? ReviewOf(IReadOnlyList<(string Reply, ReviewVerdict? Verdict)> reviews)
     {
-        if (verdict is not { } pressed)
+        var pressed = reviews.Where(review => review.Verdict is not null).ToList();
+
+        if (pressed.Count == 0)
         {
             return null;
         }
 
         return new RunBlockReview
         {
-            Verdict = pressed.ToString().ToUpperInvariant(),
-            MustFix = StepReply.MustFixFindingsOf(reviewReply),
+            // Pass, Minor and Revise are declared from least to most serious.
+            Verdict = pressed.Max(review => review.Verdict)!.Value.ToString().ToUpperInvariant(),
+            MustFix = pressed.SelectMany(review => StepReply.MustFixFindingsOf(review.Reply)).ToList(),
         };
     }
 

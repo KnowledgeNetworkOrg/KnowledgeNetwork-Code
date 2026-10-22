@@ -5,8 +5,8 @@ import { RunChoices } from '../RunChoices'
 import { PanelButtons } from './PanelButtons'
 
 /**
- * Between pressing Run and the run starting: which agent and model write and fix, and which
- * review.
+ * Between pressing Run and the run starting: which agent and model write and fix, which review, and
+ * which signs off.
  *
  * The agents are asked each time the panel opens, because which ones can run, and which models
  * opencode offers, depend on what is set up at that moment (#162).
@@ -22,7 +22,17 @@ export function RunPanel({
   onCancel: () => void
   onStart: (choice: RunChoice | null) => void
 }) {
-  const { agents, error, choice, setChoice, levels, reviewerPicked, setReviewerPicked } = useAgentChoice()
+  const {
+    agents,
+    error,
+    choice,
+    setChoice,
+    levels,
+    reviewerPicked,
+    setReviewerPicked,
+    secondReviewerPicked,
+    setSecondReviewerPicked,
+  } = useAgentChoice()
 
   if (agents !== null && choice !== null) {
     return (
@@ -32,8 +42,10 @@ export function RunPanel({
           choice={choice}
           levels={levels}
           reviewerPicked={reviewerPicked}
+          secondReviewerPicked={secondReviewerPicked}
           onChange={setChoice}
           onReviewerPicked={() => setReviewerPicked(true)}
+          onSecondReviewerPicked={() => setSecondReviewerPicked(true)}
         />
         <PanelButtons
           canStart={canStartWith(agents, choice)}

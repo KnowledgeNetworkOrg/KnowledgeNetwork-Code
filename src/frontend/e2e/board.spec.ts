@@ -66,6 +66,68 @@ test('Pressing ▶ run sends the start once the five seconds are up', async ({ p
   await expect(startNotice(page)).toBeHidden()
 })
 
+test('The run panel offers a second reviewer that follows the other choices until it is picked, and the start sends it', async ({
+  page,
+  app,
+}) => {
+  // The second reviewer signs off every review, so it starts on a model neither the agent nor the reviewer runs.
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  await expect(page.getByRole('group', { name: /^Agent/ })).toBeVisible()
+  await expect(page.getByRole('group', { name: /^Reviewer/ })).toBeVisible()
+  await expect(page.getByRole('group', { name: /^Second reviewer/ })).toContainText('signs off')
+
+  const agentModel = page.getByLabel('Agent model', { exact: true })
+  const secondModel = page.getByLabel('Second reviewer model', { exact: true })
+  await expect(secondModel).toHaveValue('claude-opus-5-5')
+
+  await agentModel.selectOption('claude-opus-5-5')
+  await expect(secondModel).toHaveValue('claude-sonnet-5-5')
+
+  await secondModel.selectOption('claude-opus-5-5')
+  await agentModel.selectOption('claude-sonnet-5-5')
+  await expect(secondModel).toHaveValue('claude-opus-5-5')
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  for (let past = 0; app.sent('POST', '/api/runs').length === 0 && past < UNDO_MS + 500; past += 100) {
+    await page.clock.runFor(100)
+    await app.settle()
+  }
+
+  expect(app.sent('POST', '/api/runs')).toHaveLength(1)
+  expect(app.sent('POST', '/api/runs')[0].body).toMatchObject({
+    reviewer: 'opencode',
+    secondReviewer: 'claude',
+    secondReviewerModel: 'claude-opus-5-5',
+    secondReviewerEffort: 'xhigh',
+  })
+})
+
+test('The second reviewer follows a change to the Reviewer until it is picked', async ({ page, app }) => {
+  // The second reviewer moves to a model neither of the others runs, until it is picked.
+  await app.open()
+  await page.getByRole('button', { name: CARD_TITLE }).click()
+  await grown(page).getByRole('button', { name: /run/ }).click()
+
+  const reviewer = page.getByRole('group', { name: /^Reviewer/ })
+  const reviewerModel = page.getByLabel('Reviewer model', { exact: true })
+  const second = page.getByRole('group', { name: /^Second reviewer/ })
+  const secondModel = page.getByLabel('Second reviewer model', { exact: true })
+  await expect(secondModel).toHaveValue('claude-opus-5-5')
+
+  await reviewer.getByRole('radio', { name: 'claude' }).check()
+  await reviewerModel.selectOption('claude-opus-5-5')
+  await expect(second.getByRole('radio', { name: 'opencode' })).toBeChecked()
+
+  // Following would now move it to claude-opus-5-5, the model neither of the others runs.
+  await second.getByRole('radio', { name: 'claude' }).check()
+  await reviewerModel.selectOption('claude-sonnet-5-5')
+  await expect(second.getByRole('radio', { name: 'claude' })).toBeChecked()
+  await expect(secondModel).toHaveValue('claude-sonnet-5-5')
+})
+
 test('A board other than the one in Settings offers no run, and says why', async ({ page, app }) => {
   // A run moves its card on the configured board, so this board's cards cannot offer one.
   app.board = board({ Ready: [card()], 'In progress': [], Done: [] }, { configured: false })

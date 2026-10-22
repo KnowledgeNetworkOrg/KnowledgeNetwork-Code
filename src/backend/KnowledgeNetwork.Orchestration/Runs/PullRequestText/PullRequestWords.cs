@@ -24,10 +24,10 @@ public sealed class PullRequestWords(
     ILockedFilesGuard? lockedFiles = null)
 {
     /// <summary>
-    /// How much of the last review's reply, and of a Check continued without resolution, the pull
-    /// request carries. GitHub refuses a body over 65,536 characters, and these two quotes are the
-    /// sections whose length the tool does not control; each is cut here, but nothing bounds their
-    /// sum.
+    /// How much of each of the last round's review replies, and of a Check continued without
+    /// resolution, the pull request carries. GitHub refuses a body over 65,536 characters, and these
+    /// quotes (up to three once a round has two reviewers) are the sections whose length the tool
+    /// does not control; each is cut here, but nothing bounds their sum.
     /// </summary>
     private const int MaxReviewLength = 20_000;
 
@@ -151,8 +151,7 @@ public sealed class PullRequestWords(
         string? lockedFilesWaiting;
         string? judgeQuestions;
         string? askedThePerson;
-        var reply = "";
-        ReviewVerdict? reviewVerdict = null;
+        IReadOnlyList<(string Reply, ReviewVerdict? Verdict)> reviews = [];
 
         try
         {
@@ -161,11 +160,15 @@ public sealed class PullRequestWords(
             assumptions = StepReply.AssumptionsIn(files);
             scopeNotices = StepReply.ScopeNoticesIn(files);
 
-            reply = await LastReviewReplyAsync(run, run.Directory!, cancellationToken);
-            reviewVerdict = LastReview(run)?.Step.ReviewVerdict;
+            var reply = await ReviewReplyAsync(run, LastReview(run)?.Step, run.Directory!, cancellationToken);
+            var partnerReply = await ReviewReplyAsync(
+                run, CountedPartner(run)?.Step, run.Directory!, cancellationToken);
+            reviews = RoundWithReplies(run, reply, partnerReply)
+                .Select(review => (review.Reply, review.Step.ReviewVerdict))
+                .ToList();
 
-            reviewerSection = ReviewerSection(run, reply);
-            withoutResolutionFindings = ContinueWithoutResolutionFindingsSection(run, reply);
+            reviewerSection = ReviewerSection(run, reply, partnerReply);
+            withoutResolutionFindings = ContinueWithoutResolutionFindingsSection(run, reply, partnerReply);
             withoutResolutionCheck = ContinueWithoutResolutionCheckSection(
                 run, await LastContinueWithoutResolutionCheckReplyAsync(run, run.Directory!, cancellationToken));
             changedAfterTheLastReview = await ChangedAfterTheLastReviewSectionAsync(run, run.Directory!, cancellationToken);
@@ -186,8 +189,7 @@ public sealed class PullRequestWords(
             lockedFilesWaiting = null;
             judgeQuestions = null;
             askedThePerson = null;
-            reply = "";
-            reviewVerdict = null;
+            reviews = [];
         }
 
         return Body(
@@ -204,7 +206,7 @@ public sealed class PullRequestWords(
             ContinueWithoutResolutionConflictSection(run),
             judgeQuestions,
             askedThePerson,
-            RunBlock.Write(run, reply, assumptions, reviewVerdict));
+            RunBlock.Write(run, reviews, assumptions));
     }
 
     /// <summary>
@@ -266,7 +268,7 @@ public sealed class PullRequestWords(
         if (reviewerSection is not null)
         {
             body.AppendLine();
-            body.AppendLine("## What the reviewer found");
+            body.AppendLine(CountedPartner(run) is null ? "## What the reviewer found" : "## What the reviewers found");
             body.AppendLine();
             body.AppendLine(reviewerSection);
         }
@@ -476,8 +478,19 @@ public sealed class PullRequestWords(
     /// </summary>
     private static string Line(Run run, RunStep step) =>
         step.Performer == RunPerformer.Agent
-            ? $"- **{Name(step.Name)}** ({RunAgents.Label(run, step)}) — {step.Detail}"
+            ? $"- **{Name(step.Name)}** ({Described(run, step)}) — {step.Detail}"
             : $"- **{Name(step.Name)}** — {step.Detail}";
+
+    /// <summary>
+    /// The agent a line names, led by the Review's role once the run has had a second reviewer, so
+    /// every round's two reviewers are told apart and not only the last's. A second reviewer still
+    /// waiting has not been had, so it names no role, as the section's heading counts none.
+    /// </summary>
+    private static string Described(Run run, RunStep step) =>
+        step.Kind == RunStepKind.Review
+        && run.Steps.Any(one => one.ReviewerRole == ReviewerRole.Second && one.State != RunStepState.Waiting)
+            ? $"{RoleName(step).ToLowerInvariant()}; {RunAgents.Label(run, step)}"
+            : RunAgents.Label(run, step);
 
     /// <summary>
     /// The guesses the agent wrote down, gathered out of each step's own file.
@@ -533,25 +546,56 @@ public sealed class PullRequestWords(
     /// succeeded pressed one by definition — the step only passes when its reviewer pressed — so
     /// words that cannot be read back get their own sentence rather than the failed one's.
     /// </para>
+    /// <para>
+    /// When the last round had both reviewers, each is shown in turn under its role and signature,
+    /// the journey reviewer's first; <paramref name="partnerReply"/> is the other reviewer's reply.
+    /// </para>
     /// </remarks>
     /// <returns>
     /// Null when the run has no review step, which is a run whose body is exactly what it was
     /// before this section existed.
     /// </returns>
-    public static string? ReviewerSection(Run run, string reply)
+    public static string? ReviewerSection(Run run, string reply, string partnerReply = "")
     {
-        if (LastReview(run) is not { } review)
+        var round = RoundWithReplies(run, reply, partnerReply);
+
+        if (round.Count == 0)
         {
             return null;
         }
 
-        // The step's own sentence, so the pull request and the board agree on why it failed (#217).
-        if (review.Step.State == RunStepState.Failed)
+        if (round.Count == 1)
         {
-            return review.Step.Detail is { Length: > 0 } detail ? detail : ReviewGaveNoVerdict;
+            return QuoteOf(run, round[0].Position, round[0].Step, round[0].Reply);
         }
 
-        if (review.Step.State != RunStepState.Succeeded)
+        var section = new StringBuilder();
+
+        foreach (var (position, step, text) in round)
+        {
+            if (section.Length > 0)
+            {
+                section.AppendLine();
+            }
+
+            section.AppendLine($"### {RoleName(step)}, {RunAgents.Signature(step)}");
+            section.AppendLine();
+            section.AppendLine(QuoteOf(run, position, step, text));
+        }
+
+        return section.ToString().TrimEnd();
+    }
+
+    /// <summary>One review's part of the section: its quote, or the sentence saying why there is none.</summary>
+    private static string QuoteOf(Run run, int position, RunStep step, string reply)
+    {
+        // The step's own sentence, so the pull request and the board agree on why it failed (#217).
+        if (step.State == RunStepState.Failed)
+        {
+            return step.Detail is { Length: > 0 } detail ? detail : ReviewGaveNoVerdict;
+        }
+
+        if (step.State != RunStepState.Succeeded)
         {
             return ReviewDidNotRun;
         }
@@ -562,20 +606,22 @@ public sealed class PullRequestWords(
         // the board already says so on the step; the body must not contradict it.
         return reply.Trim().Length == 0
             ? ReviewNotReadable
-            : Quote(reply, review.Step.ReviewVerdict, EditRanAfter(run, review.Position));
+            : Quote(reply, step.ReviewVerdict, EditRanAfter(run, position));
     }
 
+    private static string RoleName(RunStep step) =>
+        step.ReviewerRole == ReviewerRole.Second ? "Second reviewer" : "Reviewer";
+
     /// <summary>
-    /// The last review's reply, read out of the commit that sealed it, or empty when it has none.
+    /// A review's reply, read out of the commit that sealed it, or empty when it has none.
     /// </summary>
-    private async Task<string> LastReviewReplyAsync(
+    private async Task<string> ReviewReplyAsync(
         Run run,
+        RunStep? review,
         string directory,
         CancellationToken cancellationToken)
     {
-        if (LastReview(run) is not { } review
-            || review.Step.State != RunStepState.Succeeded
-            || review.Step.Commit is not { Length: > 0 } commit)
+        if (review is not { State: RunStepState.Succeeded, Commit: { Length: > 0 } commit })
         {
             return "";
         }
@@ -583,7 +629,7 @@ public sealed class PullRequestWords(
         return StepFiles.WithoutFindings(await commits.FileAsync(
             directory,
             commit,
-            StepFiles.PathOf(run, review.Step.Id, review.Step),
+            StepFiles.PathOf(run, review.Id, review),
             cancellationToken));
     }
 
@@ -599,7 +645,7 @@ public sealed class PullRequestWords(
     /// <see cref="ContinueWithoutResolutionCheckSection"/>; so does a decision of the review block's
     /// tests, which is a review-loop decision too.
     /// </remarks>
-    public static string? ContinueWithoutResolutionFindingsSection(Run run, string reply)
+    public static string? ContinueWithoutResolutionFindingsSection(Run run, string reply, string partnerReply = "")
     {
         if (!LoopRules.PausesOf(run).Any(pause =>
             pause.Loop == RunStepOrigin.ReviewLoop
@@ -609,7 +655,12 @@ public sealed class PullRequestWords(
             return null;
         }
 
-        var mustFix = StepReply.MustFixFindingsOf(reply);
+        // Both reviewers of the last round looked at the same code, so their two lists are the
+        // round's open findings.
+        var round = RoundWithReplies(run, reply, partnerReply);
+        var mustFix = (round.Count == 2 ? round.Select(review => review.Reply) : [reply])
+            .SelectMany(StepReply.MustFixFindingsOf)
+            .ToList();
 
         if (mustFix.Count == 0)
         {
@@ -1328,6 +1379,46 @@ public sealed class PullRequestWords(
         }
 
         return waiting;
+    }
+
+    /// <summary>
+    /// The last review's partner when the last round had both reviewers: the nearest Review of the
+    /// other role, once it has left Waiting. A partner still waiting, as the second reviewer is while
+    /// the journey reviewer's result is shown, or after the journey reviewer failed, does not count.
+    /// </summary>
+    private static (int Position, RunStep Step)? CountedPartner(Run run)
+    {
+        if (LastReview(run) is not { } last
+            || LoopRules.PartnerOf(run, last.Position) is not { } at
+            || run.Steps[at].State == RunStepState.Waiting)
+        {
+            return null;
+        }
+
+        return (at, run.Steps[at]);
+    }
+
+    /// <summary>
+    /// The last round's reviews with their replies, the journey reviewer's first: the last review
+    /// alone, or with its counted partner. <paramref name="reply"/> is the last review's and
+    /// <paramref name="partnerReply"/> its partner's.
+    /// </summary>
+    private static IReadOnlyList<(int Position, RunStep Step, string Reply)> RoundWithReplies(
+        Run run, string reply, string partnerReply)
+    {
+        if (LastReview(run) is not { } last)
+        {
+            return [];
+        }
+
+        if (CountedPartner(run) is not { } partner)
+        {
+            return [(last.Position, last.Step, reply)];
+        }
+
+        return last.Step.ReviewerRole == ReviewerRole.Second
+            ? [(partner.Position, partner.Step, partnerReply), (last.Position, last.Step, reply)]
+            : [(last.Position, last.Step, reply), (partner.Position, partner.Step, partnerReply)];
     }
 
     /// <summary>

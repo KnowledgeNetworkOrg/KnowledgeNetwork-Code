@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BoardCard } from '../api/board'
 import { reasonOf } from '../api/http'
-import { startRun, type Run } from '../api/runs'
+import { startRun, type Run, type StartRunRequest } from '../api/runs'
 
 /** An agent and the model and effort it runs with. */
 export interface AgentChoice {
@@ -10,10 +10,11 @@ export interface AgentChoice {
   effort: string
 }
 
-/** What the Run panel asks: who writes and fixes, who reviews, and how hard the review is. */
+/** What the Run panel asks: who writes and fixes, who reviews, who signs off, and how hard the review is. */
 export interface RunChoice {
   writing: AgentChoice
   reviewing: AgentChoice
+  secondReviewing: AgentChoice
   level: string
 }
 
@@ -42,6 +43,31 @@ interface SentStart {
 export const WRITER = 'claude'
 
 /**
+ * The start a held card sends. No choice means the agents could not be asked, and the server's
+ * defaults are the same rule the panel would have preselected with.
+ */
+export const startRequestOf = (start: HeldStart): StartRunRequest => ({
+  repository: start.card.repository ?? '',
+  cardNumber: start.card.number,
+  cardTitle: start.card.title,
+  cardUrl: start.card.url,
+  itemId: start.card.itemId,
+  startedFromStatus: start.card.status,
+  ...(start.choice && {
+    agent: start.choice.writing.agent,
+    model: start.choice.writing.model || undefined,
+    effort: start.choice.writing.effort || undefined,
+    reviewer: start.choice.reviewing.agent,
+    reviewerModel: start.choice.reviewing.model || undefined,
+    reviewerEffort: start.choice.reviewing.effort || undefined,
+    secondReviewer: start.choice.secondReviewing.agent,
+    secondReviewerModel: start.choice.secondReviewing.model || undefined,
+    secondReviewerEffort: start.choice.secondReviewing.effort || undefined,
+    level: start.choice.level || undefined,
+  }),
+})
+
+/**
  * The start the undo notice holds, from ▶ run until the run shows up in the list.
  *
  * Kept above the pages rather than in the board, because the five seconds outlive the board: the
@@ -66,29 +92,11 @@ export function useHeldStart(runs: Run[], onStarted: () => void) {
     })
   }
 
-  // No choice means the agents could not be asked, and the server's defaults are the same rule
-  // the panel would have preselected with.
   const send = async (start: HeldStart) => {
     setSent((all) => [...all, { id: start.id, itemId: start.card.itemId, runId: null }])
 
     try {
-      const run = await startRun({
-        repository: start.card.repository ?? '',
-        cardNumber: start.card.number,
-        cardTitle: start.card.title,
-        cardUrl: start.card.url,
-        itemId: start.card.itemId,
-        startedFromStatus: start.card.status,
-        ...(start.choice && {
-          agent: start.choice.writing.agent,
-          model: start.choice.writing.model || undefined,
-          effort: start.choice.writing.effort || undefined,
-          reviewer: start.choice.reviewing.agent,
-          reviewerModel: start.choice.reviewing.model || undefined,
-          reviewerEffort: start.choice.reviewing.effort || undefined,
-          level: start.choice.level || undefined,
-        }),
-      })
+      const run = await startRun(startRequestOf(start))
 
       setSent((all) => all.map((one) => (one.id === start.id ? { ...one, runId: run.id } : one)))
       onStarted()

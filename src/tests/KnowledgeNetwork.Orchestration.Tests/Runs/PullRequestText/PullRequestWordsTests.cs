@@ -12,7 +12,7 @@ namespace KnowledgeNetwork.Orchestration.Tests.Runs.PullRequestText;
 /// is built whenever the body is written — after every step while a draft is open, and once more
 /// at landing (#144) — so a review that cannot be quoted has to speak for itself.
 /// </summary>
-public sealed class PullRequestWordsTests
+public sealed partial class PullRequestWordsTests
 {
     [Fact]
     public void ReviewerSection_ReviewStepFailed_ShowsTheStepsOwnSentence()
@@ -2255,10 +2255,11 @@ public sealed class PullRequestWordsTests
     }
 
     /// <summary>
-    /// Reads the review's reply for its commit, a Check's for its own, and nothing for every other,
-    /// so the body's headings are exercised without touching a working copy.
+    /// Reads the review's reply for its commit, the second reviewer's for its own, a Check's for its
+    /// own, and nothing for every other, so the body's headings are exercised without touching a
+    /// working copy.
     /// </summary>
-    private sealed class BodyCommits(string reviewReply, string checkReply = "")
+    private sealed class BodyCommits(string reviewReply, string checkReply = "", string secondReply = "")
         : DelegatingStepCommits(new PretendCommits())
     {
         /// <summary>The size MeasureAsync reports for a commit, when a test needs one bigger than none.</summary>
@@ -2272,6 +2273,7 @@ public sealed class PullRequestWordsTests
             Task.FromResult(commit switch
             {
                 "review-commit" => reviewReply,
+                "second-commit" => secondReply,
                 "check-commit" => checkReply,
                 _ => "",
             });

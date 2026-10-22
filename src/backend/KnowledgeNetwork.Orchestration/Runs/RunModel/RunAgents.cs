@@ -28,6 +28,24 @@ public static class RunAgents
             : string.IsNullOrWhiteSpace(step.Model) ? Of(run, step) : $"{Of(run, step)} · {step.Model}";
 
     /// <summary>
+    /// How a reviewer signs its review, as the house rules sign one: the model and effort the step
+    /// ran with joined as "opus-high", or the model alone when it had no effort. A step that has not
+    /// run is signed with the model and effort it asked for, and one with no model at all with
+    /// "unknown", because a signature is never guessed. The two parts fall back separately: the
+    /// model falls back to the step's own when the run recorded none, but once the run recorded what
+    /// it ran with, its effort is the one it ran at, even none.
+    /// </summary>
+    public static string Signature(RunStep step)
+    {
+        var model = Named(step.RanWith?.Model) ?? Named(step.Model) ?? "unknown";
+        var effort = Named(step.RanWith is { } ran ? ran.Effort : step.Effort);
+
+        return effort is null ? model : $"{model}-{effort}";
+    }
+
+    private static string? Named(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>
     /// What a step ran with, as "claude-code 2.1.269 · claude-sonnet-5 · effort xhigh". A part that
     /// is not known is left out rather than written as a guess.
     /// </summary>

@@ -3,12 +3,12 @@ import type { AgentEntry } from '../api/agents'
 import { offeredLevels } from '../api/levels'
 import { mostRecentFirst, type Run } from '../api/runs'
 import type { ReviewLevel } from '../api/settings'
-import { defaultFor, otherThan } from '../hooks/useAgentChoice'
+import { defaultFor, otherThan, withSecondReviewer } from '../hooks/useAgentChoice'
 import type { AgentChoice, RunChoice } from '../hooks/useHeldStart'
 
 /**
- * The two choices, preselected, once the agents have answered: who writes and fixes, and who
- * reviews.
+ * The three choices, preselected, once the agents have answered: who writes and fixes, who reviews,
+ * and who signs off.
  *
  * Controlled, so the grown card's Run panel and the opened card's sheet are one choice drawn in two
  * places.
@@ -18,8 +18,10 @@ export function RunChoices({
   choice,
   levels,
   reviewerPicked,
+  secondReviewerPicked,
   onChange,
   onReviewerPicked,
+  onSecondReviewerPicked,
 }: {
   agents: AgentEntry[]
   choice: RunChoice
@@ -27,11 +29,17 @@ export function RunChoices({
   levels: ReviewLevel[]
   /** The person picked the reviewer themselves, so changing the agent no longer overrides it. */
   reviewerPicked: boolean
+  /** The person picked the second reviewer themselves, so changing the others no longer overrides it. */
+  secondReviewerPicked: boolean
   onChange: (choice: RunChoice) => void
   onReviewerPicked: () => void
+  onSecondReviewerPicked: () => void
 }) {
+  // The second reviewer follows the other two until the person picks it.
+  const change = (next: RunChoice) => onChange(withSecondReviewer(agents, next, secondReviewerPicked))
+
   const pickWriter = (agent: string) =>
-    onChange({
+    change({
       ...choice,
       writing: defaultFor(agents, agent),
       reviewing: reviewerPicked ? choice.reviewing : defaultFor(agents, otherThan(agents, agent)),
@@ -39,7 +47,13 @@ export function RunChoices({
 
   const pickReviewer = (reviewing: AgentChoice) => {
     onReviewerPicked()
-    onChange({ ...choice, reviewing })
+    change({ ...choice, reviewing })
+  }
+
+  // Not through change: the person's own pick is never preselected over.
+  const pickSecondReviewer = (secondReviewing: AgentChoice) => {
+    onSecondReviewerPicked()
+    onChange({ ...choice, secondReviewing })
   }
 
   return (
@@ -50,8 +64,8 @@ export function RunChoices({
         agents={agents}
         choice={choice.writing}
         onAgent={pickWriter}
-        onModel={(model) => onChange({ ...choice, writing: { ...choice.writing, model } })}
-        onEffort={(effort) => onChange({ ...choice, writing: { ...choice.writing, effort } })}
+        onModel={(model) => change({ ...choice, writing: { ...choice.writing, model } })}
+        onEffort={(effort) => change({ ...choice, writing: { ...choice.writing, effort } })}
       />
       <Role
         title="Reviewer"
@@ -61,6 +75,15 @@ export function RunChoices({
         onAgent={(agent) => pickReviewer(defaultFor(agents, agent))}
         onModel={(model) => pickReviewer({ ...choice.reviewing, model })}
         onEffort={(effort) => pickReviewer({ ...choice.reviewing, effort })}
+      />
+      <Role
+        title="Second reviewer"
+        purpose="signs off"
+        agents={agents}
+        choice={choice.secondReviewing}
+        onAgent={(agent) => pickSecondReviewer(defaultFor(agents, agent))}
+        onModel={(model) => pickSecondReviewer({ ...choice.secondReviewing, model })}
+        onEffort={(effort) => pickSecondReviewer({ ...choice.secondReviewing, effort })}
       />
 
       {offeredLevels(levels).length > 0 ? (
