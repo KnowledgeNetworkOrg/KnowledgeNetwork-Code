@@ -275,12 +275,13 @@ public sealed class RunCoordinator(
 
         var agent = AgentAndModelChoice.Named(request.Agent) ?? "claude";
         var reviewer = AgentAndModelChoice.Named(request.Reviewer);
+        var secondReviewer = AgentAndModelChoice.Named(request.SecondReviewer);
 
         // A step may name its own agent (ADR-006), and that name must be one this tool can run
         // before a run exists, in the same sentence as the run's own. A step that names none is
         // not an error: the choice made at start is stamped on it below.
         var stepAgents = list.Select(step => AgentAndModelChoice.Named(step.Agent)).OfType<string>().ToList();
-        string?[] named = [agent, reviewer, .. stepAgents];
+        string?[] named = [agent, reviewer, secondReviewer, .. stepAgents];
 
         foreach (var name in named)
         {
@@ -301,6 +302,16 @@ public sealed class RunCoordinator(
             AgentAndModelChoice.Named(request.ReviewerModel),
             AgentAndModelChoice.Named(request.ReviewerEffort),
             listed);
+
+        var second = secondReviewer is null
+            ? AgentAndModelChoice.SecondReviewer(writing, reviewing, listed)
+            : AgentAndModelChoice.Chosen(
+                secondReviewer,
+                AgentAndModelChoice.Named(request.SecondReviewerModel),
+                AgentAndModelChoice.Named(request.SecondReviewerEffort),
+                listed);
+
+        AgentAndModelChoice.RefuseSameReviewers(reviewing, second, listed);
 
         // A step that names its own agent keeps its model unchecked: that is the workflow's
         // configuration, and #162 does not second-guess a configured one. Its agent still has to be
@@ -362,6 +373,12 @@ public sealed class RunCoordinator(
             Agent = writing.Agent,
             Level = level.Name,
             Judge = picked,
+            Picks = new RunPicks
+            {
+                Writer = new AgentPick { Agent = writing.Agent, Model = writing.Model, Effort = writing.Effort },
+                Reviewer = new AgentPick { Agent = reviewing.Agent, Model = reviewing.Model, Effort = reviewing.Effort },
+                SecondReviewer = new AgentPick { Agent = second.Agent, Model = second.Model, Effort = second.Effort },
+            },
             CardNumber = request.CardNumber,
             CardTitle = request.CardTitle?.Trim() ?? "",
             CardUrl = request.CardUrl,

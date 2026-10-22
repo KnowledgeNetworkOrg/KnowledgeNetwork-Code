@@ -54,7 +54,7 @@ public static class FindingsLedger
 
         if (isReview)
         {
-            var mine = open.Where(finding => SameReviewer(finding.RaisedByKind, step)).ToList();
+            var mine = open.Where(finding => SameReviewer(finding.RaisedByKind, finding.RaisedByRole, step)).ToList();
 
             return new FindingsHanded(
                 open,
@@ -86,15 +86,14 @@ public static class FindingsLedger
     }
 
     /// <summary>Whether a Review may answer a finding another Review raised.</summary>
-    /// <remarks>
-    /// Until #416 records which reviewer each Review step is, every Review is the same reviewer. It
-    /// is the one place that rule lives.
-    /// </remarks>
+    /// <remarks>Only a Review of the same role answers a Review's finding (ADR-013 §4).</remarks>
     public static bool SameReviewer(RunStep raisedBy, RunStep answering) =>
-        SameReviewer(raisedBy.Kind, answering);
+        SameReviewer(raisedBy.Kind, raisedBy.ReviewerRole, answering);
 
-    private static bool SameReviewer(RunStepKind raisedBy, RunStep answering) =>
-        raisedBy == RunStepKind.Review && answering.Kind == RunStepKind.Review;
+    private static bool SameReviewer(RunStepKind raisedBy, ReviewerRole? raisedByRole, RunStep answering) =>
+        raisedBy == RunStepKind.Review
+        && answering.Kind == RunStepKind.Review
+        && (raisedByRole ?? ReviewerRole.Journey) == (answering.ReviewerRole ?? ReviewerRole.Journey);
 
     /// <summary>The number in an ID such as <c>R3-4</c>, or null when it has none.</summary>
     public static int? NumberIn(string? id)
@@ -170,7 +169,7 @@ public static class FindingsLedger
                 {
                     var mustAnswer = state.Values
                         .Where(finding => finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed
-                            && SameReviewer(finding.RaisedByKind, step))
+                            && SameReviewer(finding.RaisedByKind, finding.RaisedByRole, step))
                         .Select(finding => finding.Id)
                         .ToHashSet(StringComparer.Ordinal);
 
@@ -255,6 +254,9 @@ public static class FindingsLedger
                 Id = newId,
                 RaisedBy = step.Id,
                 RaisedByKind = step.Kind,
+                RaisedByRole = step.Kind == RunStepKind.Review
+                    ? step.ReviewerRole ?? ReviewerRole.Journey
+                    : null,
                 Round = step.Round ?? 0,
                 Bucket = report.Bucket,
                 What = report.What,
@@ -454,6 +456,8 @@ public static class FindingsLedger
 
         public required RunStepKind RaisedByKind { get; init; }
 
+        public ReviewerRole? RaisedByRole { get; init; }
+
         public required int Round { get; init; }
 
         public FindingBucket Bucket { get; set; }
@@ -479,6 +483,7 @@ public static class FindingsLedger
             Id = Id,
             RaisedBy = RaisedBy,
             RaisedByKind = RaisedByKind,
+            RaisedByRole = RaisedByRole,
             Round = Round,
             Bucket = Bucket,
             What = What,

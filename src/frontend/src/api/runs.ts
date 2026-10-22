@@ -153,6 +153,8 @@ export interface RunStep {
    * gave none, and every step stored before #251.
    */
   reviewVerdict: 'Pass' | 'Minor' | 'Revise' | null
+  /** Which reviewer this Review step is. Null means the journey reviewer (ADR-013 §4). */
+  reviewerRole: 'Journey' | 'Second' | null
   /**
    * What the agent actually ran with, once it has performed this step. Null for a tool step, a
    * step not yet run, and every step stored before this was recorded.
@@ -305,6 +307,15 @@ export interface StartRunRequest {
   reviewerModel?: string
   /** The effort `reviewer` runs with. Omitted means that agent's configured effort. */
   reviewerEffort?: string
+  /**
+   * The agent for the second reviewer. Omitted means one is preselected on a model other than the
+   * writer's and the reviewer's, when one can run (ADR-013 §4).
+   */
+  secondReviewer?: string
+  /** The model `secondReviewer` runs with. Omitted means that agent's default. */
+  secondReviewerModel?: string
+  /** The effort `secondReviewer` runs with. Omitted means that agent's configured effort. */
+  secondReviewerEffort?: string
 }
 
 /**

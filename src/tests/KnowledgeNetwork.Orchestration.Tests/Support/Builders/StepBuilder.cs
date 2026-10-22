@@ -32,6 +32,8 @@ internal sealed class StepBuilder
 
     private RunStepBlockPart? blockPart;
 
+    private ReviewerRole? reviewerRole;
+
     private StepBuilder(RunStepKind kind)
     {
         this.kind = kind;
@@ -126,6 +128,14 @@ internal sealed class StepBuilder
         return this;
     }
 
+    /// <summary>Which reviewer a Review step is; a Review without one is the journey reviewer.</summary>
+    public StepBuilder AsReviewer(ReviewerRole role)
+    {
+        reviewerRole = role;
+
+        return this;
+    }
+
     /// <summary>
     /// The step alone, in the stage its kind sits in by default, numbered 0. The store refuses a
     /// step numbered below 1, so a step reaches the store inside a run made by
@@ -152,5 +162,6 @@ internal sealed class StepBuilder
         Origin = origin,
         Round = round,
         BlockPart = blockPart,
+        ReviewerRole = reviewerRole,
     };
 }

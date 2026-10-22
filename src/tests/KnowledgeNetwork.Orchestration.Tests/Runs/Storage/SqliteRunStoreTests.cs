@@ -59,6 +59,67 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_Picks_RoundTripAfterTheStoreIsReopened()
+    {
+        var store = NewStore();
+        var run = NewRun() with
+        {
+            Picks = new RunPicks
+            {
+                Writer = new AgentPick { Agent = "claude", Model = "sonnet", Effort = "high" },
+                Reviewer = new AgentPick { Agent = "opencode", Model = "opencode/big-pickle", Effort = null },
+                SecondReviewer = new AgentPick { Agent = "claude", Model = "opus", Effort = "max" },
+            },
+        };
+
+        store.Add(run);
+
+        var reopened = NewStore();
+        var found = reopened.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Picks.ShouldBe(run.Picks);
+    }
+
+    [Fact]
+    public void Find_StepsStoredWithoutAReviewerRole_ReadTheJourneyReviewer()
+    {
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        // Stored as the second reviewer, so only the removal can make it read as the journey one.
+        steps[3] = steps[3] with { ReviewerRole = ReviewerRole.Second };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+        RemoveFromStoredSteps(run.Id, "reviewerRole");
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Steps.ShouldAllBe(step => step.ReviewerRole == null);
+    }
+
+    [Fact]
+    public void Add_StepReviewerRole_RoundTripsIt()
+    {
+        var store = NewStore();
+        var steps = NewRun().Steps.ToList();
+
+        steps[3] = steps[3] with { ReviewerRole = ReviewerRole.Second };
+
+        var run = NewRun() with { Steps = steps };
+
+        store.Add(run);
+
+        var found = store.Find(run.Id);
+
+        found.ShouldNotBeNull();
+        found!.Steps[3].ReviewerRole.ShouldBe(ReviewerRole.Second);
+    }
+
+    [Fact]
     public void Add_StepCheckVerdict_RoundTripsIt()
     {
         // The verdict is stored on Check's own step, so a restart can tell a decision raised by a
@@ -515,13 +576,13 @@ public sealed class SqliteRunStoreTests : IDisposable
         using (var connection = new SqliteConnection($"Data Source={_path}"))
         {
             connection.Open();
-            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 11;");
+            connection.Execute($"{OldFileRunsTable} PRAGMA user_version = 12;");
         }
 
         var exception = Should.Throw<RunsDatabaseRefusedException>(NewStore).ShouldBeOfType<RunsDatabaseRefusedException>();
 
         exception.Problem.ShouldBe(RunsDatabaseProblem.Newer);
-        exception.Version.ShouldBe(11);
+        exception.Version.ShouldBe(12);
         exception.Message.ShouldContain("newer version of this tool", Case.Sensitive);
     }
 
@@ -779,6 +840,7 @@ public sealed class SqliteRunStoreTests : IDisposable
     [InlineData(7)]
     [InlineData(8)]
     [InlineData(9)]
+    [InlineData(10)]
     public void Constructor_PreviousVersionFile_IsRefusedAsOlder(int version)
     {
         // The old words are not the new ones, an old Resume row must never be read as un-pausing a
@@ -2996,6 +3058,7 @@ public sealed class SqliteRunStoreTests : IDisposable
         actual.BaseCommit.ShouldBe(expected.BaseCommit);
         actual.PullRequestNumber.ShouldBe(expected.PullRequestNumber);
         actual.PullRequestUrl.ShouldBe(expected.PullRequestUrl);
+        actual.Picks.ShouldBe(expected.Picks);
         actual.Steps.ShouldBe(expected.Steps);
     }
 }

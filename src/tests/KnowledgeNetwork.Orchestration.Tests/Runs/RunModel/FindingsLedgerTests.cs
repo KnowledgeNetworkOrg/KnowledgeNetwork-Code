@@ -540,6 +540,77 @@ public sealed class FindingsLedgerTests
         handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["C1-1"]);
     }
 
+    [Fact]
+    public void ForStep_SecondReviewer_FindsOnlyTheSecondReviewersOpenFindings()
+    {
+        var run = TwoReviewersWithAFindingEach();
+
+        var handed = FindingsLedger.ForStep(run, 2);
+
+        handed.Open.Select(finding => finding.Id).ShouldBe(["R1-1", "R1-2"]);
+        handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["R1-2"]);
+    }
+
+    [Fact]
+    public void ForStep_JourneyReviewer_FindsOnlyTheJourneyReviewersOpenFindings()
+    {
+        var run = TwoReviewersWithAFindingEach();
+
+        var handed = FindingsLedger.ForStep(run, 3);
+
+        handed.ToAnswer.Select(finding => finding.Id).ShouldBe(["R1-1"]);
+    }
+
+    [Fact]
+    public void Of_SecondReviewerDropsAJourneyFinding_LeavesItOpen()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1)
+                    .AsReviewer(ReviewerRole.Second))
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(1, step => step with
+            {
+                Findings = Answered(AnswerAt("R1-1", FindingAnswerKind.Dropped, "not mine")),
+            });
+
+        run.Findings.Single(finding => finding.Id == "R1-1").Status.ShouldBe(FindingStatus.Open);
+    }
+
+    [Fact]
+    public void Of_SecondReviewerLeavesAJourneyFindingUnanswered_DoesNotMarkItMissed()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1)
+                    .AsReviewer(ReviewerRole.Second))
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(1, step => step with { Findings = new StepFindings() });
+
+        var finding = run.Findings.Single(finding => finding.Id == "R1-1");
+
+        finding.Status.ShouldBe(FindingStatus.Open);
+        finding.History.ShouldNotContain(entry => entry.Step == run.Steps[1].Id && entry.Missed);
+    }
+
+    private static Run TwoReviewersWithAFindingEach()
+    {
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 1)
+                    .AsReviewer(ReviewerRole.Second),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 2)
+                    .AsReviewer(ReviewerRole.Second),
+                StepBuilder.Review().InStage(RunStage.Review).InsertedBy(RunStepOrigin.ReviewLoop, 2))
+            .Build();
+
+        return run
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(1, step => step with { Findings = Reported(Report("R1-2")) });
+    }
+
     /// <summary>
     /// A block run with a Check's failure and a Review's finding both open, then a decision of the
     /// part given answered Continue without resolution; a null part is a judge's decision that ended none.

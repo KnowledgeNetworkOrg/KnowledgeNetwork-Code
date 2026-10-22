@@ -1007,3 +1007,19 @@ an existing run does (ADR-013 §3).
   wipe as §16 and §17 describe. No run from before this card is read, so ADR-013 §3's "a run stored
   before levels existed reads as Minimal" cannot arise in practice; the null rule above keeps the
   reading defined for a row written by hand.
+
+## 21. Addendum, 2026-10-21 - version 11: the run's three picks (#416)
+
+A run now keeps the writer and both reviewers it was started with, so a decision, a restart and a
+Retry never move who writes or reviews (ADR-013 §3, §4).
+
+- **`Runs.Picks`** holds the three picks as JSON, each an `AgentPick` of `Agent`, `Model` and
+  `Effort`: the writer, the journey reviewer and the second reviewer. It is null in a row written
+  without them, and then the run has no stored picks and the review loop copies the nearest earlier
+  Review as before. JSON rather than nine columns, so a field added to a pick later needs no new
+  layout.
+- **A Review step's role rides in the `Steps` column.** `RunStep.ReviewerRole` is `Journey` or
+  `Second`, and null means `Journey`, so a row written before this card reads as the journey
+  reviewer.
+- **The layout version is 11.** A file at version 10 is older and refused, and the start offers the
+  wipe as §16 and §17 describe. A row written by hand without `Picks` still loads with null picks.

@@ -47,6 +47,8 @@ internal sealed class RunBuilder
 
     private JudgePick? judge;
 
+    private RunPicks? picks;
+
     private bool inTheReviewBlock;
 
     private RunBuilder()
@@ -97,6 +99,13 @@ internal sealed class RunBuilder
     public RunBuilder JudgedBy(string agent, string? model = null, string? effort = null)
     {
         judge = new JudgePick { Agent = agent, Model = model, Effort = effort };
+
+        return this;
+    }
+
+    public RunBuilder WithPicks(RunPicks picks)
+    {
+        this.picks = picks;
 
         return this;
     }
@@ -178,6 +187,7 @@ internal sealed class RunBuilder
             Agent = agent,
             Level = level,
             Judge = judge,
+            Picks = picks,
             CardNumber = cardNumber,
             CardTitle = cardTitle,
             CardUrl = cardUrl,

@@ -102,6 +102,7 @@ export function step(
     round: null,
     checkVerdict: null,
     reviewVerdict: null,
+    reviewerRole: null,
     ranWith: null,
     state: 'Waiting',
     attempt: 1,

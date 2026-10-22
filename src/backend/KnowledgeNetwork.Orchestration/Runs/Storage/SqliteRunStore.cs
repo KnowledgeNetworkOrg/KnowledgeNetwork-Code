@@ -393,11 +393,11 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         connection.Execute(
             """
             INSERT INTO Runs
-                (Id, Repository, Agent, Level, Judge, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
+                (Id, Repository, Agent, Level, Judge, Picks, CardNumber, CardTitle, CardUrl, ItemId, StartedFromStatus, StartedAt,
                  Branch, Directory, BaseBranch, BaseCommit, PullRequestNumber, PullRequestUrl, Steps, NextStepId,
                  DroppedSteps)
             VALUES
-                (@Id, @Repository, @Agent, @Level, @Judge, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
+                (@Id, @Repository, @Agent, @Level, @Judge, @Picks, @CardNumber, @CardTitle, @CardUrl, @ItemId, @StartedFromStatus, @StartedAt,
                  @Branch, @Directory, @BaseBranch, @BaseCommit, @PullRequestNumber, @PullRequestUrl, @Steps, @NextStepId,
                  @DroppedSteps)
             """,
@@ -622,8 +622,8 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
     }
 
     /// <summary>
-    /// Makes version 10's four tables, and the triggers that keep their history as written, in one
-    /// transaction, for a brand-new file (<c>RUN_STORE_DESIGN.md</c> §11, §14, §17 and §19, ADR-009 §8).
+    /// Makes version 11's four tables, and the triggers that keep their history as written, in one
+    /// transaction, for a brand-new file (<c>RUN_STORE_DESIGN.md</c> §11, §14, §17, §19 and §21, ADR-009 §8).
     /// </summary>
     /// <remarks>
     /// Reached only for an empty file at version 0. A file at any other version is refused before
@@ -641,6 +641,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Agent             TEXT    NOT NULL,
                 Level             TEXT,
                 Judge             TEXT,
+                Picks             TEXT,
                 CardNumber        INTEGER,
                 CardTitle         TEXT    NOT NULL,
                 CardUrl           TEXT,
@@ -833,6 +834,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Agent = @Agent,
                 Level = @Level,
                 Judge = @Judge,
+                Picks = @Picks,
                 CardNumber = @CardNumber,
                 CardTitle = @CardTitle,
                 CardUrl = @CardUrl,
@@ -1305,6 +1307,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
                 Origin = step.Origin,
                 Round = step.Round,
                 BlockPart = step.BlockPart,
+                ReviewerRole = step.ReviewerRole,
                 CheckVerdict = step.CheckVerdict,
                 ReviewVerdict = step.ReviewVerdict,
                 Findings = step.Findings,
@@ -1384,6 +1387,12 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// <see cref="Agent"/>.
         /// </summary>
         public RunStepBlockPart? BlockPart { get; init; }
+
+        /// <summary>
+        /// Which reviewer a Review step is, or null for the journey reviewer, in every row written
+        /// before roles existed, by the same no-upgrade reasoning as <see cref="Agent"/>.
+        /// </summary>
+        public ReviewerRole? ReviewerRole { get; init; }
 
         /// <summary>
         /// What a Check said, or null — in every row written before a Check could be blocked, by the
@@ -1648,6 +1657,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
         /// <summary>The judge pick as JSON, or null when the run has no judge.</summary>
         public string? Judge { get; init; }
 
+        /// <summary>The three picks as JSON, or null for a row written without them.</summary>
+        public string? Picks { get; init; }
+
         public int? CardNumber { get; init; }
 
         public required string CardTitle { get; init; }
@@ -1688,6 +1700,7 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             Agent = run.Agent,
             Level = run.Level,
             Judge = run.Judge is null ? null : JsonSerializer.Serialize(run.Judge, JsonOptions),
+            Picks = run.Picks is null ? null : JsonSerializer.Serialize(run.Picks, JsonOptions),
             CardNumber = run.CardNumber,
             CardTitle = run.CardTitle,
             CardUrl = run.CardUrl,
@@ -1714,6 +1727,9 @@ public sealed class SqliteRunStore : IRunStore, IStepCosts, IJudgeSessions
             Judge = string.IsNullOrWhiteSpace(Judge)
                 ? null
                 : JsonSerializer.Deserialize<JudgePick>(Judge, JsonOptions),
+            Picks = string.IsNullOrWhiteSpace(Picks)
+                ? null
+                : JsonSerializer.Deserialize<RunPicks>(Picks, JsonOptions),
             CardNumber = CardNumber,
             CardTitle = CardTitle,
             CardUrl = CardUrl,

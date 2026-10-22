@@ -103,6 +103,72 @@ public static class AgentAndModelChoice
             entry.Available && !string.Equals(entry.Name, agent, StringComparison.OrdinalIgnoreCase))?.Name
         ?? agent;
 
+    /// <summary>
+    /// The second reviewer when none was named: a model neither the writer's nor the reviewer's if
+    /// one is offered, else any model but the reviewer's, else the reviewer's own pick, whose fresh
+    /// session is another reviewer (ADR-013 §4).
+    /// </summary>
+    internal static AgentChoice SecondReviewer(
+        AgentChoice writing, AgentChoice reviewing, IReadOnlyList<AgentEntry> listed)
+    {
+        foreach (var avoidTheWriterToo in new[] { true, false })
+        {
+            foreach (var entry in listed.Where(entry => entry.Available))
+            {
+                var fits = entry.Models
+                    .Where(model => !SameChoice(entry.Name, model, reviewing.Agent, reviewing.Model)
+                        && (!avoidTheWriterToo
+                            || !SameChoice(entry.Name, model, writing.Agent, writing.Model)))
+                    .ToList();
+
+                if (fits.Count == 0)
+                {
+                    continue;
+                }
+
+                var model = fits[0];
+
+                if (Named(entry.DefaultModel) is { } configured
+                    && fits.FirstOrDefault(candidate =>
+                        string.Equals(candidate, configured, StringComparison.OrdinalIgnoreCase)) is { } preferred)
+                {
+                    model = preferred;
+                }
+
+                return new AgentChoice(entry.Name, model, Effort(entry, null));
+            }
+        }
+
+        return reviewing;
+    }
+
+    /// <summary>
+    /// Refuses a start whose two reviewers are the same agent and model while a different model can
+    /// run, since a fresh session of one reviewer is not the second reviewer ADR-013 asks for.
+    /// </summary>
+    /// <exception cref="ArgumentException">They are the same, and another model can run.</exception>
+    internal static void RefuseSameReviewers(
+        AgentChoice reviewing, AgentChoice secondReviewer, IReadOnlyList<AgentEntry> listed)
+    {
+        if (!SameChoice(reviewing.Agent, reviewing.Model, secondReviewer.Agent, secondReviewer.Model)
+            || !AnotherModelCanRun(reviewing, listed))
+        {
+            return;
+        }
+
+        throw new ArgumentException(
+            "The second reviewer must be a different model from the reviewer while another model can run; "
+            + $"both are '{reviewing.Agent}' with '{reviewing.Model}'.");
+    }
+
+    private static bool SameChoice(string agent, string? model, string otherAgent, string? otherModel) =>
+        string.Equals(agent, otherAgent, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(model, otherModel, StringComparison.OrdinalIgnoreCase);
+
+    private static bool AnotherModelCanRun(AgentChoice reviewing, IReadOnlyList<AgentEntry> listed) =>
+        listed.Any(entry => entry.Available
+            && entry.Models.Any(model => !SameChoice(entry.Name, model, reviewing.Agent, reviewing.Model)));
+
     private static string ModelsOf(AgentEntry entry) =>
         entry.Models.Count <= ModelsNamed
             ? string.Join(", ", entry.Models)

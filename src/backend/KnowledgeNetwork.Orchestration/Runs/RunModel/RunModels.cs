@@ -394,6 +394,16 @@ public enum RunStepBlockPart
     Reviews,
 }
 
+/// <summary>Which reviewer a Review step is (ADR-013 §4).</summary>
+public enum ReviewerRole
+{
+    /// <summary>The run's reviewer, and the one every step stored before roles read as.</summary>
+    Journey,
+
+    /// <summary>The second reviewer, on a model other than the journey reviewer's when one can run.</summary>
+    Second,
+}
+
 /// <summary>One step of one run.</summary>
 public sealed record RunStep
 {
@@ -489,6 +499,12 @@ public sealed record RunStep
     /// ADR-013 §1.
     /// </remarks>
     public RunStepBlockPart? BlockPart { get; init; }
+
+    /// <summary>
+    /// Which reviewer this Review step is. Null means <see cref="ReviewerRole.Journey"/>, so every
+    /// workflow Review and every step stored before roles existed reads as the journey reviewer.
+    /// </summary>
+    public ReviewerRole? ReviewerRole { get; init; }
 
     /// <summary>
     /// What a Check step's agent pressed: PASS, FAIL or BLOCKED (#420; a Check recorded before then
@@ -1044,6 +1060,26 @@ public sealed record JudgePick
             };
 }
 
+/// <summary>One agent, model and effort a run picked at the start.</summary>
+public sealed record AgentPick
+{
+    public required string Agent { get; init; }
+
+    public string? Model { get; init; }
+
+    public string? Effort { get; init; }
+}
+
+/// <summary>The writer and the two reviewers a run keeps for its whole life (ADR-013 §3, §4).</summary>
+public sealed record RunPicks
+{
+    public required AgentPick Writer { get; init; }
+
+    public required AgentPick Reviewer { get; init; }
+
+    public required AgentPick SecondReviewer { get; init; }
+}
+
 /// <summary>
 /// One attempt at one card.
 /// </summary>
@@ -1086,6 +1122,12 @@ public sealed record Run
 
     /// <summary>Who judges this run, or null when it has no judge (ADR-014 §1).</summary>
     public JudgePick? Judge { get; init; }
+
+    /// <summary>
+    /// The writer and the two reviewers chosen at the start, or null for a row written without
+    /// them. They never change at a decision, a restart or a Retry.
+    /// </summary>
+    public RunPicks? Picks { get; init; }
 
     /// <summary>The issue number this run is doing, when the card has one behind it.</summary>
     public int? CardNumber { get; init; }
@@ -1307,6 +1349,9 @@ public sealed record LedgerFinding
 
     public required RunStepKind RaisedByKind { get; init; }
 
+    /// <summary>The role of the Review that raised it, or null when a Check did.</summary>
+    public ReviewerRole? RaisedByRole { get; init; }
+
     public required int Round { get; init; }
 
     public FindingBucket Bucket { get; init; }
@@ -1383,6 +1428,20 @@ public sealed record StartRunRequest
     /// The effort <see cref="Reviewer"/> runs with. Empty means that agent's configured effort.
     /// </summary>
     public string? ReviewerEffort { get; init; }
+
+    /// <summary>
+    /// The second reviewer's agent. Empty means one is preselected on a model other than the writer's
+    /// and the reviewer's, when one can run (ADR-013 §4).
+    /// </summary>
+    public string? SecondReviewer { get; init; }
+
+    /// <summary>The model <see cref="SecondReviewer"/> runs with. Empty means that agent's default.</summary>
+    public string? SecondReviewerModel { get; init; }
+
+    /// <summary>
+    /// The effort <see cref="SecondReviewer"/> runs with. Empty means that agent's configured effort.
+    /// </summary>
+    public string? SecondReviewerEffort { get; init; }
 
     public int? CardNumber { get; init; }
 
