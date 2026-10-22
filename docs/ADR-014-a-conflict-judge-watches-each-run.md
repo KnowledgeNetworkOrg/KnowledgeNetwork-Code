@@ -432,11 +432,11 @@ commit is pushed as it finishes.
   parked, so it is only recorded); later steps, and the agents in them, working on a change the
   person may drop, rule documents and settings included; and a change not yet allowed visible on
   the run's branch and draft pull request until the answer.
-- **Built today, and what waits:** none of this is built. Today the tool stops directly after a
-  step whose commit held locked files, at a decision of its own, and keeps that commit off GitHub
-  until the answer (#428). It keeps the stop until the card that builds the judge's question
-  (#433) changes it, and keeps the commit off GitHub until the card that pushes a held change and
-  gates publishing (#443) changes that. A held file waits for no judge moment before then.
+- **Built today, and what waits:** a step whose commit held locked files is pushed like any other
+  and publishing waits for the answer (#443). The run no longer stops directly after it: each held
+  file is asked in the joined pause (#433) at the judge's moments, with or without a judge, and at
+  the latest on arriving at Land (#556). Asking a reviewer's or the judge's question again waits
+  for #444.
 
 ### Settled while writing this addendum
 

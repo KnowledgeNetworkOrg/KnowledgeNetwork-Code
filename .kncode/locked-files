@@ -1,6 +1,7 @@
 # The files a run's agent may not change until a person allows it (ADR-010, addendum of
-# 2026-10-13 on locked files). A step whose commit changes one stops at a decision: Allow keeps
-# the change, Drop puts the files back. This file is itself always locked.
+# 2026-10-13 on locked files). A step that changes one is held: its change is pushed like any
+# other, the file is asked in the run's next pause, and the run does not publish until the person
+# answers. Allow keeps the change, Drop puts the file back. This file is itself always locked.
 #
 # One pattern a line. * matches within a folder, ** across folders, and a pattern ending in / is
 # the whole folder. Anything not listed is free: runs keep it in step with the code.
