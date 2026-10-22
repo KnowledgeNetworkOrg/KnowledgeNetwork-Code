@@ -25,7 +25,7 @@ public static class AgentPrompts
     /// How much of a plan, a previous step or a check reply reaches a prompt, without letting one
     /// enormous one dominate.
     /// </summary>
-    private const int MaxBodyLength = 20_000;
+    internal const int MaxBodyLength = 20_000;
 
     /// <summary>
     /// How much of a card's body reaches every prompt.
@@ -106,6 +106,14 @@ public static class AgentPrompts
     /// Whether a review of the review block will read the fix a Check asked for, which only a test
     /// Fix before the reviews have ended is told. Every other fix after a Check is not reviewed.
     /// </param>
+    /// <param name="SecondReviewer">
+    /// Whether a Review is the second reviewer's, which is handed a summary of the history instead
+    /// of the thread (ADR-013 §4). Ignored by every other step.
+    /// </param>
+    /// <param name="BothReviewers">
+    /// The two reviews a Fix after a round with two reviewers answers, the reviewer's first, each
+    /// labelled with its role. Null for a Fix that answers one review.
+    /// </param>
     public sealed record PromptInput(
         string Previous,
         string Plan = "",
@@ -116,7 +124,9 @@ public static class AgentPrompts
         IReadOnlyList<string>? Conflicted = null,
         FindingsHanded? Findings = null,
         ReviewLevelForm? Level = null,
-        bool ReviewFollows = false);
+        bool ReviewFollows = false,
+        bool SecondReviewer = false,
+        IReadOnlyList<ThreadEntry>? BothReviewers = null);
 
     /// <summary>One earlier step of a review loop, as a later Review or Fix is handed it.</summary>
     /// <param name="Label">Which step it was, such as "Review, round 2".</param>
@@ -191,12 +201,15 @@ public static class AgentPrompts
         RunStepKind.Edit => input.AfterAgentStep switch
         {
             RunStepKind.Review => Fix(
-                brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level),
+                brief, input.Plan, input.Previous, input.Answer, input.Thread, input.Findings, input.Level,
+                input.BothReviewers),
             RunStepKind.Check => FixAfterCheck(
                 brief, input.Previous, input.Answer, input.Findings, input.ReviewFollows),
             _ => Edit(brief, input.Previous, input.Answer),
         },
         RunStepKind.Check => Check(brief, input.Plan, input.Previous, input.Answer),
+        RunStepKind.Review when input.SecondReviewer => SecondReview(
+            brief, input.Plan, input.Previous, input.Change, input.Answer, input.Findings),
         RunStepKind.Review => Review(
             brief, input.Plan, input.Previous, input.Change, input.Thread, input.Answer, input.Findings),
         _ => throw new ArgumentOutOfRangeException(
@@ -270,7 +283,15 @@ public static class AgentPrompts
     /// <para>
     /// Its answers are pressed by ID (#213), and its reply numbers each finding by that ID too.
     /// </para>
+    /// <para>
+    /// After a round with two reviewers it is handed both reviews, labelled by role, and answers both
+    /// (ADR-013 §4).
+    /// </para>
     /// </remarks>
+    /// <param name="reviews">
+    /// The two reviews of a round with two reviewers, the reviewer's first, in place of
+    /// <paramref name="review"/>. Null or one entry reads as a single review.
+    /// </param>
     public static string Fix(
         TaskBrief brief,
         string plan,
@@ -278,7 +299,8 @@ public static class AgentPrompts
         string answer = "",
         IReadOnlyList<ThreadEntry>? thread = null,
         FindingsHanded? findings = null,
-        ReviewLevelForm? level = null) =>
+        ReviewLevelForm? level = null,
+        IReadOnlyList<ThreadEntry>? reviews = null) =>
         $"""
         {Header(brief)}
 
@@ -288,13 +310,9 @@ public static class AgentPrompts
         {Trim(plan, MaxBodyLength)}
         </plan>
 
-        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix(level ?? ReviewLevels.Minimal))}{OpenFindings(findings, FixFindingsRule)}This is what a fresh reviewer said about the change:
+        {PersonAnswer(answer, AnswerForFix)}{ReviewThread(thread, ThreadForFix(level ?? ReviewLevels.Minimal))}{OpenFindings(findings, FixFindingsRule)}{ReviewsSaid(review, reviews)}
 
-        <review>
-        {Trim(review, MaxBodyLength)}
-        </review>
-
-        Do this now: a fresh reviewer has read the change made for this card. {FixTask(level ?? ReviewLevels.Minimal, answer.Length > 0)}
+        Do this now: {ReviewersWhoRead(reviews)} read the change made for this card. {FixTask(level ?? ReviewLevels.Minimal, answer.Length > 0)}{DuplicateBetweenReviewers(reviews)}
 
         Rules for this step:
         - {FixEditRule(findings)}
@@ -307,6 +325,48 @@ public static class AgentPrompts
         Reply with:
         {FixReply(level ?? ReviewLevels.Minimal, answer)}
         """;
+
+    /// <summary>
+    /// What the reviewers said, as a Fix is handed it: one review as it always was, or both of a
+    /// round with two reviewers, each under the role that wrote it.
+    /// </summary>
+    private static string ReviewsSaid(string review, IReadOnlyList<ThreadEntry>? reviews)
+    {
+        if (reviews is not { Count: > 1 })
+        {
+            return $"""
+                This is what a fresh reviewer said about the change:
+
+                <review>
+                {Trim(review, MaxBodyLength)}
+                </review>
+                """;
+        }
+
+        var said = reviews.Select(entry => $"""
+            <review reviewer="{entry.Label}">
+            {Trim(entry.Words, MaxBodyLength)}
+            </review>
+            """);
+
+        return $"""
+            This is what two fresh reviewers said about the change, the reviewer's first and the second reviewer's after it:
+
+            {string.Join(Environment.NewLine + Environment.NewLine, said)}
+            """;
+    }
+
+    private static string ReviewersWhoRead(IReadOnlyList<ThreadEntry>? reviews) =>
+        reviews is { Count: > 1 } ? "two fresh reviewers have" : "a fresh reviewer has";
+
+    /// <summary>
+    /// For a Fix after two reviewers: both may have raised the same problem, and the ledger counts it
+    /// once only when the Fix says so (#213).
+    /// </summary>
+    private static string DuplicateBetweenReviewers(IReadOnlyList<ThreadEntry>? reviews) =>
+        reviews is { Count: > 1 }
+            ? " Answer the findings of both. Where both raised the same problem, fix it once, answer one of the two findings DUPLICATE of the other's id, and answer the other as fixed, or as not fixed with why if it is not."
+            : "";
 
     /// <summary>What a Fix's task sentence tells it to fix, in the names the review's headings use.</summary>
     private static string FixTask(ReviewLevelForm level, bool hasAnswer)
@@ -571,18 +631,100 @@ public static class AgentPrompts
         Rules for this step:
         - Read whatever you need to. Do NOT create, edit or delete any file.
         - Do not run git, the GitHub CLI or docker. They are denied to you.
-        - The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.
+        - {ReviewLockedFilesRule}
 
         Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
 
         {ReviewFindingPresses(findings)}Reply with:
-        1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states; a change that breaks something that worked is always a {StepReply.MustFixHeading}. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none. If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} or {StepReply.NitHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.
+        {ReviewReply(AgainMarking)}
+        """;
+
+    /// <summary>
+    /// The prompt for the second reviewer, which signs off a change the reviewer has been through
+    /// (ADR-013 §4).
+    /// </summary>
+    /// <remarks>
+    /// Handed a summary of the history and not the history, so it does not simply agree with it: the
+    /// card, the plan, the change, the step before and every finding the ledger knows, each with its
+    /// status and answer and the reviewer that raised it. There is no thread, so there is no
+    /// <c>(again)</c> to write either: it re-raises a problem under its existing id, and a repeat is
+    /// read from the reviewer alone. Its reply keeps the Review's headings, because the run reads the
+    /// same Must fix list from both.
+    /// </remarks>
+    public static string SecondReview(
+        TaskBrief brief,
+        string plan,
+        string previous,
+        string change,
+        string answer = "",
+        FindingsHanded? findings = null) =>
+        $"""
+        {Header(brief)}
+
+        This is the plan this run produced:
+
+        <plan>
+        {Trim(plan, MaxBodyLength)}
+        </plan>
+
+        {PersonAnswer(answer, AnswerToJudgeBy)}{KnownFindings(findings, SecondReviewFindingsRule)}This is what the agent step before this one said:
+
+        <previous-step>
+        {Trim(previous, MaxBodyLength)}
+        </previous-step>
+
+        This is everything that changed since the run started, as a diff:
+
+        <change>
+        {Cut(change, MaxChangeLength, TruncatedChange)}
+        </change>
+
+        Do this now: you are the second reviewer, reading this change with fresh eyes as the implementation of the card. {SecondReviewerJob} Check that every requirement and every "Done when" line in the card is implemented, the tests the card lists exist, and nothing outside the card's scope changed. Report gaps; put minor wording, naming and layout under {StepReply.NitHeading}.
+
+        Rules for this step:
+        - Read whatever you need to. Do NOT create, edit or delete any file.
+        - Do not run git, the GitHub CLI or docker. They are denied to you.
+        - {ReviewLockedFilesRule}
+
+        Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
+
+        {ReviewFindingPresses(findings, raiseAgain: SecondReviewRaiseAgain)}Reply with:
+        {ReviewReply("")}
+        """;
+
+    /// <summary>
+    /// A Review's reply sections, shared with the second reviewer so the run reads the same Must fix
+    /// list from either. <paramref name="repeatMarking"/> is the sentence about marking a repeat, which
+    /// only a reviewer with a thread has.
+    /// </summary>
+    private static string ReviewReply(string repeatMarking) =>
+        $"""
+        1. A heading "{StepReply.MustFixHeading}:" and a numbered list. Only gaps that affect correctness or a requirement the card states; a change that breaks something that worked is always a {StepReply.MustFixHeading}. Each names the file and line, and either quotes the card line it breaks or states the exact behaviour that goes wrong. Write "none" if there are none.{repeatMarking}
         2. A heading "{StepReply.OptionalHeading}:" and a numbered list of findings worth fixing: the change is right without it, and better with it. Each names the file and line.
         3. A heading "{StepReply.NitHeading}:" and a numbered list of minor findings, such as wording, naming and layout. Each names the file and line. A finding that does not meet the {StepReply.MustFixHeading} rule goes under {StepReply.OptionalHeading} or {StepReply.NitHeading}, whichever fits.
         4. {FlagInstruction}
         5. {ScopeNoticeInstruction}
         6. A line beginning "{StepReply.AssumptionsHeading}:" naming anything you had to decide for yourself.
         """;
+
+    /// <summary>For a Review with a thread: how it marks a Must fix finding that repeats one.</summary>
+    private static readonly string AgainMarking =
+        $" If a review thread is above, mark a {StepReply.MustFixHeading} finding with `(again)` at the end of that finding when it repeats a finding that was under {StepReply.MustFixHeading} anywhere in the thread. Do not mark one that was only under {StepReply.OptionalHeading} or {StepReply.NitHeading} before: it is new as a {StepReply.MustFixHeading}, because the fixing step was never asked to fix it, unless a person's answer in the thread named it.";
+
+    /// <summary>
+    /// What the second reviewer is for: it checks the answers against the code, because the reply
+    /// that gave them is not evidence of anything.
+    /// </summary>
+    private const string SecondReviewerJob =
+        "You are handed the card, the plan, the change and every finding raised so far with where it stands and the answer it was given, and the step just before you, but not the thread of earlier replies. Check every answer against the new code, never against the reply: a finding marked fixed, dropped, not fixed, left or a duplicate is settled only if the code now shows it. Where a problem is still there, raise it again under its existing id when the findings rule above lets you; otherwise report it as the rule says. Give a new id only to a new problem, or where the rule says to report without an id.";
+
+    /// <summary>For the second reviewer: how a problem a finding already holds is raised again.</summary>
+    private const string SecondReviewRaiseAgain =
+        "A problem the findings above already hold is raised again as the findings rule above says: by its id, by the id it duplicates, or without an id for a left finding or a check's failure.";
+
+    /// <summary>For the second reviewer: the findings it answers are its own, the others it raises again.</summary>
+    private const string SecondReviewFindingsRule =
+        "Answer each finding marked yours to answer with the `answer_finding` button: STILL_OPEN, FIXED, or DROPPED with the reason from the fix that you accept. A problem in any other finding a review raised is raised again with `report_finding` by that finding's id, and a duplicate's by the id it duplicates. A problem in a left finding or in a check's failure is reported without an id, because those cannot be raised again by id.";
 
     /// <summary>
     /// The review loop's earlier steps as a block for a Review or a Fix, blank-line separated from
@@ -643,6 +785,10 @@ public static class AgentPrompts
             """;
     }
 
+    /// <summary>For a Review: what the person's files are, and that neither a missing change in one nor a change to one is a gap.</summary>
+    private static readonly string ReviewLockedFilesRule =
+        $"The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.";
+
     /// <summary>For Review: what to do with the thread is in the task itself, which names it.</summary>
     private const string ThreadForReview =
         "Read the change itself: the thread says what was raised and answered, not whether it holds now.";
@@ -689,40 +835,10 @@ public static class AgentPrompts
             return "";
         }
 
-        var entries = new List<string>();
-
-        foreach (var finding in handed.Open)
-        {
-            var raised = finding.RaisedByKind == RunStepKind.Check
-                ? "a check"
-                : $"a review, round {finding.Round}";
-            var mine = handed.MustAnswer.Any(answer => answer.Id == finding.Id);
-            var lines = new List<string>
-            {
-                $"what: {finding.What}",
-            };
-
-            if (finding.File is { } file)
-            {
-                lines.Add($"file: {file}{(finding.Line is { } line ? $":{line}" : "")}");
-            }
-
-            if (finding.Breaks is { } breaks)
-            {
-                lines.Add($"breaks: {breaks}");
-            }
-
-            if (finding.Failure is { } failure)
-            {
-                lines.Add($"failing test: {failure}");
-            }
-
-            entries.Add($"""
-                <finding id="{finding.Id}" bucket="{ReportFindingButton.Word(finding.Bucket)}" raised-by="{raised}" status="{StatusOf(finding)}"{(mine ? " yours-to-answer=\"true\"" : "")}>
-                {string.Join(Environment.NewLine, lines)}
-                </finding>
-                """);
-        }
+        var entries = handed.Open.Select(finding => FindingEntry(
+            finding,
+            finding.RaisedByKind == RunStepKind.Check ? "a check" : $"a review, round {finding.Round}",
+            handed.MustAnswer.Any(answer => answer.Id == finding.Id)));
 
         return $"""
             These are the findings still open on this change, from the tool's findings ledger. Each has an id that stays the same across rounds.
@@ -738,14 +854,109 @@ public static class AgentPrompts
     }
 
     /// <summary>
+    /// Every finding the ledger knows, whether open or settled, each with where it stands, the
+    /// answer it was last given and which reviewer raised it, or nothing when it knows none.
+    /// </summary>
+    /// <remarks>
+    /// For the second reviewer, which is handed the findings in place of the thread (ADR-013 §4): it
+    /// has to see a finding the fixing step answered to check that answer against the code.
+    /// </remarks>
+    private static string KnownFindings(FindingsHanded? handed, string rule)
+    {
+        if (handed is not { Known.Count: > 0 })
+        {
+            return "";
+        }
+
+        var entries = handed.Known.Select(finding => FindingEntry(
+            finding,
+            finding.RaisedByKind == RunStepKind.Check
+                ? "a check"
+                : $"{(finding.RaisedByRole == ReviewerRole.Second ? "the second reviewer" : "the reviewer")}, round {finding.Round}",
+            handed.MustAnswer.Any(answer => answer.Id == finding.Id),
+            LastAnswerText(finding)));
+
+        return $"""
+            These are all the findings the tool's findings ledger holds on this change, whether open or settled, each with where it stands and the answer it was last given. Each has an id that stays the same across rounds.
+
+            <findings>
+            {string.Join(Environment.NewLine, entries)}
+            </findings>
+
+            {rule}
+
+
+            """;
+    }
+
+    private static string FindingEntry(LedgerFinding finding, string raised, bool mine, string? answer = null)
+    {
+        var lines = new List<string>
+        {
+            $"what: {finding.What}",
+        };
+
+        if (finding.File is { } file)
+        {
+            lines.Add($"file: {file}{(finding.Line is { } line ? $":{line}" : "")}");
+        }
+
+        if (finding.Breaks is { } breaks)
+        {
+            lines.Add($"breaks: {breaks}");
+        }
+
+        if (finding.Failure is { } failure)
+        {
+            lines.Add($"failing test: {failure}");
+        }
+
+        if (answer is not null)
+        {
+            lines.Add($"answer: {answer}");
+        }
+
+        return $"""
+            <finding id="{finding.Id}" bucket="{ReportFindingButton.Word(finding.Bucket)}" raised-by="{raised}" status="{StatusOf(finding)}"{(mine ? " yours-to-answer=\"true\"" : "")}>
+            {string.Join(Environment.NewLine, lines)}
+            </finding>
+            """;
+    }
+
+    /// <summary>The latest answer a finding was given, in words, or null when nobody has answered it.</summary>
+    private static string? LastAnswerText(LedgerFinding finding)
+    {
+        if (LastAnswer(finding) is not { } given)
+        {
+            return null;
+        }
+
+        var kind = given.Answer switch
+        {
+            FindingAnswerKind.StillOpen => "still open",
+            FindingAnswerKind.Fixed => "fixed",
+            FindingAnswerKind.Dropped => "dropped",
+            FindingAnswerKind.NotFixed => "not fixed",
+            FindingAnswerKind.Duplicate => $"duplicate of {given.DuplicateOf}",
+            _ => given.Answer.ToString().ToLowerInvariant(),
+        };
+
+        return given.Because is { Length: > 0 } because ? $"{kind}: {because}" : kind;
+    }
+
+    /// <summary>
     /// For Review: how findings are pressed and kept in the reply, or nothing when the step was
     /// offered only the verdict.
     /// </summary>
-    private static string ReviewFindingPresses(FindingsHanded? findings) =>
+    /// <param name="findings">What the step was handed, or null when it was offered only the verdict.</param>
+    /// <param name="held">What the findings above are called, for the sentence about raising one again.</param>
+    /// <param name="raiseAgain">That sentence in full, for a reviewer whose findings follow another rule.</param>
+    private static string ReviewFindingPresses(
+        FindingsHanded? findings, string held = "open findings", string? raiseAgain = null) =>
         findings is null
             ? ""
-            : """
-              Report every finding with the `report_finding` button, once per finding, before you end: its bucket, what is wrong, the file and line, and the card line it breaks or the behaviour that goes wrong. A problem the open findings above already hold is raised again by its id, never under a new one: a new id is for a new problem only. Only what you press is recorded. Write your findings in your reply too, under the headings below, each beginning with its id when it has one.
+            : $"""
+              Report every finding with the `report_finding` button, once per finding, before you end: its bucket, what is wrong, the file and line, and the card line it breaks or the behaviour that goes wrong. {raiseAgain ?? $"A problem the {held} above already hold is raised again by its id, never under a new one: a new id is for a new problem only."} Only what you press is recorded. Write your findings in your reply too, under the headings below, each beginning with its id when it has one.
 
 
               """;
@@ -763,7 +974,9 @@ public static class AgentPrompts
             ? $"dropped: {because}"
             : "dropped",
         FindingStatus.Duplicate => $"duplicate of {finding.DuplicateOf}",
-        FindingStatus.Left => "left",
+        FindingStatus.Left => LastAnswer(finding) is { Because: { Length: > 0 } because }
+            ? $"left: {because}"
+            : "left",
         _ => finding.Status.ToString().ToLowerInvariant(),
     };
 
@@ -985,7 +1198,7 @@ public static class AgentPrompts
         return text.ToString().TrimEnd();
     }
 
-    private static string Trim(string text, int limit) => Cut(text, limit, "(...truncated)");
+    internal static string Trim(string text, int limit) => Cut(text, limit, "(...truncated)");
 
     /// <summary>
     /// A body cut to <paramref name="limit"/> with a note saying how much of it was shown, for the

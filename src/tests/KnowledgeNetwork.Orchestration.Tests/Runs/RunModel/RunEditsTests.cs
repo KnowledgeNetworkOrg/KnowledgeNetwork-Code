@@ -422,6 +422,54 @@ public sealed class RunEditsTests
         recorded.Steps[3].Findings.ShouldBe(findings);
     }
 
+    [Fact]
+    public void Unended_AnEndedReview_ReadsAsRunningWithNoEnding()
+    {
+        var started = DateTimeOffset.UtcNow;
+        var run = NewRun().WithStep(3, step => step with
+        {
+            State = RunStepState.Succeeded,
+            StartedAt = started,
+            FinishedAt = started.AddMinutes(2),
+            Detail = "Reviewed: REVISE.",
+            Commit = "9f3b0cbdeadbeef0000000000000000000000000",
+            RanWith = new StepRanWith { Program = "claude-code", Model = "claude-opus", Effort = "high" },
+            ReviewVerdict = ReviewVerdict.Revise,
+            Findings = new StepFindings { Reports = [Report("R1-1")] },
+            FilesCommittedApart = ["notes.md"],
+            Attempt = 2,
+            SessionId = "session",
+        });
+
+        var unended = run.Unended(3).Steps[3];
+
+        unended.State.ShouldBe(RunStepState.Running);
+        unended.FinishedAt.ShouldBeNull();
+        unended.Detail.ShouldBeNull();
+        unended.Commit.ShouldBeNull();
+        unended.RanWith.ShouldBeNull();
+        unended.ReviewVerdict.ShouldBeNull();
+        unended.Findings.ShouldBeNull();
+        unended.FilesCommittedApart.ShouldBeEmpty();
+
+        // What the step is and when it began stay, so the page still says which step is running.
+        unended.StartedAt.ShouldBe(started);
+        unended.Attempt.ShouldBe(2);
+        unended.Name.ShouldBe(run.Steps[3].Name);
+    }
+
+    [Fact]
+    public void Unended_OneStep_LeavesTheOthersAsTheyWere()
+    {
+        var run = NewRun().Succeeded(2, "The change.").Succeeded(3, "The review.");
+
+        var unended = run.Unended(3);
+
+        unended.Steps[2].ShouldBe(run.Steps[2]);
+        unended.Steps[3].Detail.ShouldBeNull();
+        unended.Steps[4].ShouldBe(run.Steps[4]);
+    }
+
     private static FindingReport Report(string? id = null, string? failure = null) => new()
     {
         Id = id,

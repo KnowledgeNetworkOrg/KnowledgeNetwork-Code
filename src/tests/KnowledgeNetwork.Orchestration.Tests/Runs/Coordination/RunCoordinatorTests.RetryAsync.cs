@@ -253,6 +253,77 @@ public sealed partial class RunCoordinatorTests
     }
 
     [NeedsGitFact]
+    public async Task RetryAsync_SecondReviewerStoppedWithItsPartnersWordsMoved_CommitsWhatItLeftWithoutThem()
+    {
+        // The tool stopped while the second reviewer ran: its partner's words file was moved out of the
+        // working copy and the record rebuilt without the partner's ending. What the attempt left is
+        // committed, and neither of those is part of it.
+        using var repository = await TempRepository.NewAsync();
+
+        var steps = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second),
+                StepBuilder.Land())
+            .Build()
+            .Steps;
+
+        var run = TempRun(repository) with { Steps = steps };
+        var words = StepFiles.PathOf(run, run.Steps[3].Id, run.Steps[3]);
+        var record = RunRecordFile.RelativePathOf(run);
+
+        await repository.WriteAsync(words, "the partner's words\n");
+        await repository.WriteAsync(record, "the whole page\n");
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "Review #31",
+            StageEverything = true,
+        });
+
+        var start = await RevAsync(repository, "HEAD");
+
+        run = (run with { BaseCommit = start })
+            .Succeeded(0, "Copied the repository and cut a branch.")
+            .Succeeded(1, "Wrote a plan.")
+            .Succeeded(2, "Made the change.")
+            .Succeeded(3, "Reviewed the change: PASS.")
+            .Interrupted(4, "The tool was stopped before this step finished.")
+            .WithStep(4, step => step with { StartedAt = DateTimeOffset.UtcNow, StartCommit = start });
+
+        await WithFreshStore(async store =>
+        {
+            StoredRuns.AddWithMoves(store, run);
+
+            // What the stop left: the words file moved away, the page without the ending, and a file
+            // the reviewer was writing.
+            File.Delete(GitPaths.OnDisk(repository.Path, words));
+            await repository.WriteAsync(record, "the page without the partner's ending\n");
+            await repository.WriteAsync("src/Left.cs", "unfinished\n");
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(new PretendSteps(PretendSteps.Fine))
+                .WithCommits(repository.Commits)
+                .Build();
+
+            (await coordinator.RetryAsync(run.Id))!.Succeeded.ShouldBeTrue();
+
+            (await SubjectOfAsync(repository, "HEAD^")).ShouldBe("Left behind by review #31 — The agent steps — attempt 1");
+
+            var left = await repository.Git.RunAsync(
+                repository.Path, ["show", "--name-status", "--format=", "HEAD^"]);
+
+            left.StandardOutput.ShouldContain("src/Left.cs", Case.Sensitive);
+            left.StandardOutput.ShouldNotContain(".kncode", Case.Sensitive);
+
+            await Cleared(coordinator, run.Id);
+        });
+    }
+
+    [NeedsGitFact]
     public async Task RetryAsync_FailedCheck_RetriesAtTheCheckAndLeavesTheEditAlone()
     {
         // A retry goes back only to the ended step's own starting point.

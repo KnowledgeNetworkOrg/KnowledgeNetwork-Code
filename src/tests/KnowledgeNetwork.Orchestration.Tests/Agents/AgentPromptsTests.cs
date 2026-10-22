@@ -1473,6 +1473,232 @@ public sealed class AgentPromptsTests
             .ShouldNotContain("<open-findings>", Case.Sensitive);
     }
 
+    [Fact]
+    public void For_ReviewOfTheSecondReviewer_ReturnsTheSecondReviewPrompt()
+    {
+        var handed = Handed(Finding());
+
+        AgentPrompts.For(
+                RunStepKind.Review,
+                Brief,
+                new AgentPrompts.PromptInput(
+                    "the previous", "the plan", "the change", Findings: handed, SecondReviewer: true))
+            .ShouldBe(AgentPrompts.SecondReview(Brief, "the plan", "the previous", "the change", "", handed));
+    }
+
+    [Fact]
+    public void SecondReview_Always_HoldsTheCardThePlanThePreviousStepAndTheChange()
+    {
+        var prompt = AgentPrompts.SecondReview(Brief, "the plan it made", "the fix's words", "the change itself");
+
+        AssertCarriesCard(prompt);
+        prompt.ShouldContain("the plan it made", Case.Sensitive);
+        prompt.ShouldContain("the fix's words", Case.Sensitive);
+        prompt.ShouldContain("the change itself", Case.Sensitive);
+
+        var plan = prompt.IndexOf("<plan>", StringComparison.Ordinal);
+        var previous = prompt.IndexOf("<previous-step>", StringComparison.Ordinal);
+        var change = prompt.IndexOf("<change>", StringComparison.Ordinal);
+
+        (plan >= 0 && plan < previous && previous < change).ShouldBeTrue("the blocks are out of order");
+    }
+
+    [Fact]
+    public void SecondReview_EveryKindOfFinding_IsListedWithItsStatusAnswerAndRaiser()
+    {
+        var fixedOne = Finding() with
+        {
+            Id = "R1-1",
+            Status = FindingStatus.Fixed,
+            History = [Answer(FindingAnswerKind.Fixed, "R1-1", "buffered in src/Reader.cs:2")],
+        };
+        var dropped = Finding() with
+        {
+            Id = "R1-2",
+            RaisedByRole = ReviewerRole.Second,
+            Round = 2,
+            Status = FindingStatus.Dropped,
+            History = [Answer(FindingAnswerKind.Dropped, "R1-2", "src/Reader.cs:2 already buffers")],
+        };
+        var duplicate = Finding() with { Id = "R2-3", Status = FindingStatus.Duplicate, DuplicateOf = "R1-1" };
+        var left = Finding() with
+        {
+            Id = "R2-4",
+            Status = FindingStatus.Left,
+            History = [Answer(FindingAnswerKind.NotFixed, "R2-4", "out of this card's scope")],
+        };
+        var open = Finding() with { Id = "R2-5" };
+        var failure = Finding() with
+        {
+            Id = "C1-6",
+            RaisedByKind = RunStepKind.Check,
+            What = "ReaderTests.Buffers fails",
+            File = null,
+            Line = null,
+            Breaks = null,
+            Failure = "ReaderTests.Buffers",
+        };
+
+        var prompt = AgentPrompts.SecondReview(
+            Brief,
+            "the plan",
+            "the previous",
+            "the change",
+            findings: new FindingsHanded(
+                [open], [open], [open], [], [fixedOne, dropped, duplicate, left, open, failure]));
+
+        prompt.ShouldContain("<finding id=\"R1-1\" bucket=\"MUST_FIX\" raised-by=\"the reviewer, round 1\" status=\"fixed\">", Case.Sensitive);
+        prompt.ShouldContain("answer: fixed: buffered in src/Reader.cs:2", Case.Sensitive);
+        prompt.ShouldContain("<finding id=\"R1-2\" bucket=\"MUST_FIX\" raised-by=\"the second reviewer, round 2\" status=\"dropped: src/Reader.cs:2 already buffers\">", Case.Sensitive);
+        prompt.ShouldContain("status=\"duplicate of R1-1\"", Case.Sensitive);
+        prompt.ShouldContain("status=\"left: out of this card's scope\"", Case.Sensitive);
+        prompt.ShouldContain("<finding id=\"R2-5\" bucket=\"MUST_FIX\" raised-by=\"the reviewer, round 1\" status=\"open\" yours-to-answer=\"true\">", Case.Sensitive);
+        prompt.ShouldContain("raised-by=\"a check\"", Case.Sensitive);
+        prompt.ShouldContain("failing test: ReaderTests.Buffers", Case.Sensitive);
+    }
+
+    [Fact]
+    public void SecondReview_Always_HoldsNoThreadAndNoAgainInstruction()
+    {
+        var prompt = AgentPrompts.For(
+            RunStepKind.Review,
+            Brief,
+            new AgentPrompts.PromptInput(
+                "the previous",
+                "the plan",
+                "the change",
+                Thread: [new AgentPrompts.ThreadEntry("Review, round 1", "the earlier replies")],
+                Findings: Handed(Finding()),
+                SecondReviewer: true));
+
+        prompt.ShouldNotContain("<review-thread>", Case.Sensitive);
+        prompt.ShouldNotContain("the earlier replies", Case.Sensitive);
+        prompt.ShouldNotContain("(again)", Case.Sensitive);
+        prompt.ShouldNotContain("If a review thread is above", Case.Sensitive);
+    }
+
+    [Fact]
+    public void SecondReview_WithFindings_RaisesAgainByIdOnlyWhatTheButtonTakesBack()
+    {
+        var prompt = AgentPrompts.For(
+            RunStepKind.Review,
+            Brief,
+            new AgentPrompts.PromptInput(
+                "the previous",
+                "the plan",
+                "the change",
+                Findings: Handed(Finding()),
+                SecondReviewer: true));
+
+        prompt.ShouldContain("and a duplicate's by the id it duplicates", Case.Sensitive);
+        prompt.ShouldContain("A problem in a left finding or in a check's failure is reported without an id", Case.Sensitive);
+        prompt.ShouldContain("raised again as the findings rule above says", Case.Sensitive);
+        prompt.ShouldNotContain("never under a new one", Case.Sensitive);
+    }
+
+    [Fact]
+    public void SecondReview_Always_StatesItsJob()
+    {
+        var prompt = AgentPrompts.SecondReview(Brief, "the plan", "the previous", "the change");
+
+        prompt.ShouldContain("you are the second reviewer", Case.Sensitive);
+        prompt.ShouldContain("Check every answer against the new code, never against the reply", Case.Sensitive);
+        prompt.ShouldContain("raise it again under its existing id when the findings rule above lets you", Case.Sensitive);
+    }
+
+    [Fact]
+    public void SecondReview_Always_KeepsTheReviewsReplySectionsSoItsMustFixListReads()
+    {
+        var prompt = AgentPrompts.SecondReview(Brief, "the plan", "the previous", "the change");
+
+        prompt.ShouldContain("A heading \"Must fix:\" and a numbered list.", Case.Sensitive);
+        prompt.ShouldContain("A heading \"Optional:\" and a numbered list of findings worth fixing", Case.Sensitive);
+        prompt.ShouldContain("A heading \"Nit:\" and a numbered list of minor findings", Case.Sensitive);
+        prompt.ShouldContain("A line beginning \"Assumptions:\"", Case.Sensitive);
+
+        // The sections the prompt names are the ones the run reads a Must fix list from.
+        var reply = "Must fix:\n1. R1-1 src/Reader.cs:2 still does not buffer.\nOptional:\n1. Rename the buffer.\nNit:\n1. Spacing.";
+
+        StepReply.MustFixFindingsOf(reply).ShouldHaveSingleItem().ShouldContain("R1-1", Case.Sensitive);
+    }
+
+    [Fact]
+    public void SecondReview_WithFindings_TellsItToAnswerItsOwnAndRaiseTheRestAgainById()
+    {
+        var prompt = AgentPrompts.SecondReview(
+            Brief, "the plan", "the previous", "the change", findings: Handed(Finding()));
+
+        prompt.ShouldContain("`report_finding` button", Case.Sensitive);
+        prompt.ShouldContain("A problem the findings above already hold is raised again as the findings rule above says: by its id", Case.Sensitive);
+        prompt.ShouldContain("`answer_finding` button", Case.Sensitive);
+    }
+
+    [Fact]
+    public void SecondReview_WithoutFindingsHanded_HasNoFindingsBlockAndNoReportSentence()
+    {
+        var prompt = AgentPrompts.SecondReview(Brief, "the plan", "the previous", "the change");
+
+        prompt.ShouldNotContain("<findings>", Case.Sensitive);
+        prompt.ShouldNotContain("`report_finding` button", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Fix_AfterTwoReviewers_IsHandedBothLabelledByRoleTheReviewersFirst()
+    {
+        var prompt = AgentPrompts.Fix(
+            Brief,
+            "the plan",
+            "the lone review's words",
+            reviews:
+            [
+                new AgentPrompts.ThreadEntry("the reviewer", "the journey words"),
+                new AgentPrompts.ThreadEntry("the second reviewer", "the second words"),
+            ]);
+
+        var journey = prompt.IndexOf("<review reviewer=\"the reviewer\">", StringComparison.Ordinal);
+        var second = prompt.IndexOf("<review reviewer=\"the second reviewer\">", StringComparison.Ordinal);
+
+        (journey >= 0 && journey < second).ShouldBeTrue("the two reviews are missing or out of order");
+        prompt.IndexOf("the journey words", StringComparison.Ordinal).ShouldBeGreaterThan(journey);
+        prompt.IndexOf("the second words", StringComparison.Ordinal).ShouldBeGreaterThan(second);
+        prompt.ShouldNotContain("the lone review's words", Case.Sensitive);
+        prompt.ShouldContain("two fresh reviewers have read the change", Case.Sensitive);
+        prompt.ShouldContain("DUPLICATE of the other's id", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Fix_AfterOneReviewer_IsHandedItAsItAlwaysWas()
+    {
+        var prompt = AgentPrompts.Fix(Brief, "the plan", "the review");
+
+        prompt.ShouldContain("a fresh reviewer has read the change", Case.Sensitive);
+        prompt.ShouldNotContain("<review reviewer=", Case.Sensitive);
+        prompt.ShouldNotContain("DUPLICATE of the other's id", Case.Sensitive);
+    }
+
+    [Fact]
+    public void For_FixWithBothReviewers_PassesThemToTheFixPrompt()
+    {
+        IReadOnlyList<AgentPrompts.ThreadEntry> reviews =
+        [
+            new AgentPrompts.ThreadEntry("the reviewer", "the journey words"),
+            new AgentPrompts.ThreadEntry("the second reviewer", "the second words"),
+        ];
+
+        AgentPrompts.For(
+                RunStepKind.Edit,
+                Brief,
+                new AgentPrompts.PromptInput(
+                    "the second words", "the plan", AfterAgentStep: RunStepKind.Review, BothReviewers: reviews))
+            .ShouldBe(AgentPrompts.Fix(Brief, "the plan", "the second words", reviews: reviews));
+    }
+
+    private static FindingHistory Answer(FindingAnswerKind kind, string id, string because) => new()
+    {
+        Step = 5,
+        Answer = new FindingAnswer { Id = id, Answer = kind, Because = because },
+    };
+
     private static LedgerFinding Finding() => new()
     {
         Id = "R1-2",

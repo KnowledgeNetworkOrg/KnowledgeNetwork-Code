@@ -160,6 +160,20 @@ public interface IStepCommits
     Task RestoreAsync(string directory, string commit, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Puts the named files back to a commit's version and touches nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <b>Never throws</b> for a file git refuses: one the commit does not hold stays as it is, and
+    /// the others still go back. The caller is putting back files it moved or rebuilt, and a file it
+    /// cannot put back is no reason to fail the step or the retry around it.
+    /// </remarks>
+    Task RestoreFilesAsync(
+        string directory,
+        string commit,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Pushes a working copy's branch to <c>origin</c>, letting a failure through.
     /// </summary>
     /// <remarks>
@@ -440,6 +454,30 @@ public sealed class StepCommits(
         // step would then become a merge. Forgotten here so a retried Resolve merges from scratch;
         // the index and the working tree are already at the starting point.
         await git.TryRunAsync(directory, ["merge", "--quit"], cancellationToken: cancellationToken);
+    }
+
+    public async Task RestoreFilesAsync(
+        string directory,
+        string commit,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        foreach (var path in paths)
+        {
+            // One path to a command, because a path the commit does not hold fails the whole of it.
+            // Literal, for the reason the staging above is.
+            var restored = await git.TryRunAsync(
+                directory,
+                ["--literal-pathspecs", "checkout", commit, "--", path],
+                cancellationToken: cancellationToken);
+
+            if (!restored.Succeeded)
+            {
+                logger.LogDebug(
+                    "Could not restore {Path} from {Commit} in {Directory}: {Stderr}",
+                    path, commit, directory, restored.StandardError.Trim());
+            }
+        }
     }
 
     public async Task PushOrThrowAsync(

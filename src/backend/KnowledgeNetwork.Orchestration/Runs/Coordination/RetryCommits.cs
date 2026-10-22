@@ -48,6 +48,13 @@ public sealed class RetryCommits(
     }
 
     /// <summary>
+    /// Puts a retried Review's partner's words file and the run's record file back from the branch's
+    /// last commit, so what the ended attempt left holds neither the removal nor the rebuilt record.
+    /// </summary>
+    internal Task RestorePartnerAsync(Run run, int position, string directory, CancellationToken token) =>
+        ReviewerIsolation.RestoreAsync(run, position, directory, commits, token);
+
+    /// <summary>
     /// Commits what the ended attempt left in the working copy, marked with the step's own ending:
     /// the outcome word for its state, and this attempt's number and cause.
     /// </summary>

@@ -53,6 +53,24 @@ public static class RunEdits
         });
 
     /// <summary>
+    /// The step as it read before it ended: running, with no finish, sentence, commit, verdict or
+    /// findings. The run's record file is rebuilt from this while the step's partner reads it, so
+    /// the partner's ending is not on the page (ADR-013 §5).
+    /// </summary>
+    public static Run Unended(this Run run, int position) =>
+        run.WithStep(position, step => step with
+        {
+            State = RunStepState.Running,
+            FinishedAt = null,
+            Detail = null,
+            Commit = null,
+            RanWith = null,
+            ReviewVerdict = null,
+            Findings = null,
+            FilesCommittedApart = Array.Empty<string>(),
+        });
+
+    /// <summary>
     /// Puts new steps directly after a step, each placed in the stage given.
     /// </summary>
     /// <remarks>

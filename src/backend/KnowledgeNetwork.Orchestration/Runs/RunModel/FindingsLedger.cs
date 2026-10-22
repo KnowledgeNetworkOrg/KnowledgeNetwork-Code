@@ -38,10 +38,14 @@ public static class FindingsLedger
     }
 
     /// <summary>What a step at <paramref name="position"/> is handed and may press about.</summary>
+    /// <remarks>
+    /// A second reviewer is handed the ledger as it stood before its partner's review of the same
+    /// round, so the partner's reports and answers are not in it (ADR-013 §5).
+    /// </remarks>
     public static FindingsHanded ForStep(Run run, int position)
     {
-        var state = Apply(run, position);
         var step = run.Steps[position];
+        var state = Apply(run, position, PartnerBefore(run, position));
         var known = state.Order.Select(id => state.Findings[id].ToLedgerFinding()).ToList();
         var open = known
             .Where(finding => finding.Status is FindingStatus.Open or FindingStatus.ClaimedFixed)
@@ -84,6 +88,14 @@ public static class FindingsLedger
 
         return new FindingsHanded(open, [], [], [], known);
     }
+
+    /// <summary>The position of a second reviewer's partner when it ran before it, else null.</summary>
+    private static int? PartnerBefore(Run run, int position) =>
+        run.Steps[position] is { Kind: RunStepKind.Review, ReviewerRole: ReviewerRole.Second }
+        && LoopRules.PartnerOf(run, position) is { } partner
+        && partner < position
+            ? partner
+            : null;
 
     /// <summary>Whether a Review may answer a finding another Review raised.</summary>
     /// <remarks>Only a Review of the same role answers a Review's finding (ADR-013 §4).</remarks>
@@ -146,7 +158,7 @@ public static class FindingsLedger
         return null;
     }
 
-    private static State Apply(Run run, int count)
+    private static State Apply(Run run, int count, int? skipped = null)
     {
         var steps = run.Steps.Concat(run.DroppedSteps)
             .GroupBy(step => step.Id)
@@ -156,6 +168,11 @@ public static class FindingsLedger
 
         for (var position = 0; position < count && position < run.Steps.Count; position++)
         {
+            if (position == skipped)
+            {
+                continue;
+            }
+
             var step = run.Steps[position];
             var pressed = step.Findings;
 

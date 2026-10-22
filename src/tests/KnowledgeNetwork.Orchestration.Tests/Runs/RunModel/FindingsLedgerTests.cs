@@ -595,6 +595,85 @@ public sealed class FindingsLedgerTests
         finding.History.ShouldNotContain(entry => entry.Step == run.Steps[1].Id && entry.Missed);
     }
 
+    [Fact]
+    public void ForStep_SecondReviewer_LeavesOutItsPartnersReportsAndAnswers()
+    {
+        var run = SecondReviewerAfterItsPartner();
+
+        var handed = FindingsLedger.ForStep(run, 3);
+
+        // R2-2 is what the partner raised in the same round, and the partner's FIXED on R1-1 is not
+        // counted: the Fix's claim is all the second reviewer is to check against the code.
+        handed.Known.Select(finding => finding.Id).ShouldBe(["R1-1"]);
+        handed.Known.Single().Status.ShouldBe(FindingStatus.ClaimedFixed);
+        handed.Open.Select(finding => finding.Id).ShouldBe(["R1-1"]);
+    }
+
+    [Fact]
+    public void ForStep_SecondReviewer_KeepsAnEarlierRoundsFindingWithTheFixsAnswer()
+    {
+        var run = SecondReviewerAfterItsPartner();
+
+        var history = FindingsLedger.ForStep(run, 3).Known.Single().History;
+
+        var answer = history.ShouldHaveSingleItem();
+
+        answer.Step.ShouldBe(run.Steps[1].Id);
+        answer.Answer!.Answer.ShouldBe(FindingAnswerKind.Fixed);
+        answer.Answer.Because.ShouldBe("buffered");
+    }
+
+    [Fact]
+    public void ForStep_SecondReviewerWithNoPartnerBeforeIt_SeesEveryEarlierStep()
+    {
+        // A Fix between the two reviews makes them partners of no one (a new round), so nothing is cut.
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second))
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(1, step => step with { Findings = Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "buffered")) });
+
+        FindingsLedger.ForStep(run, 2).Known.Select(finding => finding.Id).ShouldBe(["R1-1"]);
+    }
+
+    [Fact]
+    public void Of_SecondReviewersPartner_StillKeepsWhatThePartnerRaised()
+    {
+        // The cut is only for what the second reviewer is handed; the run's own ledger holds both.
+        var run = SecondReviewerAfterItsPartner();
+
+        run.Findings.Select(finding => finding.Id).ShouldBe(["R1-1", "R2-2"]);
+    }
+
+    /// <summary>
+    /// A journey Review that raised R1-1, the Fix that answered it, the journey reviewer's next review
+    /// — which answered R1-1 FIXED and raised R2-2 — and the second reviewer right after it.
+    /// </summary>
+    private static Run SecondReviewerAfterItsPartner() =>
+        RunBuilder.WithSteps(
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews),
+                StepBuilder.Edit().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1),
+                StepBuilder.Review().InStage(RunStage.Review).InTheBlock(RunStepBlockPart.Reviews)
+                    .InsertedBy(RunStepOrigin.ReviewLoop, 1).AsReviewer(ReviewerRole.Second))
+            .Build()
+            .WithStep(0, step => step with { Findings = Reported(Report("R1-1")) })
+            .WithStep(1, step => step with { Findings = Answered(AnswerAt("R1-1", FindingAnswerKind.Fixed, "buffered")) })
+            .WithStep(2, step => step with
+            {
+                Findings = new StepFindings
+                {
+                    Reports = [Report("R2-2")],
+                    Answers = [AnswerAt("R1-1", FindingAnswerKind.Fixed)],
+                },
+            });
+
     private static Run TwoReviewersWithAFindingEach()
     {
         var run = RunBuilder.WithSteps(

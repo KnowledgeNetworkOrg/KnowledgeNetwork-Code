@@ -962,6 +962,10 @@ public sealed class RunCoordinator(
 
             try
             {
+                // A reviewer stopped with its partner's words still moved aside leaves the working copy
+                // without them, and the commit below stages everything.
+                await _parts.RetryCommits.RestorePartnerAsync(run, position, directory, _stopping.Token);
+
                 // What the ended attempt left is committed, never discarded.
                 if (await commits.AnythingChangedAsync(directory, _stopping.Token))
                 {

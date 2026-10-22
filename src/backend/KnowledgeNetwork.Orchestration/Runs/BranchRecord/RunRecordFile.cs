@@ -59,7 +59,13 @@ public sealed class RunRecordFile(ILogger<RunRecordFile> logger) : IRunRecordFil
     /// </remarks>
     public const string Folder = ".kncode";
 
-    public string PathOf(Run run) => $"{Folder}/runs/{run.Id}.md";
+    public string PathOf(Run run) => RelativePathOf(run);
+
+    /// <summary>
+    /// <see cref="PathOf"/> for a caller with no record file in hand, such as a retry putting the
+    /// page back from a commit.
+    /// </summary>
+    public static string RelativePathOf(Run run) => $"{Folder}/runs/{run.Id}.md";
 
     public async Task WriteAsync(
         Run run,

@@ -110,6 +110,19 @@ public sealed class IStepCommitsTests
     }
 
     [Fact]
+    public async Task RestoreFilesAsync_NotOverridden_PassesToInner()
+    {
+        IReadOnlyList<string> paths = ["a.md", "b.md"];
+        var inner = Substitute.For<IStepCommits>();
+
+        var commits = new PassThrough(inner);
+
+        await commits.RestoreFilesAsync("somewhere", "9f3b0cb", paths, Token);
+
+        await inner.Received(1).RestoreFilesAsync("somewhere", "9f3b0cb", paths, Token);
+    }
+
+    [Fact]
     public async Task PushOrThrowAsync_NotOverridden_PassesToInner()
     {
         var inner = Substitute.For<IStepCommits>();

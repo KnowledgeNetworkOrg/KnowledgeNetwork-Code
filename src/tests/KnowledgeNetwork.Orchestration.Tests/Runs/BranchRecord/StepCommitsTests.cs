@@ -513,6 +513,37 @@ public sealed class StepCommitsTests
     }
 
     [NeedsGitFact]
+    public async Task RestoreFilesAsync_MissingAndChangedFiles_PutsBackOnlyThoseNamed()
+    {
+        using var repository = await TempRepository.NewAsync();
+
+        await repository.WriteAsync("gone.txt", "gone\n");
+        await repository.WriteAsync("changed.txt", "before\n");
+        await repository.WriteAsync("other.txt", "other\n");
+        await repository.Commits.WriteAsync(new StepCommitRequest
+        {
+            Directory = repository.Path,
+            Subject = "The starting point",
+            StageEverything = true,
+        });
+
+        var head = await repository.Commits.HeadAsync(repository.Path);
+
+        File.Delete(Path.Combine(repository.Path, "gone.txt"));
+        await repository.WriteAsync("changed.txt", "after\n");
+        await repository.WriteAsync("other.txt", "other, edited\n");
+
+        // A path the commit does not hold is refused by git, and the others still go back.
+        await repository.Commits.RestoreFilesAsync(
+            repository.Path, head, ["never-committed.txt", "gone.txt", "changed.txt"]);
+
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "gone.txt"))).Replace("\r\n", "\n").ShouldBe("gone\n");
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "changed.txt"))).Replace("\r\n", "\n").ShouldBe("before\n");
+        (await File.ReadAllTextAsync(Path.Combine(repository.Path, "other.txt"))).Replace("\r\n", "\n").ShouldBe("other, edited\n");
+        (await repository.Commits.HeadAsync(repository.Path)).ShouldBe(head);
+    }
+
+    [NeedsGitFact]
     public async Task RestoreAsync_MergeInProgress_LeavesNoMergeOpen()
     {
         // A merge left open survives read-tree, and the next commit of any step would then become a

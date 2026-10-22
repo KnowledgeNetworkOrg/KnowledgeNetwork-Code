@@ -39,6 +39,13 @@ internal abstract class DelegatingStepCommits : IStepCommits
         string directory, string commit, CancellationToken cancellationToken = default) =>
         Inner.RestoreAsync(directory, commit, cancellationToken);
 
+    public virtual Task RestoreFilesAsync(
+        string directory,
+        string commit,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default) =>
+        Inner.RestoreFilesAsync(directory, commit, paths, cancellationToken);
+
     public virtual Task PushOrThrowAsync(
         string directory, string branch, CancellationToken cancellationToken = default) =>
         Inner.PushOrThrowAsync(directory, branch, cancellationToken);

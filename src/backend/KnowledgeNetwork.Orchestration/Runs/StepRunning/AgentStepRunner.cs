@@ -168,6 +168,29 @@ public sealed class AgentStepRunner(
                 }
             }
 
+            // Released on every way out of this block, before FinishAsync writes the step's record
+            // and commit, so neither commit sees the partner's words file as removed.
+            ReviewerIsolation? isolation;
+
+            try
+            {
+                isolation = await ReviewerIsolation.BeginAsync(
+                    run, position, directory, record, logger, cancellationToken, commits);
+            }
+            catch (Exception ex) when (DiskErrors.Includes(ex))
+            {
+                logger.LogWarning(ex, "Run {RunId} could not set its {Step} step apart from its partner's words", run.Id, step.Name);
+
+                return new AgentStepResult
+                {
+                    Succeeded = false,
+                    Detail = "The other reviewer's words could not be moved out of the working copy, so the review did not run.",
+                    Outcome = AgentOutcome.CouldNotRun,
+                };
+            }
+
+            await using var apart = isolation;
+
             var (prompt, nothingToAnswer) = await instructions.PromptAsync(
                 run, position, brief, directory, afterAgentStep, cancellationToken, conflicted);
 
@@ -869,6 +892,10 @@ public sealed class AgentStepRunner(
 
             var stepBase = await commits.HeadAsync(directory, cancellationToken);
             var description = await agents.Get(step.Agent ?? run.Agent).DescribeAsync(cancellationToken);
+
+            // The step normally puts its partner's words back itself; this is for a stop that did
+            // not let it, since the commit below stages everything and would record them as removed.
+            await ReviewerIsolation.RestoreAsync(run, position, directory, commits, cancellationToken);
 
             // The record shows the run as the row is about to: this step cancelled and everything
             // after it waiting, drawn as skipped, so the branch and the board agree once the row
