@@ -36,7 +36,7 @@ public sealed class RunCancelling(
     /// </para>
     /// </remarks>
     /// <param name="offerRoom">Offers the queue its room once the cancel is done or refused.</param>
-    internal async Task<CancelResult?> CancelHeldAsync(string id, Action offerRoom, CancellationToken stopping)
+    internal async Task<PersonActionResult?> CancelHeldAsync(string id, Action offerRoom, CancellationToken stopping)
     {
         LiveAttempt attempt;
 
@@ -54,7 +54,7 @@ public sealed class RunCancelling(
 
             if (Uncancellable(run) is { } early)
             {
-                return RunCoordinator.CancelRefused(early);
+                return PersonActionResult.Refused(early);
             }
 
             attempt = live.AttemptFor(id, stopping);
@@ -82,7 +82,7 @@ public sealed class RunCancelling(
 
             if (refusal is not null)
             {
-                return RunCoordinator.CancelRefused(refusal);
+                return PersonActionResult.Refused(refusal);
             }
 
             // Reaches the agent, not only the record: cancelling a streaming process kills its whole
@@ -116,7 +116,7 @@ public sealed class RunCancelling(
             catch (TimeoutException)
             {
                 // The work is slow, so the request answers and the cancel goes on in the background.
-                return new CancelResult
+                return new PersonActionResult
                 {
                     Succeeded = true,
                     StillStopping = true,
@@ -149,7 +149,7 @@ public sealed class RunCancelling(
     /// so an unobserved task cannot crash anything.
     /// </para>
     /// </remarks>
-    private async Task<CancelResult?> FinishAsync(
+    private async Task<PersonActionResult?> FinishAsync(
         string id, LiveAttempt attempt, Action offerRoom, CancellationToken stopping)
     {
         try
@@ -163,7 +163,7 @@ public sealed class RunCancelling(
         {
             logger.LogError(ex, "Run {RunId} could not finish being cancelled", id);
 
-            return RunCoordinator.CancelRefused("The cancel could not be recorded, so the run may not be cancelled.");
+            return PersonActionResult.Refused("The cancel could not be recorded, so the run may not be cancelled.");
         }
         finally
         {
@@ -207,7 +207,7 @@ public sealed class RunCancelling(
     /// Records a cancel once the run's work is at rest: what the agent left committed and pushed,
     /// any draft closed, the step cancelled, the transcript closed. The steps after it stay waiting.
     /// </summary>
-    private async Task<CancelResult?> CancelAtRestAsync(string id, CancellationToken stopping)
+    private async Task<PersonActionResult?> CancelAtRestAsync(string id, CancellationToken stopping)
     {
         if (runs.Find(id) is not { } run)
         {
@@ -218,7 +218,7 @@ public sealed class RunCancelling(
         // that failed just before. That ending is what happened, so it is kept.
         if (run.State.IsEnded() || run.CurrentPosition is not { } position)
         {
-            return RunCoordinator.CancelRefused("This run ended by itself before it could be cancelled.");
+            return PersonActionResult.Refused("This run ended by itself before it could be cancelled.");
         }
 
         // Recording a cancel is bounded: a commit or a GitHub close that hangs must not leave the
@@ -280,12 +280,12 @@ public sealed class RunCancelling(
             {
                 return runs.Find(id) is null
                     ? null
-                    : RunCoordinator.CancelRefused("This run ended by itself before it could be cancelled.");
+                    : PersonActionResult.Refused("This run ended by itself before it could be cancelled.");
             }
 
             logger.LogInformation("Run {RunId} was cancelled at {Step}.", id, step.Name);
 
-            return new CancelResult { Succeeded = true, Detail = $"The run was cancelled at {RunCoordinator.Name(step)}." };
+            return new PersonActionResult { Succeeded = true, Detail = $"The run was cancelled at {RunCoordinator.Name(step)}." };
         }
         finally
         {

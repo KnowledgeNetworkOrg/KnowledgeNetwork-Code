@@ -4,6 +4,7 @@ using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.GitHub;
 using KnowledgeNetwork.Orchestration.Power;
 using KnowledgeNetwork.Orchestration.Processes;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using KnowledgeNetwork.Orchestration.Runs.RunModel;
 using KnowledgeNetwork.Orchestration.Runs.Storage;
 using KnowledgeNetwork.Orchestration.Workspaces;
@@ -261,7 +262,7 @@ public sealed partial class RunCoordinatorTests
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();
-            refused.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
+            refused.Detail.ShouldContain(PersonActionResult.Busy.Detail, Case.Sensitive);
 
             release.SetResult();
 
@@ -309,7 +310,7 @@ public sealed partial class RunCoordinatorTests
 
             refused.ShouldNotBeNull();
             refused.Succeeded.ShouldBeFalse();
-            refused.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
+            refused.Detail.ShouldContain(PersonActionResult.Busy.Detail, Case.Sensitive);
             store.Find(started.Id).ShouldNotBeNull();
 
             release.SetResult();

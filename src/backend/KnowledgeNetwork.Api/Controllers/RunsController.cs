@@ -295,8 +295,9 @@ public class RunsController(
     /// Retries an ended run from the step that ended it, as its next attempt.
     /// </summary>
     /// <remarks>
-    /// Accepted rather than OK, like an answer: the steps it carries on into take minutes. No
-    /// cancellation token, like the cancel: a browser hanging up must not leave it half recorded.
+    /// Accepted rather than OK, like an answer: the steps it carries on into take minutes. Its token
+    /// ends only the wait for a pass to unwind, before anything is retried: the retry itself never
+    /// sees it, for the reason the cancel takes none.
     /// </remarks>
     [HttpPost("{id}/retry")]
     [ProducesResponseType(typeof(Run), StatusCodes.Status202Accepted)]
@@ -304,7 +305,9 @@ public class RunsController(
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Retry(string id)
     {
-        var result = await runs.RetryAsync(id);
+        using var stopWaiting = StopWaiting();
+
+        var result = await runs.RetryAsync(id, stopWaiting.Token);
 
         if (result is null)
         {
@@ -366,7 +369,7 @@ public class RunsController(
     [ProducesResponseType(StatusCodes.Status502BadGateway)]
     public async Task<IActionResult> Merge(string id)
     {
-        MergeResult? result;
+        PersonActionResult? result;
 
         using var stopWaiting = StopWaiting();
 
@@ -395,8 +398,8 @@ public class RunsController(
     }
 
     /// <summary>
-    /// Ends a merge's or a discard's wait for a pass to unwind when the browser hangs up or the
-    /// tool starts stopping, so neither holds the shutdown. The act itself never sees it.
+    /// Ends a retry's, a merge's or a discard's wait for a pass to unwind when the browser hangs up
+    /// or the tool starts stopping, so none holds the shutdown. The act itself never sees it.
     /// </summary>
     private CancellationTokenSource StopWaiting() =>
         CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted, lifetime.ApplicationStopping);

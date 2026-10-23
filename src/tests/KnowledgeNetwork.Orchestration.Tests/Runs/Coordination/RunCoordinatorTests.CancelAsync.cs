@@ -478,7 +478,7 @@ public sealed partial class RunCoordinatorTests
 
             second.ShouldNotBeNull();
             second.Succeeded.ShouldBeFalse();
-            second.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
+            second.Detail.ShouldContain(PersonActionResult.Busy.Detail, Case.Sensitive);
 
             (await first)!.Succeeded.ShouldBeTrue();
             steps.CancelledAt.ToArray().ShouldBe([2]);
@@ -775,7 +775,7 @@ public sealed partial class RunCoordinatorTests
     /// Starts a run whose Edit waits on its token, and cancels it once Edit is under way.
     /// </summary>
     /// <returns>The run as stored after the cancel, and what the cancel said.</returns>
-    private static async Task<(Run Run, CancelResult? Result)> CancelDuringEdit(
+    private static async Task<(Run Run, PersonActionResult? Result)> CancelDuringEdit(
         SqliteRunStore store,
         RunCoordinator coordinator,
         WaitingSteps steps)
@@ -1000,7 +1000,7 @@ public sealed partial class RunCoordinatorTests
 
             second.ShouldNotBeNull();
             second.Succeeded.ShouldBeFalse();
-            second.Detail.ShouldContain("already being answered or cancelled", Case.Sensitive);
+            second.Detail.ShouldContain(PersonActionResult.Busy.Detail, Case.Sensitive);
 
             workspaces.Release();
 
@@ -1038,7 +1038,7 @@ public sealed partial class RunCoordinatorTests
 
             retry.ShouldNotBeNull();
             retry.Succeeded.ShouldBeFalse();
-            retry.Detail.ShouldContain("already being answered, cancelled or retried", Case.Sensitive);
+            retry.Detail.ShouldContain(PersonActionResult.Busy.Detail, Case.Sensitive);
 
             workspaces.Release();
 

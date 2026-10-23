@@ -77,8 +77,12 @@ public interface IRunCoordinator
     /// not leave the run forgotten with its pull request still open.
     /// </remarks>
     /// <param name="stopWaiting">Ends only the wait for a pass to unwind, before anything is undone.</param>
-    /// <returns>Null if there is no such run; otherwise whether it was discarded.</returns>
-    Task<DiscardResult?> DiscardAsync(string id, CancellationToken stopWaiting = default);
+    /// <returns>
+    /// Null if there is no such run; otherwise whether it was discarded. A run that cannot be
+    /// discarded yet — it is still working, or its pass is still coming to rest — is a refusal rather
+    /// than a failure: the discard did not apply, and the run is left exactly as it was.
+    /// </returns>
+    Task<PersonActionResult?> DiscardAsync(string id, CancellationToken stopWaiting = default);
 
     /// <summary>
     /// Answers a run waiting at a person's step: writes the words into that step's file, commits
@@ -96,8 +100,13 @@ public interface IRunCoordinator
     /// Each open held file's Allow or Drop, when the decision carries them. A file named twice, or one
     /// the decision does not carry, is refused.
     /// </param>
-    /// <returns>Null if there is no such run; otherwise whether the answer was taken.</returns>
-    Task<AnswerResult?> AnswerAsync(
+    /// <returns>
+    /// Null if there is no such run; otherwise whether the answer was taken. A run that is not
+    /// waiting at a person's step is a refusal rather than a failure: the answer did not apply, and
+    /// the run is left exactly as it was. A file or a commit that could not be written is also a
+    /// refusal, because the answer is only taken when its file is sealed by its commit.
+    /// </returns>
+    Task<PersonActionResult?> AnswerAsync(
         string id,
         string words,
         DecideAnswer? answer = null,
@@ -115,16 +124,20 @@ public interface IRunCoordinator
     /// <para>
     /// The agent is ended before this answers, but the work it was in the middle of may take
     /// minutes to come to rest. The request waits only <see cref="RunOptions.CancelWaitSeconds"/>
-    /// for that: when it is still going, the result is <see cref="CancelResult.StillStopping"/> and
-    /// the cancel finishes in the background, holding the run's writer slot until it does.
+    /// for that: when it is still going, the result is <see cref="PersonActionResult.StillStopping"/>
+    /// and the cancel finishes in the background, holding the run's writer slot until it does.
     /// </para>
     /// <para>
     /// Takes no caller token, for the reason <see cref="MergeAsync"/> takes none: once the agent
     /// has been ended, a browser hanging up must not leave the cancel half recorded.
     /// </para>
     /// </remarks>
-    /// <returns>Null if there is no such run; otherwise whether it was cancelled.</returns>
-    Task<CancelResult?> CancelAsync(string id);
+    /// <returns>
+    /// Null if there is no such run; otherwise whether it was cancelled. A run that cannot be
+    /// cancelled — it has ended, or it has started publishing — is a refusal rather than a failure:
+    /// the cancel did not apply, and the run is left exactly as it was.
+    /// </returns>
+    Task<PersonActionResult?> CancelAsync(string id);
 
     /// <summary>
     /// Retries an ended run: the same run, working copy and branch, carrying on from the step that
@@ -138,8 +151,16 @@ public interface IRunCoordinator
     /// agent's session is not resumed, and nothing is ever reset or force-pushed (<c>ADR-003</c>
     /// rules 2–4; <c>STEP_MOVES_SPEC.md</c> §5).
     /// </remarks>
-    /// <returns>Null if there is no such run; otherwise whether the run was retried.</returns>
-    Task<RetryResult?> RetryAsync(string id);
+    /// <param name="stopWaiting">
+    /// Ends only the wait for a pass to unwind, before anything is retried.
+    /// </param>
+    /// <returns>
+    /// Null if there is no such run; otherwise whether the run was retried. A run that cannot be
+    /// retried — one that has not ended, a finished one, one whose working copy is gone, or one
+    /// whose last pass is still stopping after the wait — is a refusal rather than a failure: the
+    /// retry did not apply, and the run is left exactly as it was.
+    /// </returns>
+    Task<PersonActionResult?> RetryAsync(string id, CancellationToken stopWaiting = default);
 
     /// <summary>
     /// Resumes a run paused at a decision: the decision goes back to waiting, with its three
@@ -149,8 +170,12 @@ public interface IRunCoordinator
     /// A paused run is still live, so it is not retried: only leaving Paused is a resume. A run in
     /// any other state is refused with a sentence.
     /// </remarks>
-    /// <returns>Null if there is no such run; otherwise whether the run was resumed.</returns>
-    Task<ResumeResult?> ResumeAsync(string id);
+    /// <returns>
+    /// Null if there is no such run; otherwise whether the run was resumed. A run that cannot be
+    /// resumed — one that is not paused — is a refusal rather than a failure: the resume did not
+    /// apply, and the run is left exactly as it was.
+    /// </returns>
+    Task<PersonActionResult?> ResumeAsync(string id);
 
     /// <summary>
     /// The runs waiting to start, how many hold a place under the limit, and whether the queue is
@@ -188,9 +213,14 @@ public interface IRunCoordinator
     /// Ends only the wait for a pass to unwind, before anything is merged, so a person who gives up
     /// or a tool that is stopping is not held by it.
     /// </param>
-    /// <returns>Null if there is no such run.</returns>
+    /// <returns>
+    /// Null if there is no such run. A run with no pull request is a refusal rather than a failure:
+    /// there is nothing to merge, and the request did not apply. A GitHub that refuses to merge is
+    /// neither — it is an upstream failure, and it arrives as <see cref="GitHubCliException"/> before
+    /// this is ever built.
+    /// </returns>
     /// <exception cref="GitHubCliException">GitHub refused the merge.</exception>
-    Task<MergeResult?> MergeAsync(string id, CancellationToken stopWaiting = default);
+    Task<PersonActionResult?> MergeAsync(string id, CancellationToken stopWaiting = default);
 
     /// <summary>
     /// Visits every stored run once, meant to be called right after the tool starts.
@@ -508,32 +538,15 @@ public sealed class RunCoordinator(
         return words;
     }
 
-    public async Task<DiscardResult?> DiscardAsync(string id, CancellationToken stopWaiting = default)
-    {
-        // Held for the whole undo.
-        if (!_parts.Live.TryHoldWriter(id))
-        {
-            return runs.Find(id) is null
-                ? null
-                : DiscardRefused("This run is already being answered or cancelled.");
-        }
-
-        try
-        {
-            return await DiscardHeldAsync(id, undoPublished: true, stopWaiting);
-        }
-        finally
-        {
-            _parts.Live.ReleaseWriter(id);
-        }
-    }
+    public Task<PersonActionResult?> DiscardAsync(string id, CancellationToken stopWaiting = default) =>
+        WithWriterSlotAsync(id, () => DiscardHeldAsync(id, undoPublished: true, stopWaiting));
 
     /// <summary>The discard itself, with the run's one-writer slot already held by the caller.</summary>
     /// <param name="undoPublished">
     /// False only for <see cref="MergeAsync"/>, which has just merged the pull request or read it as
     /// merged, so there is nothing to undo and no need to read its state again.
     /// </param>
-    private async Task<DiscardResult?> DiscardHeldAsync(
+    private async Task<PersonActionResult?> DiscardHeldAsync(
         string id, bool undoPublished, CancellationToken stopWaiting = default)
     {
         if (runs.Find(id) is not { } run)
@@ -543,15 +556,12 @@ public sealed class RunCoordinator(
 
         if (!run.State.IsEnded())
         {
-            return DiscardRefused("This run has not ended, so cancel it first, then discard it.");
+            return PersonActionResult.Refused("This run has not ended, so cancel it first, then discard it.");
         }
 
-        await _parts.Live.StopJudgingAsync(id, stopWaiting, _stopping.Token);
-        await _parts.Live.UnwoundAsync(id, stopWaiting, _stopping.Token);
-
-        if (_parts.Live.IsStopping(id))
+        if (await NotYetAtRestAsync(id, stopWaiting) is { } notResting)
         {
-            return DiscardRefused("This run is still stopping, so try again in a moment.");
+            return notResting;
         }
 
         if (undoPublished)
@@ -561,12 +571,12 @@ public sealed class RunCoordinator(
             // The undo was cut short, so the run is kept for a Discard after the restart to finish.
             if (_stopping.IsCancellationRequested)
             {
-                return DiscardRefused("The tool is stopping, so the run is kept to be discarded once it starts again.");
+                return PersonActionResult.Refused("The tool is stopping, so the run is kept to be discarded once it starts again.");
             }
 
             if (!undo.DealtWith)
             {
-                return DiscardRefused("The pull request could not be closed on GitHub, so the run was kept. Try discarding again.");
+                return PersonActionResult.Refused("The pull request could not be closed on GitHub, so the run was kept. Try discarding again.");
             }
         }
 
@@ -607,278 +617,270 @@ public sealed class RunCoordinator(
         // The run may have been the one holding the queue.
         StartWaitingRuns();
 
-        return new DiscardResult { Succeeded = true, Detail = "The run was discarded." };
+        return new PersonActionResult { Succeeded = true, Detail = "The run was discarded." };
     }
 
-    /// <summary>The one sentence a run that cannot be discarded is told, for the caller to hand on.</summary>
-    private static DiscardResult DiscardRefused(string detail) => new() { Succeeded = false, Detail = detail };
-
-    public async Task<AnswerResult?> AnswerAsync(
+    public Task<PersonActionResult?> AnswerAsync(
         string id,
         string words,
         DecideAnswer? answer = null,
-        IReadOnlyList<HeldFileAnswer>? heldFiles = null)
+        IReadOnlyList<HeldFileAnswer>? heldFiles = null) =>
+        WithWriterSlotAsync(id, () => AnswerHeldAsync(id, words, answer, heldFiles));
+
+    private async Task<PersonActionResult?> AnswerHeldAsync(
+        string id,
+        string words,
+        DecideAnswer? answer,
+        IReadOnlyList<HeldFileAnswer>? heldFiles)
     {
-        // One writer per run. The window disables its box once an answer is sent, and this makes the
-        // endpoint itself refuse a second answer that races the first, or a cancel, rather than
-        // letting two commits and two continuations run over each other in one working copy.
-        if (!_parts.Live.TryHoldWriter(id))
+        // Held under the run's one writer slot, so a second answer or a cancel cannot race this one
+        // in the same working copy. Read only with the lock held. A request that read the run
+        // before taking it could be carrying a snapshot of a gate that another answer has since
+        // sealed, and answering from that snapshot would seal the gate twice and start a second walk
+        // over one working copy.
+        if (runs.Find(id) is not { } run)
         {
-            return Refused("This run is already being answered or cancelled.");
+            return null;
         }
 
-        try
+        if (WaitingAt(run) is not { } position)
         {
-            // Read only with the lock held. A request that read the run before taking it could be
-            // carrying a snapshot of a gate that another answer has since sealed, and answering from
-            // that snapshot would seal the gate twice and start a second walk over one working copy.
-            if (runs.Find(id) is not { } run)
-            {
-                return null;
-            }
+            return PersonActionResult.Refused("This run is not waiting for a person to answer.");
+        }
 
-            if (WaitingAt(run) is not { } position)
-            {
-                return Refused("This run is not waiting for a person to answer.");
-            }
+        var step = run.Steps[position];
+        var deciding = LoopRules.IsDecision(step);
+        var storedLockedFiles = step.Origin == RunStepOrigin.LockedFiles && step.Concerns is null;
+        var open = step.Concerns?
+            .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
+                && concern.Answer is null
+                && concern.File is { Length: > 0 })
+            .ToList() ?? [];
+        var sent = heldFiles ?? [];
 
-            var step = run.Steps[position];
-            var deciding = LoopRules.IsDecision(step);
-            var storedLockedFiles = step.Origin == RunStepOrigin.LockedFiles && step.Concerns is null;
-            var open = step.Concerns?
-                .Where(concern => concern.Kind == PauseConcernKind.LockedFiles
-                    && concern.Answer is null
-                    && concern.File is { Length: > 0 })
-                .ToList() ?? [];
-            var sent = heldFiles ?? [];
+        // A decision is answered by its choice, which its move names (ADR-009 §5). Words alone
+        // there would be recorded as a plain answer and resolve nothing, leaving the loop
+        // neither carried on nor ended.
+        if (deciding && answer is null)
+        {
+            return PersonActionResult.Refused(storedLockedFiles
+                ? "This run is at a decision: choose allow, drop or pause."
+                : "This run is at a decision: choose continue with feedback, continue without resolution or pause.");
+        }
 
-            // A decision is answered by its choice, which its move names (ADR-009 §5). Words alone
-            // there would be recorded as a plain answer and resolve nothing, leaving the loop
-            // neither carried on nor ended.
-            if (deciding && answer is null)
-            {
-                return Refused(storedLockedFiles
-                    ? "This run is at a decision: choose allow, drop or pause."
-                    : "This run is at a decision: choose continue with feedback, continue without resolution or pause.");
-            }
+        // Each decision offers its own choices: a loop's carry on, a locked-files decision stored
+        // before concerns its Allow and Drop (ADR-010, addendum of 2026-10-13).
+        if (deciding && !LoopRules.ChoicesAt(step).Contains(answer!.Value))
+        {
+            return PersonActionResult.Refused($"This decision does not offer {answer}.");
+        }
 
-            // Each decision offers its own choices: a loop's carry on, a locked-files decision stored
-            // before concerns its Allow and Drop (ADR-010, addendum of 2026-10-13).
-            if (deciding && !LoopRules.ChoicesAt(step).Contains(answer!.Value))
-            {
-                return Refused($"This decision does not offer {answer}.");
-            }
-
-            // Pause is not an answer to the loop: the run rests where it is, nothing is sealed and
-            // nothing is cancelled. This request already holds the run's one writer slot. It comes
-            // before the held files are read, so it writes nothing but the pause, whatever was sent.
-            if (deciding && answer == DecideAnswer.Pause)
-            {
-                if (_parts.StepMoves.Moving(id, position, StepEvent.Pause) is null)
-                {
-                    return runs.Find(id) is null
-                        ? null
-                        : Refused("The run had moved on and could not be paused.");
-                }
-
-                logger.LogInformation("Run {RunId} was paused at {Step}.", id, run.Steps[position].Name);
-
-                return new AnswerResult { Succeeded = true, Detail = "The run was paused." };
-            }
-
-            var answers = new Dictionary<string, DecideAnswer>(StringComparer.Ordinal);
-
-            foreach (var one in sent)
-            {
-                if (!answers.TryAdd(one.File, one.Answer))
-                {
-                    return Refused($"The held file `{one.File}` was named twice in one answer.");
-                }
-
-                if (one.Answer is not (DecideAnswer.Allow or DecideAnswer.Drop))
-                {
-                    return Refused($"`{one.File}` may only be allowed or dropped.");
-                }
-
-                if (!open.Any(concern => concern.File == one.File))
-                {
-                    return Refused($"`{one.File}` is not a held file this decision asks about.");
-                }
-            }
-
-            var unanswered = open
-                .Where(concern => !answers.ContainsKey(concern.File!))
-                .ToList();
-
-            // A held file is never published unanswered, so the run cannot be carried on as it is
-            // until each one has its Allow or Drop.
-            if (deciding && answer == DecideAnswer.ContinueWithoutResolution && unanswered.Count > 0)
-            {
-                return Refused(
-                    $"Continue without resolution is refused while `{unanswered[0].File}` has neither "
-                        + "Allow nor Drop: a held file is never published unanswered.");
-            }
-
-            var attempt = _parts.Live.AttemptFor(id, _stopping.Token);
-
-            PersonStepResult result;
-
-            try
-            {
-                result = await personSteps.AnswerAsync(
-                    run, position, words, attempt.Token, deciding ? answer : null, sent);
-            }
-            catch (Exception ex)
-            {
-                // The same boundary the agent loop keeps: nothing a step runner throws should reach
-                // a caller as a crash. An exception this late sealed nothing, so the run is left
-                // where it was — still waiting, and answerable again once the cause is dealt with.
-                logger.LogError(
-                    ex, "Run {RunId} could not take the answer at {Step}", id, run.Steps[position].Name);
-
-                return Refused("The answer could not be written, so the run is still waiting.");
-            }
-
-            if (!result.Succeeded)
-            {
-                // Nothing was sealed, so the run is left exactly where it was, still waiting.
-                return Refused(result.Detail);
-            }
-
-            // The caller names the event: at a decision the answer itself, so the choice outlives
-            // the process (ADR-009 §5). Pause rested the run and never reaches here.
-            var answered = !deciding ? StepEvent.Answer : answer switch
-            {
-                DecideAnswer.ContinueWithFeedback => StepEvent.ContinueWithFeedback,
-                DecideAnswer.ContinueWithoutResolution => StepEvent.ContinueWithoutResolution,
-                DecideAnswer.Allow => StepEvent.Allow,
-                DecideAnswer.Drop => StepEvent.Drop,
-                _ => StepEvent.Answer,
-            };
-
-            var choice = deciding ? answer : null;
-
-            // The loop decides before the write, so its change is written with the answer that
-            // decided it (#194, #268). An answer the loop cannot take is still recorded, with only
-            // a warning.
-            var decision = choice is { } decisionAnswer
-                ? LoopRules.AfterAnswer(
-                    run,
-                    position,
-                    decisionAnswer,
-                    [.. sent.Where(one => one.Answer == DecideAnswer.Drop).Select(one => one.File)],
-                    unanswered)
-                : null;
-
-            if (decision?.NotTakenWarning is { } warning)
-            {
-                logger.LogWarning(warning, id);
-            }
-
-            // The answer is recorded in the same write as its sentence, so the reason is read back
-            // without the ending even when the loop takes no change after it.
-            Run? recorded;
-
-            try
-            {
-                recorded = _parts.StepMoves.Moving(
-                    id,
-                    position,
-                    answered,
-                    choice is { } chosen && run.Steps[position].Detail is { } reason
-                        ? LoopRules.AnsweredSentence(reason, chosen)
-                        : result.Detail,
-                    otherChanges: current =>
-                    {
-                        var answeredRun = current
-                            .Recording(position, result.Commit, sessionId: null)
-                            .WithStep(position, step => step with
-                            {
-                                Decision = choice ?? step.Decision,
-                                Concerns = step.Concerns is { } concerns
-                                    ? [.. concerns.Select(concern =>
-                                        concern.Kind == PauseConcernKind.LockedFiles
-                                            && concern.File is { } file
-                                            && answers.TryGetValue(file, out var one)
-                                                ? concern with { Answer = one }
-                                                : concern)]
-                                    : null,
-                            });
-
-                        return decision?.Change is { } change ? answeredRun.Applying(change) : answeredRun;
-                    });
-            }
-            catch (InvalidOperationException ex)
-            {
-                // One write, so the store rolled the answer back with its loop's change and the run
-                // still waits at the decision, where the person can answer it again (#194, #268).
-                logger.LogError(
-                    ex, "Run {RunId} could not record the answer at {Step} with its loop's change", id, run.Steps[position].Name);
-
-                return Refused("The answer could not be recorded, so the run is still waiting.");
-            }
-
-            if (recorded is null)
+        // Pause is not an answer to the loop: the run rests where it is, nothing is sealed and
+        // nothing is cancelled. This request already holds the run's one writer slot. It comes
+        // before the held files are read, so it writes nothing but the pause, whatever was sent.
+        if (deciding && answer == DecideAnswer.Pause)
+        {
+            if (_parts.StepMoves.Moving(id, position, StepEvent.Pause) is null)
             {
                 return runs.Find(id) is null
                     ? null
-                    : Refused("The answer was sealed, but the run had moved on and could not record it.");
+                    : PersonActionResult.Refused("The run had moved on and could not be paused.");
             }
 
-            if (decision is { Change: not null } decided && choice is { } logged)
+            logger.LogInformation("Run {RunId} was paused at {Step}.", id, run.Steps[position].Name);
+
+            return new PersonActionResult { Succeeded = true, Detail = "The run was paused." };
+        }
+
+        var answers = new Dictionary<string, DecideAnswer>(StringComparer.Ordinal);
+
+        foreach (var one in sent)
+        {
+            if (!answers.TryAdd(one.File, one.Answer))
             {
-                _parts.LoopLog.LogAfterAnswer(
-                    id, logged, decided, step.ForACheck == true, step.BlockPart, sent);
+                return PersonActionResult.Refused($"The held file `{one.File}` was named twice in one answer.");
             }
 
-            // The answer is a step that wrote a commit, so the draft's account is one step stale
-            // the moment it lands: rebuilt before the run carries on. Both happen after this
-            // request returns — the rebuild asks GitHub, and what comes next is an agent's work —
-            // so a person who sent an answer is not left holding a browser connection open.
-            // A restart closed every transcript, and this answer's next pass would publish into one.
-            events.Reopen(id);
+            if (one.Answer is not (DecideAnswer.Allow or DecideAnswer.Drop))
+            {
+                return PersonActionResult.Refused($"`{one.File}` may only be allowed or dropped.");
+            }
 
-            // The held-file pause the answer's own write added, if any: a reading that leaves a
-            // question open joins it rather than adding a second pause (ADR-014, addendum of 2026-10-14).
-            var heldPauseAdded = decision?.Change?.Added is { Count: > 0 } added
-                && added[0].Origin == RunStepOrigin.LockedFiles;
+            if (!open.Any(concern => concern.File == one.File))
+            {
+                return PersonActionResult.Refused($"`{one.File}` is not a held file this decision asks about.");
+            }
+        }
 
-            // The judge takes minutes to read an answer, so the reading and the asking again are a
-            // second write, outside the request that recorded the answer.
-            _parts.Walking.Launch(
+        var unanswered = open
+            .Where(concern => !answers.ContainsKey(concern.File!))
+            .ToList();
+
+        // A held file is never published unanswered, so the run cannot be carried on as it is
+        // until each one has its Allow or Drop.
+        if (deciding && answer == DecideAnswer.ContinueWithoutResolution && unanswered.Count > 0)
+        {
+            return PersonActionResult.Refused(
+                $"Continue without resolution is refused while `{unanswered[0].File}` has neither "
+                    + "Allow nor Drop: a held file is never published unanswered.");
+        }
+
+        var attempt = _parts.Live.AttemptFor(id, _stopping.Token);
+
+        PersonStepResult result;
+
+        try
+        {
+            result = await personSteps.AnswerAsync(
+                run, position, words, attempt.Token, deciding ? answer : null, sent);
+        }
+        catch (Exception ex)
+        {
+            // The same boundary the agent loop keeps: nothing a step runner throws should reach
+            // a caller as a crash. An exception this late sealed nothing, so the run is left
+            // where it was — still waiting, and answerable again once the cause is dealt with.
+            logger.LogError(
+                ex, "Run {RunId} could not take the answer at {Step}", id, run.Steps[position].Name);
+
+            return PersonActionResult.Refused("The answer could not be written, so the run is still waiting.");
+        }
+
+        if (!result.Succeeded)
+        {
+            // Nothing was sealed, so the run is left exactly where it was, still waiting.
+            return PersonActionResult.Refused(result.Detail);
+        }
+
+        // The caller names the event: at a decision the answer itself, so the choice outlives
+        // the process (ADR-009 §5). Pause rested the run and never reaches here.
+        var answered = !deciding ? StepEvent.Answer : answer switch
+        {
+            DecideAnswer.ContinueWithFeedback => StepEvent.ContinueWithFeedback,
+            DecideAnswer.ContinueWithoutResolution => StepEvent.ContinueWithoutResolution,
+            DecideAnswer.Allow => StepEvent.Allow,
+            DecideAnswer.Drop => StepEvent.Drop,
+            _ => StepEvent.Answer,
+        };
+
+        var choice = deciding ? answer : null;
+
+        // The loop decides before the write, so its change is written with the answer that
+        // decided it (#194, #268). An answer the loop cannot take is still recorded, with only
+        // a warning.
+        var decision = choice is { } decisionAnswer
+            ? LoopRules.AfterAnswer(
+                run,
+                position,
+                decisionAnswer,
+                [.. sent.Where(one => one.Answer == DecideAnswer.Drop).Select(one => one.File)],
+                unanswered)
+            : null;
+
+        if (decision?.NotTakenWarning is { } warning)
+        {
+            logger.LogWarning(warning, id);
+        }
+
+        // The answer is recorded in the same write as its sentence, so the reason is read back
+        // without the ending even when the loop takes no change after it.
+        Run? recorded;
+
+        try
+        {
+            recorded = _parts.StepMoves.Moving(
                 id,
-                attempt,
-                async () =>
+                position,
+                answered,
+                choice is { } chosen && run.Steps[position].Detail is { } reason
+                    ? LoopRules.AnsweredSentence(reason, chosen)
+                    : result.Detail,
+                otherChanges: current =>
+                {
+                    var answeredRun = current
+                        .Recording(position, result.Commit, sessionId: null)
+                        .WithStep(position, step => step with
+                        {
+                            Decision = choice ?? step.Decision,
+                            Concerns = step.Concerns is { } concerns
+                                ? [.. concerns.Select(concern =>
+                                    concern.Kind == PauseConcernKind.LockedFiles
+                                        && concern.File is { } file
+                                        && answers.TryGetValue(file, out var one)
+                                            ? concern with { Answer = one }
+                                            : concern)]
+                                : null,
+                        });
+
+                    return decision?.Change is { } change ? answeredRun.Applying(change) : answeredRun;
+                });
+        }
+        catch (InvalidOperationException ex)
+        {
+            // One write, so the store rolled the answer back with its loop's change and the run
+            // still waits at the decision, where the person can answer it again (#194, #268).
+            logger.LogError(
+                ex, "Run {RunId} could not record the answer at {Step} with its loop's change", id, run.Steps[position].Name);
+
+            return PersonActionResult.Refused("The answer could not be recorded, so the run is still waiting.");
+        }
+
+        if (recorded is null)
+        {
+            return runs.Find(id) is null
+                ? null
+                : PersonActionResult.Refused("The answer was sealed, but the run had moved on and could not record it.");
+        }
+
+        if (decision is { Change: not null } decided && choice is { } logged)
+        {
+            _parts.LoopLog.LogAfterAnswer(
+                id, logged, decided, step.ForACheck == true, step.BlockPart, sent);
+        }
+
+        // The answer is a step that wrote a commit, so the draft's account is one step stale
+        // the moment it lands: rebuilt before the run carries on. Both happen after this
+        // request returns — the rebuild asks GitHub, and what comes next is an agent's work —
+        // so a person who sent an answer is not left holding a browser connection open.
+        // A restart closed every transcript, and this answer's next pass would publish into one.
+        events.Reopen(id);
+
+        // The held-file pause the answer's own write added, if any: a reading that leaves a
+        // question open joins it rather than adding a second pause (ADR-014, addendum of 2026-10-14).
+        var heldPauseAdded = decision?.Change?.Added is { Count: > 0 } added
+            && added[0].Origin == RunStepOrigin.LockedFiles;
+
+        // The judge takes minutes to read an answer, so the reading and the asking again are a
+        // second write, outside the request that recorded the answer.
+        _parts.Walking.Launch(
+            id,
+            attempt,
+            async () =>
+            {
+                await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
+
+                if (await _parts.Walking.ReadAnswerAsync(id, position, heldPauseAdded, attempt, _stopping.Token))
                 {
                     await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
+                }
 
-                    if (await _parts.Walking.ReadAnswerAsync(id, position, heldPauseAdded, attempt, _stopping.Token))
-                    {
-                        await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
-                    }
+                await _parts.Walking.ContinueAsync(id, position + 1, attempt, _stopping.Token);
+            },
+            StartWaitingRuns,
+            _stopping.Token);
 
-                    await _parts.Walking.ContinueAsync(id, position + 1, attempt, _stopping.Token);
-                },
-                StartWaitingRuns,
-                _stopping.Token);
+        logger.LogInformation("Run {RunId} was answered at {Step}.", id, run.Steps[position].Name);
 
-            logger.LogInformation("Run {RunId} was answered at {Step}.", id, run.Steps[position].Name);
-
-            return new AnswerResult { Succeeded = true, Detail = result.Detail };
-        }
-        finally
-        {
-            _parts.Live.ReleaseWriter(id);
-        }
+        return new PersonActionResult { Succeeded = true, Detail = result.Detail };
     }
 
-    public async Task<CancelResult?> CancelAsync(string id)
+    public async Task<PersonActionResult?> CancelAsync(string id)
     {
         // The same one-writer slot an answer takes, so a cancel never races an answer being sealed
-        // into the same working copy.
+        // into the same working copy. It takes the slot itself rather than through the helper,
+        // because the background task it hands the slot to releases it.
         if (!_parts.Live.TryHoldWriter(id))
         {
-            return runs.Find(id) is null ? null : CancelRefused("This run is already being answered or cancelled.");
+            return BusyOrUnknown(id);
         }
 
         // The slot is the cancelling's to release: right away for a refusal, and otherwise only by
@@ -886,247 +888,238 @@ public sealed class RunCoordinator(
         return await _parts.Cancelling.CancelHeldAsync(id, StartWaitingRuns, _stopping.Token);
     }
 
-    /// <summary>The one sentence a run that cannot be cancelled is told, for the caller to hand on.</summary>
-    internal static CancelResult CancelRefused(string detail) => new() { Succeeded = false, Detail = detail };
+    public Task<PersonActionResult?> RetryAsync(string id, CancellationToken stopWaiting = default) =>
+        WithWriterSlotAsync(id, () => RetryHeldAsync(id, stopWaiting));
 
-    public async Task<RetryResult?> RetryAsync(string id)
+    private async Task<PersonActionResult?> RetryHeldAsync(string id, CancellationToken stopWaiting)
     {
-        // The same one-writer slot an answer and a cancel take, so a retry never races one of
-        // them, or another retry, in the same working copy.
-        if (!_parts.Live.TryHoldWriter(id))
+        // Read only with the slot held, so a request that read the run before taking it cannot
+        // retry from a snapshot another answer, cancel or retry has since moved past.
+        if (runs.Find(id) is not { } run)
         {
-            return runs.Find(id) is null
-                ? null
-                : RetryRefused("This run is already being answered, cancelled or retried.");
+            return null;
         }
+
+        // A run that is working, waiting at a person's step, or stopped between two steps has
+        // not ended; a finished run has nothing to go back to.
+        if (!run.State.IsEnded())
+        {
+            return PersonActionResult.Refused("This run has not ended, so there is nothing to retry.");
+        }
+
+        if (run.State is RunState.Finished)
+        {
+            return PersonActionResult.Refused("This run has finished, so there is nothing to retry.");
+        }
+
+        // An end-of-run judge session keeps the ended run's pass alive; it is stopped and waited
+        // for before the retry goes on, and never for a retry refused above (ADR-014 §2, decision 4).
+        // Waiting is what keeps a failing pass's report from reaching the board after this retry
+        // reports Started.
+        if (await NotYetAtRestAsync(id, stopWaiting) is { } notResting)
+        {
+            return notResting;
+        }
+
+        // The ended step is the run's one step that failed, was interrupted or was cancelled.
+        if (run.CurrentPosition is not { } position)
+        {
+            return PersonActionResult.Refused("This run has no step to retry.");
+        }
+
+        var step = run.Steps[position];
+
+        // Prepare has no working copy to go back to, and neither has a run that never made one.
+        if (step.Kind == RunStepKind.Prepare || run.Directory is not { Length: > 0 } directory)
+        {
+            return PersonActionResult.Refused("This run has no working copy to retry from, so run the card again.");
+        }
+
+        // A folder with no .git in it is no working copy, only what a deletion left, and git can
+        // be asked nothing there (#538).
+        if (!File.Exists(Path.Combine(directory, ".git")) && !Directory.Exists(Path.Combine(directory, ".git")))
+        {
+            return PersonActionResult.Refused("This run's working copy is gone, so run the card again.");
+        }
+
+        if (_parts.Workspaces.Find(run) is null)
+        {
+            return PersonActionResult.Refused("This run's working copy cannot be rebuilt, so run the card again.");
+        }
+
+        // A tool's or an agent's step that started but recorded no starting point cannot be
+        // taken back to the point it began at (#190). A step that ended before it began changed
+        // nothing, and a person's step never started.
+        var wentBack = step.Performer != RunPerformer.Person && step.StartedAt is not null;
+
+        if (wentBack && step.StartCommit is not { Length: > 0 })
+        {
+            return PersonActionResult.Refused("This step started but recorded no starting point, so it cannot be retried.");
+        }
+
+        var name = Name(step);
+        var attempt = step.Attempt;
+        string? head;
 
         try
         {
-            // Read only with the slot held, so a request that read the run before taking it cannot
-            // retry from a snapshot another answer, cancel or retry has since moved past.
-            if (runs.Find(id) is not { } run)
+            // A reviewer stopped with its partner's words still moved aside leaves the working copy
+            // without them, and the commit below stages everything.
+            await _parts.RetryCommits.RestorePartnerAsync(run, position, directory, _stopping.Token);
+
+            // What the ended attempt left is committed, never discarded.
+            if (await commits.AnythingChangedAsync(directory, _stopping.Token))
             {
-                return null;
+                await _parts.RetryCommits.CommitLeftBehindAsync(run, position, step, directory, attempt, _stopping.Token);
             }
 
-            // A run that is working, waiting at a person's step, or stopped between two steps has
-            // not ended; a finished run has nothing to go back to.
-            if (!run.State.IsEnded())
+            if (wentBack)
             {
-                return RetryRefused("This run has not ended, so there is nothing to retry.");
+                await _parts.RetryCommits.GoBackAsync(run, position, step, directory, name, attempt, _stopping.Token);
             }
 
-            if (run.State is RunState.Finished)
-            {
-                return RetryRefused("This run has finished, so there is nothing to retry.");
-            }
+            head = step.Performer == RunPerformer.Person
+                ? null
+                : await commits.HeadAsync(directory, _stopping.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Run {RunId} could not record its retry", id);
 
-            // An end-of-run judge session keeps the ended run's pass alive; it is stopped and
-            // waited for before the retry goes on, and never for a retry refused above (ADR-014 §2,
-            // decision 4).
-            await _parts.Live.StopJudgingAsync(id, _stopping.Token, _stopping.Token);
+            return PersonActionResult.Refused(
+                "What the run left could not be committed, so it was not retried. Its commits "
+                + "so far are kept, and it can be retried again.");
+        }
 
-            // The ended step is the run's one step that failed, was interrupted or was cancelled.
-            if (run.CurrentPosition is not { } position)
-            {
-                return RetryRefused("This run has no step to retry.");
-            }
+        // The attempt goes up and the step's fields are cleared; a person's step goes back to Waiting.
+        if (_parts.StepMoves.Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
+        {
+            return PersonActionResult.Refused(
+                "The run could not be moved back to the step, so it was not retried. What it "
+                + "left is committed, and it can be retried again.");
+        }
 
-            var step = run.Steps[position];
+        events.Reopen(id);
 
-            // Prepare has no working copy to go back to, and neither has a run that never made one.
-            if (step.Kind == RunStepKind.Prepare || run.Directory is not { Length: > 0 } directory)
-            {
-                return RetryRefused("This run has no working copy to retry from, so run the card again.");
-            }
-
-            // A folder with no .git in it is no working copy, only what a deletion left, and git can
-            // be asked nothing there (#538).
-            if (!File.Exists(Path.Combine(directory, ".git")) && !Directory.Exists(Path.Combine(directory, ".git")))
-            {
-                return RetryRefused("This run's working copy is gone, so run the card again.");
-            }
-
-            if (_parts.Workspaces.Find(run) is null)
-            {
-                return RetryRefused("This run's working copy cannot be rebuilt, so run the card again.");
-            }
-
-            // A tool's or an agent's step that started but recorded no starting point cannot be
-            // taken back to the point it began at (#190). A step that ended before it began changed
-            // nothing, and a person's step never started.
-            var wentBack = step.Performer != RunPerformer.Person && step.StartedAt is not null;
-
-            if (wentBack && step.StartCommit is not { Length: > 0 })
-            {
-                return RetryRefused("This step started but recorded no starting point, so it cannot be retried.");
-            }
-
-            // The last pass in this process may still be unwinding, and its failure report could
-            // reach the board after this retry reports Started.
-            if (_parts.Live.TryGet(id, out var resting) && !resting.Work.IsCompleted)
-            {
-                return RetryRefused("This run's last attempt is still coming to rest, so it cannot be retried yet.");
-            }
-
-            var name = Name(step);
-            var attempt = step.Attempt;
-            string? head;
-
+        if (run.PullRequestNumber is { } number)
+        {
             try
             {
-                // A reviewer stopped with its partner's words still moved aside leaves the working copy
-                // without them, and the commit below stages everything.
-                await _parts.RetryCommits.RestorePartnerAsync(run, position, directory, _stopping.Token);
-
-                // What the ended attempt left is committed, never discarded.
-                if (await commits.AnythingChangedAsync(directory, _stopping.Token))
-                {
-                    await _parts.RetryCommits.CommitLeftBehindAsync(run, position, step, directory, attempt, _stopping.Token);
-                }
-
-                if (wentBack)
-                {
-                    await _parts.RetryCommits.GoBackAsync(run, position, step, directory, name, attempt, _stopping.Token);
-                }
-
-                head = step.Performer == RunPerformer.Person
-                    ? null
-                    : await commits.HeadAsync(directory, _stopping.Token);
+                await pullRequests.ReopenAsync(run.Repository, number, _stopping.Token);
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Run {RunId} could not record its retry", id);
-
-                return RetryRefused(
-                    "What the run left could not be committed, so it was not retried. Its commits "
-                    + "so far are kept, and it can be retried again.");
+                // GitHub may refuse because an interrupt left the draft open, which is not a
+                // reason to stop a retry that has already made its move.
+                logger.LogWarning(ex, "Run {RunId} could not reopen its pull request #{Number}", id, number);
             }
+        }
+        else
+        {
+            // A fresh run stands with only the steps before the ended one behind it, so the
+            // draft is offered at the last step before the boundary, not the ended step itself:
+            // otherwise retrying a step before the boundary would open a draft too early.
+            await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position - 1, _stopping.Token);
+        }
 
-            // The attempt goes up and the step's fields are cleared; a person's step goes back to Waiting.
-            if (_parts.StepMoves.Moving(id, position, StepEvent.Retry, startCommit: head) is not { } moved)
-            {
-                return RetryRefused(
-                    "The run could not be moved back to the step, so it was not retried. What it "
-                    + "left is committed, and it can be retried again.");
-            }
+        await reporter.ReportAsync(moved, RunMoment.Started, _stopping.Token);
 
-            events.Reopen(id);
+        if (step.Performer == RunPerformer.Person)
+        {
+            logger.LogInformation("Run {RunId} was retried and waits again at {Step}.", id, step.Name);
 
-            if (run.PullRequestNumber is { } number)
-            {
-                try
-                {
-                    await pullRequests.ReopenAsync(run.Repository, number, _stopping.Token);
-                }
-                catch (Exception ex)
-                {
-                    // GitHub may refuse because an interrupt left the draft open, which is not a
-                    // reason to stop a retry that has already made its move.
-                    logger.LogWarning(ex, "Run {RunId} could not reopen its pull request #{Number}", id, number);
-                }
-            }
-            else
-            {
-                // A fresh run stands with only the steps before the ended one behind it, so the
-                // draft is offered at the last step before the boundary, not the ended step itself:
-                // otherwise retrying a step before the boundary would open a draft too early.
-                await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position - 1, _stopping.Token);
-            }
-
-            await reporter.ReportAsync(moved, RunMoment.Started, _stopping.Token);
-
-            if (step.Performer == RunPerformer.Person)
-            {
-                logger.LogInformation("Run {RunId} was retried and waits again at {Step}.", id, step.Name);
-
-                // No pass of this run will end to say so, and the retry may have ended a hold.
-                StartWaitingRuns();
-
-                return new RetryResult
-                {
-                    Succeeded = true,
-                    Detail = $"The run was retried at {name}; it waits for an answer.",
-                };
-            }
-
-            var next = _parts.Live.Begin(id, _stopping.Token);
-
-            _parts.Walking.Launch(
-                id,
-                next,
-                () => _parts.Walking.ContinueAsync(id, position, next, _stopping.Token),
-                StartWaitingRuns,
-                _stopping.Token);
-
-            // Retrying the run that held the queue ends the hold, and the retried run takes a place
-            // even when none is free: a retry never queues.
+            // No pass of this run will end to say so, and the retry may have ended a hold.
             StartWaitingRuns();
 
-            logger.LogInformation(
-                "Run {RunId} was retried at {Step} as attempt {Attempt}.", id, step.Name, attempt + 1);
-
-            return new RetryResult
+            return new PersonActionResult
             {
                 Succeeded = true,
-                Detail = $"The run was retried at {name} as attempt {attempt + 1}.",
+                Detail = $"The run was retried at {name}; it waits for an answer.",
             };
         }
-        finally
+
+        var next = _parts.Live.Begin(id, _stopping.Token);
+
+        _parts.Walking.Launch(
+            id,
+            next,
+            () => _parts.Walking.ContinueAsync(id, position, next, _stopping.Token),
+            StartWaitingRuns,
+            _stopping.Token);
+
+        // Retrying the run that held the queue ends the hold, and the retried run takes a place
+        // even when none is free: a retry never queues.
+        StartWaitingRuns();
+
+        logger.LogInformation(
+            "Run {RunId} was retried at {Step} as attempt {Attempt}.", id, step.Name, attempt + 1);
+
+        return new PersonActionResult
         {
-            _parts.Live.ReleaseWriter(id);
-        }
+            Succeeded = true,
+            Detail = $"The run was retried at {name} as attempt {attempt + 1}.",
+        };
     }
 
-    public async Task<ResumeResult?> ResumeAsync(string id)
+    public Task<PersonActionResult?> ResumeAsync(string id) =>
+        WithWriterSlotAsync(id, () => ResumeHeldAsync(id));
+
+    private async Task<PersonActionResult?> ResumeHeldAsync(string id)
     {
-        // The same one-writer slot an answer, a cancel and a retry take.
+        if (runs.Find(id) is not { } run)
+        {
+            return null;
+        }
+
+        // Only a paused run is resumed: it is still live, so it is not retried, and any other
+        // state is not resting.
+        if (run.State is not RunState.Paused)
+        {
+            return PersonActionResult.Refused("This run is not paused, so there is nothing to resume.");
+        }
+
+        var position = run.Steps.ToList().FindIndex(step => step.State == RunStepState.Paused);
+
+        if (position < 0)
+        {
+            return PersonActionResult.Refused("This run is not paused, so there is nothing to resume.");
+        }
+
+        // The decision goes back to waiting already reached, so its three choices are offered
+        // again. No pass starts: the run kept its place while paused, and keeps it.
+        if (_parts.StepMoves.Moving(id, position, StepEvent.Resume) is null)
+        {
+            return PersonActionResult.Refused("The run could not be moved back to its decision, so it was not resumed.");
+        }
+
+        logger.LogInformation("Run {RunId} was resumed and waits again at {Step}.", id, run.Steps[position].Name);
+
+        // The run kept its place while paused, but the queue is still offered, because a hold
+        // may have ended while it rested.
+        StartWaitingRuns();
+
+        return new PersonActionResult
+        {
+            Succeeded = true,
+            Detail = $"The run was resumed at {Name(run.Steps[position])}; it waits for an answer.",
+        };
+    }
+
+    /// <summary>
+    /// Runs a person's action with the run's one-writer slot held, and gives it back after. Every
+    /// button goes through here, so each says "busy" the same way and an unknown run is null.
+    /// </summary>
+    private async Task<PersonActionResult?> WithWriterSlotAsync(
+        string id, Func<Task<PersonActionResult?>> act)
+    {
         if (!_parts.Live.TryHoldWriter(id))
         {
-            return runs.Find(id) is null
-                ? null
-                : ResumeRefused("This run is already being answered, cancelled or resumed.");
+            return BusyOrUnknown(id);
         }
 
         try
         {
-            if (runs.Find(id) is not { } run)
-            {
-                return null;
-            }
-
-            // Only a paused run is resumed: it is still live, so it is not retried, and any other
-            // state is not resting.
-            if (run.State is not RunState.Paused)
-            {
-                return ResumeRefused("This run is not paused, so there is nothing to resume.");
-            }
-
-            var position = run.Steps.ToList().FindIndex(step => step.State == RunStepState.Paused);
-
-            if (position < 0)
-            {
-                return ResumeRefused("This run is not paused, so there is nothing to resume.");
-            }
-
-            // The decision goes back to waiting already reached, so its three choices are offered
-            // again. No pass starts: the run kept its place while paused, and keeps it.
-            if (_parts.StepMoves.Moving(id, position, StepEvent.Resume) is null)
-            {
-                return ResumeRefused("The run could not be moved back to its decision, so it was not resumed.");
-            }
-
-            logger.LogInformation("Run {RunId} was resumed and waits again at {Step}.", id, run.Steps[position].Name);
-
-            // The run kept its place while paused, but the queue is still offered, because a hold
-            // may have ended while it rested.
-            StartWaitingRuns();
-
-            return new ResumeResult
-            {
-                Succeeded = true,
-                Detail = $"The run was resumed at {Name(run.Steps[position])}; it waits for an answer.",
-            };
+            return await act();
         }
         finally
         {
@@ -1134,11 +1127,21 @@ public sealed class RunCoordinator(
         }
     }
 
-    /// <summary>The one sentence a run that cannot be retried is told, for the caller to hand on.</summary>
-    private static RetryResult RetryRefused(string detail) => new() { Succeeded = false, Detail = detail };
+    /// <summary>Null for a run that does not exist, so a press on one is a 404 rather than busy.</summary>
+    private PersonActionResult? BusyOrUnknown(string id) =>
+        runs.Find(id) is null ? null : PersonActionResult.Busy;
 
-    /// <summary>The one sentence a run that cannot be resumed is told, for the caller to hand on.</summary>
-    private static ResumeResult ResumeRefused(string detail) => new() { Succeeded = false, Detail = detail };
+    /// <summary>
+    /// Stops an end-of-run judge session and waits, up to LiveAttempts.UnwindWait, for the run's
+    /// last pass to unwind. Null when it has; NotAtRest when it is still going.
+    /// </summary>
+    private async Task<PersonActionResult?> NotYetAtRestAsync(string id, CancellationToken stopWaiting)
+    {
+        await _parts.Live.StopJudgingAsync(id, stopWaiting, _stopping.Token);
+        await _parts.Live.UnwoundAsync(id, stopWaiting, _stopping.Token);
+
+        return _parts.Live.IsStopping(id) ? PersonActionResult.NotAtRest : null;
+    }
 
     /// <summary>The step a run is sitting at when a person owes it an answer, or null.</summary>
     /// <remarks>
@@ -1164,34 +1167,11 @@ public sealed class RunCoordinator(
                 : null;
     }
 
-    /// <summary>
-    /// The one sentence a run that cannot take this answer is told, for the caller to hand on.
-    /// </summary>
-    private static AnswerResult Refused(string detail) => new() { Succeeded = false, Detail = detail };
-
-    public async Task<MergeResult?> MergeAsync(string id, CancellationToken stopWaiting = default)
-    {
-        // The slot a discard takes, so a discard cannot read the pull request as open and undo it
-        // while this merges it.
-        if (!_parts.Live.TryHoldWriter(id))
-        {
-            return runs.Find(id) is null
-                ? null
-                : new MergeResult { Succeeded = false, Detail = "This run is busy with something else, so try again in a moment." };
-        }
-
-        try
-        {
-            return await MergeHeldAsync(id, stopWaiting);
-        }
-        finally
-        {
-            _parts.Live.ReleaseWriter(id);
-        }
-    }
+    public Task<PersonActionResult?> MergeAsync(string id, CancellationToken stopWaiting = default) =>
+        WithWriterSlotAsync(id, () => MergeHeldAsync(id, stopWaiting));
 
     /// <summary>The merge itself, with the run's one-writer slot already held by the caller.</summary>
-    private async Task<MergeResult?> MergeHeldAsync(string id, CancellationToken stopWaiting)
+    private async Task<PersonActionResult?> MergeHeldAsync(string id, CancellationToken stopWaiting)
     {
         if (runs.Find(id) is not { } run)
         {
@@ -1203,11 +1183,7 @@ public sealed class RunCoordinator(
         // comes back as a sentence instead of an exception.
         if (run.PullRequestNumber is not { } number)
         {
-            return new MergeResult
-            {
-                Succeeded = false,
-                Detail = "This run has no pull request, so there is nothing to merge.",
-            };
+            return PersonActionResult.Refused("This run has no pull request, so there is nothing to merge.");
         }
 
         // A number alone is not enough to merge on: a run that failed after its draft opened still
@@ -1216,20 +1192,13 @@ public sealed class RunCoordinator(
         // sentence rather than left for GitHub to refuse.
         if (run.State is not RunState.Finished)
         {
-            return new MergeResult
-            {
-                Succeeded = false,
-                Detail = "This run did not finish, so its pull request is not ready to merge.",
-            };
+            return PersonActionResult.Refused("This run did not finish, so its pull request is not ready to merge.");
         }
 
         // Checked before merging, so the discard after the merge is never refused.
-        await _parts.Live.StopJudgingAsync(id, stopWaiting, _stopping.Token);
-        await _parts.Live.UnwoundAsync(id, stopWaiting, _stopping.Token);
-
-        if (_parts.Live.IsStopping(id))
+        if (await NotYetAtRestAsync(id, stopWaiting) is { } notResting)
         {
-            return new MergeResult { Succeeded = false, Detail = "This run is still stopping, so try again in a moment." };
+            return notResting;
         }
 
         // GitHub may have merged the pull request while the tool's own call gave up, so what GitHub
@@ -1249,20 +1218,14 @@ public sealed class RunCoordinator(
         {
             logger.LogWarning(ex, "Could not read the state of pull request #{Number} for run {RunId}", number, id);
 
-            return new MergeResult
-            {
-                Succeeded = false,
-                Detail = "GitHub could not be asked whether the pull request is merged, so nothing was done. Try again.",
-            };
+            return PersonActionResult.Refused(
+                "GitHub could not be asked whether the pull request is merged, so nothing was done. Try again.");
         }
 
         if (state is PullRequestState.Closed)
         {
-            return new MergeResult
-            {
-                Succeeded = false,
-                Detail = "The pull request was closed on GitHub without being merged, so there is nothing to merge. Reopen it there, or discard the run.",
-            };
+            return PersonActionResult.Refused(
+                "The pull request was closed on GitHub without being merged, so there is nothing to merge. Reopen it there, or discard the run.");
         }
 
         if (state is PullRequestState.Open)
@@ -1288,11 +1251,8 @@ public sealed class RunCoordinator(
                     "Run {RunId} could not merge pull request #{Number}: it conflicts with {Base}.",
                     id, number, run.BaseBranch);
 
-                return new MergeResult
-                {
-                    Succeeded = false,
-                    Detail = $"GitHub cannot merge this pull request because it conflicts with {run.BaseBranch}.",
-                };
+                return PersonActionResult.Refused(
+                    $"GitHub cannot merge this pull request because it conflicts with {run.BaseBranch}.");
             }
         }
 
@@ -1308,7 +1268,7 @@ public sealed class RunCoordinator(
 
         logger.LogInformation("Run {RunId} merged pull request #{Number} and was discarded.", id, number);
 
-        return new MergeResult
+        return new PersonActionResult
         {
             Succeeded = true,
             Detail = $"Merged pull request #{number} and cleared the run away.",

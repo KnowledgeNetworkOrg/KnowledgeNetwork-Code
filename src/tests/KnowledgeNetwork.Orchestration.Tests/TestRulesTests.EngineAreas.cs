@@ -1,5 +1,7 @@
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using KnowledgeNetwork.Orchestration.Runs.Coordination;
 using Shouldly;
 
 namespace KnowledgeNetwork.Orchestration.Tests;
@@ -27,6 +29,89 @@ public sealed partial class TestRulesTests
     ];
 
     private static readonly string[] EngineAreas = EngineAreaRules.Select(rule => rule.Area).ToArray();
+
+    [Fact]
+    public void EngineTypes_Always_ReportAPersonsActionWithOneResultType()
+    {
+        var offenders = typeof(PersonActionResult).Assembly
+            .GetTypes()
+            .Where(type => type != typeof(PersonActionResult))
+            .Where(IsAPersonsActionResult)
+            .Select(type => type.FullName ?? type.Name);
+
+        AssertNone(
+            offenders,
+            "A person's action on a run is reported by PersonActionResult alone. These types copy it:");
+    }
+
+    /// <summary>
+    /// Whether a type is a record carrying exactly the shape the six old result records shared:
+    /// Succeeded and Detail, with StillStopping only when Cancel's flag is on it.
+    /// </summary>
+    private static bool IsAPersonsActionResult(Type type)
+    {
+        if (type.GetProperty("EqualityContract", BindingFlags.Instance | BindingFlags.NonPublic) is null)
+        {
+            return false;
+        }
+
+        var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+
+        bool Has(string name, Type propertyType) =>
+            properties.Any(property => property.Name == name && property.PropertyType == propertyType);
+
+        var stillStopping = Has(nameof(PersonActionResult.StillStopping), typeof(bool));
+
+        return properties.Length == (stillStopping ? 3 : 2)
+            && Has(nameof(PersonActionResult.Succeeded), typeof(bool))
+            && Has(nameof(PersonActionResult.Detail), typeof(string));
+    }
+
+    [Fact]
+    public void EngineFiles_Always_TakeTheWriterSlotOnlyInTheNamedPlaces()
+    {
+        var root = RepositoryRoot();
+        var engine = Path.Combine(root, "src/backend/KnowledgeNetwork.Orchestration/Runs");
+        const string runs = "src/backend/KnowledgeNetwork.Orchestration/Runs/";
+
+        // Built from two pieces so this file does not hold the text it searches for.
+        var take = "TryHold" + "Writer(";
+        var offenders = new List<string>();
+
+        foreach (var path in RepositoryFiles(root, engine)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal)))
+        {
+            var count = File.ReadAllText(Path.Combine(root, path)).Split(take).Length - 1;
+
+            if (count == 0)
+            {
+                continue;
+            }
+
+            var within = path[runs.Length..];
+
+            if (within == "Coordination/LiveAttempts.cs")
+            {
+                if (count != 1)
+                {
+                    offenders.Add($"{path}: names the writer slot {count} times, but only its definition belongs there");
+                }
+            }
+            else if (within == "Coordination/RunCoordinator.cs")
+            {
+                if (count != 3)
+                {
+                    offenders.Add($"{path}: takes the writer slot in {count} places, but three are named");
+                }
+            }
+            else
+            {
+                offenders.Add($"{path}: takes the writer slot outside the named places");
+            }
+        }
+
+        AssertNone(offenders, "The writer slot is taken only in the places named for it. These are not:");
+    }
 
     [Fact]
     public void EngineFiles_Always_UseOnlyTheAreasBelowTheirOwn()

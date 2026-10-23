@@ -14,6 +14,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Shouldly;
 
@@ -849,6 +850,168 @@ public sealed partial class RunCoordinatorTests
             (await coordinator.RetryAsync("nope")).ShouldBeNull();
         });
     }
+
+    [Fact]
+    public async Task RetryAsync_FailurePassStillUnwinding_WaitsForItThenRetries()
+    {
+        // A failure is recorded before its pass has finished, so a Retry waits for the pass as a
+        // Discard does rather than refusing and needing a second press.
+        await WithFreshStore(async store =>
+        {
+            var updating = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenUpdated = () =>
+                {
+                    updating.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var steps = FailingReview();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(steps)
+                .WithWorkflows(ReviewThenLand())
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var retrying = coordinator.RetryAsync(started.Id);
+
+            await Task.Delay(200);
+
+            retrying.IsCompleted.ShouldBeFalse();
+
+            release.SetResult();
+
+            var result = await retrying;
+
+            result.ShouldNotBeNull();
+            result.Succeeded.ShouldBeTrue(result.Detail);
+            Step(store.Find(started.Id)!, "Review").Attempt.ShouldBe(2);
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_PassStillUnwindingAfterTheWait_RefusesWithTheStillStoppingSentence()
+    {
+        // A stuck pass would hold the retry forever, so after the wait it is refused like a discard.
+        await WithFreshStore(async store =>
+        {
+            var updating = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenUpdated = () =>
+                {
+                    updating.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            var clock = new FakeTimeProvider();
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FailingReview())
+                .WithWorkflows(ReviewThenLand())
+                .WithPullRequests(pullRequests)
+                .WithTime(clock)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var before = Step(store.Find(started.Id)!, "Review").Attempt;
+
+            var retrying = coordinator.RetryAsync(started.Id);
+
+            // The retry's ten-second wait ends only when the fake clock moves past it.
+            clock.Advance(TimeSpan.FromSeconds(11));
+
+            var refused = await retrying.WaitAsync(TimeSpan.FromSeconds(10));
+
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldBe(PersonActionResult.NotAtRest.Detail);
+            Step(store.Find(started.Id)!, "Review").Attempt.ShouldBe(before);
+
+            release.SetResult();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    [Fact]
+    public async Task RetryAsync_WaitGivenUp_RefusesAtOnceAndRetriesNothing()
+    {
+        // A browser hanging up or the tool stopping must not be held by a stuck pass.
+        await WithFreshStore(async store =>
+        {
+            var updating = new TaskCompletionSource();
+            var release = new TaskCompletionSource();
+
+            var pullRequests = new PretendPullRequests
+            {
+                WhenUpdated = () =>
+                {
+                    updating.TrySetResult();
+
+                    return release.Task;
+                },
+            };
+
+            using var coordinator = new RunCoordinatorBuilder(store)
+                .WithAgentSteps(FailingReview())
+                .WithWorkflows(ReviewThenLand())
+                .WithPullRequests(pullRequests)
+                .Build();
+
+            var started = await coordinator.StartAsync(Request());
+
+            await WaitUntil(store, started.Id, run => run.State is RunState.Failed);
+            await updating.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var before = Step(store.Find(started.Id)!, "Review").Attempt;
+
+            using var givingUp = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+            var refused = await coordinator.RetryAsync(started.Id, givingUp.Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+            refused.ShouldNotBeNull();
+            refused.Succeeded.ShouldBeFalse();
+            refused.Detail.ShouldBe(PersonActionResult.NotAtRest.Detail);
+            Step(store.Find(started.Id)!, "Review").Attempt.ShouldBe(before);
+
+            release.SetResult();
+
+            await Cleared(coordinator, started.Id);
+        });
+    }
+
+    private static PretendSteps FailingReview() => new(step => step == "Review"
+        ? new AgentStepResult { Succeeded = false, Detail = "The review step failed." }
+        : PretendSteps.Fine(step));
+
+    private static ListSource ReviewThenLand() => new(WorkflowStepsBuilder.OfKinds(
+        RunStepKind.Prepare,
+        RunStepKind.Plan,
+        RunStepKind.Edit,
+        RunStepKind.Review,
+        RunStepKind.Land));
 
     [Fact]
     public async Task RetryAsync_WorkingRun_Refuses()

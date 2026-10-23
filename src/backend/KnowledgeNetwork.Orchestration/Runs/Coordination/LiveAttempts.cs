@@ -39,6 +39,8 @@ public sealed class LiveAttempts(IRunStore runs, TimeProvider time)
     internal bool TryGet(string runId, [MaybeNullWhen(false)] out LiveAttempt attempt) =>
         _attempts.TryGetValue(runId, out attempt);
 
+    // A person's button takes this through RunCoordinator.WithWriterSlotAsync; only Cancel (which
+    // hands the slot on) and the queue take it directly.
     /// <summary>Takes the run's one-writer slot, or false when another action holds it.</summary>
     internal bool TryHoldWriter(string runId) => _writing.TryAdd(runId, 0);
 
