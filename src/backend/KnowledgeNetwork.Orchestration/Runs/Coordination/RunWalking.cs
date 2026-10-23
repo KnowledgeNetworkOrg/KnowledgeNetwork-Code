@@ -566,6 +566,56 @@ public sealed class RunWalking(
     }
 
     /// <summary>
+    /// Has the conflict judge read a person's answer of Continue with feedback to a pause with
+    /// questions, and asks again the questions it found open, directly after the answered pause.
+    /// Returns whether a reading was started.
+    /// </summary>
+    /// <remarks>
+    /// A reading that fails, goes silent or is cut off asks nothing: the judge never holds a run up
+    /// (ADR-014 §6), and a Cancel writes nothing at all.
+    /// </remarks>
+    internal async Task<bool> ReadAnswerAsync(
+        string runId, int position, bool heldPauseAdded, LiveAttempt attempt, CancellationToken stopping)
+    {
+        if (judge is null
+            || judgePauses is null
+            || runs.Find(runId) is not { Judge: not null } run
+            || position >= run.Steps.Count
+            || run.Steps[position] is not { Decision: DecideAnswer.ContinueWithFeedback } answered
+            || LoopRules.QuestionsOf(answered).Count == 0)
+        {
+            return false;
+        }
+
+        var reading = AnswerReading.NotRead;
+
+        try
+        {
+            reading = await judge.ReadAnswerAsync(runId, position, attempt.Token);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not read the answer at {Step}", runId, answered.Name);
+        }
+
+        if (live.PersonCancelled(attempt.Token, stopping) || !reading.Read || reading.StillOpen.Count == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            judgePauses.AfterAnswer(runId, position, reading.StillOpen, heldPauseAdded);
+        }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not ask again what the answer at {Step} left open", runId, answered.Name);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// The locked files still unanswered, with whether an earlier Allow no longer applies. A git
     /// failure is logged here and gathered again at the next moment: only Land's own check stops
     /// the run on one. A file whose allowed version cannot be read is still asked, as Land asks it.

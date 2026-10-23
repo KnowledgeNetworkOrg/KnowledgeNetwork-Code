@@ -11,12 +11,19 @@ public sealed class JudgeSessionButtons : IDisposable
     private readonly ButtonServer _server;
     private readonly object _gate = new();
     private readonly List<JudgeSituation> _situations = [];
+    private readonly IReadOnlyList<string> _questions;
 
     private bool _done;
     private int _presses;
 
     internal JudgeSessionButtons(
-        ButtonServer server, string token, string runId, int session, string address, JudgeMoment moment)
+        ButtonServer server,
+        string token,
+        string runId,
+        int session,
+        string address,
+        JudgeMoment moment,
+        IReadOnlyList<string> questions)
     {
         _server = server;
         Token = token;
@@ -24,6 +31,7 @@ public sealed class JudgeSessionButtons : IDisposable
         Session = session;
         Address = address;
         Moment = moment;
+        _questions = questions;
     }
 
     public string Address { get; }
@@ -165,6 +173,54 @@ public sealed class JudgeSessionButtons : IDisposable
             });
 
             message = $"Recorded: asked the person about {criterion}.";
+
+            return true;
+        }
+    }
+
+    /// <summary>Records that the answer left one question open, or says why it was refused.</summary>
+    internal bool TryStillOpen(string? concern, string? missing, out string message)
+    {
+        lock (_gate)
+        {
+            if (_done)
+            {
+                message = "Not recorded: done was already pressed.";
+
+                return false;
+            }
+
+            if (concern is null || !_questions.Contains(concern, StringComparer.Ordinal))
+            {
+                message = $"Not recorded: {concern} is not a question in this pause.";
+
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(missing))
+            {
+                message = "Not recorded: say in missing what the answer did not answer.";
+
+                return false;
+            }
+
+            if (_situations.Any(situation => situation.StillOpen == concern))
+            {
+                message = $"Not recorded: {concern} is already pressed.";
+
+                return false;
+            }
+
+            _situations.Add(new JudgeSituation
+            {
+                Criterion = JudgeButtons.StillOpen,
+                StillOpen = concern,
+                Seen = missing,
+                Evidence = "",
+                WrittenBy = "judge",
+            });
+
+            message = $"Recorded: {concern} is still open.";
 
             return true;
         }

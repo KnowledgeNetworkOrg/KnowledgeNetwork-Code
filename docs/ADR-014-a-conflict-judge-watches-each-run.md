@@ -388,11 +388,18 @@ commit is pushed as it finishes.
   itself: a held file is answered only by its own Allow or Drop, and a loop's own reason by the
   choice. In a run with no judge, the answer answers every question. *(Narrowed 2026-10-14 by
   ADR-013's addendum of that date on posting reviews: at the arrival at Land that publishes, this
-  session also writes the paragraph posted with the run's reviews.)*
+  session also writes the paragraph posted with the run's reviews.)* *(Narrowed 2026-10-23 by #444,
+  pull request #582: only an answer of Continue with feedback is read. Continue without resolution
+  ends the asking, and Pause run takes nothing from the answer, so neither is read.)*
 - **When anything is still open, the run pauses again** at once, between the same two steps: the
   tool adds a new decision directly after the answered one, carrying only what is open and what the
   judge said is missing. A held file the answer gave neither Allow nor Drop is still open. Each
   answer is one event on its own decision, recorded in one write, as at any decision (ADR-009).
+  *(Changed 2026-10-23 by #444, pull request #582: the answer is still recorded in one write, but
+  asking again what the judge pressed is a second write after it. A reading takes minutes, so it
+  runs after the answer's write, outside the person's request, and before the next step starts. A
+  held file is still asked again in the answer's own write; when the reading then leaves questions
+  open, they join that same pause.)*
   Answered concerns are not asked again. This repeats with no limit (the
   owner, 2026-10-14). Asking until answered is not "asking the same again without something new"
   (§5).
@@ -436,7 +443,8 @@ commit is pushed as it finishes.
   and publishing waits for the answer (#443). The run no longer stops directly after it: each held
   file is asked in the joined pause (#433) at the judge's moments, with or without a judge, and at
   the latest on arriving at Land (#556). Asking a reviewer's or the judge's question again waits
-  for #444.
+  for #444. *(Built 2026-10-23 by #444, pull request #582: the judge reads each answer of Continue
+  with feedback to a pause with questions, and the run asks again what is open.)*
 
 ### Settled while writing this addendum
 

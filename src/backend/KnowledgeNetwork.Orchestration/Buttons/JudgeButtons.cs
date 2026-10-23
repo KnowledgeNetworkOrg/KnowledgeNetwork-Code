@@ -10,6 +10,8 @@ public static class JudgeButtons
 
     public const string AskPerson = "ask_person";
 
+    public const string StillOpen = "still_open";
+
     public const string Done = "done";
 
     public const string ReportDescription =
@@ -20,6 +22,11 @@ public static class JudgeButtons
         "Ask the person about one thing, once per question, quoting the record as evidence. "
         + "Use the criterion that fits. Ask only when the run would otherwise spend effort that "
         + "cannot lead anywhere, or has done something the rules forbid.";
+
+    public const string StillOpenDescription =
+        "Say that the person's answer left one question unanswered, once per question. Give the "
+        + "question's id in concern and say in missing what the answer did not answer. Leave a "
+        + "question alone when the answer settles it.";
 
     public const string DoneDescription =
         "Press this once at the end, whether or not you named anything. It closes this session.";
@@ -54,10 +61,23 @@ public static class JudgeButtons
             additionalProperties = false,
         })!;
 
+    private static readonly string StillOpenSchema =
+        JsonSerializer.Serialize(new
+        {
+            type = "object",
+            properties = new
+            {
+                concern = new { type = "string" },
+                missing = new { type = "string" },
+            },
+            required = new[] { "concern", "missing" },
+            additionalProperties = false,
+        })!;
+
     private static readonly string DoneSchema =
         """{"type":"object","properties":{},"additionalProperties":false}""";
 
-    /// <summary>The two buttons every session offers, as MCP tools/list wants them.</summary>
+    /// <summary>The two buttons every session offers except a reading of an answer, as MCP tools/list wants them.</summary>
     public static IReadOnlyList<(string Name, string Description, string Schema)> All { get; } =
     [
         (ReportSituation, ReportDescription, ReportSchema),
@@ -66,12 +86,20 @@ public static class JudgeButtons
 
     /// <summary>
     /// The buttons one session offers: asking only where something can still be paused, which is
-    /// after a round and before Land.
+    /// after a round and before Land, and a reading of an answer only the two that read it.
     /// </summary>
     public static IReadOnlyList<(string Name, string Description, string Schema)> Offered(JudgeMoment moment) =>
-        moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand
-            ? [.. All, (AskPerson, AskDescription, AskSchema)]
-            : All;
+        moment switch
+        {
+            JudgeMoment.AfterAnswer =>
+            [
+                (StillOpen, StillOpenDescription, StillOpenSchema),
+                (Done, DoneDescription, DoneSchema),
+            ],
+            JudgeMoment.AfterRound or JudgeMoment.BeforeLand =>
+                [.. All, (AskPerson, AskDescription, AskSchema)],
+            _ => All,
+        };
 
     /// <summary>The criterion a press names, or null when it is not one of the rows.</summary>
     public static string? ReadCriterion(string? said) =>

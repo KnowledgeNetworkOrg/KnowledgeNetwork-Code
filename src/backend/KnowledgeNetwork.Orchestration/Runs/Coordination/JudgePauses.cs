@@ -117,6 +117,67 @@ public sealed class JudgePauses(IRunStore runs, IJudgeSessions? sessions)
             : Insert(runId, run, run.Steps.Count - 2, RunStage.Delivery, questions, files);
     }
 
+    /// <summary>
+    /// Asks again the questions a person's answer left open, in one pause directly after the
+    /// answered one: the held-file pause that same answer added, when it did, otherwise a new
+    /// decision. Null when no open question names a question of the answered pause.
+    /// </summary>
+    public JudgePause? AfterAnswer(
+        string runId,
+        int answered,
+        IReadOnlyList<OpenQuestion> open,
+        bool heldPauseAdded)
+    {
+        var written = false;
+
+        runs.Update(runId, current =>
+        {
+            var missing = open.ToDictionary(question => question.Concern, question => question.Missing, StringComparer.Ordinal);
+            var asked = LoopRules.QuestionsOf(current.Steps[answered])
+                .Where(concern => missing.ContainsKey(concern.Id))
+                .Select(concern => concern with { Answer = null, Missing = missing[concern.Id] })
+                .ToList();
+
+            if (asked.Count == 0)
+            {
+                return current;
+            }
+
+            written = true;
+
+            return heldPauseAdded && current.Steps[answered + 1].Origin == RunStepOrigin.LockedFiles
+                ? current.WithStep(answered + 1, held => held with
+                {
+                    Detail = $"This run still needs your Allow or Drop for {FileListText.FilesNamed(held.HeldFiles ?? [])}, "
+                        + "and the conflict judge read your answer and found it left some questions open.",
+                    Concerns = [.. asked, .. held.Concerns ?? []],
+                })
+                : current.Applying(new LoopChange
+                {
+                    InsertAfterPosition = answered,
+                    StepCountWhenDecided = current.Steps.Count,
+                    KindAtInsertPosition = current.Steps[answered].Kind,
+                    Stage = current.Steps[answered].Stage,
+                    Added =
+                    [
+                        new RunStep
+                        {
+                            Name = LoopRules.DecisionName,
+                            Kind = RunStepKind.Approve,
+                            Performer = RunPerformer.Person,
+                            Origin = RunStepOrigin.ConflictJudge,
+                            Detail = "The conflict judge read your answer and found it left some questions open.",
+                            Stage = current.Steps[answered].Stage,
+                            Concerns = asked,
+                        },
+                    ],
+                    AddsADecision = true,
+                });
+        });
+
+        return written ? new JudgePause(answered + 1) : null;
+    }
+
     private JudgePause Insert(
         string runId,
         Run run,

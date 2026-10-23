@@ -34,12 +34,33 @@ public interface IConflictJudge
         JudgeRound? round,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reads a person's answer to the decision at a position against the questions it asked, unless
+    /// that decision's answer already has a session. Never throws.
+    /// </summary>
+    Task<AnswerReading> ReadAnswerAsync(
+        string runId,
+        int decisionPosition,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Removes judge folders a stopped tool left behind.</summary>
     void RemoveLeftoverFolders();
 }
 
 /// <summary>A loop round that ended, as the caller that ended it names it.</summary>
 public sealed record JudgeRound(RunStepOrigin Loop, int? Round);
+
+/// <summary>One question an answer left open, by the id of its concern, and what the answer did not answer.</summary>
+public sealed record OpenQuestion(string Concern, string Missing);
+
+/// <summary>
+/// What reading an answer found. <paramref name="Read"/> is true only for a session that ended
+/// done; an answer that was not read leaves every question counted as answered (ADR-014 §6).
+/// </summary>
+public sealed record AnswerReading(bool Read, IReadOnlyList<OpenQuestion> StillOpen)
+{
+    public static AnswerReading NotRead { get; } = new(false, []);
+}
 
 /// <summary>
 /// The conflict judge: a reading agent beside a run, whose presses become a report file and a row.
@@ -119,6 +140,53 @@ public sealed class ConflictJudge(
             return [];
         }
     }
+
+    public async Task<AnswerReading> ReadAnswerAsync(
+        string runId,
+        int decisionPosition,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var run = runs.Find(runId);
+
+            if (run?.Judge is null || decisionPosition < 0 || decisionPosition >= run.Steps.Count)
+            {
+                return AnswerReading.NotRead;
+            }
+
+            var decision = run.Steps[decisionPosition];
+
+            // One reading for each answer, however often the run is walked again (ADR-014 §6).
+            if (!sessions.Has(runId, JudgeMoment.AfterAnswer, decision.Id, decision.Attempt))
+            {
+                await RunSessionAsync(
+                    run, JudgeMoment.AfterAnswer, decisionPosition, decision, null, null, cancellationToken);
+            }
+
+            return StoredReading(runId, decision.Id, decision.Attempt);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Run {RunId} could not read the answer at position {Position}", runId, decisionPosition);
+
+            return AnswerReading.NotRead;
+        }
+    }
+
+    private AnswerReading StoredReading(string runId, int stepId, int attempt) =>
+        sessions.Of(runId)
+            .LastOrDefault(session => session.Moment == JudgeMoment.AfterAnswer
+                && session.StepId == stepId
+                && session.StepAttempt == attempt
+                && session.Outcome == JudgeSessionOutcome.Done)
+            is { } done
+                ? new AnswerReading(
+                    true,
+                    [.. done.Situations
+                        .Where(situation => situation.StillOpen is not null)
+                        .Select(situation => new OpenQuestion(situation.StillOpen!, situation.Seen))])
+                : AnswerReading.NotRead;
 
     /// <summary>The questions a completed session already stored, or none when it did not run.</summary>
     private IReadOnlyList<JudgeQuestion> StoredAsked(string runId, JudgeMoment moment, int stepId, int attempt) =>
@@ -215,7 +283,16 @@ public sealed class ConflictJudge(
                 await WriteHeldFilesAsync(run, folder, cancellationToken);
             }
 
-            pressed = buttons.OpenJudge(run.Id, number, moment);
+            var questionIds = new List<string>();
+
+            if (moment == JudgeMoment.AfterAnswer)
+            {
+                await WriteAnswerAsync(run, followed, folder, cancellationToken);
+
+                questionIds.AddRange(LoopRules.QuestionsOf(followed).Select(question => question.Id));
+            }
+
+            pressed = buttons.OpenJudge(run.Id, number, moment, questionIds);
 
             var request = new AgentRunRequest
             {
@@ -355,12 +432,15 @@ public sealed class ConflictJudge(
 
             var endedAt = time.GetUtcNow();
 
-            if (outcome != JudgeSessionOutcome.Dropped)
+            // A reading names no situation, so only one that failed has anything to report.
+            if (outcome != JudgeSessionOutcome.Dropped
+                && !(moment == JudgeMoment.AfterAnswer && outcome == JudgeSessionOutcome.Done))
             {
                 try
                 {
                     await WriteReportAsync(
-                        run, moment, followed, loop, round, number, outcome, situations,
+                        run, moment, followed, loop, round, number, outcome,
+                        [.. situations.Where(situation => situation.StillOpen is null)],
                         actualModel ?? run.Judge!.Model, usedEffort, numbers, endedAt);
                 }
                 catch (Exception ex)
@@ -588,6 +668,36 @@ public sealed class ConflictJudge(
         await File.WriteAllTextAsync(
             Path.Combine(folder, "questions.json"),
             JsonSerializer.Serialize(earlier, JsonOptions),
+            cancellationToken);
+    }
+
+    /// <summary>The pause's questions, by id, with the person's choice and words.</summary>
+    /// <remarks>
+    /// Words that cannot be read fail the session: read as nothing, they would have the judge press
+    /// every question as unanswered.
+    /// </remarks>
+    private async Task WriteAnswerAsync(Run run, RunStep decision, string folder, CancellationToken cancellationToken)
+    {
+        var words = await DecisionWordsAsync(run, decision, cancellationToken)
+            ?? throw new InvalidOperationException("The person's words could not be read.");
+
+        var answer = new
+        {
+            questions = LoopRules.QuestionsOf(decision).Select(question => new
+            {
+                id = question.Id,
+                kind = question.Kind,
+                sentence = question.Sentence,
+                seen = question.Seen,
+                missingBefore = question.Missing,
+            }),
+            choice = decision.Decision,
+            words,
+        };
+
+        await File.WriteAllTextAsync(
+            Path.Combine(folder, "answer.json"),
+            JsonSerializer.Serialize(answer, JsonOptions),
             cancellationToken);
     }
 

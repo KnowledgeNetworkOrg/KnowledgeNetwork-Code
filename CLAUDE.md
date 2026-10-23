@@ -47,8 +47,10 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
   as named by the card may change only when the card names them.
 - A pause carries every concern that falls there, the held files included, and the person answers
   once; the run asks again about whatever the answer left open, until each is answered or the
-  person continues without resolution (ADR-014, addendum of 2026-10-14). Built for held files;
-  asking a reviewer's or the judge's question again waits for #444.
+  person continues without resolution (ADR-014, addendum of 2026-10-14). The tool checks held
+  files itself; in a run with a judge, the judge reads each answer of Continue with feedback to a
+  pause with questions and says which it left open; with no judge, every question is answered
+  (#444).
 - A run's reviews reach its pull request as one comment, posted once Land has published: a table
   of the findings ledger with links to each review's words, and a short paragraph from the conflict
   judge (ADR-013, addendum of 2026-10-14 on posting reviews). Decided, not built: until #421, only

@@ -2800,6 +2800,68 @@ public sealed class SqliteRunStoreTests : IDisposable
     }
 
     [Fact]
+    public void Add_AQuestionAskedAgain_ReadsWhatWasMissingBack()
+    {
+        var store = NewStore();
+        var steps = Workflow.NewSteps(
+            WorkflowStepsBuilder.OfKinds(RunStepKind.Prepare, RunStepKind.Plan, RunStepKind.Approve, RunStepKind.Land)).ToList();
+
+        steps[2] = steps[2] with
+        {
+            Origin = RunStepOrigin.ConflictJudge,
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = "2.1",
+                    Kind = PauseConcernKind.JudgeQuestion,
+                    Sentence = "Is this allowed?",
+                    Missing = "Say why.",
+                },
+                new PauseConcern { Id = "2.2", Kind = PauseConcernKind.ReviewerQuestion, Sentence = "Too broad?" },
+            ],
+        };
+
+        var run = store.Add(NewRun() with { Steps = steps });
+        var restarted = NewStore().Find(run.Id)!;
+
+        restarted.Steps[2].Concerns![0].Missing.ShouldBe("Say why.");
+        restarted.Steps[2].Concerns![1].Missing.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Complete_APressOfAReading_ReadsBackAsStillOpen()
+    {
+        var store = NewStore();
+        var run = store.Add(NewRun());
+        var number = store.Begin(Start(run, JudgeMoment.AfterAnswer));
+
+        store.Complete(
+            run.Id,
+            number,
+            End(JudgeSessionOutcome.Done) with
+            {
+                Situations =
+                [
+                    new JudgeSituation
+                    {
+                        Criterion = "still_open",
+                        StillOpen = "3.2",
+                        Seen = "Say why.",
+                        Evidence = "",
+                        WrittenBy = "judge",
+                    },
+                ],
+            });
+
+        var session = store.Of(run.Id).ShouldHaveSingleItem();
+
+        session.Moment.ShouldBe(JudgeMoment.AfterAnswer);
+        session.Situations.ShouldHaveSingleItem().StillOpen.ShouldBe("3.2");
+        session.Situations[0].Seen.ShouldBe("Say why.");
+    }
+
+    [Fact]
     public void Add_StepsOfTheReviewBlock_ReadTheirPartsBack()
     {
         // The part rides in the same JSON step list, so a row written before the block reads it as null.

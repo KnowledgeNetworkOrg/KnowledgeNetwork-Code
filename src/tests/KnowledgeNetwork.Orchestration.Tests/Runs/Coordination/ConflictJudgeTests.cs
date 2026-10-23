@@ -1122,20 +1122,287 @@ public sealed class ConflictJudgeTests
         json.RootElement[0].GetProperty("answer").GetString().ShouldBe("continueWithFeedback");
     }
 
+    [Fact]
+    public async Task ReadAnswerAsync_APressForAQuestion_ReturnsItWithWhatIsMissing()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
+            buttons,
+            [
+                (JudgeButtons.StillOpen, new { concern = "7.2", missing = "Say why." }),
+                (JudgeButtons.Done, new { }),
+            ],
+            "judged"));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        var reading = await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        reading.Read.ShouldBeTrue();
+        reading.StillOpen.ShouldBe([new OpenQuestion("7.2", "Say why.")]);
+
+        var row = store.Of(run.Id).ShouldHaveSingleItem();
+
+        row.Moment.ShouldBe(JudgeMoment.AfterAnswer);
+        row.Outcome.ShouldBe(JudgeSessionOutcome.Done);
+        row.Situations.ShouldHaveSingleItem().StillOpen.ShouldBe("7.2");
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_NothingPressed_ReadsWithNothingOpenAndWritesNoReport()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Judging(buttons, []));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        var reading = await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        reading.Read.ShouldBeTrue();
+        reading.StillOpen.ShouldBeEmpty();
+
+        var reports = Path.Combine(folder.Path, "conflict-reports");
+
+        (Directory.Exists(reports) ? Directory.EnumerateFiles(reports) : []).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_AnAnswerAlreadyRead_DoesNotRunAgainAndReturnsWhatItStored()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var calls = 0;
+        var (judge, store, _, _) = Make(folder, buttons =>
+        {
+            calls++;
+
+            return ScriptedAgent.Pressing(
+                buttons,
+                [
+                    (JudgeButtons.StillOpen, new { concern = "7.1", missing = "Say why." }),
+                    (JudgeButtons.Done, new { }),
+                ],
+                "judged");
+        });
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+        var at = DecisionAt(store, run);
+
+        await judge.ReadAnswerAsync(run.Id, at);
+
+        var again = await judge.ReadAnswerAsync(run.Id, at);
+
+        calls.ShouldBe(1);
+        again.Read.ShouldBeTrue();
+        again.StillOpen.ShouldBe([new OpenQuestion("7.1", "Say why.")]);
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_ASessionThatFails_IsNotReadAndKeepsTheDidNotRunReport()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, _ => ScriptedAgent.ThatCannotStart("no cli"));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        var reading = await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        reading.Read.ShouldBeFalse();
+        reading.StillOpen.ShouldBeEmpty();
+        store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.DidNotRun);
+        SingleReport(folder).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_ASessionThatNeverPressedDone_IsNotReadWhateverItPressed()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
+            buttons,
+            [(JudgeButtons.StillOpen, new { concern = "7.1", missing = "Say why." })],
+            "judged"));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        var reading = await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        reading.Read.ShouldBeFalse();
+        reading.StillOpen.ShouldBeEmpty();
+        store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.DidNotRun);
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_ASessionThatNeverPressedDone_KeepsNoPressInItsDidNotRunReport()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
+            buttons,
+            [(JudgeButtons.StillOpen, new { concern = "7.1", missing = "Say why." })],
+            "judged"));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(SingleReport(folder)));
+        var situations = json.RootElement.GetProperty("situations");
+
+        situations.GetArrayLength().ShouldBe(1);
+        situations[0].GetProperty("criterion").GetString().ShouldBe(JudgeCriteria.DidNotRun);
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_ASessionThatTimesOut_IsNotRead()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
+            buttons,
+            [(JudgeButtons.Done, new { })],
+            "judged",
+            AgentOutcome.TimedOut));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        var reading = await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        reading.Read.ShouldBeFalse();
+        store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.DidNotRun);
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_ASessionStoppedByTheToken_IsDroppedAndNotRead()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        using var stop = new CancellationTokenSource();
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
+        {
+            stop.Cancel();
+
+            throw new OperationCanceledException(stop.Token);
+        }));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        var reading = await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run), stop.Token);
+
+        reading.Read.ShouldBeFalse();
+        store.Of(run.Id).ShouldHaveSingleItem().Outcome.ShouldBe(JudgeSessionOutcome.Dropped);
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_Always_HandsTheJudgeTheQuestionsAndTheChoice()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        string? answer = null;
+        string? prompt = null;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(request =>
+        {
+            answer = File.ReadAllText(Path.Combine(request.WorkingDirectory, "answer.json"));
+            prompt = request.Prompt;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        using var json = JsonDocument.Parse(answer!);
+        var questions = json.RootElement.GetProperty("questions");
+
+        questions.GetArrayLength().ShouldBe(2);
+        questions[0].GetProperty("id").GetString().ShouldBe("7.1");
+        questions[0].GetProperty("kind").GetString().ShouldBe("judgeQuestion");
+        questions[0].GetProperty("sentence").GetString().ShouldBe("Should the run go on?");
+        questions[1].GetProperty("missingBefore").GetString().ShouldBe("Say which one.");
+        json.RootElement.GetProperty("choice").GetString().ShouldBe("continueWithFeedback");
+        prompt.ShouldNotBeNull().ShouldContain("still_open", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_ARunWithNoJudge_ReadsNothing()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var calls = 0;
+        var (judge, store, _, _) = Make(folder, _ => new ScriptedAgent(_ =>
+        {
+            calls++;
+
+            return Task.FromResult<IReadOnlyList<AgentEvent>>(
+                [new AgentRunFinished(AgentOutcome.Succeeded, "judged", TimeSpan.FromSeconds(2), 3, 0.1m, "session")]);
+        }));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions(), judged: false);
+
+        var reading = await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        reading.Read.ShouldBeFalse();
+        calls.ShouldBe(0);
+        store.Of(run.Id).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ReadAnswerAsync_APressItStores_IsNoQuestionAskedInItsSession()
+    {
+        using var folder = new TempFolder("kn-judge-");
+        var (judge, store, _, _) = Make(folder, buttons => ScriptedAgent.Pressing(
+            buttons,
+            [
+                (JudgeButtons.StillOpen, new { concern = "7.1", missing = "Say why." }),
+                (JudgeButtons.Done, new { }),
+            ],
+            "judged"));
+        var run = StoredRun(store, folder, finished: true, extra: AnsweredQuestions());
+
+        await judge.ReadAnswerAsync(run.Id, DecisionAt(store, run));
+
+        var stored = store.Of(run.Id).ShouldHaveSingleItem();
+
+        stored.Situations.ShouldContain(situation => situation.StillOpen == "7.1");
+        JudgeQuestions.AskedIn(stored.Number, stored.Situations).ShouldBeEmpty();
+    }
+
+    /// <summary>A decision a person answered with feedback, asking one question for the first time and one again.</summary>
+    private static RunStep AnsweredQuestions() => new()
+    {
+        Name = "Decide",
+        Kind = RunStepKind.Approve,
+        Performer = RunPerformer.Person,
+        Stage = RunStage.Delivery,
+        Origin = RunStepOrigin.ConflictJudge,
+        Detail = "The conflict judge has something to ask the person.",
+        Decision = DecideAnswer.ContinueWithFeedback,
+        Commit = "answer1",
+        Concerns =
+        [
+            new PauseConcern
+            {
+                Id = "7.1",
+                Kind = PauseConcernKind.JudgeQuestion,
+                Sentence = "Should the run go on?",
+                Seen = "The change ignores the card.",
+                Reason = "rule-gap",
+                Session = 1,
+                Place = 0,
+            },
+            new PauseConcern
+            {
+                Id = "7.2",
+                Kind = PauseConcernKind.ReviewerQuestion,
+                Sentence = "Reviewer: scope: Is this too broad?",
+                Missing = "Say which one.",
+            },
+        ],
+    };
+
+    private static int DecisionAt(SqliteRunStore store, Run run) =>
+        store.Find(run.Id)!.Steps.ToList().FindIndex(step => step.Name == "Decide");
+
     private static Run StoredRun(
         SqliteRunStore store,
         TempFolder folder,
         bool finished = false,
         string? effort = null,
         RunStep? extra = null,
-        string? directory = null)
+        string? directory = null,
+        bool judged = true)
     {
         var work = directory ?? Path.Combine(folder.Path, "work");
         Directory.CreateDirectory(Path.Combine(work, ".kncode", "runs"));
 
-        var run = RunBuilder.Usual()
-            .Identified("a3f21b9c")
-            .JudgedBy("claude", "haiku", effort)
+        var usual = RunBuilder.Usual().Identified("a3f21b9c");
+
+        var run = (judged ? usual.JudgedBy("claude", "haiku", effort) : usual)
             .InDirectory(work)
             .CutFrom("main", "base1234")
             .Build();
@@ -1216,6 +1483,12 @@ public sealed class ConflictJudgeTests
             JudgeRound? round,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
+
+        public Task<AnswerReading> ReadAnswerAsync(
+            string runId,
+            int decisionPosition,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(AnswerReading.NotRead);
 
         public void RemoveLeftoverFolders()
         {

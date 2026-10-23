@@ -70,6 +70,7 @@ const situation = (over: Partial<JudgeSituation> = {}): JudgeSituation => ({
   writtenBy: 'judge',
   asked: false,
   question: null,
+  stillOpen: null,
   ...over,
 })
 
@@ -162,6 +163,18 @@ describe('judgeSessionLine', () => {
     )
   })
 
+  it('judgeSessionLine_AfterReadingAnAnswer_NamesThePause', () => {
+    expect(judgeSessionLine(session({ moment: 'AfterAnswer', stepId: 3 }), run).moment).toBe(
+      'after reading the answer to pause 3',
+    )
+  })
+
+  it('judgeSessionLine_AfterReadingAnAnswerOfAStepNoLongerThere_SaysSo', () => {
+    expect(judgeSessionLine(session({ moment: 'AfterAnswer', stepId: 99 }), run).moment).toBe(
+      'after reading an answer',
+    )
+  })
+
   it('judgeSessionLine_StepsInsertedBeforeTheStep_StillNamesItById', () => {
     // A loop inserted a Fix and a Review ahead of the Check the session followed.
     const grown = runOf([
@@ -198,6 +211,29 @@ describe('judgeSessionLine', () => {
     })
 
     expect(judgeSessionLine(named, run).outcome).toBe('named 1 situation')
+  })
+
+  it('judgeSessionLine_DoneWithAPress_DoesNotCountItAsASituation', () => {
+    const press = situation({ criterion: 'still_open', stillOpen: '3.1', seen: 'No reason given.' })
+    const pressed = session({ situations: [situation(), press] })
+
+    expect(judgeSessionLine(pressed, run).outcome).toBe('named 1 situation')
+  })
+
+  it('judgeSessionLine_ReadingAnAnswerWithPresses_CountsTheQuestionsStillOpen', () => {
+    const pressed = session({
+      moment: 'AfterAnswer',
+      situations: [
+        situation({ criterion: 'still_open', stillOpen: '3.1', seen: 'No reason given.' }),
+        situation({ criterion: 'still_open', stillOpen: '3.2', seen: 'Nothing on buffering.' }),
+      ],
+    })
+
+    expect(judgeSessionLine(pressed, run).outcome).toBe('found 2 questions still open')
+  })
+
+  it('judgeSessionLine_ReadingAnAnswerWithNoPress_SaysNothingOpen', () => {
+    expect(judgeSessionLine(session({ moment: 'AfterAnswer' }), run).outcome).toBe('found nothing open')
   })
 
   it('judgeSessionLine_DoneWithNothing_SaysNothing', () => {

@@ -25,7 +25,7 @@ const loopWords = (loop: JudgeSession['loop']) => {
   }
 }
 
-const momentWords = (session: JudgeSession) => {
+const momentWords = (session: JudgeSession, run: Run) => {
   switch (session.moment) {
     case 'AfterRound': {
       const loop = loopWords(session.loop)
@@ -39,6 +39,11 @@ const momentWords = (session: JudgeSession) => {
       return 'after the run finished'
     case 'AfterFailure':
       return 'after the run failed'
+    case 'AfterAnswer': {
+      const position = run.steps.findIndex((step) => step.id === session.stepId)
+
+      return position === -1 ? 'after reading an answer' : `after reading the answer to pause ${position + 1}`
+    }
   }
 }
 
@@ -53,11 +58,21 @@ const stepWords = (session: JudgeSession, run: Run) => {
   return times === undefined ? name : `${name} ×${times}`
 }
 
-// Only the judge's own situations count: the tool adds one of its own when the judge left files changed.
+// Only the judge's own situations count: the tool adds one of its own when the judge left files changed,
+// and a reading of an answer keeps what it found open as presses, which are no situations.
 const outcomeWords = (session: JudgeSession) => {
   switch (session.outcome) {
     case 'Done': {
-      const named = session.situations.filter((situation) => situation.writtenBy === 'judge').length
+      if (session.moment === 'AfterAnswer') {
+        const open = session.situations.filter((situation) => situation.stillOpen !== null).length
+        if (open === 0) return 'found nothing open'
+
+        return `found ${open} question${open === 1 ? '' : 's'} still open`
+      }
+
+      const named = session.situations.filter(
+        (situation) => situation.writtenBy === 'judge' && situation.stillOpen === null,
+      ).length
       if (named === 0) return 'named nothing'
 
       return `named ${named} situation${named === 1 ? '' : 's'}`
@@ -74,7 +89,7 @@ const outcomeWords = (session: JudgeSession) => {
 /** What one judge session's line says: when, at which moment and step, how it ended, and its cost. */
 export const judgeSessionLine = (session: JudgeSession, run: Run): JudgeSessionLine => ({
   when: ago(session.startedAt),
-  moment: momentWords(session),
+  moment: momentWords(session, run),
   step: stepWords(session, run),
   outcome: outcomeWords(session),
   cost: session.sizeInDollars === null ? null : `$${session.sizeInDollars.toFixed(2)}`,

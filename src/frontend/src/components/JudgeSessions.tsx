@@ -28,6 +28,10 @@ function FileList({ label, files }: { label: string; files: string[] }) {
 }
 
 function SituationList({ session }: { session: JudgeSession }) {
+  // A reading of an answer keeps each question it found open as a situation, which is no situation.
+  const stillOpen = session.situations.filter((situation) => situation.stillOpen !== null)
+  const situations = session.situations.filter((situation) => situation.stillOpen === null)
+
   if (session.situations.length === 0 && session.filesLeft.length === 0 && session.filesPutBack.length === 0) {
     return (
       <p className="ml-4 pb-3 pl-4 text-[12.5px] text-ink-3">
@@ -38,9 +42,19 @@ function SituationList({ session }: { session: JudgeSession }) {
 
   return (
     <div className="ml-4 flex flex-col gap-3 border-l border-hair py-1 pb-3 pl-4">
-      {session.situations.length > 0 && (
+      {stillOpen.length > 0 && (
+        <ul className="flex flex-col gap-1 text-[13px] leading-relaxed text-ink-2">
+          {stillOpen.map((press) => (
+            <li key={press.stillOpen}>
+              still open: {press.stillOpen}, {press.seen}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {situations.length > 0 && (
         <ul className="flex flex-col gap-2">
-          {session.situations.map((situation, index) => (
+          {situations.map((situation, index) => (
             <li key={index} className="rounded-lg border border-rule bg-raised px-3.5 py-3">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className={LABEL}>{situationName(situation)}</span>

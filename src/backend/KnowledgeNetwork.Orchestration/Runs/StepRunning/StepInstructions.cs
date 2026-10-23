@@ -54,9 +54,10 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
 
         // #99's lookup, one performer over: the nearest earlier step a person performed whose answer
         // is still their latest word. Only that gate's answer is handed on as the person's answer,
-        // never an older gate's beside it or in its place. An older decision in the review loop is
-        // still in the thread, labelled as what was said then.
-        var (gate, answer) = await LatestPersonWordAsync(run, position, directory, cancellationToken);
+        // never an older gate's beside it or in its place, except the earlier askings of a pause
+        // asked again. An older decision in the review loop is still in the thread, labelled as
+        // what was said then.
+        var (gate, answer, askings) = await LatestPersonWordAsync(run, position, directory, cancellationToken);
 
         // A Resolve is handed the files the base merge conflicted in and nothing else: it resolves
         // conflicts, it does not answer a review or fix a check.
@@ -82,6 +83,8 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
         {
             handedAt.Add(alsoHanded.Position);
         }
+
+        handedAt.UnionWith(askings);
 
         if (step.Kind != RunStepKind.Plan && fixes.Count > 0)
         {
@@ -604,8 +607,14 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
     /// accepts the run as it is rather than saying anything, so the step keeps the gate before it as
     /// the person's latest word. Every other answer — an ordinary gate's, even a wordless one, and a
     /// Continue with feedback's — stops the walk, because the person did say something there.
+    /// <para>
+    /// A pause asked again is the one exception to "only the latest gate": its first answer settled
+    /// the questions the judge did not press, so the words of every earlier asking come with it,
+    /// each under its pause, oldest first, and their positions are returned so the thread leaves
+    /// them out (ADR-014, addendum of 2026-10-14).
+    /// </para>
     /// </remarks>
-    private async Task<((int Position, RunStep Step)? Gate, string Words)> LatestPersonWordAsync(
+    private async Task<((int Position, RunStep Step)? Gate, string Words, IReadOnlyList<int> Earlier)> LatestPersonWordAsync(
         Run run,
         int position,
         string directory,
@@ -635,10 +644,56 @@ public sealed class StepInstructions(IStepCommits commits, ILogger<StepInstructi
                 continue;
             }
 
-            return ((at, earlier), words);
+            var askings = LoopRules.AskedAgainFrom(run, at);
+
+            if (askings.Count == 0)
+            {
+                return ((at, earlier), words, []);
+            }
+
+            var all = await AskingsWordsAsync(run, askings, at, words, directory, cancellationToken);
+
+            return ((at, earlier), all, askings);
         }
 
-        return (null, "");
+        return (null, "", []);
+    }
+
+    /// <summary>
+    /// The words of every earlier asking of a pause and of the pause itself, each under its pause
+    /// and oldest first; the latest words alone when no earlier asking said anything.
+    /// </summary>
+    private async Task<string> AskingsWordsAsync(
+        Run run,
+        IReadOnlyList<int> askings,
+        int latest,
+        string latestWords,
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var said = new List<string>();
+
+        foreach (var (asking, index) in askings.Select((asking, index) => (asking, index)))
+        {
+            var words = await AnswerAsync(run, (asking, run.Steps[asking]), directory, cancellationToken);
+
+            if (words.Length > 0)
+            {
+                said.Add($"Pause {asking + 1}{(index == 0 ? "" : ", asked again")}:{Environment.NewLine}{words}");
+            }
+        }
+
+        if (said.Count == 0)
+        {
+            return latestWords;
+        }
+
+        if (latestWords.Length > 0)
+        {
+            said.Add($"Pause {latest + 1}, asked again:{Environment.NewLine}{latestWords}");
+        }
+
+        return string.Join(Environment.NewLine + Environment.NewLine, said);
     }
 
     /// <summary>

@@ -208,6 +208,8 @@ export interface RunPauseConcern {
   earlierAllowNoLongerApplies: boolean
   /** This file's Allow or Drop once answered; null while it waits. */
   answer: DecideAnswer | null
+  /** What the judge found the last answer left unanswered, on a question asked again; null otherwise. */
+  missing: string | null
 }
 
 /** What an agent step actually ran with, recorded when the step ends. */
@@ -466,7 +468,7 @@ export const fetchRunWords = (id: string, signal?: AbortSignal) =>
   request<StepWords[]>(`/api/runs/${id}/words`, { signal })
 
 /** When a conflict judge session runs (ADR-014 §2). */
-export type JudgeMoment = 'AfterRound' | 'BeforeLand' | 'AfterSuccess' | 'AfterFailure'
+export type JudgeMoment = 'AfterRound' | 'BeforeLand' | 'AfterSuccess' | 'AfterFailure' | 'AfterAnswer'
 
 /** How a conflict judge session ended. Null while it is still running. */
 export type JudgeSessionOutcome = 'Done' | 'DidNotRun' | 'Dropped'
@@ -480,6 +482,8 @@ export interface JudgeSituation {
   writtenBy: 'judge' | 'tool'
   asked: boolean
   question: string | null
+  /** The concern a `still_open` press names, with `seen` holding what is missing; null otherwise. */
+  stillOpen: string | null
 }
 
 /** One conflict judge session, as the run page reads it. */

@@ -202,6 +202,7 @@ function pausesOf(steps: RunStep[], at: number | null): RunPause[] {
             file: null,
             earlierAllowNoLongerApplies: false,
             answer: null,
+            missing: null,
           },
         ],
     }))
@@ -324,6 +325,7 @@ export const judgeAskingRun = (over: Partial<Run> = {}) => {
           file: null,
           earlierAllowNoLongerApplies: false,
           answer: null,
+          missing: null,
         },
         {
           id: '5.2',
@@ -336,6 +338,39 @@ export const judgeAskingRun = (over: Partial<Run> = {}) => {
           file: null,
           earlierAllowNoLongerApplies: false,
           answer: null,
+          missing: null,
+        },
+      ],
+    }),
+    step('Land', 'Land', 'Delivery', 'Tool'),
+  ]
+
+  return run('Idle', progress(steps, 4, 'Waiting'), { ...DRAFT, ...over })
+}
+
+/** A run waiting at a pause that asks again the judge's second question, with what the answer left out. */
+export const judgeAskedAgainRun = (over: Partial<Run> = {}) => {
+  const steps = [
+    step('Prepare', 'Prepare', 'Plan', 'Tool'),
+    step('Plan', 'Plan', 'Plan', 'Agent'),
+    step('Edit', 'Edit', 'Implementation', 'Agent'),
+    step('Review', 'Review', 'Review', 'Agent', { maxFixes: 3 }),
+    step('Decide', 'Approve', 'Review', 'Person', {
+      origin: 'ConflictJudge',
+      detail: 'The conflict judge read your answer and found it left some questions open.',
+      concerns: [
+        {
+          id: '2.2',
+          kind: 'JudgeQuestion',
+          sentence: 'Should the reader stay unbuffered?',
+          seen: 'The plan and the card disagree on buffering.',
+          reason: 'rule-gap',
+          session: 1,
+          place: 1,
+          file: null,
+          earlierAllowNoLongerApplies: false,
+          answer: null,
+          missing: 'Say whether the reader stays unbuffered.',
         },
       ],
     }),
@@ -367,6 +402,7 @@ export const heldFilesRun = (over: Partial<Run> = {}) => {
           file: 'CLAUDE.md',
           earlierAllowNoLongerApplies: true,
           answer: null,
+          missing: null,
         },
       ],
     }),

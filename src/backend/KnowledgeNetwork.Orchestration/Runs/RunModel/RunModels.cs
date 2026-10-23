@@ -314,7 +314,7 @@ public enum PauseConcernKind
 /// <summary>One thing a pause asks the person about, with its own lasting id.</summary>
 /// <remarks>
 /// The id is the decision's <see cref="RunStep.Id"/> and the concern's number in it, as <c>12.2</c>.
-/// A concern asked again keeps its id, so #444 can name the ones still open.
+/// A concern asked again keeps its id, so the pull request can name the ones still open.
 /// </remarks>
 public sealed record PauseConcern
 {
@@ -345,6 +345,9 @@ public sealed record PauseConcern
 
     /// <summary>This file's Allow or Drop once answered; null while it waits.</summary>
     public DecideAnswer? Answer { get; init; }
+
+    /// <summary>What the judge found the answer left unanswered, on a question asked again; null otherwise.</summary>
+    public string? Missing { get; init; }
 }
 
 /// <summary>A question one judge session asked, as the walk gathers it into a pause.</summary>
@@ -1002,6 +1005,9 @@ public enum JudgeMoment
     BeforeLand,
     AfterSuccess,
     AfterFailure,
+
+    /// <summary>After a person's answer of Continue with feedback to a pause with questions.</summary>
+    AfterAnswer,
 }
 
 /// <summary>How a conflict judge session ended.</summary>
@@ -1031,6 +1037,13 @@ public sealed record JudgeSituation
 
     /// <summary>What the judge asked, when it asked; null on a situation it only recorded.</summary>
     public string? Question { get; init; }
+
+    /// <summary>
+    /// The concern a <c>still_open</c> press names, with <see cref="Seen"/> holding what is missing;
+    /// null on every other situation. A press is kept as a situation so the session row holds it,
+    /// and every reader that counts or lists situations skips it.
+    /// </summary>
+    public string? StillOpen { get; init; }
 }
 
 public static class JudgeQuestions

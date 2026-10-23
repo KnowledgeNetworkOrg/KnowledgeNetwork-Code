@@ -181,6 +181,9 @@ export function StepStop({
                   {concern.seen !== null && concern.seen.length > 0 && (
                     <span className="mt-1 block text-[12.5px] text-ink-2">It saw: {concern.seen}</span>
                   )}
+                  {concern.missing !== null && concern.missing.length > 0 && (
+                    <span className="mt-1 block text-[12.5px] text-ink-2">What is missing: {concern.missing}</span>
+                  )}
                   {concern.kind === 'LockedFiles' && concern.file !== null && (
                     <span className="mt-2 flex gap-2">
                       {(['Allow', 'Drop'] as const).map((one) => (

@@ -2286,6 +2286,111 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void IsAskedAgain_ConcernsKeepAnEarlierPausesId_IsTrue()
+    {
+        LoopRules.IsAskedAgain(AskedAgainDecision(9, "4.2")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void IsAskedAgain_ConcernsOfItsOwnId_IsFalse()
+    {
+        LoopRules.IsAskedAgain(AskedAgainDecision(9, "9.1")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void IsAskedAgain_NoStoredConcerns_IsFalse()
+    {
+        LoopRules.IsAskedAgain(ConflictJudgeDecision() with { Id = 9 }).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void QuestionsOf_ADecisionWithAReasonAQuestionAndAFile_ListsOnlyTheQuestion()
+    {
+        var decision = ConflictJudgeDecision() with
+        {
+            Id = 5,
+            Concerns =
+            [
+                new PauseConcern { Id = "5.1", Kind = PauseConcernKind.LoopReason, Sentence = "A reason." },
+                new PauseConcern { Id = "5.2", Kind = PauseConcernKind.JudgeQuestion, Sentence = "Is this allowed?" },
+                new PauseConcern { Id = "5.3", Kind = PauseConcernKind.LockedFiles, Sentence = "A file.", File = "A.md" },
+                new PauseConcern { Id = "5.4", Kind = PauseConcernKind.ReviewerQuestion, Sentence = "Too broad?" },
+            ],
+        };
+
+        LoopRules.QuestionsOf(decision).Select(concern => concern.Id).ShouldBe(["5.2", "5.4"]);
+    }
+
+    [Fact]
+    public void QuestionsOf_ALoopsDecisionWithOnlyItsReason_ListsNothing()
+    {
+        LoopRules.QuestionsOf(Decision(RL, 1, RunStage.Review)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void AskedAgainFrom_AThirdAsking_NamesTheFirstPauseAndTheAskingBetween()
+    {
+        var run = Run(
+            ReviewStep(W, null) with { Id = 1 },
+            Decision(RL, 1, RunStage.Review) with { Id = 2 },
+            AskedAgainDecision(3, "2.1"),
+            AskedAgainDecision(4, "2.1"),
+            CheckStep(W, null) with { Id = 5 });
+
+        LoopRules.AskedAgainFrom(run, 3).ShouldBe([1, 2]);
+    }
+
+    [Fact]
+    public void AskedAgainFrom_APauseNotAskedAgain_NamesNone()
+    {
+        var run = Run(ReviewStep(W, null) with { Id = 1 }, ConflictJudgeDecision() with { Id = 2 });
+
+        LoopRules.AskedAgainFrom(run, 1).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithoutResolutionAtAPauseAskedAgainBeforeAReviewLoopFix_EndsNoLoop()
+    {
+        var run = Run(
+            ReviewStep(RL, 1),
+            AskedAgainDecision(2, "1.1"),
+            Fix(RL, 1));
+
+        var decision = LoopRules.AfterAnswer(run, 1, DecideAnswer.ContinueWithoutResolution);
+
+        decision.Change!.EndedLoop.ShouldBeNull();
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeFalse();
+        decision.Change.Added.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void AfterAnswer_ContinueWithFeedbackAtAPauseAskedAgain_AddsNoRoundAndNothingElse()
+    {
+        var run = Run(
+            ReviewStep(RL, 1),
+            AskedAgainDecision(2, "1.1"),
+            Fix(RL, 1));
+
+        var decision = LoopRules.AfterAnswer(run, 1, DecideAnswer.ContinueWithFeedback);
+
+        decision.Change!.Added.ShouldBeEmpty();
+        decision.Change.EndedLoop.ShouldBeNull();
+        decision.Change.DropsTheLoopsWaitingSteps.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void RoundsSinceLastDecision_APauseAskedAgainBetweenRounds_IsPassedOver()
+    {
+        var run = Run(
+            Decision(CL, 3, RunStage.Review, DecideAnswer.ContinueWithFeedback),
+            Fix(CL, 4),
+            AskedAgainDecision(9, "1.1"),
+            CheckStep(CL, 4));
+
+        LoopRules.RoundsSinceLastDecision(run, 3, CL).ShouldBe(1);
+    }
+
+    [Fact]
     public void PausesOf_ConflictJudgeDecision_ListsItsConcerns()
     {
         var run = Run(ConflictJudgeDecision() with
@@ -2331,6 +2436,23 @@ public sealed partial class LoopRulesTests
         pause.Reason.ShouldBe("This step changed a locked file: CLAUDE.md.");
         pause.Answer.ShouldBe(DecideAnswer.Allow);
     }
+
+    /// <summary>A judge's decision asking one question again, under the id its first pause gave it.</summary>
+    private static RunStep AskedAgainDecision(int id, string concern) =>
+        ConflictJudgeDecision() with
+        {
+            Id = id,
+            Concerns =
+            [
+                new PauseConcern
+                {
+                    Id = concern,
+                    Kind = PauseConcernKind.JudgeQuestion,
+                    Sentence = "Is this allowed?",
+                    Missing = "Say why.",
+                },
+            ],
+        };
 
     private static RunStep ConflictJudgeDecision(RunStage stage = RunStage.Implementation) =>
         StepBuilder.Decide(RunStepOrigin.ConflictJudge).InStage(stage).Build() with

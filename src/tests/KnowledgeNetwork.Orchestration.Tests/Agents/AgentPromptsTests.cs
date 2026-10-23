@@ -1922,6 +1922,26 @@ public sealed class AgentPromptsTests
         prompt.ShouldNotContain("judge-did-not-run", Case.Sensitive);
     }
 
+    [Fact]
+    public void Judge_AfterAnswer_ReadsTheAnswerWithStillOpenAndDoneAndNoCriteria()
+    {
+        var prompt = AgentPrompts.Judge(Brief, JudgeMoment.AfterAnswer);
+
+        prompt.ShouldContain("answer.json", Case.Sensitive);
+        prompt.ShouldContain("still_open", Case.Sensitive);
+        prompt.ShouldContain("done", Case.Sensitive);
+        prompt.ShouldContain("Do NOT edit, create or delete any file", Case.Sensitive);
+        prompt.ShouldContain("Leave a question alone when the words settle it", Case.Sensitive);
+        prompt.ShouldContain("Ask nothing new", Case.Sensitive);
+        prompt.ShouldNotContain("report_situation", Case.Sensitive);
+        prompt.ShouldNotContain("ask_person", Case.Sensitive);
+
+        foreach (var row in JudgeCriteria.Rows)
+        {
+            prompt.ShouldNotContain($"`{row.Id}`", Case.Sensitive);
+        }
+    }
+
     /// <summary>
     /// The comment rule is the writer's next rule directly after the narrow-test one it accompanies,
     /// and appears exactly once. Matching the whole line says no word was added to it.

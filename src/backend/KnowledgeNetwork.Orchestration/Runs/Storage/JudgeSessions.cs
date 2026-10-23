@@ -141,8 +141,10 @@ public sealed class JudgeSessionList(IJudgeSessions sessions) : IJudgeSessionLis
         {
             Number = session.Number,
             StepId = session.StepId,
+            StepAttempt = session.StepAttempt,
             Round = session.Round,
             Moment = session.Moment,
+            Outcome = session.Outcome,
             Situations = session.Situations,
             FilesLeft = session.FilesLeft,
             FilesPutBack = session.FilesPutBack,

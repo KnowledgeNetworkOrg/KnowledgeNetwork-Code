@@ -22,11 +22,25 @@ public sealed partial class RunCoordinatorTests
         IReadOnlyList<JudgeQuestion>? asked = null,
         JudgeMoment? askAt = null,
         bool askOnce = false,
-        int? askWhenFollowed = null) : IConflictJudge
+        int? askWhenFollowed = null,
+        Func<string, int, AnswerReading>? reading = null) : IConflictJudge
     {
         private bool _askedOnce;
 
         public ConcurrentQueue<(string RunId, JudgeMoment Moment, int Followed, RunStepOrigin? Loop, int? Round)> Calls { get; } = new();
+
+        /// <summary>The position of every decision whose answer the run asked to have read.</summary>
+        public ConcurrentQueue<int> Readings { get; } = new();
+
+        public Task<AnswerReading> ReadAnswerAsync(
+            string runId,
+            int decisionPosition,
+            CancellationToken cancellationToken = default)
+        {
+            Readings.Enqueue(decisionPosition);
+
+            return Task.FromResult(reading?.Invoke(runId, decisionPosition) ?? AnswerReading.NotRead);
+        }
 
         public async Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
@@ -61,7 +75,12 @@ public sealed partial class RunCoordinatorTests
     }
 
     /// <summary>A judge that holds the session at one moment open until the test or a stopped token lets it go.</summary>
-    private sealed class GatedJudge(JudgeMoment gateAt) : IConflictJudge
+    /// <remarks>
+    /// <paramref name="afterCancel"/> gives what a reading hands back when a stopped token cut it short,
+    /// as a session that had already pressed its questions would; none means the token's exception.
+    /// </remarks>
+    private sealed class GatedJudge(
+        JudgeMoment gateAt, Func<string, int, AnswerReading>? afterCancel = null) : IConflictJudge
     {
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -72,6 +91,33 @@ public sealed partial class RunCoordinatorTests
         public bool Cancelled { get; private set; }
 
         public void Release() => _release.TrySetResult();
+
+        public async Task<AnswerReading> ReadAnswerAsync(
+            string runId,
+            int decisionPosition,
+            CancellationToken cancellationToken = default)
+        {
+            if (gateAt != JudgeMoment.AfterAnswer)
+            {
+                return AnswerReading.NotRead;
+            }
+
+            _started.TrySetResult();
+
+            try
+            {
+                await _release.Task.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                Cancelled = true;
+
+                return afterCancel?.Invoke(runId, decisionPosition)
+                    ?? throw new OperationCanceledException(cancellationToken);
+            }
+
+            return AnswerReading.NotRead;
+        }
 
         public async Task<IReadOnlyList<JudgeQuestion>> RunAsync(
             string runId,
@@ -114,6 +160,12 @@ public sealed partial class RunCoordinatorTests
             JudgeMoment moment,
             int followedPosition,
             JudgeRound? round,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("The judge broke.");
+
+        public Task<AnswerReading> ReadAnswerAsync(
+            string runId,
+            int decisionPosition,
             CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("The judge broke.");
 

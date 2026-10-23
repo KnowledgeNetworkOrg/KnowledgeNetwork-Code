@@ -838,12 +838,25 @@ public sealed class RunCoordinator(
             // A restart closed every transcript, and this answer's next pass would publish into one.
             events.Reopen(id);
 
+            // The held-file pause the answer's own write added, if any: a reading that leaves a
+            // question open joins it rather than adding a second pause (ADR-014, addendum of 2026-10-14).
+            var heldPauseAdded = decision?.Change?.Added is { Count: > 0 } added
+                && added[0].Origin == RunStepOrigin.LockedFiles;
+
+            // The judge takes minutes to read an answer, so the reading and the asking again are a
+            // second write, outside the request that recorded the answer.
             _parts.Walking.Launch(
                 id,
                 attempt,
                 async () =>
                 {
                     await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
+
+                    if (await _parts.Walking.ReadAnswerAsync(id, position, heldPauseAdded, attempt, _stopping.Token))
+                    {
+                        await _parts.DraftPullRequests.KeepPullRequestCurrentAsync(id, position, _stopping.Token);
+                    }
+
                     await _parts.Walking.ContinueAsync(id, position + 1, attempt, _stopping.Token);
                 },
                 StartWaitingRuns,

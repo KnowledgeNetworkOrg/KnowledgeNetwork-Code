@@ -551,6 +551,52 @@ public static class LoopRules
                 ];
 
     /// <summary>
+    /// The questions a pause asks, as <see cref="PausesOf"/> shows them: a reviewer's or the judge's
+    /// concerns, never a loop's own reason or a held file, which the tool and the choice answer.
+    /// </summary>
+    public static IReadOnlyList<PauseConcern> QuestionsOf(RunStep step) =>
+        [.. ConcernsOf(step).Where(concern =>
+            concern.Kind is PauseConcernKind.ReviewerQuestion or PauseConcernKind.JudgeQuestion)];
+
+    /// <summary>
+    /// Whether a decision asks again what an earlier pause asked: a concern keeps the id its first
+    /// pause gave it, so one that carries another step's id comes from there.
+    /// </summary>
+    public static bool IsAskedAgain(RunStep step) =>
+        step.Concerns is { Count: > 0 } concerns
+        && concerns.Any(concern => IdPrefix(concern) != step.Id.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// The positions of the pauses a pause asks again from, oldest first: the first pause its
+    /// concerns' ids name, and every pause between that and this one that carries one of those ids.
+    /// </summary>
+    public static IReadOnlyList<int> AskedAgainFrom(Run run, int position)
+    {
+        var step = run.Steps[position];
+        var own = step.Id.ToString(CultureInfo.InvariantCulture);
+        var firsts = (step.Concerns ?? [])
+            .Select(IdPrefix)
+            .Where(prefix => prefix != own)
+            .ToHashSet(StringComparer.Ordinal);
+        var first = Enumerable.Range(0, position).FirstOrDefault(
+            at => firsts.Contains(run.Steps[at].Id.ToString(CultureInfo.InvariantCulture)),
+            -1);
+
+        if (first < 0)
+        {
+            return [];
+        }
+
+        return [.. Enumerable.Range(first, position - first)
+            .Where(at => at == first
+                || (IsDecision(run.Steps[at])
+                    && IsPauseOutsideALoop(run.Steps[at])
+                    && (run.Steps[at].Concerns ?? []).Any(concern => firsts.Contains(IdPrefix(concern)))))];
+    }
+
+    private static string IdPrefix(PauseConcern concern) => concern.Id.Split('.')[0];
+
+    /// <summary>
     /// The concerns of a round with two reviewers' one decision: a reviewer's question each, in the
     /// order given, numbered from the decision's own id.
     /// </summary>
@@ -1066,7 +1112,9 @@ public static class LoopRules
     /// The judge's decision answered. Continue without resolution ends a loop only when the next step
     /// is one that loop added; before anything else it is feedback with no words, so no step the
     /// workflow placed is ever skipped. In the review block it ends the part of the step it held
-    /// back, and the block goes on as it does after that part's own decision.
+    /// back, and the block goes on as it does after that part's own decision. A pause asked again
+    /// ends no loop: the first answer already settled the loop's own reason (ADR-014, addendum of
+    /// 2026-10-14).
     /// </summary>
     private static LoopDecision AfterConflictJudgeAnswer(Run run, int decision, DecideAnswer answer)
     {
@@ -1075,7 +1123,8 @@ public static class LoopRules
 
         if (answer == DecideAnswer.ContinueWithFeedback
             || next is null
-            || next.Origin == RunStepOrigin.Workflow)
+            || next.Origin == RunStepOrigin.Workflow
+            || IsAskedAgain(step))
         {
             return new LoopDecision
             {

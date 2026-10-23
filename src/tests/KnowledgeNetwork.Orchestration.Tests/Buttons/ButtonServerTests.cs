@@ -401,6 +401,151 @@ public sealed class ButtonServerTests
         session.Situations.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void OpenJudge_AfterAnswer_OffersOnlyStillOpenAndDone()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"]);
+
+        ToolsOf(server.Answer(TokenOf(session), Message("tools/list")))
+            .ShouldBe([JudgeButtons.StillOpen, JudgeButtons.Done]);
+    }
+
+    [Fact]
+    public void Answer_StillOpenForAQuestionOfThePause_IsRecordedWithWhatIsMissing()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1", "7.2"]);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.StillOpen, new { concern = "7.2", missing = "Say why." }));
+
+        Result(reply)["isError"].ShouldBeNull();
+
+        var press = session.Situations.ShouldHaveSingleItem();
+
+        press.StillOpen.ShouldBe("7.2");
+        press.Seen.ShouldBe("Say why.");
+        press.Criterion.ShouldBe(JudgeButtons.StillOpen);
+        press.Asked.ShouldBeFalse();
+        press.WrittenBy.ShouldBe("judge");
+    }
+
+    [Fact]
+    public void Answer_StillOpenForAnIdNotInThePause_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"]);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.StillOpen, new { concern = "9.9", missing = "Say why." }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: 9.9 is not a question in this pause.");
+        session.Situations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_StillOpenWithNothingMissing_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"]);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.StillOpen, new { concern = "7.1", missing = " " }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: say in missing what the answer did not answer.");
+        session.Situations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_StillOpenTwiceForOneQuestion_IsRefusedTheSecondTime()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"]);
+
+        server.Answer(TokenOf(session), PressJudge(JudgeButtons.StillOpen, new { concern = "7.1", missing = "A." }));
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.StillOpen, new { concern = "7.1", missing = "B." }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: 7.1 is already pressed.");
+        session.Situations.ShouldHaveSingleItem().Seen.ShouldBe("A.");
+    }
+
+    [Fact]
+    public void Answer_StillOpenAfterDone_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"]);
+
+        server.Answer(TokenOf(session), PressJudge(JudgeButtons.Done, new { }));
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.StillOpen, new { concern = "7.1", missing = "A." }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldBe("Not recorded: done was already pressed.");
+    }
+
+    [Theory]
+    [InlineData(JudgeMoment.AfterRound)]
+    [InlineData(JudgeMoment.BeforeLand)]
+    [InlineData(JudgeMoment.AfterSuccess)]
+    [InlineData(JudgeMoment.AfterFailure)]
+    public void Answer_StillOpenAtAnyMomentButAfterAnswer_IsRefused(JudgeMoment moment)
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, moment, ["7.1"]);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.StillOpen, new { concern = "7.1", missing = "A." }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("No such button", Case.Sensitive);
+        session.Situations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_ReportSituationAtAfterAnswer_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"]);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(JudgeButtons.ReportSituation, new { criterion = "rule-gap", seen = "x", evidence = "y" }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("No such button", Case.Sensitive);
+        session.Situations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Answer_AskPersonAtAfterAnswer_IsRefused()
+    {
+        var server = Server();
+        var session = server.OpenJudge("run", 1, JudgeMoment.AfterAnswer, ["7.1"]);
+
+        var reply = server.Answer(
+            TokenOf(session),
+            PressJudge(
+                JudgeButtons.AskPerson,
+                new { criterion = "rule-gap", seen = "x", evidence = "y", question = "Is this allowed?" }));
+
+        Result(reply)["isError"]!.GetValue<bool>().ShouldBeTrue();
+        Text(reply).ShouldContain("No such button", Case.Sensitive);
+        session.Situations.ShouldBeEmpty();
+    }
+
     private static string Text(ButtonReply reply) =>
         JsonNode.Parse(reply.Body!)!["result"]!["content"]![0]!["text"]!.GetValue<string>();
 

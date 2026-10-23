@@ -10,6 +10,7 @@ import {
   finishedRun,
   heldFilesRun,
   interruptedRun,
+  judgeAskedAgainRun,
   judgeAskingRun,
   mergeableRun,
   pausedRun,
@@ -303,6 +304,7 @@ test('At the conflict judge\'s pause the popup lists each concern with its id an
             writtenBy: 'judge',
             asked: true,
             question: 'Is this allowed?',
+            stillOpen: null,
           },
         ],
         filesLeft: [],
@@ -330,6 +332,75 @@ test('At the conflict judge\'s pause the popup lists each concern with its id an
   await expect(concerns.nth(1)).toContainText('5.2')
   await expect(concerns.nth(1)).toContainText('Should the reader stay unbuffered?')
   await expect(dialog(page)).toContainText('asked the person')
+})
+
+test('At a pause asked again the popup shows what is missing beneath the question', async ({ page, app }) => {
+  app.runs = [judgeAskedAgainRun()]
+  await app.open()
+  await openPopup(page)
+
+  const asked = dialog(page).getByRole('listitem').filter({ hasText: 'Should the reader stay unbuffered?' })
+
+  await expect(asked).toHaveCount(1)
+  await expect(asked).toContainText('2.2')
+  await expect(asked).toContainText('It saw: The plan and the card disagree on buffering.')
+  await expect(asked).toContainText('What is missing: Say whether the reader stays unbuffered.')
+})
+
+test('A judge session that read an answer shows each question it found open as still open, not as a situation', async ({
+  page,
+  app,
+}) => {
+  app.runs = [judgeAskedAgainRun()]
+  app.answer('GET', '/api/runs/run-1/judge-sessions', {
+    json: [
+      {
+        runId: 'run-1',
+        number: 2,
+        moment: 'AfterAnswer',
+        loop: null,
+        round: null,
+        stepId: 5,
+        stepAttempt: 1,
+        startedAt: '2026-10-21T10:00:00Z',
+        finishedAt: '2026-10-21T10:01:00Z',
+        agent: 'claude',
+        model: 'haiku',
+        effort: null,
+        outcome: 'Done',
+        situations: [
+          {
+            criterion: 'still_open',
+            proposedName: null,
+            seen: 'Nothing on buffering.',
+            evidence: '',
+            writtenBy: 'judge',
+            asked: false,
+            question: null,
+            stillOpen: '2.2',
+          },
+        ],
+        filesLeft: [],
+        filesPutBack: [],
+        turns: 1,
+        durationMs: 1000,
+        modelMs: 1000,
+        sizeInDollars: null,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+      } satisfies JudgeSession,
+    ],
+  })
+  await app.open()
+  await openPopup(page)
+
+  await expect(dialog(page)).toContainText('after reading the answer to pause 5')
+  await expect(dialog(page)).toContainText('found 1 question still open')
+  await expect(dialog(page)).toContainText('still open: 2.2, Nothing on buffering.')
+  await expect(dialog(page)).not.toContainText('still_open')
 })
 
 test('At a pause carrying a locked file, the popup lists it with Allow and Drop and sends the answer with the choice', async ({

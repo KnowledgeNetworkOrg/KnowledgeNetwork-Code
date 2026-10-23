@@ -1,3 +1,4 @@
+using KnowledgeNetwork.Orchestration.Buttons;
 using KnowledgeNetwork.Orchestration.Git;
 using KnowledgeNetwork.Orchestration.Runs.BranchRecord;
 using KnowledgeNetwork.Orchestration.Runs.PullRequestText;
@@ -967,6 +968,237 @@ public sealed partial class PullRequestWordsTests
         body.ShouldContain("3.2 (locked file): `.claude/settings.json` — dropped.", Case.Sensitive);
         body.ShouldContain("The change you allowed no longer applies", Case.Sensitive);
         body.ShouldContain("Asked again from pause 3.", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// A run whose pause 5 asked the judge's question and was answered with feedback, and whose pause
+    /// 6 asks it again under the id pause 5 gave it.
+    /// </summary>
+    private static Run RunAskingAgain(DecideAnswer? secondAnswer) =>
+        BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ConflictJudge,
+                Decision = DecideAnswer.ContinueWithFeedback,
+                Detail = LoopRules.AnsweredSentence("The judge asked.", DecideAnswer.ContinueWithFeedback),
+                Concerns = [AskedQuestion()],
+            })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.ConflictJudge,
+                Decision = secondAnswer,
+                Detail = "The conflict judge read your answer and found it left some questions open.",
+                Concerns = [AskedQuestion() with { Missing = "Say why." }],
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+            Judge = new JudgePick { Agent = "claude" },
+        };
+
+    private static PauseConcern AskedQuestion() => new()
+    {
+        Id = "5.1",
+        Kind = PauseConcernKind.JudgeQuestion,
+        Sentence = "Is this allowed?",
+        Seen = "The change ignores the card.",
+        Reason = "rule-gap",
+        Session = 1,
+        Place = 0,
+    };
+
+    private static JudgeSessionSummary ReadingOf(
+        Run run, JudgeSessionOutcome? outcome, params JudgeSituation[] situations) =>
+        new()
+        {
+            Number = 1,
+            StepId = run.Steps[4].Id,
+            StepAttempt = run.Steps[4].Attempt,
+            Moment = JudgeMoment.AfterAnswer,
+            Outcome = outcome,
+            Situations = situations,
+        };
+
+    private static JudgeSituation Press(string concern, string missing) => new()
+    {
+        Criterion = JudgeButtons.StillOpen,
+        StillOpen = concern,
+        Seen = missing,
+        Evidence = "",
+        WrittenBy = "judge",
+    };
+
+    private static Task<string> BodyWithSessions(Run run, params JudgeSessionSummary[] sessions) =>
+        new PullRequestWords(
+                new BodyCommits("Must fix: none."), NullLogger<PullRequestWords>.Instance, new SessionList(sessions))
+            .BodyAsync(run, DiffSize.Nothing);
+
+    [Fact]
+    public async Task Body_AQuestionAskedAgain_ListsWhatWasMissingBeneathIt()
+    {
+        var body = await BodyWithSessions(RunAskingAgain(DecideAnswer.ContinueWithFeedback));
+
+        body.ShouldContain("Asked again from pause 5.", Case.Sensitive);
+        body.ShouldContain("What was missing: Say why.", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AJudgeQuestionAskedAgain_IsListedOnceWithItsLastAnswerAndLeftOpen()
+    {
+        var body = await BodyWithSessions(RunAskingAgain(DecideAnswer.ContinueWithoutResolution));
+
+        body.Split("**5.1**").Length.ShouldBe(2);
+        body.ShouldContain("Answer: continued without resolution — left open", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AJudgeQuestionAnsweredByTheLastAsking_IsNotMarkedLeftOpen()
+    {
+        var body = await BodyWithSessions(RunAskingAgain(DecideAnswer.ContinueWithFeedback));
+
+        body.Split("**5.1**").Length.ShouldBe(2);
+        body.ShouldNotContain("left open", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AReviewersQuestionLeftOpen_IsListedWithOpenFindingsById()
+    {
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass)
+            .WithStep(4, step => step with
+            {
+                Origin = RunStepOrigin.ReviewLoop,
+                Decision = DecideAnswer.ContinueWithoutResolution,
+                Concerns =
+                [
+                    new PauseConcern
+                    {
+                        Id = "5.1",
+                        Kind = PauseConcernKind.ReviewerQuestion,
+                        Sentence = "Reviewer: scope: Is this too broad?",
+                    },
+                ],
+            }) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+        };
+
+        var body = await BodyWithSessions(run);
+
+        body.ShouldContain("## Continued with open findings", Case.Sensitive);
+        body.ShouldContain("- **5.1** Reviewer: scope: Is this too broad? — left open", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AnAnswerWhoseReadingDidNotFinishDone_SaysEveryQuestionWasCountedAnswered()
+    {
+        var run = RunAskingAgain(null);
+        var body = await BodyWithSessions(run, ReadingOf(run, JudgeSessionOutcome.DidNotRun));
+
+        body.ShouldContain(
+            "The conflict judge could not read this answer, so every question in it was counted as answered.",
+            Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AnAnswerWhoseReadingWasDroppedByAToolStop_SaysEveryQuestionWasCountedAnswered()
+    {
+        var run = RunAskingAgain(null);
+        var body = await BodyWithSessions(run, ReadingOf(run, JudgeSessionOutcome.Dropped));
+
+        body.ShouldContain(
+            "The conflict judge could not read this answer, so every question in it was counted as answered.",
+            Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AReadingThatPressedNothing_SaysNothingOfIt()
+    {
+        var run = RunAskingAgain(null);
+        var body = await BodyWithSessions(run, ReadingOf(run, JudgeSessionOutcome.Done));
+
+        body.ShouldNotContain("could not read this answer", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AReadingStillRunning_SaysNothingOfIt()
+    {
+        var run = RunAskingAgain(null);
+        var body = await BodyWithSessions(run, ReadingOf(run, null));
+
+        body.ShouldNotContain("could not read this answer", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AnAnswerWithNoReadingAtAll_SaysNothingOfIt()
+    {
+        var body = await BodyWithSessions(RunAskingAgain(null));
+
+        body.ShouldNotContain("could not read this answer", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AReadingWhosePressesALaterPauseCarries_SaysNothingOfIt()
+    {
+        var run = RunAskingAgain(null);
+        var body = await BodyWithSessions(run, ReadingOf(run, JudgeSessionOutcome.Done, Press("5.1", "Say why.")));
+
+        body.ShouldNotContain("could not read this answer", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_AReadingWhosePressesNoLaterPauseCarries_SaysTheAnswerWasNotRead()
+    {
+        // The tool stopped between the reading and the write that asks again, so nothing was asked.
+        var run = RunAskingAgain(null)
+            .WithStep(5, step => step with { Concerns = [AskedQuestion() with { Id = "5.2" }] });
+        var body = await BodyWithSessions(run, ReadingOf(run, JudgeSessionOutcome.Done, Press("5.1", "Say why.")));
+
+        body.ShouldContain("could not read this answer", Case.Sensitive);
+    }
+
+    [Fact]
+    public async Task Body_APressOfAReading_IsNotCountedAsASituation()
+    {
+        var run = BareRun(
+                RunStepKind.Prepare,
+                RunStepKind.Plan,
+                RunStepKind.Edit,
+                RunStepKind.Review,
+                RunStepKind.Approve,
+                RunStepKind.Land)
+            .Succeeded(3, "Reviewed the change.")
+            .Recording(3, "review-commit", null, verdict: ReviewVerdict.Pass) with
+        {
+            Directory = "C:\\does-not-exist",
+            BaseBranch = "main",
+            BaseCommit = "basecafe0",
+            Judge = new JudgePick { Agent = "claude" },
+        };
+
+        var body = await BodyWithSessions(run, ReadingOf(run, JudgeSessionOutcome.Done, Press("5.1", "Say why.")));
+
+        body.ShouldNotContain("## Raised by the conflict judge", Case.Sensitive);
+        body.ShouldNotContain("recorded 1 situation", Case.Sensitive);
     }
 
     [Fact]

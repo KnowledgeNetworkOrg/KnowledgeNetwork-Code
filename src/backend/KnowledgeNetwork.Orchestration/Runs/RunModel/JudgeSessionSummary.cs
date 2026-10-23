@@ -7,9 +7,14 @@ public sealed record JudgeSessionSummary
 
     public required int StepId { get; init; }
 
+    public int StepAttempt { get; init; }
+
     public int? Round { get; init; }
 
     public JudgeMoment Moment { get; init; }
+
+    /// <summary>How the session ended; null while it is still running.</summary>
+    public JudgeSessionOutcome? Outcome { get; init; }
 
     public IReadOnlyList<JudgeSituation> Situations { get; init; } = [];
 

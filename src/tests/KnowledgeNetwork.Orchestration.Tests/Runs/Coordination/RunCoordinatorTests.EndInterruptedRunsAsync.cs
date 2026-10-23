@@ -859,6 +859,12 @@ public sealed partial class RunCoordinatorTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JudgeQuestion>>([]);
 
+        public Task<AnswerReading> ReadAnswerAsync(
+            string runId,
+            int decisionPosition,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(AnswerReading.NotRead);
+
         public void RemoveLeftoverFolders()
         {
             if (Directory.Exists(folder))

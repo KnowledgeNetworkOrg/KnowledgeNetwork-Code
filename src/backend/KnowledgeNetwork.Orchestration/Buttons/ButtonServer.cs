@@ -107,8 +107,10 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
     }
 
     /// <summary>Registers one conflict judge session and hands back its address.</summary>
+    /// <param name="questions">The ids of the questions in the pause a reading of an answer reads; none at any other moment.</param>
     /// <exception cref="InvalidOperationException">The engine's address is not known yet.</exception>
-    public JudgeSessionButtons OpenJudge(string runId, int session, JudgeMoment moment)
+    public JudgeSessionButtons OpenJudge(
+        string runId, int session, JudgeMoment moment, IReadOnlyList<string>? questions = null)
     {
         if (EngineAddress is not { } address)
         {
@@ -117,7 +119,8 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         }
 
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        var buttons = new JudgeSessionButtons(this, token, runId, session, $"{address}/buttons/{token}/mcp", moment);
+        var buttons = new JudgeSessionButtons(
+            this, token, runId, session, $"{address}/buttons/{token}/mcp", moment, questions ?? []);
 
         lock (_gate)
         {
@@ -490,13 +493,22 @@ public sealed class ButtonServer(ILogger<ButtonServer> logger)
         {
             refused = !buttons.TryDone(out text);
         }
-        else if (string.Equals(name, JudgeButtons.ReportSituation, StringComparison.Ordinal))
+        else if (string.Equals(name, JudgeButtons.ReportSituation, StringComparison.Ordinal)
+            && buttons.Moment != JudgeMoment.AfterAnswer)
         {
             refused = !buttons.TryReport(
                 TextOf(Member(arguments, "criterion")),
                 TextOf(Member(arguments, "seen")),
                 TextOf(Member(arguments, "evidence")),
                 TextOf(Member(arguments, "proposedName")),
+                out text);
+        }
+        else if (string.Equals(name, JudgeButtons.StillOpen, StringComparison.Ordinal)
+            && buttons.Moment == JudgeMoment.AfterAnswer)
+        {
+            refused = !buttons.TryStillOpen(
+                TextOf(Member(arguments, "concern")),
+                TextOf(Member(arguments, "missing")),
                 out text);
         }
         else if (string.Equals(name, JudgeButtons.AskPerson, StringComparison.Ordinal)

@@ -1014,6 +1014,94 @@ public sealed partial class AgentStepRunnerTests
     }
 
     [NeedsGitFact]
+    public async Task RunAsync_FixAfterAPauseAskedTwice_SendsTheWordsOfEveryAskingOldestFirstAndOnce()
+    {
+        // The first answer settled the questions the judge did not press, so a pause asked again
+        // hands on the words at every asking of it, each under its pause, and the review loop's
+        // thread does not repeat the first pause's.
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Approve(),
+                StepBuilder.Approve(),
+                StepBuilder.Approve(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build()
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 })
+            .WithStep(5, step => step with
+            {
+                Origin = RunStepOrigin.ConflictJudge,
+                Concerns = [new PauseConcern { Id = "5.1", Kind = PauseConcernKind.JudgeQuestion, Sentence = "Why?" }],
+            })
+            .WithStep(6, step => step with
+            {
+                Origin = RunStepOrigin.ConflictJudge,
+                Concerns = [new PauseConcern { Id = "5.1", Kind = PauseConcernKind.JudgeQuestion, Sentence = "Why?" }],
+            })
+            .WithStep(7, step => step with { Origin = RunStepOrigin.ReviewLoop, Round = 1 });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+        var first = await AnsweredAsync(repository, reviewed, 4, "First words.");
+        var second = await AnsweredAsync(repository, first, 5, "Second words.");
+        var third = await AnsweredAsync(repository, second, 6, "Third words.");
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(third, 7, Brief);
+
+        var prompt = fixer.Prompts.ShouldHaveSingleItem().Replace("\r\n", "\n");
+
+        prompt.ShouldContain(
+            "Pause 5:\nFirst words.\n\nPause 6, asked again:\nSecond words.\n\nPause 7, asked again:\nThird words.",
+            Case.Sensitive);
+        prompt.Split("First words.").Length.ShouldBe(2);
+    }
+
+    [NeedsGitFact]
+    public async Task RunAsync_FixAfterAPauseNotAskedAgain_SendsItsWordsUnlabelled()
+    {
+        using var repository = await TempRepository.NewAsync();
+        var baseCommit = await repository.Commits.HeadAsync(repository.Path);
+        var run = RunBuilder.WithSteps(
+                StepBuilder.Prepare(),
+                StepBuilder.Plan(),
+                StepBuilder.Edit(),
+                StepBuilder.Review(),
+                StepBuilder.Approve(),
+                StepBuilder.Edit(),
+                StepBuilder.Check(),
+                StepBuilder.Land())
+            .InDirectory(repository.Path)
+            .OnBranch(RunBranch)
+            .CutFrom("main", baseCommit)
+            .Build()
+            .WithStep(4, step => step with { Origin = RunStepOrigin.ConflictJudge });
+
+        var reviewed = await BeforeTheFixAsync(repository, run);
+        var decided = await AnsweredAsync(repository, reviewed, 4, "Only words.");
+
+        var fixer = ScriptedAgent.Editing("src/Reader.cs", "one\ntwo\n", "Done.");
+        await new AgentStepRunnerBuilder(new TestAgentRegistry(fixer), repository.Commits)
+            .Build()
+            .RunAsync(decided, 5, Brief);
+
+        var prompt = fixer.Prompts.ShouldHaveSingleItem();
+
+        prompt.ShouldContain("Only words.", Case.Sensitive);
+        prompt.ShouldNotContain("Pause 5", Case.Sensitive);
+    }
+
+    [NeedsGitFact]
     public async Task RunAsync_FixAfterAPauseCarryingOnlyHeldFiles_SendsTheAnswer()
     {
         // The words given at a pause carrying only held files reach the agent step after it.

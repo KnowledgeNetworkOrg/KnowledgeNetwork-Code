@@ -47,6 +47,9 @@ public sealed class PullRequestWords(
     private const string EditAfterReview =
         "An edit step ran after this review; its commit says which findings it fixed.";
 
+    private const string AnswerNotReadSentence =
+        "The conflict judge could not read this answer, so every question in it was counted as answered.";
+
     /// <summary>
     /// The heading the pull request lists a review's still-open Must fix findings under when a
     /// person answered a decision with Continue without resolution (#165).
@@ -644,46 +647,85 @@ public sealed class PullRequestWords(
     /// nothing open to leave unresolved. A check decision's Continue without resolution says the
     /// same but has no review findings to list, so it is left to
     /// <see cref="ContinueWithoutResolutionCheckSection"/>; so does a decision of the review block's
-    /// tests, which is a review-loop decision too.
+    /// tests, which is a review-loop decision too. A reviewer's question left open is listed at any
+    /// pause, by its id (ADR-014, addendum of 2026-10-14).
     /// </remarks>
     public static string? ContinueWithoutResolutionFindingsSection(Run run, string reply, string partnerReply = "")
     {
-        if (!LoopRules.PausesOf(run).Any(pause =>
+        var section = new StringBuilder();
+
+        if (LoopRules.PausesOf(run).Any(pause =>
             pause.Loop == RunStepOrigin.ReviewLoop
             && pause.Answer == DecideAnswer.ContinueWithoutResolution
             && LoopRules.PartEndedBy(run.Steps[pause.Position]) != RunStepBlockPart.Tests))
         {
-            return null;
+            // Both reviewers of the last round looked at the same code, so their two lists are the
+            // round's open findings.
+            var round = RoundWithReplies(run, reply, partnerReply);
+            var mustFix = (round.Count == 2 ? round.Select(review => review.Reply) : [reply])
+                .SelectMany(StepReply.MustFixFindingsOf)
+                .ToList();
+
+            foreach (var line in mustFix)
+            {
+                section.AppendLine(line);
+            }
+
+            // A Fix that ran after this review may already have addressed some of what is listed, and
+            // leaving that unsaid would read as though every finding still stood.
+            if (mustFix.Count > 0 && LastReview(run) is { } review && EditRanAfter(run, review.Position))
+            {
+                section.AppendLine();
+                section.AppendLine(EditAfterReview);
+            }
         }
 
-        // Both reviewers of the last round looked at the same code, so their two lists are the
-        // round's open findings.
-        var round = RoundWithReplies(run, reply, partnerReply);
-        var mustFix = (round.Count == 2 ? round.Select(review => review.Reply) : [reply])
-            .SelectMany(StepReply.MustFixFindingsOf)
+        var questions = QuestionsLeftOpen(run)
+            .Where(concern => concern.Kind == PauseConcernKind.ReviewerQuestion)
             .ToList();
 
-        if (mustFix.Count == 0)
+        if (questions.Count > 0)
+        {
+            if (section.Length > 0)
+            {
+                section.AppendLine();
+            }
+
+            foreach (var concern in questions)
+            {
+                section.AppendLine($"- **{concern.Id}** {concern.Sentence} — left open");
+            }
+        }
+
+        if (section.Length == 0)
         {
             return null;
-        }
-
-        var section = new StringBuilder();
-
-        foreach (var line in mustFix)
-        {
-            section.AppendLine(line);
-        }
-
-        // A Fix that ran after this review may already have addressed some of what is listed, and
-        // leaving that unsaid would read as though every finding still stood.
-        if (LastReview(run) is { } review && EditRanAfter(run, review.Position))
-        {
-            section.AppendLine();
-            section.AppendLine(EditAfterReview);
         }
 
         return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Each question whose last pause was answered Continue without resolution, by id, in the order
+    /// first asked: Continue without resolution is not read, so every question not answered by an
+    /// earlier reading is left open there (ADR-014, addendum of 2026-10-14).
+    /// </summary>
+    private static IReadOnlyList<PauseConcern> QuestionsLeftOpen(Run run)
+    {
+        var last = new Dictionary<string, (DecideAnswer? Answer, PauseConcern Concern)>(StringComparer.Ordinal);
+
+        foreach (var pause in LoopRules.PausesOf(run))
+        {
+            foreach (var concern in pause.Concerns.Where(concern =>
+                concern.Kind is PauseConcernKind.ReviewerQuestion or PauseConcernKind.JudgeQuestion))
+            {
+                last[concern.Id] = (pause.Answer, concern);
+            }
+        }
+
+        return [.. last.Values
+            .Where(entry => entry.Answer == DecideAnswer.ContinueWithoutResolution)
+            .Select(entry => entry.Concern)];
     }
 
     /// <summary>
@@ -804,8 +846,8 @@ public sealed class PullRequestWords(
     }
 
     /// <summary>
-    /// Every question the judge asked, with what it saw and the person's answer, then one line
-    /// counting the situations it recorded without asking. Null when it did neither.
+    /// Every question the judge asked, once, with what it saw and the last answer it was given, then
+    /// one line counting the situations it recorded without asking. Null when it did neither.
     /// </summary>
     private async Task<string?> ConflictJudgeQuestionsSectionAsync(
         Run run,
@@ -816,7 +858,10 @@ public sealed class PullRequestWords(
             .SelectMany(step => (step.Concerns ?? [])
                 .Where(concern => concern.Kind == PauseConcernKind.JudgeQuestion)
                 .Select(concern => (Step: step, Concern: concern)))
+            .GroupBy(entry => entry.Concern.Id)
+            .Select(asking => asking.Last())
             .ToList();
+        var open = QuestionsLeftOpen(run).Select(concern => concern.Id).ToHashSet(StringComparer.Ordinal);
 
         var recorded = judgeSessions?.Of(run.Id)
             .Where(session => session.Moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand)
@@ -840,7 +885,8 @@ public sealed class PullRequestWords(
             }
 
             var words = await DecisionWordsAsync(run, step, directory, cancellationToken);
-            section.AppendLine($"  Answer: {AnswerWord(step.Decision)}{WordsClause(words)}");
+            section.AppendLine(
+                $"  Answer: {AnswerWord(step.Decision)}{WordsClause(words)}{(open.Contains(concern.Id) ? " — left open" : "")}");
         }
 
         if (recorded > 0)
@@ -897,6 +943,11 @@ public sealed class PullRequestWords(
                 $"- Pause {pause.Position + 1} ({LoopWord(pause.Loop, step.BlockPart)}): "
                     + $"{AnswerWord(pause.Answer)}{WordsClause(words)}{askedAgain}");
 
+            if (AnswerNotRead(run, pause))
+            {
+                section.AppendLine($"  {AnswerNotReadSentence}");
+            }
+
             foreach (var concern in pause.Concerns)
             {
                 if (concern.Kind == PauseConcernKind.LockedFiles)
@@ -916,10 +967,51 @@ public sealed class PullRequestWords(
                 var seen = concern.Seen is { Length: > 0 } value ? $" It saw: {value}" : "";
 
                 section.AppendLine($"  - {concern.Id} ({ConcernWord(concern.Kind)}): {concern.Sentence}{seen}");
+
+                if (concern.Missing is { Length: > 0 } missing)
+                {
+                    section.AppendLine($"    What was missing: {missing.ReplaceLineEndings(" ").Trim()}");
+                }
             }
         }
 
         return section.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Whether the conflict judge should have read a pause's answer and did not: its session ended
+    /// other than done, or ended done having pressed questions that no later pause carries because
+    /// the tool stopped before writing them. A reading still due or running, and a run answered
+    /// before readings existed, are not "not read".
+    /// </summary>
+    private bool AnswerNotRead(Run run, PauseFacts pause)
+    {
+        var step = run.Steps[pause.Position];
+
+        if (judgeSessions is null
+            || run.Judge is null
+            || pause.Answer != DecideAnswer.ContinueWithFeedback
+            || LoopRules.QuestionsOf(step).Count == 0
+            || judgeSessions.Of(run.Id).LastOrDefault(session =>
+                session.Moment == JudgeMoment.AfterAnswer
+                && session.StepId == step.Id
+                && session.StepAttempt == step.Attempt) is not { } reading
+            || reading.Outcome is null)
+        {
+            return false;
+        }
+
+        if (reading.Outcome != JudgeSessionOutcome.Done)
+        {
+            return true;
+        }
+
+        var pressed = reading.Situations.Where(situation => situation.StillOpen is not null).ToList();
+
+        return pressed.Count > 0
+            && !pressed.Any(press => run.Steps
+                .Skip(pause.Position + 1)
+                .Any(later => (later.Concerns ?? []).Any(concern => concern.Id == press.StillOpen)));
     }
 
     private static string ConcernWord(PauseConcernKind kind) => kind switch

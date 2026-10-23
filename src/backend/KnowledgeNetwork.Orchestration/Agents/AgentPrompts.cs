@@ -139,6 +139,11 @@ public static class AgentPrompts
     /// </summary>
     public static string Judge(TaskBrief brief, JudgeMoment moment)
     {
+        if (moment == JudgeMoment.AfterAnswer)
+        {
+            return ReadingAnAnswer(brief);
+        }
+
         var asking = moment is JudgeMoment.AfterRound or JudgeMoment.BeforeLand;
         var questionsFile = asking
             ? "- `questions.json`: the questions you asked earlier in this run, with their reasons, the person's answers and any words they gave.\n"
@@ -187,6 +192,30 @@ public static class AgentPrompts
         Press `{JudgeButtons.Done}` once at the end, whether or not you named anything. Nothing you write in your reply is read; only your presses count.
         """;
     }
+
+    /// <summary>
+    /// What the judge is told when it reads a person's answer. It has none of the criteria, asks
+    /// nothing and reports nothing: a new situation waits for its next ordinary moment (ADR-014).
+    /// </summary>
+    private static string ReadingAnAnswer(TaskBrief brief) =>
+        $"""
+        {JudgeHeader(brief)}
+
+        You are the conflict judge. A person has just answered a pause that asked them questions, and your one job is to read their answer against each question. You are not one of the run's steps, and the card is not your task.
+
+        Rules for this session:
+        - Read only. Do NOT edit, create or delete any file anywhere, in this folder or in any other.
+        - Do not run git, the GitHub CLI or docker. They are denied to you.
+        - Ask nothing new and report nothing else: a new situation waits for your next session.
+
+        Your folder holds:
+        - `answer.json`: each question of the pause, by its id, with its kind, its sentence and what the judge saw. A question asked again also holds what was said missing before. Then the person's choice and their words.
+        - `.kncode/runs/`, `card.md` and `change.diff`: the run's own page, the card and the change, for what a question rests on.
+
+        Read the words against each question in `answer.json`. Press `{JudgeButtons.StillOpen}` once for each question the words leave unanswered, giving its id in `concern` and saying in `missing` what the answer did not answer. Leave a question alone when the words settle it, even if you would have answered it differently. A question the words do not mention at all is unanswered.
+
+        Press `{JudgeButtons.Done}` once at the end, whether or not you pressed anything. Nothing you write in your reply is read; only your presses count.
+        """;
 
     /// <summary>The prompt for a step, chosen by its kind.</summary>
     /// <remarks>
