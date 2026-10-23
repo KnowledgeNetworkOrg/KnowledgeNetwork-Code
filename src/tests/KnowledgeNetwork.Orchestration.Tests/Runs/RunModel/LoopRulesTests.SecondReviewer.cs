@@ -705,6 +705,21 @@ public sealed partial class LoopRulesTests
     }
 
     [Fact]
+    public void AfterAnswer_ContinueWithFeedbackAtABlockDecisionWithTwoReviewers_IsFixAndBothReviewersFromTheDecision()
+    {
+        // The round adds three steps, not the two the log used to name from their shape.
+        var run = AtLevel(
+            ReviewLevels.StrictName,
+            BlockCheck(W, null), BlockReview(W, null),
+            BlockFix(ReviewsPart, 1), BlockReview(RL, 1),
+            BlockFix(ReviewsPart, 2), BlockReview(RL, 2), BlockDecision(ReviewsPart, 2));
+
+        var decision = LoopRules.AfterAnswer(run, 9, DecideAnswer.ContinueWithFeedback);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.FixAndBothReviewersFromTheDecision);
+    }
+
+    [Fact]
     public void AfterAnswer_ContinueWithFeedbackAfterTheReviewThatReachedStrictsCount_AddsARoundWithBoth()
     {
         // The third review paused before a second reviewer ever ran; the round the answer adds has

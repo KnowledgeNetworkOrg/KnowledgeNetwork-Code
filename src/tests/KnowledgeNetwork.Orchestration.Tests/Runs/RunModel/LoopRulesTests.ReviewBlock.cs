@@ -580,6 +580,55 @@ public sealed partial class LoopRulesTests
         LoopRules.AfterAnswer(run, 8, DecideAnswer.ContinueWithoutResolution).Change!.Added.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(CL)]
+    [InlineData(RL)]
+    [InlineData(LL)]
+    public void AfterAnswer_ContinueWithFeedbackAfterABlockedCheckWithAHeldFileOpen_IsCheckAgainAfterBlocked(
+        RunStepOrigin loop)
+    {
+        // The asked-again decision goes first, so the steps alone no longer tell the log what the
+        // answer added.
+        var (run, at) = BlockedCheckAnsweredIn(loop);
+
+        var decision = LoopRules.AfterAnswer(
+            run,
+            at,
+            DecideAnswer.ContinueWithFeedback,
+            openConcerns:
+            [
+                new PauseConcern
+                {
+                    Id = "9.1",
+                    Kind = PauseConcernKind.LockedFiles,
+                    Sentence = "`CLAUDE.md` differs from the version you last allowed.",
+                    File = "CLAUDE.md",
+                },
+            ]);
+
+        decision.Kind.ShouldBe(LoopDecisionKind.CheckAgainAfterBlocked);
+        decision.Change!.Added[0].Origin.ShouldBe(RunStepOrigin.LockedFiles);
+        decision.Change.Added.Count.ShouldBe(2);
+    }
+
+    private static (Run Run, int At) BlockedCheckAnsweredIn(RunStepOrigin loop) => loop switch
+    {
+        RunStepOrigin.CheckLoop => (Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Blocked },
+            Decision(CL, 2, RunStage.Review)), 5),
+        RunStepOrigin.ReviewLoop => (Around(
+            BlockCheck(W, null, RunStepState.FixRequested, CheckVerdict.Blocked),
+            BlockDecision(TestsPart, 0), BlockReview(W, null, RunStepState.Waiting)), 4),
+        RunStepOrigin.LandLoop => (Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review),
+            Resolve(1),
+            CheckStep(LL, 1, CheckAgent, CheckModel, RunStage.Delivery) with { CheckVerdict = CheckVerdict.Blocked },
+            Decision(LL, 1, RunStage.Delivery) with { ForACheck = true }), 7),
+        _ => throw new ArgumentOutOfRangeException(nameof(loop), loop, null),
+    };
+
     [Fact]
     public void AfterAnswer_BlockedTestsDecisionContinueWithFeedback_RunsTheCheckAloneInItsRound()
     {

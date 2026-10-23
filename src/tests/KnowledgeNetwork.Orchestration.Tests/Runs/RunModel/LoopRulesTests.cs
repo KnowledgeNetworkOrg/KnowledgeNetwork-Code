@@ -2437,6 +2437,193 @@ public sealed partial class LoopRulesTests
         pause.Answer.ShouldBe(DecideAnswer.Allow);
     }
 
+    [Fact]
+    public void AfterAnswer_DropBeforeLand_AddsTheCheckAResolveAdds()
+    {
+        // Both places build the Land loop's Check, so they must not drift apart.
+        var run = Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { MaxFixes = 2, Effort = "max" },
+            Resolve(1),
+            LockedFilesDecision(RunStage.Delivery));
+
+        var dropped = LoopRules.AfterAnswer(run, 6, DecideAnswer.Drop);
+        var afterResolve = Ended(run, 5);
+
+        dropped.Change!.Added.ShouldHaveSingleItem().ShouldBeEquivalentTo(afterResolve.Change!.Added.ShouldHaveSingleItem());
+    }
+
+    [Theory]
+    [InlineData(CL)]
+    [InlineData(RL)]
+    [InlineData(LL)]
+    public void AfterStepEnded_CheckBlockedInEachLoop_AsksWithTheSameReason(RunStepOrigin loop)
+    {
+        var (run, position) = CheckJudgedBy(loop);
+
+        var decision = Ended(run, position, check: CheckVerdict.Blocked);
+
+        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(LoopRules.CheckBlockedReason);
+    }
+
+    [Theory]
+    [InlineData(CL, 3)]
+    [InlineData(RL, 1)]
+    [InlineData(LL, 1)]
+    public void AfterStepEnded_CheckAtItsLimitInEachLoop_AsksWithTheSameReason(RunStepOrigin loop, int limit)
+    {
+        var (run, position) = CheckJudgedBy(loop);
+
+        var decision = Ended(run, position, check: CheckVerdict.Fail);
+
+        decision.Change!.Added.ShouldHaveSingleItem().Detail.ShouldBe(LoopRules.CheckLimitReason(limit));
+    }
+
+    [Theory]
+    [InlineData(LoopDecisionKind.AsksThePerson)]
+    [InlineData(LoopDecisionKind.FixAndCheckAgain)]
+    [InlineData(LoopDecisionKind.CheckAgain)]
+    [InlineData(LoopDecisionKind.SecondReviewerSignsOff)]
+    [InlineData(LoopDecisionKind.ReviewAgain)]
+    [InlineData(LoopDecisionKind.BothReviewersAgain)]
+    [InlineData(LoopDecisionKind.FixAndBothReviewers)]
+    [InlineData(LoopDecisionKind.FixAndReviewAgain)]
+    public void AfterStepEnded_EachDecisionTheLoopsMake_NamesItsKind(LoopDecisionKind kind)
+    {
+        DecisionOfKind(kind).Kind.ShouldBe(kind);
+    }
+
+    [Theory]
+    [InlineData(LoopDecisionKind.EndedWithoutAPassingCheck)]
+    [InlineData(LoopDecisionKind.CheckAgainAfterBlocked)]
+    [InlineData(LoopDecisionKind.FixAndCheckFromTheDecision)]
+    [InlineData(LoopDecisionKind.EndedWithOpenFindings)]
+    [InlineData(LoopDecisionKind.FixAndReviewFromTheDecision)]
+    [InlineData(LoopDecisionKind.FixAndBothReviewersFromTheDecision)]
+    [InlineData(LoopDecisionKind.LandedWithoutTheBase)]
+    [InlineData(LoopDecisionKind.ResolveAgain)]
+    [InlineData(LoopDecisionKind.LockedFilesAnswered)]
+    [InlineData(LoopDecisionKind.JudgeContinuedWithoutResolution)]
+    [InlineData(LoopDecisionKind.JudgeFeedback)]
+    public void AfterAnswer_EachDecisionTheLoopsMake_NamesItsKind(LoopDecisionKind kind)
+    {
+        AnswerOfKind(kind).Kind.ShouldBe(kind);
+    }
+
+    private static (Run Run, int Position) CheckJudgedBy(RunStepOrigin loop) => loop switch
+    {
+        RunStepOrigin.CheckLoop => (Around(CheckStep(CL, LoopRules.Check.Limit!.Value)), 3),
+        RunStepOrigin.ReviewLoop => (Around(
+            BlockCheck(W, null, RunStepState.FixRequested) with { MaxFixes = 1 },
+            BlockFix(TestsPart, 1),
+            BlockCheck(RL, 1) with { MaxFixes = 1 },
+            BlockReview(W, null, RunStepState.Waiting)), 5),
+        RunStepOrigin.LandLoop => (Around(
+            ReviewStep(W, null),
+            CheckStep(W, null, stage: RunStage.Review),
+            Resolve(1),
+            CheckStep(LL, 1, stage: RunStage.Delivery) with
+            {
+                CheckVerdict = CheckVerdict.Fail,
+                MaxFixes = 1,
+            },
+            Fix(LL, 1) with { ForACheck = true },
+            CheckStep(LL, 1, stage: RunStage.Delivery) with { MaxFixes = 1 }), 8),
+        _ => throw new ArgumentOutOfRangeException(nameof(loop), loop, null),
+    };
+
+    private static LoopDecision DecisionOfKind(LoopDecisionKind kind) => kind switch
+    {
+        LoopDecisionKind.AsksThePerson => Ended(
+            Around(CheckStep(W, null)), 3, check: CheckVerdict.Blocked),
+        LoopDecisionKind.FixAndCheckAgain => Ended(
+            Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review)), 4, check: CheckVerdict.Fail),
+        LoopDecisionKind.CheckAgain => Ended(
+            Around(
+                BlockCheck(W, null), BlockReview(W, null), BlockFix(ReviewsPart, 1), BlockReview(RL, 1)),
+            6,
+            verdict: ReviewVerdict.Pass),
+        LoopDecisionKind.SecondReviewerSignsOff => Ended(
+            AtLevel(ReviewLevels.BalancedName, BlockCheck(W, null), BlockReview(W, null)),
+            4,
+            verdict: ReviewVerdict.Pass),
+        LoopDecisionKind.ReviewAgain => Ended(
+            Around(
+                BlockCheck(W, null), BlockReview(W, null), BlockFix(ReviewsPart, 1), BlockReview(RL, 1),
+                BlockCheck(RL, 1, RunStepState.FixRequested), BlockFix(TestsPart, 2), BlockCheck(RL, 2)),
+            9,
+            check: CheckVerdict.Pass),
+        LoopDecisionKind.BothReviewersAgain => Ended(
+            AtLevel(
+                ReviewLevels.BalancedName,
+                BlockCheck(W, null), BlockReview(W, null), BlockFix(ReviewsPart, 1), BlockReview(RL, 1),
+                SecondReview(1), BlockCheck(RL, 1, RunStepState.FixRequested), BlockFix(TestsPart, 2),
+                BlockCheck(RL, 2)),
+            10,
+            check: CheckVerdict.Pass),
+        LoopDecisionKind.FixAndBothReviewers => Ended(
+            AtLevel(
+                ReviewLevels.BalancedName,
+                BlockCheck(W, null), BlockReview(W, null) with { ReviewVerdict = ReviewVerdict.Pass }, SecondReview(0)),
+            5,
+            verdict: ReviewVerdict.Revise),
+        LoopDecisionKind.FixAndReviewAgain => Ended(
+            Around(ReviewStep(W, null), CheckStep(W, null, stage: RunStage.Review)), 3, verdict: ReviewVerdict.Revise),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
+
+    private static LoopDecision AnswerOfKind(LoopDecisionKind kind) => kind switch
+    {
+        LoopDecisionKind.EndedWithoutAPassingCheck => LoopRules.AfterAnswer(
+            Around(
+                ReviewStep(W, null),
+                CheckStep(W, null, stage: RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
+                Decision(CL, 0, RunStage.Review)),
+            5,
+            DecideAnswer.ContinueWithoutResolution),
+        LoopDecisionKind.CheckAgainAfterBlocked => LoopRules.AfterAnswer(
+            Around(
+                ReviewStep(W, null),
+                CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Blocked },
+                Decision(CL, 2, RunStage.Review)),
+            5,
+            DecideAnswer.ContinueWithFeedback),
+        LoopDecisionKind.FixAndCheckFromTheDecision => LoopRules.AfterAnswer(
+            Around(
+                ReviewStep(W, null),
+                CheckStep(W, null, CheckAgent, CheckModel, RunStage.Review) with { CheckVerdict = CheckVerdict.Fail },
+                Decision(CL, 3, RunStage.Review)),
+            5,
+            DecideAnswer.ContinueWithFeedback),
+        LoopDecisionKind.EndedWithOpenFindings => LoopRules.AfterAnswer(
+            Around(ReviewStep(W, null), Decision(RL, 0, RunStage.Review), CheckStep(W, null)),
+            4,
+            DecideAnswer.ContinueWithoutResolution),
+        LoopDecisionKind.FixAndReviewFromTheDecision => LoopRules.AfterAnswer(
+            Around(ReviewStep(W, null), Decision(RL, 0, RunStage.Review), ReviewStep(W, null) with { Name = "Second" }),
+            4,
+            DecideAnswer.ContinueWithFeedback),
+        LoopDecisionKind.FixAndBothReviewersFromTheDecision => LoopRules.AfterAnswer(
+            AtLevel(
+                ReviewLevels.StrictName,
+                BlockCheck(W, null), BlockReview(W, null),
+                BlockFix(ReviewsPart, 1), BlockReview(RL, 1),
+                BlockFix(ReviewsPart, 2), BlockReview(RL, 2), BlockDecision(ReviewsPart, 2)),
+            9,
+            DecideAnswer.ContinueWithFeedback),
+        LoopDecisionKind.LandedWithoutTheBase => LoopRules.AfterAnswer(
+            AfterThreeResolves(withDecision: true), 11, DecideAnswer.ContinueWithoutResolution),
+        LoopDecisionKind.ResolveAgain => LoopRules.AfterAnswer(
+            AfterThreeResolves(withDecision: true), 11, DecideAnswer.ContinueWithFeedback),
+        LoopDecisionKind.LockedFilesAnswered => LoopRules.AfterAnswer(
+            Around(LockedFilesDecision(), ReviewStep(W, null)), 3, DecideAnswer.Allow),
+        LoopDecisionKind.JudgeContinuedWithoutResolution => LoopRules.AfterAnswer(
+            Around(ConflictJudgeDecision(RunStage.Delivery)), 3, DecideAnswer.ContinueWithoutResolution),
+        LoopDecisionKind.JudgeFeedback => LoopRules.AfterAnswer(
+            Around(ConflictJudgeDecision(RunStage.Delivery)), 3, DecideAnswer.ContinueWithFeedback),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
+
     /// <summary>A judge's decision asking one question again, under the id its first pause gave it.</summary>
     private static RunStep AskedAgainDecision(int id, string concern) =>
         ConflictJudgeDecision() with

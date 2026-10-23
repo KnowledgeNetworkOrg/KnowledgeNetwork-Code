@@ -833,8 +833,7 @@ public sealed class RunCoordinator(
 
         if (decision is { Change: not null } decided && choice is { } logged)
         {
-            _parts.LoopLog.LogAfterAnswer(
-                id, logged, decided, step.ForACheck == true, step.BlockPart, sent);
+            _parts.LoopLog.LogAfterAnswer(id, logged, decided, sent);
         }
 
         // The answer is a step that wrote a commit, so the draft's account is one step stale

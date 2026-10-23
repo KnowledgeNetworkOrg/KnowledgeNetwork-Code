@@ -68,10 +68,10 @@ public sealed record ReviewLevelForm
                 ? "signs off"
                 : null;
 
-    /// <summary>Rounds without progress before the run pauses, fixed in code rather than by the settings.</summary>
+    /// <summary>Rounds without progress before the run pauses, fixed in code rather than by the settings. #418 reads it.</summary>
     public required int Patience { get; init; }
 
-    /// <summary>Whether the Land loop's change is reviewed, which no review sees in this card.</summary>
+    /// <summary>Whether the Land loop's change is reviewed, which no review sees in this card. #422 reads it.</summary>
     public bool ReviewsLandChange { get; init; }
 
     /// <summary>
@@ -219,6 +219,70 @@ public enum BlockAddition
     ReviewsOfTwo,
 }
 
+/// <summary>What a loop's decision adds or settles, one value per sentence the log writes.</summary>
+public enum LoopDecisionKind
+{
+    /// <summary>A decision the log writes no sentence about.</summary>
+    Nothing,
+
+    /// <summary>A decision stopped at, so a person decides how to go on.</summary>
+    AsksThePerson,
+
+    /// <summary>A failing Check gets a Fix and runs again.</summary>
+    FixAndCheckAgain,
+
+    /// <summary>The Check runs again without a Fix.</summary>
+    CheckAgain,
+
+    /// <summary>A clean Review asks the second reviewer to sign off.</summary>
+    SecondReviewerSignsOff,
+
+    /// <summary>The reviews begin again with the journey reviewer alone.</summary>
+    ReviewAgain,
+
+    /// <summary>The reviews begin again with both reviewers.</summary>
+    BothReviewersAgain,
+
+    /// <summary>A Fix and both reviewers follow.</summary>
+    FixAndBothReviewers,
+
+    /// <summary>A Fix and one Review follow.</summary>
+    FixAndReviewAgain,
+
+    /// <summary>The person continued without resolution, without a passing Check.</summary>
+    EndedWithoutAPassingCheck,
+
+    /// <summary>The Check runs again after a blocked one, with no Fix.</summary>
+    CheckAgainAfterBlocked,
+
+    /// <summary>The person continued from a check decision with a Fix and a Check.</summary>
+    FixAndCheckFromTheDecision,
+
+    /// <summary>The person continued without resolution, with the reviews' open findings.</summary>
+    EndedWithOpenFindings,
+
+    /// <summary>The person continued from a review decision with a Fix and a Review.</summary>
+    FixAndReviewFromTheDecision,
+
+    /// <summary>The person continued from a review decision with a Fix and both reviewers.</summary>
+    FixAndBothReviewersFromTheDecision,
+
+    /// <summary>The person continued without resolution, landing without the base merged in.</summary>
+    LandedWithoutTheBase,
+
+    /// <summary>The person continued from a conflict decision with another Resolve.</summary>
+    ResolveAgain,
+
+    /// <summary>A locked-files decision was answered Allow or Drop.</summary>
+    LockedFilesAnswered,
+
+    /// <summary>The conflict judge's answer continued without resolution.</summary>
+    JudgeContinuedWithoutResolution,
+
+    /// <summary>The conflict judge's answer continued with feedback.</summary>
+    JudgeFeedback,
+}
+
 /// <summary>One reviewer's question, as a round with two reviewers asks it.</summary>
 public sealed record ReviewerFlag(ReviewerRole Reviewer, Flag Flag);
 
@@ -259,10 +323,17 @@ public sealed record LoopChange
 public sealed record LoopDecision
 {
     /// <summary>Nothing for any loop to do.</summary>
-    public static readonly LoopDecision NothingToDo = new() { Outcome = LoopOutcome.Passes };
+    public static readonly LoopDecision NothingToDo = new()
+    {
+        Kind = LoopDecisionKind.Nothing,
+        Outcome = LoopOutcome.Passes,
+    };
 
     /// <summary>The loop that decided; null when none owns what happened.</summary>
     public RunStepOrigin? Loop { get; init; }
+
+    /// <summary>What the decision did, which the log reads instead of the steps it added.</summary>
+    public required LoopDecisionKind Kind { get; init; }
 
     public required LoopOutcome Outcome { get; init; }
 
@@ -350,6 +421,17 @@ public static class LoopRules
 
     /// <inheritdoc cref="ContinueWithFeedbackEnding"/>
     public const string DropEnding = " — Dropped.";
+
+    /// <summary>The reason a Check blocked by something outside the change asks the person with.</summary>
+    public const string CheckBlockedReason =
+        "The check was blocked by something outside the change, so no fix was tried.";
+
+    /// <summary>What every decision a Check reaches adds after its reason.</summary>
+    public const string CheckDecidesSentence = "A person decides how to go on.";
+
+    /// <summary>The reason a Check at its limit asks the person with.</summary>
+    public static string CheckLimitReason(int limit) =>
+        $"{RoundsOf(limit)} of fixes did not make the check pass.";
 
     /// <summary>
     /// Its limit is the judged Review's own MaxFixes, so a Review with none never adds a round, and
@@ -911,7 +993,12 @@ public static class LoopRules
     {
         if (conflicted.Count == 0)
         {
-            return new LoopDecision { Loop = Land.Name, Outcome = LoopOutcome.Passes };
+            return new LoopDecision
+            {
+                Loop = Land.Name,
+                Kind = LoopDecisionKind.Nothing,
+                Outcome = LoopOutcome.Passes,
+            };
         }
 
         var land = run.Steps.Count - 1;
@@ -941,6 +1028,7 @@ public static class LoopRules
             return new LoopDecision
             {
                 Loop = Land.Name,
+                Kind = LoopDecisionKind.Nothing,
                 Outcome = LoopOutcome.Again,
                 Change = ChangeAfter(
                     run,
@@ -1112,6 +1200,9 @@ public static class LoopRules
         new()
         {
             Loop = RunStepOrigin.LockedFiles,
+            Kind = answer is DecideAnswer.Allow or DecideAnswer.Drop
+                ? LoopDecisionKind.LockedFilesAnswered
+                : LoopDecisionKind.Nothing,
             Outcome = LoopOutcome.Passes,
             Change = ChangeAfter(run, decision, run.Steps[decision].Stage, []) with { Answer = answer },
         };
@@ -1137,6 +1228,9 @@ public static class LoopRules
             return new LoopDecision
             {
                 Loop = RunStepOrigin.ConflictJudge,
+                Kind = answer == DecideAnswer.ContinueWithoutResolution
+                    ? LoopDecisionKind.JudgeContinuedWithoutResolution
+                    : LoopDecisionKind.JudgeFeedback,
                 Outcome = LoopOutcome.Passes,
                 Change = ChangeAfter(run, decision, step.Stage, []) with { Answer = answer },
             };
@@ -1152,6 +1246,9 @@ public static class LoopRules
         return new LoopDecision
         {
             Loop = RunStepOrigin.ConflictJudge,
+            Kind = answer == DecideAnswer.ContinueWithoutResolution
+                ? LoopDecisionKind.JudgeContinuedWithoutResolution
+                : LoopDecisionKind.JudgeFeedback,
             Outcome = LoopOutcome.Passes,
             Change = ChangeAfter(run, decision, next.Stage, added) with
             {
@@ -1163,6 +1260,10 @@ public static class LoopRules
         };
     }
 
+    /// <summary>
+    /// The one place the Land loop's Check is built: after a Resolve, after a Drop directly before
+    /// Land, and after a blocked Land-loop Check.
+    /// </summary>
     private static RunStep CheckBeforeLand(Run run, int position)
     {
         var check = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Check);
@@ -1214,33 +1315,74 @@ public static class LoopRules
         var loop = Check.Name;
         var limit = step.MaxFixes ?? Check.Limit!.Value;
 
-        if (!EndsAsFixRequested(step, result.CheckVerdict))
-        {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
-        }
-
-        if (result.CheckVerdict == CheckVerdict.Blocked)
-        {
-            return CheckDecidesAfter(
-                run, position, "The check was blocked by something outside the change, so no fix was tried.");
-        }
-
         // The bound counts from the loop's last decision: the workflow's Check is round 0, and a
         // Check of round 4 after a decision of round 3 goes again because only one round has passed
         // since it.
-        if (RoundsSinceLastDecision(run, position, loop) >= limit)
+        return AfterFailingCheck(
+            run,
+            position,
+            result,
+            loop,
+            limit,
+            RoundsSinceLastDecision(run, position, loop),
+            null,
+            () => new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes },
+            reason => CheckDecidesAfter(run, position, loop, reason),
+            () => AddSomeSteps(run, loop, position, step.RoundIn(loop), 1),
+            step.Stage);
+    }
+
+    /// <summary>
+    /// The order every loop judges a failing Check with: a pass, a block, the caller's own stop, the
+    /// limit, then a Fix and the Check again.
+    /// </summary>
+    /// <param name="pass">What a Check that did not fail does; called only then.</param>
+    /// <param name="ask">The decision a stop makes, from the reason it gives the person.</param>
+    /// <param name="add">The steps a Fix adds; called only when the loop goes again.</param>
+    private static LoopDecision AfterFailingCheck(
+        Run run,
+        int position,
+        AgentStepResult result,
+        RunStepOrigin loop,
+        int limit,
+        int fixes,
+        string? extraStop,
+        Func<LoopDecision> pass,
+        Func<string, LoopDecision> ask,
+        Func<IReadOnlyList<RunStep>> add,
+        RunStage stage)
+    {
+        var step = run.Steps[position];
+
+        if (!EndsAsFixRequested(step, result.CheckVerdict))
         {
-            return CheckDecidesAfter(run, position, $"{RoundsOf(limit)} of fixes did not make the check pass.");
+            return pass();
+        }
+
+        // A blocked Check runs no Fix, because the agent cannot fix the machine.
+        if (result.CheckVerdict == CheckVerdict.Blocked)
+        {
+            return ask(CheckBlockedReason);
+        }
+
+        if (extraStop is not null)
+        {
+            return ask(extraStop);
+        }
+
+        if (fixes >= limit)
+        {
+            return ask(CheckLimitReason(limit));
         }
 
         return new LoopDecision
         {
             Loop = loop,
+            Kind = LoopDecisionKind.FixAndCheckAgain,
             Outcome = LoopOutcome.Again,
             EndsAsFixRequested = true,
             SentenceAdded = $"A fix and another {step.Name.ToLowerInvariant()} follow.",
-            Change = ChangeAfter(
-                run, position, step.Stage, AddSomeSteps(run, loop, position, step.RoundIn(loop), 1)),
+            Change = ChangeAfter(run, position, stage, add()),
         };
     }
 
@@ -1252,7 +1394,7 @@ public static class LoopRules
         // A step that did not succeed has no flag, no findings and no verdict to read.
         if (!result.Succeeded)
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         // Only a running review loop pauses: the workflow Review that starts one, with a bound, or a
@@ -1260,7 +1402,7 @@ public static class LoopRules
         // Review stage is not the loop's, so a flag or an (again) from either is the run's own.
         if (step.Origin != RunStepOrigin.ReviewLoop && step.MaxFixes is null)
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         // Asking the person wins over going again, so a flag or a repeat is read first.
@@ -1277,7 +1419,7 @@ public static class LoopRules
 
         if (!ReviewLevels.Of(run).GoesRoundOn(result.Verdict) || step.MaxFixes is not { } bound)
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         // Reaching the bound stops the loop at a Decide step rather than failing the run (#165):
@@ -1291,6 +1433,7 @@ public static class LoopRules
         return new LoopDecision
         {
             Loop = loop,
+            Kind = LoopDecisionKind.FixAndReviewAgain,
             Outcome = LoopOutcome.Again,
             Change = ChangeAfter(
                 run,
@@ -1319,51 +1462,47 @@ public static class LoopRules
         var loop = Review.Name;
         var limit = step.MaxFixes ?? DefaultLimit;
 
-        if (!EndsAsFixRequested(step, result.CheckVerdict))
-        {
-            // Passed, or finished with no answer, which ends the run. A Review is added only when the
-            // reviews begin again after a return to the tests.
-            if (!result.Succeeded || !ReviewsBeginAgain(run, position))
+        return AfterFailingCheck(
+            run,
+            position,
+            result,
+            loop,
+            limit,
+            TestFixesInARow(run, position),
+            null,
+            () =>
             {
-                return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
-            }
+                // Passed, or finished with no answer, which ends the run. A Review is added only when
+                // the reviews begin again after a return to the tests.
+                if (!result.Succeeded || !ReviewsBeginAgain(run, position))
+                {
+                    return new LoopDecision
+                    {
+                        Loop = loop,
+                        Kind = LoopDecisionKind.Nothing,
+                        Outcome = LoopOutcome.Passes,
+                    };
+                }
 
-            return new LoopDecision
-            {
-                Loop = loop,
-                Outcome = LoopOutcome.Again,
-                Change = ChangeAfter(
-                    run,
-                    position,
-                    RunStage.Review,
-                    AddSomeSteps(run, position, ReviewsBeginAddition(run), HighestBlockRound(run) + 1)),
-            };
-        }
+                var addition = ReviewsBeginAddition(run);
 
-        // A blocked Check runs no Fix, because the agent cannot fix the machine.
-        if (result.CheckVerdict == CheckVerdict.Blocked)
-        {
-            return BlockCheckDecidesAfter(
-                run, position, "The check was blocked by something outside the change, so no fix was tried.");
-        }
-
-        if (TestFixesInARow(run, position) >= limit)
-        {
-            return BlockCheckDecidesAfter(run, position, $"{RoundsOf(limit)} of fixes did not make the check pass.");
-        }
-
-        return new LoopDecision
-        {
-            Loop = loop,
-            Outcome = LoopOutcome.Again,
-            EndsAsFixRequested = true,
-            SentenceAdded = $"A fix and another {step.Name.ToLowerInvariant()} follow.",
-            Change = ChangeAfter(
-                run,
-                position,
-                RunStage.Review,
-                AddSomeSteps(run, position, BlockAddition.TestRound, HighestBlockRound(run) + 1)),
-        };
+                return new LoopDecision
+                {
+                    Loop = loop,
+                    Kind = addition == BlockAddition.ReviewAlone
+                        ? LoopDecisionKind.ReviewAgain
+                        : LoopDecisionKind.BothReviewersAgain,
+                    Outcome = LoopOutcome.Again,
+                    Change = ChangeAfter(
+                        run,
+                        position,
+                        RunStage.Review,
+                        AddSomeSteps(run, position, addition, HighestBlockRound(run) + 1)),
+                };
+            },
+            reason => CheckDecidesAfter(run, position, loop, reason, blockPart: RunStepBlockPart.Tests),
+            () => AddSomeSteps(run, position, BlockAddition.TestRound, HighestBlockRound(run) + 1),
+            RunStage.Review);
     }
 
     private static LoopDecision AfterBlockReviewOrFix(Run run, int position, AgentStepResult result)
@@ -1375,13 +1514,13 @@ public static class LoopRules
         // A step that did not succeed has no flag, no findings and no verdict to read.
         if (!result.Succeeded)
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         // A Review with no bound starts no loop, as outside the block.
         if (step.Origin != RunStepOrigin.ReviewLoop && step.MaxFixes is null)
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         if (step.Kind != RunStepKind.Review)
@@ -1389,7 +1528,7 @@ public static class LoopRules
             return result.Flag is { } fixFlag
                 ? AsksThePersonAfter(
                     run, position, loop, $"{fixFlag.Category}: {fixFlag.Question}", reviewerQuestion: true, blockPart: part)
-                : new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+                : new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         // The review is judged with its own presses applied, so a finding it answered or raised again
@@ -1411,7 +1550,7 @@ public static class LoopRules
         // The round is judged once its second reviewer has ended.
         if (WaitsForItsPartner(run, position))
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         // Asking the person wins over going again, so a flag or a repeat is read first.
@@ -1432,6 +1571,7 @@ public static class LoopRules
                 ? new LoopDecision
                 {
                     Loop = loop,
+                    Kind = LoopDecisionKind.SecondReviewerSignsOff,
                     Outcome = LoopOutcome.Again,
                     Change = ChangeAfter(
                         run,
@@ -1459,6 +1599,7 @@ public static class LoopRules
         return new LoopDecision
         {
             Loop = loop,
+            Kind = secondJoins ? LoopDecisionKind.FixAndBothReviewers : LoopDecisionKind.FixAndReviewAgain,
             Outcome = LoopOutcome.Again,
             Change = ChangeAfter(
                 run,
@@ -1533,6 +1674,7 @@ public static class LoopRules
         return new LoopDecision
         {
             Loop = loop,
+            Kind = LoopDecisionKind.FixAndBothReviewers,
             Outcome = LoopOutcome.Again,
             Change = ChangeAfter(
                 run,
@@ -1609,12 +1751,13 @@ public static class LoopRules
 
         if (PartEnded(run, RunStepBlockPart.Tests) || !FixCameAfterTheCheckPassed(run, position))
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         return new LoopDecision
         {
             Loop = loop,
+            Kind = LoopDecisionKind.CheckAgain,
             Outcome = LoopOutcome.Again,
             Change = ChangeAfter(
                 run,
@@ -1623,13 +1766,6 @@ public static class LoopRules
                 AddSomeSteps(run, position, BlockAddition.CheckAlone, run.Steps[position].Round ?? 0)),
         };
     }
-
-    private static LoopDecision BlockCheckDecidesAfter(Run run, int position, string reason) =>
-        AsksThePersonAfter(run, position, Review.Name, reason, blockPart: RunStepBlockPart.Tests) with
-        {
-            EndsAsFixRequested = true,
-            SentenceAdded = "A person decides how to go on.",
-        };
 
     /// <summary>
     /// A decision of the review block answered. Continue with feedback grants the part it was asked in
@@ -1644,7 +1780,16 @@ public static class LoopRules
 
         if (answer == DecideAnswer.ContinueWithoutResolution)
         {
-            return Answered(run, decision, loop, answer, step.Stage, FollowOnAfterEnding(run, decision, part));
+            return Answered(
+                run,
+                decision,
+                loop,
+                part == RunStepBlockPart.Tests
+                    ? LoopDecisionKind.EndedWithoutAPassingCheck
+                    : LoopDecisionKind.EndedWithOpenFindings,
+                answer,
+                step.Stage,
+                FollowOnAfterEnding(run, decision, part));
         }
 
         var before = Before(run, decision);
@@ -1658,13 +1803,18 @@ public static class LoopRules
 
             // The waiting Review a Fix's decision left behind is dropped with the answer, and the
             // fresh round takes its place.
+            var addition = ReviewRoundAddition(run, decision);
+
             return Answered(
                 run,
                 decision,
                 loop,
+                addition == BlockAddition.ReviewRoundOfTwo
+                    ? LoopDecisionKind.FixAndBothReviewersFromTheDecision
+                    : LoopDecisionKind.FixAndReviewFromTheDecision,
                 answer,
                 RunStage.Review,
-                AddSomeSteps(run, decision, ReviewRoundAddition(run, decision), HighestBlockRound(run) + 1));
+                AddSomeSteps(run, decision, addition, HighestBlockRound(run) + 1));
         }
 
         if (before < 0 || run.Steps[before].Kind is not (RunStepKind.Check or RunStepKind.Edit))
@@ -1679,6 +1829,7 @@ public static class LoopRules
                 run,
                 decision,
                 loop,
+                LoopDecisionKind.CheckAgainAfterBlocked,
                 answer,
                 RunStage.Review,
                 AddSomeSteps(run, decision, BlockAddition.CheckAlone, step.Round ?? 0));
@@ -1688,6 +1839,7 @@ public static class LoopRules
             run,
             decision,
             loop,
+            LoopDecisionKind.FixAndCheckFromTheDecision,
             answer,
             RunStage.Review,
             AddSomeSteps(run, decision, BlockAddition.TestRound, HighestBlockRound(run) + 1));
@@ -1879,35 +2031,17 @@ public static class LoopRules
 
         if (!result.Succeeded)
         {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
+            return new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes };
         }
 
         // Added only once the Resolve has succeeded: the Land loop then takes its FAIL or BLOCKED
         // with its own Check rule.
-        var check = run.Steps.Take(position).LastOrDefault(step => step.Kind == RunStepKind.Check);
-
         return new LoopDecision
         {
             Loop = loop,
+            Kind = LoopDecisionKind.Nothing,
             Outcome = LoopOutcome.Passes,
-            Change = ChangeAfter(
-                run,
-                position,
-                RunStage.Delivery,
-                [
-                    new RunStep
-                    {
-                        Name = check?.Name ?? "Check",
-                        Kind = RunStepKind.Check,
-                        Performer = RunPerformer.Agent,
-                        Agent = check?.Agent,
-                        Model = check?.Model,
-                        Effort = check?.Effort,
-                        MaxFixes = check?.MaxFixes,
-                        Origin = loop,
-                        Round = LatestResolveRound(run),
-                    },
-                ]),
+            Change = ChangeAfter(run, position, RunStage.Delivery, [CheckBeforeLand(run, position)]),
         };
     }
 
@@ -1917,48 +2051,25 @@ public static class LoopRules
         var loop = Land.Name;
         var limit = step.MaxFixes ?? Check.Limit!.Value;
         var round = LatestResolveRound(run);
-
-        if (!EndsAsFixRequested(step, result.CheckVerdict))
-        {
-            return new LoopDecision { Loop = loop, Outcome = LoopOutcome.Passes };
-        }
-
-        if (result.CheckVerdict == CheckVerdict.Blocked)
-        {
-            return LandCheckDecidesAfter(
-                run,
-                position,
-                round,
-                "The check was blocked by something outside the change, so no fix was tried.");
-        }
-
         var (low, fixes) = StretchBefore(run, position);
         var count = result.Findings?.Reports.Count;
 
-        if (low is { } lowest && count is { } reported && reported >= lowest)
-        {
-            return LandCheckDecidesAfter(
-                run,
-                position,
-                round,
-                $"The check after the fix still reports {reported} failures, no fewer than {lowest} before it.");
-        }
+        var extraStop = low is { } lowest && count is { } reported && reported >= lowest
+            ? $"The check after the fix still reports {reported} failures, no fewer than {lowest} before it."
+            : null;
 
-        if (fixes >= limit)
-        {
-            return LandCheckDecidesAfter(
-                run, position, round, $"{RoundsOf(limit)} of fixes did not make the check pass.");
-        }
-
-        return new LoopDecision
-        {
-            Loop = loop,
-            Outcome = LoopOutcome.Again,
-            EndsAsFixRequested = true,
-            SentenceAdded = $"A fix and another {step.Name.ToLowerInvariant()} follow.",
-            Change = ChangeAfter(
-                run, position, step.Stage, AddSomeSteps(run, loop, position, round, 0)),
-        };
+        return AfterFailingCheck(
+            run,
+            position,
+            result,
+            loop,
+            limit,
+            fixes,
+            extraStop,
+            () => new LoopDecision { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes },
+            reason => CheckDecidesAfter(run, position, loop, reason, round, forACheck: true),
+            () => AddSomeSteps(run, loop, position, round, 0),
+            step.Stage);
     }
 
     /// <summary>
@@ -2003,20 +2114,14 @@ public static class LoopRules
         return (low, fixes);
     }
 
-    private static LoopDecision LandCheckDecidesAfter(Run run, int position, int round, string reason) =>
-        AsksThePersonAfter(run, position, Land.Name, reason, round, forACheck: true) with
-        {
-            EndsAsFixRequested = true,
-            SentenceAdded = "A person decides how to go on.",
-        };
-
     private static LoopDecision AfterReviewAnswer(Run run, int decision, DecideAnswer answer)
     {
         var loop = Review.Name;
 
         if (answer == DecideAnswer.ContinueWithoutResolution)
         {
-            return Answered(run, decision, loop, answer, run.Steps[decision].Stage, []);
+            return Answered(
+                run, decision, loop, LoopDecisionKind.EndedWithOpenFindings, answer, run.Steps[decision].Stage, []);
         }
 
         if (!run.Steps.Take(decision).Any(step => step.Kind == RunStepKind.Review))
@@ -2031,6 +2136,7 @@ public static class LoopRules
             run,
             decision,
             loop,
+            LoopDecisionKind.FixAndReviewFromTheDecision,
             answer,
             RunStage.Review,
             AddSomeSteps(run, loop, decision, run.Steps[decision].Round ?? 0, 1));
@@ -2051,7 +2157,8 @@ public static class LoopRules
 
         if (answer == DecideAnswer.ContinueWithoutResolution)
         {
-            return Answered(run, decision, loop, answer, run.Steps[decision].Stage, []);
+            return Answered(
+                run, decision, loop, LoopDecisionKind.EndedWithoutAPassingCheck, answer, run.Steps[decision].Stage, []);
         }
 
         // A blocked Check runs no Fix, because the agent cannot fix the machine: it runs again alone,
@@ -2059,7 +2166,13 @@ public static class LoopRules
         var k = check.CheckVerdict == CheckVerdict.Blocked ? 0 : 1;
 
         return Answered(
-            run, decision, loop, answer, check.Stage, AddSomeSteps(run, loop, decision, run.Steps[decision].Round ?? 0, k));
+            run,
+            decision,
+            loop,
+            k == 0 ? LoopDecisionKind.CheckAgainAfterBlocked : LoopDecisionKind.FixAndCheckFromTheDecision,
+            answer,
+            check.Stage,
+            AddSomeSteps(run, loop, decision, run.Steps[decision].Round ?? 0, k));
     }
 
     private static LoopDecision AfterLandAnswer(Run run, int decision, DecideAnswer answer)
@@ -2068,7 +2181,16 @@ public static class LoopRules
 
         if (answer == DecideAnswer.ContinueWithoutResolution)
         {
-            return Answered(run, decision, Land.Name, answer, step.Stage, []);
+            return Answered(
+                run,
+                decision,
+                Land.Name,
+                step.ForACheck == true
+                    ? LoopDecisionKind.EndedWithoutAPassingCheck
+                    : LoopDecisionKind.LandedWithoutTheBase,
+                answer,
+                step.Stage,
+                []);
         }
 
         var round = LatestResolveRound(run);
@@ -2085,30 +2207,43 @@ public static class LoopRules
             var check = run.Steps[before];
 
             // A blocked Check runs no Fix, because the agent cannot fix the machine.
-            IReadOnlyList<RunStep> added = check.CheckVerdict == CheckVerdict.Blocked
+            var blocked = check.CheckVerdict == CheckVerdict.Blocked;
+            IReadOnlyList<RunStep> added = blocked
                 ? [CheckBeforeLand(run, decision)]
                 : AddSomeSteps(run, Land.Name, decision, round, 0);
 
-            return Answered(run, decision, Land.Name, answer, check.Stage, added);
+            return Answered(
+                run,
+                decision,
+                Land.Name,
+                blocked
+                    ? LoopDecisionKind.CheckAgainAfterBlocked
+                    : LoopDecisionKind.FixAndCheckFromTheDecision,
+                answer,
+                check.Stage,
+                added);
         }
 
         var resolve = AddSomeSteps(run, Land.Name, decision, round, 1)
             .Select(added => added with { ConflictedFiles = step.ConflictedFiles })
             .ToList();
 
-        return Answered(run, decision, Land.Name, answer, RunStage.Delivery, resolve);
+        return Answered(
+            run, decision, Land.Name, LoopDecisionKind.ResolveAgain, answer, RunStage.Delivery, resolve);
     }
 
     private static LoopDecision Answered(
         Run run,
         int decision,
         RunStepOrigin loop,
+        LoopDecisionKind kind,
         DecideAnswer answer,
         RunStage stage,
         IReadOnlyList<RunStep> added) =>
         new()
         {
             Loop = loop,
+            Kind = kind,
             Outcome = answer == DecideAnswer.ContinueWithFeedback ? LoopOutcome.Again : LoopOutcome.Passes,
             Change = ChangeAfter(run, decision, stage, added) with
             {
@@ -2118,7 +2253,7 @@ public static class LoopRules
         };
 
     private static LoopDecision NotTaken(RunStepOrigin loop, string warning) =>
-        new() { Loop = loop, Outcome = LoopOutcome.Passes, NotTakenWarning = warning };
+        new() { Loop = loop, Kind = LoopDecisionKind.Nothing, Outcome = LoopOutcome.Passes, NotTakenWarning = warning };
 
     private static LoopDecision AsksThePersonAfter(
         Run run,
@@ -2136,6 +2271,7 @@ public static class LoopRules
         return new LoopDecision
         {
             Loop = loop,
+            Kind = LoopDecisionKind.AsksThePerson,
             Outcome = LoopOutcome.AskThePerson,
             Change = ChangeAfter(
                 run,
@@ -2162,11 +2298,18 @@ public static class LoopRules
         };
     }
 
-    private static LoopDecision CheckDecidesAfter(Run run, int position, string reason) =>
-        AsksThePersonAfter(run, position, Check.Name, reason) with
+    private static LoopDecision CheckDecidesAfter(
+        Run run,
+        int position,
+        RunStepOrigin loop,
+        string reason,
+        int? round = null,
+        RunStepBlockPart? blockPart = null,
+        bool forACheck = false) =>
+        AsksThePersonAfter(run, position, loop, reason, round, forACheck: forACheck ? true : null, blockPart: blockPart) with
         {
             EndsAsFixRequested = true,
-            SentenceAdded = "A person decides how to go on.",
+            SentenceAdded = CheckDecidesSentence,
         };
 
     private static LoopChange ChangeAfter(
