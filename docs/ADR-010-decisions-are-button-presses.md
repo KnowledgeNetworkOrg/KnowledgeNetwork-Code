@@ -261,13 +261,18 @@ change such a file is a decision, so by §1 it arrives as a button press.
 - **Three tiers, listed in the repository's `.kncode/locked-files`:**
   - **Locked:** a run never keeps a change to it until a person presses Allow. A card asking for
     the change does not grant it. The list file is always locked, so a run cannot unlock a file
-    by editing the list in the same change.
+    by editing the list in the same change. *(Narrowed 2026-10-22 by #576: a card that names a
+    locked file may ask a run to change it, and an editing step (Edit, Fix, Fix after a Check)
+    makes that change; it is still held until the person answers Allow or Drop. See the addendum
+    of that date.)*
   - **Named by the card:** a run keeps the change when the card's title or words name the file, by
     its path or its name; otherwise it is held like a locked file.
   - **Free:** everything else.
 
   A repository without the file locks nothing. The list is the repository's, so a change to it is
-  made by a person's pull request.
+  made by a person's pull request. *(Narrowed 2026-10-22 by #576: a card that names the list may
+  also ask a run to change it, and that change is held until the person answers Allow or Drop.
+  See the addendum of that date.)*
 - **The tool checks at each agent step's commit**, in deterministic code and whatever the agent:
   the files the step is about to commit, against the list as the step's starting commit has it.
   *(Narrowed 2026-10-14 by ADR-014's addendum of that date: against the list as the run's base
@@ -324,7 +329,10 @@ change such a file is a decision, so by §1 it arrives as a button press.
   at the decision. *(Narrowed 2026-10-13 by #436, once: the owner removed the addenda and dated
   notes card runs had written into the ADRs, which were never meant to be there; restated each
   sentence a run had changed in place as it now holds, with the card named; and trimmed ADR-008's
-  sections ADR-013 replaced to a line each. Their text is in git history.)*
+  sections ADR-013 replaced to a line each. Their text is in git history.)* *(Narrowed 2026-10-22
+  by #576: an agent in a run makes such a change where its card names the file and asks for it, as
+  a dated mark or addendum, never by rewriting old text; the tool holds it for the person's Allow
+  or Drop. See the addendum of that date.)*
 - **Not covered yet:** the tool's own commits (a cancel's, a retry's, landing's), and a person's own
   pushes and interactive sessions. A check on the forge for those is left open, as is a path-scoped
   deny on the agents' file tools, which would not stop a file written through the shell. The
@@ -336,3 +344,33 @@ change such a file is a decision, so by §1 it arrives as a button press.
   publishes, Land compares each locked file there with its allowed version, whoever changed it. A
   person's push to the run's branch from elsewhere is not seen by that check. They are still
   pushed to the run's branch unchecked, and the forge check and the deny stay open.)*
+
+## Addendum, 2026-10-22 — a card can ask for a change to a locked file it names
+
+Decided by the owner on 2026-10-22, after #570's run (PR #575) stopped at a conflict judge's
+question. Its card asked the run to write ADR-013's addendum, but every editing step was told not
+to change a locked file even where the card asked, so the Allow or Drop the card counted on never
+came: only a change to a locked file brings it. The person had to make the change by hand. Built by
+#576.
+
+- **A card may ask a run to change a locked file by naming it**, by its whole path or its file name
+  as a word of its own, the test a file named by the card already meets (`LockedFiles.Names`). An
+  editing step (Edit, Fix, Fix after a Check) then makes that change and nothing more in the file;
+  a Resolve is not told it may. A locked file the card does not name is left as before, and the
+  change the step would make goes under its Assumptions. An ADR's number alone does not name its
+  file.
+- **The hold does not change.** Every change to a locked file is held, named or not, and the run
+  does not publish until the person answers Allow or Drop. The list file stays always locked; a
+  card that names it may ask for a change to it, held like any other. So the addendum of
+  2026-10-13 is narrowed: a card asking for the change now lets the run make it, and still does not
+  let the run keep it without the person's Allow.
+- **An ADR still changes only by a mark or an addendum.** The change a card asks for in an ADR is a
+  dated addendum at the end or a dated mark beside the passage; its old text is never rewritten or
+  deleted.
+- **The reviewers.** A change the card asks for in a locked file it names is the card's like any
+  other, so a missing one is a gap. The change is not a finding because it touches a locked file,
+  since the tool holds it, but an ADR's old text rewritten or deleted is a Must fix finding. For a
+  listed file the card does not name, neither a missing change nor a change made is a Must fix
+  finding.
+- **Not changed:** what a Resolve or a Check may change, the guard (`LockedFilesGuard`), the
+  conflict judge and the pause.

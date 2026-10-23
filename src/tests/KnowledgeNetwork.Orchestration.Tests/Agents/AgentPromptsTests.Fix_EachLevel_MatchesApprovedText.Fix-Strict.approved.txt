@@ -41,7 +41,7 @@ Rules for this step:
 - A comment you add says only why the code is shaped this way, never what it does and never how the card or the run came about. Write none where the code is plain, and keep each as short as the comments around it.
 - Do not run git, the GitHub CLI or docker. The tool commits, pushes and opens the pull request; you never do.
 - Change only what the findings need. Anything else belongs on another card.
-- Do not change a file listed under [locked] in .kncode/locked-files, if the repository has one, even where the card or the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, under Assumptions:, what you would have changed there and why; the person makes that change.
+- A file listed under [locked] in .kncode/locked-files, if the repository has one, is the person's. Change one only where the card asks for that change and names the file, by its path or its name. Otherwise leave it, and say instead, under Assumptions:, what you would have changed there and why. Change a file listed under [named by the card] only when the card names it. The tool holds every change to a locked file until the person answers Allow or Drop, so make only the change the card asks for. In an ADR, add a dated addendum at the end or a dated mark beside the passage. Never rewrite or delete its old text.
 
 Reply with:
 1. One line per "Must fix" and "Optional" finding, by its id, or by its number when it has none: "fixed", or "not fixed:" and why, citing the file and line. Write "Nothing to fix." if there were none.

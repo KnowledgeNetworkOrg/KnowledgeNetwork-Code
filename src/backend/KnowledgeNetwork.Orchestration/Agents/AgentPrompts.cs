@@ -785,9 +785,9 @@ public static class AgentPrompts
             """;
     }
 
-    /// <summary>For a Review: what the person's files are, and that neither a missing change in one nor a change to one is a gap.</summary>
+    /// <summary>For a Review: a change the card asks for in a locked file it names is the card's, a missing one is a gap, and an ADR's old text rewritten is a finding.</summary>
     private static readonly string ReviewLockedFilesRule =
-        $"The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a {StepReply.MustFixHeading} finding.";
+        $"The files listed in {LockedFiles.ListPath}, if the repository has one, are the person's, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file listed under [locked] that the card names, by its path or its name, is the card's like any other change, so a missing one is a gap. The tool holds every change to a locked file for the person, so a change to one is not a {StepReply.MustFixHeading} finding for that reason; an ADR's old text rewritten or deleted is a {StepReply.MustFixHeading} finding. For a file listed in {LockedFiles.ListPath} that the card does not name, neither a missing change nor a change made is a {StepReply.MustFixHeading} finding.";
 
     /// <summary>For Review: what to do with the thread is in the task itself, which names it.</summary>
     private const string ThreadForReview =
@@ -1055,14 +1055,18 @@ public static class AgentPrompts
         + ". When nothing is stuck, leave the line out; do not write it with \"none\".";
 
     /// <summary>
-    /// For every step that may change files. The tool holds such a change for the person anyway
-    /// (ADR-010, addendum of 2026-10-13); told first, the agent names the change instead of making
-    /// one the person then has to drop.
+    /// For every step that may change files. A locked file the card names may be changed where the
+    /// card asks; the tool holds that change for the person anyway (ADR-010, addenda of
+    /// 2026-10-13 and 2026-10-22), so the agent makes only that change and leaves an ADR's old
+    /// text as it is.
     /// </summary>
     private static readonly string LockedFilesInstruction =
-        $"Do not change a file listed under [locked] in {LockedFiles.ListPath}, if the repository has one, even where the card or "
-        + "the plan asks you to, and do not change one listed under [named by the card] unless the card names it. Say instead, "
-        + $"under {StepReply.AssumptionsHeading}:, what you would have changed there and why; the person makes that change.";
+        $"A file listed under [locked] in {LockedFiles.ListPath}, if the repository has one, is the person's. Change one only where "
+        + "the card asks for that change and names the file, by its path or its name. Otherwise leave it, and say instead, "
+        + $"under {StepReply.AssumptionsHeading}:, what you would have changed there and why. Change a file listed under "
+        + "[named by the card] only when the card names it. The tool holds every change to a locked file until the person answers "
+        + "Allow or Drop, so make only the change the card asks for. In an ADR, add a dated addendum at the end or a dated mark "
+        + "beside the passage. Never rewrite or delete its old text.";
 
     /// <summary>
     /// What a Review or a Fix does with a change outside the card rather than blocking on it: the

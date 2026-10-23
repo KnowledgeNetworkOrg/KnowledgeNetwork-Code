@@ -36,14 +36,15 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
 - Which document wins: an ADR over a card, and a card decides only what the ADRs leave open. The
   specs (`STEP_MOVES_SPEC.md`, `RUN_STORE_DESIGN.md`) describe the code and lose to it. Anything
   else in `docs/` may be stale, and `docs/archive/` decides nothing.
-- The files in `.kncode/locked-files` are locked: an agent in a run does not change them, even
-  when its card asks. It names the change it would make instead: a Review or a Fix raises
-  `FLAG: adr`, a Check says so in its reply, and any other step writes it under its Assumptions.
-  A step that changes one anyway is held: it is pushed like any other, the run does not stop after
-  it, and each held file is asked in the run's next pause; the run does not publish until the
-  person answers, and only their Allow keeps a file (ADR-010, addendum of 2026-10-13 on locked
-  files; ADR-014, addendum of 2026-10-14). Files listed as named by the card may change only when
-  the card names them.
+- The files in `.kncode/locked-files` are locked: an agent in a run changes one only where its
+  card names the file, by its path or its name, and asks for that change, and in an ADR only by a
+  dated mark or addendum (ADR-010, addendum of 2026-10-22). Otherwise it names the change it would
+  make instead: a Review or a Fix raises `FLAG: adr`, a Check says so in its reply, and any other
+  step writes it under its Assumptions. A step that changes one, asked or not, is held: it is
+  pushed like any other, the run does not stop after it, and each held file is asked in the run's
+  next pause; the run does not publish until the person answers, and only their Allow keeps a file
+  (ADR-010, addendum of 2026-10-13 on locked files; ADR-014, addendum of 2026-10-14). Files listed
+  as named by the card may change only when the card names them.
 - A pause carries every concern that falls there, the held files included, and the person answers
   once; the run asks again about whatever the answer left open, until each is answered or the
   person continues without resolution (ADR-014, addendum of 2026-10-14). Built for held files;
@@ -70,7 +71,7 @@ does not read that file by itself, so it is loaded here:
 
 - `CONTRIBUTING.md` — how code is written; follow it in every change.
 - `docs/README.md` — what each document is, which one wins, and an index of the ADRs.
-- `.kncode/locked-files` — the files a run does not change without the person's Allow.
+- `.kncode/locked-files` — the files a run does not keep a change to without the person's Allow.
 - `docs/VISION.md` — the premise and what is undecided.
 - `docs/ADR-*.md` — the decisions, one file each.
 - `docs/IMPLEMENTATION_ORDER.md` — what each milestone is for, and why they come in this order.

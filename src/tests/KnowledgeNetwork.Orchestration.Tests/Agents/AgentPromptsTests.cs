@@ -285,26 +285,75 @@ public sealed class AgentPromptsTests
     }
 
     [Fact]
-    public void Edit_Always_ForbidsLockedFilesEvenWhenTheCardAsks()
+    public void Edit_Always_AllowsALockedFileTheCardNamesAndSaysItIsHeld()
     {
         var prompt = AgentPrompts.Edit(Brief, "1. Do the thing.");
 
         prompt.ShouldContain(".kncode/locked-files", Case.Sensitive);
-        prompt.ShouldContain("even where the card or the plan asks you to", Case.Sensitive);
+        prompt.ShouldContain("Change one only where the card asks for that change and names the file, by its path or its name", Case.Sensitive);
+        prompt.ShouldContain("The tool holds every change to a locked file until the person answers Allow or Drop", Case.Sensitive);
+        prompt.ShouldNotContain("even where the card or the plan asks you to", Case.Sensitive);
     }
 
     [Fact]
-    public void Fix_Always_ForbidsLockedFiles()
+    public void Edit_Always_TellsItToLeaveAnAdrsOldTextAlone()
     {
-        AgentPrompts.Fix(Brief, "the plan", "the review").ShouldContain(".kncode/locked-files", Case.Sensitive);
+        var prompt = AgentPrompts.Edit(Brief, "1. Do the thing.");
+
+        prompt.ShouldContain(
+            "In an ADR, add a dated addendum at the end or a dated mark beside the passage. Never rewrite or delete its old text",
+            Case.Sensitive);
     }
 
     [Fact]
-    public void Review_Always_SaysAMissingLockedFileChangeIsNoGap()
+    public void Fix_Always_AllowsALockedFileTheCardNamesAndSaysItIsHeld()
+    {
+        var prompt = AgentPrompts.Fix(Brief, "the plan", "the review");
+
+        prompt.ShouldContain(".kncode/locked-files", Case.Sensitive);
+        prompt.ShouldContain("Change one only where the card asks for that change and names the file, by its path or its name", Case.Sensitive);
+        prompt.ShouldContain("The tool holds every change to a locked file until the person answers Allow or Drop", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_Always_SaysAMissingChangeToANamedLockedFileIsAGap()
     {
         var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
 
-        prompt.ShouldContain("are the person's to change", Case.Sensitive);
+        prompt.ShouldContain(
+            "A change the card asks for in a file listed under [locked] that the card names, by its path or its name, is the card's like any other change, so a missing one is a gap",
+            Case.Sensitive);
+        prompt.ShouldContain("a change to one is not a Must fix finding for that reason", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_Always_SaysAnAdrsOldTextRewrittenIsAFinding()
+    {
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
+
+        prompt.ShouldContain("an ADR's old text rewritten or deleted is a Must fix finding", Case.Sensitive);
+    }
+
+    [Fact]
+    public void Review_Always_LeavesAListedFileTheCardDoesNotNameAsItWas()
+    {
+        var prompt = AgentPrompts.Review(Brief, "the plan", "the previous", "the change");
+
+        prompt.ShouldContain(
+            "For a file listed in .kncode/locked-files that the card does not name, neither a missing change nor a change made is a Must fix finding",
+            Case.Sensitive);
+    }
+
+    [Fact]
+    public void SecondReview_Always_SharesTheLockedFilesRuleOfTheReview()
+    {
+        var prompt = AgentPrompts.SecondReview(Brief, "the plan", "the previous", "the change");
+
+        prompt.ShouldContain("so a missing one is a gap", Case.Sensitive);
+        prompt.ShouldContain("an ADR's old text rewritten or deleted is a Must fix finding", Case.Sensitive);
+        prompt.ShouldContain(
+            "For a file listed in .kncode/locked-files that the card does not name, neither a missing change nor a change made is a Must fix finding",
+            Case.Sensitive);
     }
 
     [Fact]

@@ -34,7 +34,7 @@ Do this now: review this change as the implementation of the card. Check that ev
 Rules for this step:
 - Read whatever you need to. Do NOT create, edit or delete any file.
 - Do not run git, the GitHub CLI or docker. They are denied to you.
-- The files listed in .kncode/locked-files, if the repository has one, are the person's to change, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file that is the person's that is missing is not a gap; a change made to one is held for the person by the tool. Neither is a Must fix finding.
+- The files listed in .kncode/locked-files, if the repository has one, are the person's, except a file listed under [named by the card] that the card names: that one is the card's like any other file. A change the card asks for in a file listed under [locked] that the card names, by its path or its name, is the card's like any other change, so a missing one is a gap. The tool holds every change to a locked file for the person, so a change to one is not a Must fix finding for that reason; an ADR's old text rewritten or deleted is a Must fix finding. For a file listed in .kncode/locked-files that the card does not name, neither a missing change nor a change made is a Must fix finding.
 
 Before you end, press the `submit_verdict` button once with your verdict: REVISE if there is at least one Must fix finding, MINOR if there is no Must fix finding and at least one Optional finding, PASS if there is no Must fix and no Optional finding; Nits may remain. If a press is refused, read why and press again. Do not write the verdict in your reply.
 

@@ -71,6 +71,16 @@ public sealed class LockedFilesTests
     }
 
     [Fact]
+    public void Held_LockedFileTheCardNamesByItsPath_StillHoldsIt()
+    {
+        const string path = "docs/ADR-013-reviews-run-to-agreement-and-loops-end-on-progress.md";
+        const string card = $"Add a dated addendum to {path}.";
+
+        LockedFiles.Names(card, path).ShouldBeTrue();
+        LockedFiles.Parse(List).Held([path], card).ShouldBe([path]);
+    }
+
+    [Fact]
     public void Held_NamedByCardFileTheCardNames_KeepsIt()
     {
         var held = LockedFiles.Parse(List).Held(["src/backend/Runs/LoopRules.cs"], "Change LoopRules.cs so the bound counts from the decision.");
