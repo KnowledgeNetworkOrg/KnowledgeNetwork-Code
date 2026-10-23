@@ -30,7 +30,7 @@ thin connector (ADR-012). It stays small, and breadth is only built as a connect
   ends them and who reviews are ADR-013, and the conflict judge that
   watches each run is ADR-014. Each step is pushed as it finishes (once built, a review round's two
   reviewers once both have), a step holding a locked file included, and a run is retried in place.
-- The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` stay parked; do not delete them.
+- The Roslyn analyzers in `code-analysis/` (outside `src/` and the solution) stay parked; do not delete them.
   Generated files are compilation inputs, never graph nodes.
 - Do not reinstate deleted work, and do not start an unbuilt part, without saying so.
 - Which document wins: an ADR over a card, and a card decides only what the ADRs leave open. The

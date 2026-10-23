@@ -101,7 +101,7 @@ that assumes it.
 
 ## What is parked in detail
 
-The Roslyn analyzers in `KnowledgeNetwork.Domains.Code` — roughly 99 files and 10k lines covering
+The Roslyn analyzers in `KnowledgeNetwork.Domains.Code`, now under `code-analysis/` at the top of the repository — roughly 99 files and 10k lines covering
 control-flow graphs, class relationships and file dependencies.
 
 Their destination is **part three of the premise**: turning an agent's code changes into a picture

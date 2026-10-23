@@ -70,7 +70,9 @@ Roughly ten thousand lines of Roslyn analysers — control-flow graphs, class
 relationships, file dependencies — from what this repository used to be, before it
 pivoted on 2026-09-06.
 
-They are **parked, not abandoned, and not judged wrong.** They still build. They are
+They are **parked, not abandoned, and not judged wrong.** They live in `code-analysis/` at the
+top of the repository, outside `src/` and outside the solution the tool builds from; they
+still build on their own (`dotnet build code-analysis/KnowledgeNetwork.AnalysisTester`). They are
 also the third part of the premise above: their job is to turn an agent's code changes
 into a picture of what those changes reach.
 
@@ -219,11 +221,13 @@ src/
   backend/
     KnowledgeNetwork.Orchestration/  # the tool: GitHub board, agents, runs
     KnowledgeNetwork.Api/            # HTTP surface, thin
-    KnowledgeNetwork.Domains.Code/   # parked: Roslyn analysers
-    KnowledgeNetwork.Core/           # parked: the graph model they emit
   frontend/                          # React + Vite; the board
   tests/                             # the orchestration suite
-  tools/                             # parked: an analyser test harness
+code-analysis/                       # parked, outside the build: the Roslyn analysers
+  KnowledgeNetwork.Domains.Code/     #   the analysers
+  KnowledgeNetwork.Core/             #   the graph model they emit
+  KnowledgeNetwork.AnalysisTester/   #   an analyser test harness
+  test-samples/                      #   C# files the harness reads
 docs/
   VISION.md                          # the three parts, and what is undecided
   ADR-001-step-commits.md            # how run steps hand off work: git commits
